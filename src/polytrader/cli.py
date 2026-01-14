@@ -465,5 +465,33 @@ def status(db: str, json_output: bool) -> None:
             click.echo("  (database not found)")
 
 
+@main.command()
+@click.option("--host", default="127.0.0.1", help="Host to bind to")
+@click.option("--port", default=2000, help="Port to listen on")
+@click.option("--reload", is_flag=True, help="Enable auto-reload for development")
+@handle_errors
+def web(host: str, port: int, reload: bool) -> None:
+    """Start the web dashboard.
+
+    Launches a web UI on localhost:2000 (default) showing:
+    - Live market data from Polymarket
+    - Portfolio status
+    - Trading activity
+    """
+    import uvicorn
+
+    click.echo(f"Starting PolyTrader web dashboard...")
+    click.echo(f"Open http://{host}:{port} in your browser")
+    click.echo("Press Ctrl+C to stop")
+
+    uvicorn.run(
+        "polytrader.web.app:app",
+        host=host,
+        port=port,
+        reload=reload,
+        log_level="info",
+    )
+
+
 if __name__ == "__main__":
     main()
