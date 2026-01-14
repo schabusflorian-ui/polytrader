@@ -50,6 +50,9 @@ dmypy.json
 
 # Project specific
 *.db
+*.db-shm
+*.db-wal
+*.db-journal
 polytrader.db
 config.yaml
 .env
