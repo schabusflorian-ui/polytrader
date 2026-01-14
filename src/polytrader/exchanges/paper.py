@@ -252,14 +252,19 @@ class PaperExchange:
         self._positions[market_id] = self._positions[market_id].with_trade(trade)
 
         # Update balance
+        # Balance tracks cash only; positions track asset holdings separately
         if side == OrderSide.BUY:
+            # Buying: spend cash (order_value + fee)
             new_available = self._balance.available - order_value - fee
+            new_total = self._balance.total - order_value - fee
         else:
+            # Selling: receive cash (order_value - fee)
             new_available = self._balance.available + order_value - fee
+            new_total = self._balance.total + order_value - fee
 
         self._balance = Balance(
             currency=self._balance.currency,
-            total=self._balance.total - fee,  # Only fees reduce total
+            total=new_total,
             available=new_available,
             reserved=Decimal("0"),
         )

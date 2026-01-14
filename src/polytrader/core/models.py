@@ -82,6 +82,13 @@ class Quote(BaseModel):
     last: Decimal | None = Field(default=None, description="Last trade price")
     volume_24h: Decimal = Field(default=Decimal("0"), description="24h volume")
 
+    @property
+    def mid_price(self) -> Decimal | None:
+        """Return mid price between bid and ask."""
+        if self.bid is not None and self.ask is not None:
+            return (self.bid + self.ask) / 2
+        return self.last
+
     model_config = {"frozen": True}
 
 

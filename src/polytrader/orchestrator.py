@@ -11,6 +11,7 @@ import structlog
 from polytrader.core import (
     Balance,
     Order,
+    OrderType,
     Position,
     Quote,
     Signal,
@@ -265,7 +266,7 @@ class Orchestrator:
             market_id=signal.market_id,
             exchange=self.exchange.name,
             side=signal.side,
-            order_type="market",
+            order_type=OrderType.MARKET,
             size=size,
             price=signal.limit_price,
         )

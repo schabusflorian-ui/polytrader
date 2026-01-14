@@ -13,6 +13,7 @@ from polytrader.core import (
     MarketStatus,
     Order,
     OrderSide,
+    OrderType,
     Position,
     Quote,
     Signal,
@@ -321,7 +322,7 @@ class BacktestEngine:
             market_id=signal.market_id,
             exchange=self._exchange.name,
             side=signal.side,
-            order_type="market",
+            order_type=OrderType.MARKET,
             size=size,
             price=signal.limit_price,
         )

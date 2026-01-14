@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 from datetime import datetime, UTC
+from uuid import uuid4
 
 import pytest
 
@@ -107,7 +108,7 @@ class TestPosition:
         )
 
         trade = Trade(
-            order_id=position.market_id,  # dummy
+            order_id=uuid4(),
             market_id="test-market",
             exchange="test",
             side=OrderSide.BUY,
