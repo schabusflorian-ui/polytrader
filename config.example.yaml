@@ -1,0 +1,64 @@
+# PolyTrader Configuration Example
+# Copy this file to config.yaml and customize
+
+# Exchange settings
+exchange:
+  name: paper  # paper, polymarket
+  # For Polymarket (set via environment variables recommended):
+  # api_key: ${POLYMARKET_API_KEY}
+  # api_secret: ${POLYMARKET_API_SECRET}
+  # passphrase: ${POLYMARKET_PASSPHRASE}
+
+# Paper trading settings
+paper:
+  initial_balance: 10000
+  fee_rate: 0.001  # 0.1%
+  slippage: 0.001  # 0.1%
+
+# Risk management
+risk:
+  max_position_size: 1000
+  max_position_value: 10000
+  max_positions: 10
+  max_order_size: 500
+  max_order_value: 5000
+  min_order_size: 1
+  max_concentration: 0.25  # 25% max in single position
+  max_daily_drawdown: 0.05  # 5%
+  max_total_drawdown: 0.20  # 20%
+  max_gross_exposure: 1.5  # 150%
+
+# Strategies
+strategies:
+  - name: momentum
+    enabled: true
+    parameters:
+      lookback_periods: 20
+      momentum_threshold: 0.02
+      overbought_level: 0.85
+      oversold_level: 0.15
+
+  - name: mean_reversion
+    enabled: false
+    parameters:
+      lookback_periods: 50
+      std_dev_threshold: 2.0
+
+# Orchestrator settings
+orchestrator:
+  poll_interval: 1.0  # seconds
+  max_signals_per_minute: 60
+
+# Data persistence
+data:
+  db_path: polytrader.db
+  persist_quotes: true
+  persist_trades: true
+
+# Market filters (empty = all markets)
+markets: []
+
+# Logging
+logging:
+  level: INFO
+  format: console  # console, json
