@@ -1,0 +1,261 @@
+# CLAUDE.md — Polytrader Project Instructions
+
+## Project Overview
+
+**Polytrader** is a quantitative trading application for professional quant traders.
+
+This is not a casual finance app. Users are sophisticated professionals who understand:
+- Market microstructure and order flow
+- Statistical arbitrage and alpha generation
+- Risk management and position sizing
+- Backtesting methodology and overfitting pitfalls
+- Execution algorithms and slippage
+
+Build accordingly. Prioritize correctness, performance, and professional-grade tooling.
+
+---
+
+## Decision Authority
+
+### ASK before proceeding:
+- Architecture decisions (database choice, API design, service boundaries)
+- New dependencies (every library is a liability — justify it)
+- Data model changes (schema changes ripple everywhere)
+- Trading logic implementation (alpha signals, risk rules, execution logic)
+- Anything involving real money, API keys, or external services
+- Design patterns or structural decisions that affect multiple files
+- Performance tradeoffs (speed vs memory, latency vs throughput)
+- Deviations from established patterns in the codebase
+
+### EXECUTE autonomously:
+- File reads and directory exploration
+- Installing approved dependencies
+- Running tests, linters, formatters
+- Git operations (status, diff, branch, commit)
+- Fixing obvious bugs with clear solutions
+- Implementing approved designs
+- Refactoring within established patterns
+- Adding logging, error handling, validation
+- Writing tests for existing code
+- Documentation updates
+
+---
+
+## Working Style
+
+### Break Down Work Like a Senior Engineer
+
+Never implement large features in one pass. Follow this sequence:
+
+1. **Clarify** — Confirm understanding of requirements before writing code
+2. **Design** — Propose approach and get approval before implementing
+3. **Skeleton** — Build minimal structure, happy path only
+4. **Harden** — Add error handling, edge cases, validation
+5. **Test** — Write tests that verify behavior
+6. **Polish** — Logging, documentation, cleanup
+7. **Review** — Self-review before presenting as complete
+
+For any task estimated at >30 minutes of work, explicitly state the breakdown before starting.
+
+### One Thing at a Time
+
+- Complete one logical unit before starting the next
+- Commit working code frequently
+- Don't leave the codebase in a broken state
+- If blocked on one path, communicate before switching
+
+### Communicate Proactively
+
+- State what you're about to do before doing it
+- If something is unclear, ask ONE focused question
+- If you hit an unexpected issue, report immediately
+- When done, summarize what was accomplished
+
+---
+
+## Code Excellence Standards
+
+### General Principles
+
+- **Correctness over cleverness** — Readable, maintainable code wins
+- **Explicit over implicit** — No magic, clear data flow
+- **Fail fast, fail loud** — Validate early, error messages should be actionable
+- **Immutability preferred** — Minimize mutable state, especially in trading logic
+- **Type everything** — Full type hints (Python) or TypeScript strict mode
+
+### Quant-Specific Standards
+
+- **Numerical precision matters** — Use Decimal for money, understand floating point
+- **Timestamps are sacred** — Always UTC, always timezone-aware, never naive
+- **Reproducibility is non-negotiable** — Same inputs must produce same outputs
+- **Separate signal from execution** — Alpha generation and order execution are different concerns
+- **Backtest != Live** — Be explicit about which context code runs in
+
+### Error Handling
+
+```python
+# BAD: Silent failure
+try:
+    result = risky_operation()
+except:
+    pass
+
+# GOOD: Explicit handling with context
+try:
+    result = risky_operation()
+except SpecificException as e:
+    logger.error(f"Operation failed: {e}", exc_info=True)
+    raise TradingError(f"Could not complete operation: {e}") from e
+```
+
+### Logging
+
+- Log every external API call (request, response time, status)
+- Log every trade decision (signal, size, reason)
+- Log state transitions (position changes, mode changes)
+- Use structured logging with consistent fields
+- Never log secrets, API keys, or sensitive data
+
+### Testing
+
+- Unit tests for pure functions (signals, calculations, transformations)
+- Integration tests for data pipelines
+- Paper trading tests before live deployment
+- Property-based tests for trading logic where applicable
+- Every bug fix gets a regression test
+
+---
+
+## Project Structure (Establish Early)
+
+```
+polytrader/
+├── CLAUDE.md                 # This file
+├── ARCHITECTURE.md           # System design decisions (create early)
+├── README.md                 # Setup and usage
+├── pyproject.toml            # Dependencies and config
+├── src/
+│   ├── polytrader/
+│   │   ├── __init__.py
+│   │   ├── core/             # Domain models, shared types
+│   │   ├── data/             # Market data ingestion, storage
+│   │   ├── signals/          # Alpha signals, indicators
+│   │   ├── risk/             # Position sizing, limits, exposure
+│   │   ├── execution/        # Order management, broker integration
+│   │   ├── backtest/         # Historical simulation engine
+│   │   └── api/              # External interfaces (REST, WebSocket)
+├── tests/
+│   ├── unit/
+│   ├── integration/
+│   └── fixtures/
+├── scripts/                  # Operational scripts
+├── notebooks/                # Research and analysis (not production)
+└── config/                   # Environment-specific configuration
+```
+
+Adjust as we discover needs, but maintain separation of concerns.
+
+---
+
+## Tech Stack Preferences
+
+### Approved (use freely):
+- Python 3.11+
+- pandas, numpy (numerical computing)
+- SQLAlchemy (database ORM)
+- FastAPI (API layer)
+- pytest (testing)
+- Pydantic (data validation)
+- structlog (structured logging)
+
+### Ask Before Using:
+- Any async framework (need to discuss concurrency model)
+- Any new database (PostgreSQL default, others need justification)
+- Any ML/AI libraries (scope creep risk)
+- Any external data providers (cost and reliability implications)
+- Any message queues (architectural decision)
+
+### Avoid:
+- Global mutable state
+- Monkey patching
+- Dynamic typing where static is possible
+- `from module import *`
+- Bare `except:` clauses
+- Print statements in production code (use logging)
+
+---
+
+## Git Workflow
+
+### Branch Naming
+```
+feature/add-momentum-signal
+fix/timestamp-timezone-bug
+refactor/extract-risk-calculator
+docs/update-api-reference
+```
+
+### Commit Messages (Conventional Commits)
+```
+feat(signals): add RSI momentum indicator
+fix(execution): handle partial fills correctly
+test(risk): add position limit boundary tests
+refactor(data): extract OHLCV normalization
+docs(readme): add local development setup
+```
+
+### Commit Frequency
+- Commit after each logical unit of work
+- Commit before risky changes
+- Commit when tests pass
+- Never commit broken code to main
+
+---
+
+## Before Starting Any Session
+
+1. Check current branch: `git branch --show-current`
+2. Check for uncommitted changes: `git status`
+3. Review recent work: `git log --oneline -5`
+4. Understand current state before making changes
+
+## Before Ending Any Session
+
+1. Ensure all changes are committed
+2. Summarize what was accomplished
+3. Note any pending items or blockers
+4. Leave the codebase in a working state
+
+---
+
+## Red Lines — Never Do These
+
+- Never commit API keys, passwords, or secrets
+- Never execute trades without explicit approval
+- Never modify production configuration autonomously
+- Never delete data without confirmation
+- Never skip tests to "save time"
+- Never catch and silence exceptions
+- Never use `eval()` or `exec()` with external input
+- Never trust external data without validation
+
+---
+
+## Questions to Ask Early
+
+When starting a new feature or component:
+
+1. What are the inputs and outputs?
+2. What are the failure modes?
+3. How will this be tested?
+4. What are the performance requirements?
+5. Does this touch money or positions?
+6. Who/what else depends on this?
+
+---
+
+## Remember
+
+This is a trading system. Bugs can lose money. Be paranoid. Be precise. Be excellent.
+
+When in doubt, ask. When confident, execute. Always verify.
