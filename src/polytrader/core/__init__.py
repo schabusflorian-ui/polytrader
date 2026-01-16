@@ -8,6 +8,13 @@ This package provides the fundamental building blocks for the polytrader system:
 """
 
 from polytrader.core.config import Settings, get_settings, reload_settings
+from polytrader.core.logging import (
+    get_logger,
+    log_external_api_call,
+    log_state_change,
+    log_trading_decision,
+    setup_logging,
+)
 from polytrader.core.exceptions import (
     BrokerConnectionError,
     BrokerTimeoutError,
@@ -47,6 +54,12 @@ __all__ = [
     "Settings",
     "get_settings",
     "reload_settings",
+    # Logging
+    "setup_logging",
+    "get_logger",
+    "log_external_api_call",
+    "log_trading_decision",
+    "log_state_change",
     # Types
     "Symbol",
     "OrderSide",

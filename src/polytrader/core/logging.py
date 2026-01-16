@@ -1,0 +1,307 @@
+"""
+Structured logging configuration for polytrader.
+
+Uses structlog for structured, contextual logging throughout the application.
+Logs are formatted consistently with timestamps, log levels, and context.
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+from typing import Any
+
+import structlog
+from structlog.types import EventDict, Processor
+
+from polytrader.core.config import get_settings
+
+
+def add_timestamp(logger: logging.Logger, method_name: str, event_dict: EventDict) -> EventDict:
+    """Add ISO 8601 timestamp to log event.
+
+    Args:
+        logger: Logger instance.
+        method_name: Log method name (info, error, etc.).
+        event_dict: Event dictionary.
+
+    Returns:
+        Event dictionary with timestamp added.
+    """
+    import datetime
+
+    event_dict["timestamp"] = datetime.datetime.utcnow().isoformat() + "Z"
+    return event_dict
+
+
+def add_log_level(logger: logging.Logger, method_name: str, event_dict: EventDict) -> EventDict:
+    """Add log level to event dictionary.
+
+    Args:
+        logger: Logger instance.
+        method_name: Log method name (info, error, etc.).
+        event_dict: Event dictionary.
+
+    Returns:
+        Event dictionary with log level added.
+    """
+    # Map structlog method names to standard log levels
+    level_map = {
+        "debug": "DEBUG",
+        "info": "INFO",
+        "warning": "WARNING",
+        "error": "ERROR",
+        "critical": "CRITICAL",
+    }
+    event_dict["level"] = level_map.get(method_name, method_name.upper())
+    return event_dict
+
+
+
+
+def setup_logging(log_level: str | None = None) -> None:
+    """Configure structlog and standard logging.
+
+    Sets up structured logging with appropriate processors and formatters
+    based on the environment (development vs production).
+
+    Args:
+        log_level: Override log level (uses settings if None).
+
+    Example:
+        ```python
+        from polytrader.core.logging import setup_logging
+
+        setup_logging()
+        logger = get_logger(__name__)
+        logger.info("application_started", version="0.1.0")
+        ```
+    """
+    settings = get_settings()
+    level = log_level or settings.log_level
+
+    # Configure standard logging
+    logging.basicConfig(
+        format="%(message)s",
+        stream=sys.stdout,
+        level=getattr(logging, level),
+    )
+
+    # Configure structlog processors
+    processors: list[Processor] = [
+        structlog.contextvars.merge_contextvars,  # Merge context variables
+        add_timestamp,  # Add timestamp
+        add_log_level,  # Add log level
+        structlog.stdlib.add_log_level_number,  # Add numeric log level
+        structlog.stdlib.add_logger_name,  # Add logger name
+        structlog.processors.StackInfoRenderer(),  # Add stack info for exceptions
+        structlog.processors.format_exc_info,  # Format exceptions
+    ]
+
+    # Add renderer based on environment
+    if settings.is_development():
+        # Pretty console output for development
+        processors.append(structlog.dev.ConsoleRenderer(colors=True))
+    else:
+        # JSON output for production (better for log aggregation)
+        processors.append(structlog.processors.JSONRenderer())
+
+    # Configure structlog
+    structlog.configure(
+        processors=processors,
+        wrapper_class=structlog.stdlib.AsyncBoundLogger,
+        context_class=dict,
+        logger_factory=structlog.stdlib.LoggerFactory(),
+        cache_logger_on_first_use=True,
+    )
+
+
+def get_logger(name: str | None = None) -> structlog.stdlib.BoundLogger:
+    """Get a structured logger instance.
+
+    Creates a logger bound to the given name (typically __name__).
+    The logger supports structured logging with key-value pairs.
+
+    Args:
+        name: Logger name (typically __name__ of the calling module).
+
+    Returns:
+        Bound logger instance.
+
+    Example:
+        ```python
+        from polytrader.core.logging import get_logger
+
+        logger = get_logger(__name__)
+
+        # Structured logging
+        logger.info(
+            "order_submitted",
+            symbol="BTCUSD",
+            side="BUY",
+            quantity=1.0,
+            order_id="12345",
+        )
+
+        # With context
+        logger = logger.bind(symbol="BTCUSD")
+        logger.info("price_updated", price=50000.0)
+        ```
+
+    Usage patterns:
+        - External API calls: Log request/response with timing
+        - Trading decisions: Log signal, size, reason
+        - State changes: Log position changes, mode changes
+        - Errors: Always include full context
+    """
+    return structlog.get_logger(name)
+
+
+def log_external_api_call(
+    logger: structlog.stdlib.BoundLogger,
+    method: str,
+    url: str,
+    status_code: int | None = None,
+    latency_ms: float | None = None,
+    error: str | None = None,
+    **kwargs: Any,
+) -> None:
+    """Log an external API call with standard fields.
+
+    Convenience function for logging external API calls consistently.
+
+    Args:
+        logger: Logger instance.
+        method: HTTP method (GET, POST, etc.).
+        url: API endpoint URL.
+        status_code: HTTP status code (if available).
+        latency_ms: Request latency in milliseconds.
+        error: Error message if call failed.
+        **kwargs: Additional context to log.
+
+    Example:
+        ```python
+        logger = get_logger(__name__)
+        log_external_api_call(
+            logger,
+            method="POST",
+            url="/api/orders",
+            status_code=200,
+            latency_ms=45.2,
+            order_id="12345",
+        )
+        ```
+    """
+    log_data = {
+        "event": "api_call",
+        "method": method,
+        "url": url,
+        **kwargs,
+    }
+
+    if status_code is not None:
+        log_data["status_code"] = status_code
+
+    if latency_ms is not None:
+        log_data["latency_ms"] = latency_ms
+
+    if error:
+        log_data["error"] = error
+        logger.error(**log_data)
+    else:
+        logger.info(**log_data)
+
+
+def log_trading_decision(
+    logger: structlog.stdlib.BoundLogger,
+    event: str,
+    symbol: str,
+    direction: str,
+    quantity: float | None = None,
+    reason: str | None = None,
+    **kwargs: Any,
+) -> None:
+    """Log a trading decision with standard fields.
+
+    Convenience function for logging trading decisions consistently.
+
+    Args:
+        logger: Logger instance.
+        event: Event type (e.g., "signal_generated", "order_created", "order_filled").
+        symbol: Trading symbol.
+        direction: Trade direction (BUY, SELL).
+        quantity: Order quantity.
+        reason: Reason for the decision.
+        **kwargs: Additional context to log.
+
+    Example:
+        ```python
+        logger = get_logger(__name__)
+        log_trading_decision(
+            logger,
+            event="signal_generated",
+            symbol="BTCUSD",
+            direction="BUY",
+            strength=0.8,
+            reason="RSI oversold",
+        )
+        ```
+    """
+    log_data = {
+        "event": event,
+        "symbol": symbol,
+        "direction": direction,
+        **kwargs,
+    }
+
+    if quantity is not None:
+        log_data["quantity"] = quantity
+
+    if reason:
+        log_data["reason"] = reason
+
+    logger.info(**log_data)
+
+
+def log_state_change(
+    logger: structlog.stdlib.BoundLogger,
+    event: str,
+    old_state: str | None = None,
+    new_state: str | None = None,
+    **kwargs: Any,
+) -> None:
+    """Log a state change with standard fields.
+
+    Convenience function for logging state transitions consistently.
+
+    Args:
+        logger: Logger instance.
+        event: Event type (e.g., "position_updated", "order_status_changed").
+        old_state: Previous state.
+        new_state: New state.
+        **kwargs: Additional context to log.
+
+    Example:
+        ```python
+        logger = get_logger(__name__)
+        log_state_change(
+            logger,
+            event="order_status_changed",
+            old_state="PENDING",
+            new_state="FILLED",
+            order_id="12345",
+        )
+        ```
+    """
+    log_data = {
+        "event": event,
+        **kwargs,
+    }
+
+    if old_state:
+        log_data["old_state"] = old_state
+
+    if new_state:
+        log_data["new_state"] = new_state
+
+    logger.info(**log_data)
