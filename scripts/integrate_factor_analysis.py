@@ -21,7 +21,7 @@ from sqlalchemy import select, text
 from polytrader.analytics.factors import FactorCalculator
 from polytrader.analytics.factors.pca_discovery import PCAFactorDiscovery
 from polytrader.analytics.factors.regression_engine import FactorRegressionEngine
-from polytrader.data.storage.database import get_session
+from polytrader.data.storage import get_database
 from polytrader.data.storage.models import MarketModel, OHLCVBarModel
 from polytrader.core.logging import get_logger
 
@@ -34,7 +34,8 @@ async def calculate_and_store_factors(min_liquidity: float = 100.0):
     """
     logger.info("starting_factor_calculation", min_liquidity=min_liquidity)
     
-    async with get_session() as session:
+        db = get_database()
+        async with db.async_session() as session:
         calculator = FactorCalculator(session)
         
         # Calculate factors
@@ -82,7 +83,8 @@ async def check_data_requirements():
     """
     Check if we have sufficient data for factor analysis.
     """
-    async with get_session() as session:
+        db = get_database()
+        async with db.async_session() as session:
         # Check market count
         result = await session.execute(select(MarketModel))
         markets = result.scalars().all()
@@ -142,7 +144,8 @@ async def generate_factor_report():
     """
     Generate a comprehensive factor report from stored data.
     """
-    async with get_session() as session:
+        db = get_database()
+        async with db.async_session() as session:
         query = text("""
             SELECT 
                 market_id,
@@ -266,7 +269,8 @@ async def main():
 
 async def get_days_of_data():
     """Get number of distinct days of OHLCV data."""
-    async with get_session() as session:
+        db = get_database()
+        async with db.async_session() as session:
         query = text("SELECT COUNT(DISTINCT DATE(timestamp)) FROM ohlcv_bars")
         result = await session.execute(query)
         return result.scalar()

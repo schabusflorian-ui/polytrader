@@ -4,11 +4,12 @@ Database connection and session management.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from typing import Generator
+from contextlib import contextmanager, asynccontextmanager
+from typing import Generator, AsyncGenerator
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 
 from polytrader.core.config import get_settings
 from polytrader.core.logging import get_logger
@@ -76,6 +77,32 @@ class Database:
             bind=self.engine,
         )
         
+        # Create async engine and session maker
+        # Convert sync URL to async (postgresql:// -> postgresql+asyncpg://, sqlite:// -> sqlite+aiosqlite://)
+        async_url = database_url
+        if "postgresql://" in async_url:
+            async_url = async_url.replace("postgresql://", "postgresql+asyncpg://")
+        elif "sqlite:///" in async_url:
+            async_url = async_url.replace("sqlite:///", "sqlite+aiosqlite:///")
+        
+        # Create async engine with similar settings
+        async_engine_kwargs = {"echo": echo}
+        if is_postgres:
+            async_engine_kwargs.update({
+                "pool_pre_ping": True,
+                "pool_size": 20,
+                "max_overflow": 40,
+                "pool_timeout": 30,
+                "pool_recycle": 3600,
+            })
+        
+        self.async_engine = create_async_engine(async_url, **async_engine_kwargs)
+        self.AsyncSessionLocal = async_sessionmaker(
+            self.async_engine,
+            class_=AsyncSession,
+            expire_on_commit=False,
+        )
+        
         # Initialize circuit breaker for database operations
         self.circuit_breaker = get_circuit_breaker(
             "database",
@@ -131,6 +158,30 @@ class Database:
             raise
         finally:
             session.close()
+
+    @asynccontextmanager
+    async def async_session(self) -> AsyncGenerator[AsyncSession, None]:
+        """Get async database session context manager.
+
+        Yields:
+            SQLAlchemy async session.
+
+        Example:
+            ```python
+            async with db.async_session() as session:
+                result = await session.execute(select(MarketModel))
+                markets = result.scalars().all()
+            ```
+        """
+        session = self.AsyncSessionLocal()
+        try:
+            yield session
+            await session.commit()
+        except Exception as e:
+            await session.rollback()
+            raise
+        finally:
+            await session.close()
 
     def create_tables(self) -> None:
         """Create all database tables."""
