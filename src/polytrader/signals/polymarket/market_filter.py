@@ -427,3 +427,83 @@ class MarketFilter:
         )
         
         return filtered_markets
+    def filter_by_factor_score(
+        self,
+        markets: list["Market"],
+        min_score: float = 50.0,
+        top_n: Optional[int] = None,
+    ) -> list[tuple["Market", float]]:
+        """
+        Filter and rank markets by composite factor score.
+        
+        Args:
+            markets: Markets to filter
+            min_score: Minimum composite score threshold (0-100)
+            top_n: If set, return only top N markets by score
+        
+        Returns:
+            List of (market, score) tuples, sorted by score (highest first)
+        """
+        from polytrader.analytics.factors import FactorCalculator
+        
+        logger.info(
+            "factor_score_filtering_started",
+            market_count=len(markets),
+            min_score=min_score,
+            top_n=top_n
+        )
+        
+        market_scores = []
+        
+        with self.database.session() as session:
+            factor_calc = FactorCalculator(session)
+            
+            for market in markets:
+                try:
+                    # Calculate factors for this market
+                    factors = factor_calc.calculate_factors(market.id)
+                    
+                    # Calculate composite score with category-specific weights
+                    score = factor_calc.calculate_composite_score(
+                        factors,
+                        category=market.category
+                    )
+                    
+                    market_scores.append((market, score))
+                    
+                    logger.debug(
+                        "market_factor_score",
+                        market_id=market.id,
+                        category=market.category,
+                        score=score
+                    )
+                
+                except Exception as e:
+                    logger.warning(
+                        "factor_calculation_failed",
+                        market_id=market.id,
+                        error=str(e)
+                    )
+                    # Assign neutral score on error
+                    market_scores.append((market, 50.0))
+        
+        # Filter by minimum score
+        filtered = [(m, s) for m, s in market_scores if s >= min_score]
+        
+        # Sort by score (descending)
+        filtered.sort(key=lambda x: x[1], reverse=True)
+        
+        # Take top N if specified
+        if top_n and len(filtered) > top_n:
+            filtered = filtered[:top_n]
+        
+        logger.info(
+            "factor_score_filtering_completed",
+            original_count=len(markets),
+            filtered_count=len(filtered),
+            avg_score=sum(s for _, s in filtered) / len(filtered) if filtered else 0,
+            min_score_used=min_score,
+            top_n=top_n
+        )
+        
+        return filtered

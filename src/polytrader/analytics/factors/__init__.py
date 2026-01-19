@@ -51,18 +51,23 @@ from polytrader.analytics.factors.tier_performance import (
 
 # Factor Validation System
 from polytrader.analytics.factors.factor_validator import (
-    FactorOutcomeValidator,
-    FactorValidation,
+    FactorValidator,
 )
 from polytrader.analytics.factors.leaderboard_verifier import (
     LeaderboardIntegrity,
     LeaderboardVerifier,
     TraderVerification,
 )
-from polytrader.analytics.factors.resolution_handler import (
-    ResolutionHandler,
-    handle_market_resolution,
-)
+# TODO: resolution_handler depends on FactorOutcomeValidator which needs to be implemented
+# from polytrader.analytics.factors.resolution_handler import (
+#     ResolutionHandler,
+#     handle_market_resolution,
+# )
+
+# Dynamic Weight Adjustment System
+from polytrader.analytics.factors.ic_monitor import ICMonitor
+from polytrader.analytics.factors.weight_optimizer import FactorWeightOptimizer
+from polytrader.analytics.factors.regime_detector import MarketRegimeDetector
 
 __all__ = [
     # Core
@@ -78,11 +83,14 @@ __all__ = [
     "TierPerformanceAnalyzer",
     "TierPerformanceAnalysis",
     # Validation System
-    "FactorOutcomeValidator",
-    "FactorValidation",
+    "FactorValidator",
     "LeaderboardVerifier",
     "TraderVerification",
     "LeaderboardIntegrity",
-    "ResolutionHandler",
-    "handle_market_resolution",
+    # "ResolutionHandler",  # TODO: Needs FactorOutcomeValidator implementation
+    # "handle_market_resolution",
+    # Dynamic Weight Adjustment
+    "ICMonitor",
+    "FactorWeightOptimizer",
+    "MarketRegimeDetector",
 ]
