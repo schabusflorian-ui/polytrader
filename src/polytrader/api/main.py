@@ -16,6 +16,7 @@ from polytrader.api.routes import (
     calibration,
     clv,
     correlation,
+    cross_platform,
     data,
     intelligence,
     kelly,
@@ -174,6 +175,7 @@ app.include_router(risk.router, prefix="/api/risk", tags=["risk"])  # /api/risk/
 app.include_router(intelligence.router, prefix="/api", tags=["intelligence"])  # /api/intelligence/* endpoints
 app.include_router(risk_dashboard.router, prefix="/api/risk", tags=["risk-dashboard"])  # /api/risk/ws/risk, /api/risk/heatmap
 app.include_router(unified_signals.router, prefix="/api", tags=["unified-signals"])  # /api/unified-signals/* endpoints
+app.include_router(cross_platform.router, prefix="/api", tags=["cross-platform"])  # /api/cross-platform/* endpoints
 app.include_router(correlation.router, prefix="/api", tags=["correlation"])  # /api/analytics/correlation/* endpoints
 app.include_router(kelly.router, prefix="/api", tags=["kelly"])  # /api/analytics/kelly/* endpoints
 # app.include_router(backtest.router, prefix="/api", tags=["backtest"])  # TODO: Requires BacktestResultModel

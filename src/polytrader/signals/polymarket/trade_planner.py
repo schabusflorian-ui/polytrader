@@ -387,7 +387,37 @@ class TradePlanner:
             limit=50,
         )
 
-        logger.info("markets_filtered", count=len(markets))
+        logger.info("markets_filtered_basic", count=len(markets))
+        
+        # Apply factor-based filtering if enabled
+        if self.enable_factor_analysis and markets:
+            try:
+                market_scores = self.market_filter.filter_by_factor_score(
+                    markets,
+                    min_score=60.0,  # Only trade markets with score >= 60
+                    top_n=max_trades * 3  # Get 3x candidates for strategy selection
+                )
+                
+                # Extract just the markets (discard scores for now, but log them)
+                if market_scores:
+                    avg_score = sum(score for _, score in market_scores) / len(market_scores)
+                    markets = [m for m, s in market_scores]
+                    
+                    logger.info(
+                        "markets_filtered_by_factors",
+                        count=len(markets),
+                        avg_score=f"{avg_score:.2f}",
+                        top_score=f"{market_scores[0][1]:.2f}" if market_scores else "N/A",
+                        bottom_score=f"{market_scores[-1][1]:.2f}" if market_scores else "N/A"
+                    )
+                else:
+                    logger.warning("no_markets_passed_factor_filter", original_count=len(markets))
+                    markets = []
+            except Exception as e:
+                logger.error("factor_filtering_failed", error=str(e), exc_info=True)
+                # Continue with unfiltered markets on error
+
+        logger.info("markets_after_all_filters", count=len(markets))
 
         if self.use_new_framework:
             return self._plan_trades_new_framework(

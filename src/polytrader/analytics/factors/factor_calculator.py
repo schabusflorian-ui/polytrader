@@ -18,9 +18,11 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Dict, List, Optional
 
 import numpy as np
+import yaml
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1381,3 +1383,121 @@ class FactorCalculator:
         )
         
         return len(records)
+    
+    def _load_factor_weights(self, category: Optional[str] = None) -> Dict[str, float]:
+        """
+        Load factor weights from config with category override.
+        
+        Args:
+            category: Market category (e.g., 'crypto', 'sports')
+        
+        Returns:
+            Dictionary of factor weights
+        """
+        # Get project root - factor_calculator.py is in src/polytrader/analytics/factors/
+        # Need to go up to src, then up again to project root
+        project_root = Path(__file__).parent.parent.parent.parent.parent
+        config_path = project_root / 'config' / 'factor_analysis.yaml'
+        
+        try:
+            with open(config_path) as f:
+                config = yaml.safe_load(f)
+        except Exception as e:
+            self.logger.warning("failed_to_load_factor_weights", error=str(e))
+            # Return default weights if config fails
+            return {
+                'momentum': 0.635,
+                'liquidity': 0.220,
+                'volume': 0.145
+            }
+        
+        # Start with global weights
+        weights = config.get('factor_weights', {}).get('global', {
+            'momentum': 0.635,
+            'liquidity': 0.220,
+            'volume': 0.145
+        }).copy()
+        
+        # Apply category override if exists
+        if category:
+            category_key = category.lower().replace(' ', '-').replace('_', '-')
+            overrides = config.get('factor_weights', {}).get('category_overrides', {})
+            if category_key in overrides:
+                weights.update(overrides[category_key])
+                self.logger.debug("applied_category_weights", category=category_key, weights=weights)
+        
+        return weights
+    
+    def _normalize_factor(self, value: Optional[float], inverse: bool = False) -> float:
+        """
+        Normalize factor value to 0-1 scale.
+        
+        Args:
+            value: Raw factor value
+            inverse: If True, invert the normalization (for contrarian factors)
+        
+        Returns:
+            Normalized value (0-1)
+        """
+        if value is None:
+            return 0.5  # Neutral value for missing data
+        
+        # Clamp to reasonable range (-3 to +3 std devs)
+        clamped = max(-3.0, min(3.0, float(value)))
+        
+        # Map to 0-1 scale (assume std normal distribution)
+        normalized = (clamped + 3.0) / 6.0
+        
+        if inverse:
+            normalized = 1.0 - normalized
+        
+        return normalized
+    
+    def calculate_composite_score(
+        self,
+        factors: MarketFactors,
+        category: Optional[str] = None,
+        weights: Optional[Dict[str, float]] = None
+    ) -> float:
+        """
+        Calculate composite factor score using configured weights.
+        
+        Args:
+            factors: Individual market factors
+            category: Market category (for category-specific weights)
+            weights: Optional weight override (uses config if None)
+        
+        Returns:
+            Composite score (0-100, higher = more attractive)
+        """
+        # Load weights from config
+        if weights is None:
+            weights = self._load_factor_weights(category)
+        
+        # Normalize factors to 0-1 scale
+        normalized_momentum = self._normalize_factor(factors.momentum_factor)
+        normalized_liquidity = self._normalize_factor(factors.liquidity_factor, inverse=True)  # Contrarian!
+        normalized_volume = self._normalize_factor(factors.volume_factor)
+        
+        # Weighted combination
+        score = (
+            weights.get('momentum', 0.635) * normalized_momentum +
+            weights.get('liquidity', 0.220) * normalized_liquidity +  # Already inverted
+            weights.get('volume', 0.145) * normalized_volume
+        )
+        
+        # Scale to 0-100
+        composite = score * 100.0
+        
+        self.logger.debug(
+            "composite_score_calculated",
+            market_id=factors.market_id,
+            category=category,
+            momentum=normalized_momentum,
+            liquidity=normalized_liquidity,
+            volume=normalized_volume,
+            weights=weights,
+            composite=composite
+        )
+        
+        return composite

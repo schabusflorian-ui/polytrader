@@ -1,500 +1,307 @@
 """
-Factor Outcome Validator for Polymarket.
+Factor Validator - Out-of-sample validation to prevent overfitting.
 
-Validates that whale factors actually predict market outcomes.
-Professional quant approach: Measure Information Coefficient (IC).
+Implements walk-forward validation and cross-validation for factor ICs.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Dict, List, Optional
+from typing import Dict, List, Tuple
 
-import numpy as np
-from scipy import stats
-from sqlalchemy import text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from polytrader.analytics.factors.factor_calculator import MarketFactors
 from polytrader.core.logging import get_logger
+from polytrader.data.storage.models import MarketModel, OutcomeModel
 
 logger = get_logger(__name__)
 
 
-@dataclass
-class FactorValidation:
-    """Validation results for a factor."""
-    
-    factor_name: str
-    ic: float  # Information Coefficient (Spearman correlation)
-    p_value: float  # Statistical significance
-    win_rate: float  # Win rate when factor > median
-    predictions: int  # Sample size
-    quality: str  # 'EXCEPTIONAL', 'STRONG', 'SIGNIFICANT', 'MARGINAL', 'WEAK'
-
-
-@dataclass
-class PredictionRecord:
-    """Stored prediction for later validation."""
-    
-    market_id: str
-    outcome_id: str
-    predicted_at: datetime
-    factors: MarketFactors
-    predicted_outcome: str
-    confidence: float
-
-
-class FactorOutcomeValidator:
+class FactorValidator:
     """
-    Validates that whale factors actually predict outcomes.
-    
-    Professional Insight from Quantitative Research:
-    - Information Coefficient (IC) measures factor predictiveness
-    - IC > 0.05 = statistically significant (p < 0.05)
-    - IC > 0.10 = strong factor (Renaissance Medallion-level)
-    - IC > 0.15 = exceptional factor (top 1% of all factors)
-    
-    Method (from AQR, Two Sigma, D.E. Shaw):
-    1. Store factor values at time of prediction
-    2. Wait for market resolution  
-    3. Calculate Spearman rank correlation between factor values and outcomes
-    4. Track IC over time to detect factor decay
-    
-    Why Spearman Correlation?
-    - Robust to outliers
-    - Captures monotonic (not just linear) relationships
-    - Industry standard for factor validation
+    Out-of-sample validation to prevent overfitting.
     """
     
     def __init__(self, session: AsyncSession):
         """
-        Initialize the factor outcome validator.
+        Initialize factor validator.
         
         Args:
-            session: Database session for storing/retrieving predictions
+            session: Database session
         """
         self.session = session
-        self.logger = logger
-    
-    async def record_factor_prediction(
-        self,
-        market_id: str,
-        outcome_id: str,
-        factors: MarketFactors,
-        predicted_outcome: str,
-        confidence: float,
-        trade_id: Optional[str] = None
-    ) -> int:
-        """
-        Store factor values at prediction time for later validation.
         
-        Professional Practice: Always record what you predicted and why.
+        logger.info("factor_validator_initialized")
+    
+    async def walk_forward_validation(
+        self,
+        train_months: int = 12,
+        test_months: int = 3,
+        min_markets: int = 50
+    ) -> Dict[str, Dict[str, float]]:
+        """
+        Walk-forward validation:
+        1. Train on 12 months of data
+        2. Test on next 3 months
+        3. Roll forward, repeat
         
         Args:
-            market_id: Market being predicted
-            outcome_id: Outcome being predicted
-            factors: All factor values at prediction time
-            predicted_outcome: 'YES' or 'NO' or outcome_id
-            confidence: 0-1 confidence in prediction
-            trade_id: Optional link to actual trade
-            
+            train_months: Training window size in months
+            test_months: Test window size in months
+            min_markets: Minimum markets required per window
+        
         Returns:
-            prediction_id for tracking
+            Dictionary of train/test ICs by period
         """
-        try:
-            query = text("""
-                INSERT INTO factor_predictions (
-                    market_id,
-                    outcome_id,
-                    predicted_at,
-                    smart_money_factor,
-                    sentiment_divergence_factor,
-                    crowding_risk_factor,
-                    smart_money_momentum_factor,
-                    tier_performance_factor,
-                    liquidity_factor,
-                    volume_factor,
-                    momentum_factor,
-                    volatility_factor,
-                    predicted_outcome,
-                    confidence,
-                    trade_id
-                ) VALUES (
-                    :market_id,
-                    :outcome_id,
-                    NOW(),
-                    :smart_money,
-                    :sentiment_div,
-                    :crowding,
-                    :smart_momentum,
-                    :tier_perf,
-                    :liquidity,
-                    :volume,
-                    :momentum,
-                    :volatility,
-                    :predicted_outcome,
-                    :confidence,
-                    :trade_id
-                ) RETURNING id
-            """)
-            
-            result = await self.session.execute(query, {
-                "market_id": market_id,
-                "outcome_id": outcome_id,
-                "smart_money": factors.smart_money_factor,
-                "sentiment_div": factors.sentiment_divergence_factor,
-                "crowding": factors.crowding_risk_factor,
-                "smart_momentum": factors.smart_money_momentum_factor,
-                "tier_perf": factors.tier_performance_factor,
-                "liquidity": factors.liquidity_factor,
-                "volume": factors.volume_factor,
-                "momentum": factors.momentum_factor,
-                "volatility": factors.volatility_factor,
-                "predicted_outcome": predicted_outcome,
-                "confidence": confidence,
-                "trade_id": trade_id
-            })
-            
-            prediction_id = result.scalar()
-            
-            self.logger.info(
-                "factor_prediction_recorded",
-                prediction_id=prediction_id,
-                market_id=market_id,
-                confidence=confidence
+        logger.info(
+            "walk_forward_validation_started",
+            train_months=train_months,
+            test_months=test_months
+        )
+        
+        # Get all resolved markets sorted by date
+        result = await self.session.execute(
+            select(MarketModel).where(
+                MarketModel.resolved_outcome_id.isnot(None)
+            ).order_by(MarketModel.resolution_date)
+        )
+        all_markets = result.scalars().all()
+        
+        if len(all_markets) < min_markets:
+            logger.warning(
+                "insufficient_markets_for_validation",
+                available=len(all_markets),
+                required=min_markets
             )
-            
-            return prediction_id
-            
-        except Exception as e:
-            self.logger.error(
-                "prediction_recording_failed",
-                market_id=market_id,
-                error=str(e)
-            )
-            raise
-    
-    async def validate_on_resolution(
-        self,
-        market_id: str,
-        resolved_outcome_id: str,
-        resolution_date: datetime,
-        actual_pnl: Optional[Decimal] = None
-    ) -> int:
-        """
-        Update predictions when market resolves and calculate accuracy.
+            return {}
         
-        Professional Practice: Close the loop - validate predictions.
+        # Determine date range
+        first_date = min(m.resolution_date for m in all_markets if m.resolution_date)
+        last_date = max(m.resolution_date for m in all_markets if m.resolution_date)
         
-        Args:
-            market_id: Market that resolved
-            resolved_outcome_id: Which outcome won
-            resolution_date: When it resolved
-            actual_pnl: P&L if we traded this (optional)
-            
-        Returns:
-            Number of predictions updated
-        """
-        try:
-            # Update all predictions for this market
-            query = text("""
-                UPDATE factor_predictions
-                SET 
-                    actual_outcome = :actual_outcome,
-                    resolved_at = :resolved_at,
-                    correct = (predicted_outcome = :actual_outcome),
-                    pnl = :pnl
-                WHERE market_id = :market_id
-                  AND resolved_at IS NULL
-                RETURNING id
-            """)
-            
-            result = await self.session.execute(query, {
-                "market_id": market_id,
-                "actual_outcome": resolved_outcome_id,
-                "resolved_at": resolution_date,
-                "pnl": actual_pnl
-            })
-            
-            updated_count = len(result.fetchall())
-            
-            if updated_count > 0:
-                self.logger.info(
-                    "predictions_updated_on_resolution",
-                    market_id=market_id,
-                    updated_count=updated_count,
-                    actual_outcome=resolved_outcome_id
-                )
-                
-                # Trigger IC recalculation
-                await self.update_all_factor_performance()
-            
-            return updated_count
-            
-        except Exception as e:
-            self.logger.error(
-                "validation_on_resolution_failed",
-                market_id=market_id,
-                error=str(e)
-            )
-            return 0
-    
-    async def get_factor_ic(
-        self,
-        factor_name: str,
-        lookback_days: int = 90
-    ) -> Optional[FactorValidation]:
-        """
-        Calculate Information Coefficient for a factor.
+        # Create validation periods
+        periods = []
+        current_train_start = first_date
         
-        Professional Method (from Quantitative Equity Portfolio Management):
-        IC = Spearman rank correlation between factor values and forward returns
-        
-        Args:
-            factor_name: Which factor to validate
-            lookback_days: Days of history to analyze
+        while current_train_start < last_date:
+            train_end = current_train_start + timedelta(days=train_months * 30)
+            test_start = train_end
+            test_end = test_start + timedelta(days=test_months * 30)
             
-        Returns:
-            FactorValidation with IC and metrics
-        """
-        try:
-            cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+            if test_end > last_date:
+                break
             
-            # Get resolved predictions with factor values and outcomes
-            query = text(f"""
-                SELECT 
-                    {factor_name},
-                    CASE WHEN correct THEN 1.0 ELSE 0.0 END as outcome,
-                    correct
-                FROM factor_predictions
-                WHERE resolved_at >= :cutoff_date
-                  AND resolved_at IS NOT NULL
-                  AND {factor_name} IS NOT NULL
-                ORDER BY predicted_at
-            """)
-            
-            result = await self.session.execute(query, {"cutoff_date": cutoff_date})
-            rows = result.fetchall()
-            
-            if len(rows) < 10:  # Minimum sample size
-                self.logger.warning(
-                    "insufficient_predictions_for_ic",
-                    factor=factor_name,
-                    count=len(rows),
-                    minimum=10
-                )
-                return None
-            
-            # Extract factor values and outcomes
-            factor_values = [float(row[0]) for row in rows]
-            outcomes = [float(row[1]) for row in rows]
-            
-            # Calculate Spearman rank correlation (IC)
-            ic, p_value = stats.spearmanr(factor_values, outcomes)
-            
-            # Calculate win rate when factor > median
-            median_factor = np.median(factor_values)
-            high_factor_outcomes = [
-                outcome for factor, outcome in zip(factor_values, outcomes)
-                if factor > median_factor
+            # Get markets in train/test windows
+            train_markets = [
+                m for m in all_markets 
+                if m.resolution_date and current_train_start <= m.resolution_date < train_end
             ]
-            win_rate = np.mean(high_factor_outcomes) if high_factor_outcomes else 0.5
+            test_markets = [
+                m for m in all_markets
+                if m.resolution_date and test_start <= m.resolution_date < test_end
+            ]
             
-            # Classify factor quality
-            if ic >= 0.15:
-                quality = 'EXCEPTIONAL'
-            elif ic >= 0.10:
-                quality = 'STRONG'
-            elif ic >= 0.05:
-                quality = 'SIGNIFICANT'
-            elif ic >= 0.03:
-                quality = 'MARGINAL'
-            else:
-                quality = 'WEAK'
-            
-            self.logger.info(
-                "factor_ic_calculated",
-                factor=factor_name,
-                ic=f"{ic:.4f}",
-                p_value=f"{p_value:.4f}",
-                quality=quality,
-                sample_size=len(rows)
-            )
-            
-            return FactorValidation(
-                factor_name=factor_name,
-                ic=ic,
-                p_value=p_value,
-                win_rate=win_rate,
-                predictions=len(rows),
-                quality=quality
-            )
-            
-        except Exception as e:
-            self.logger.error(
-                "ic_calculation_failed",
-                factor=factor_name,
-                error=str(e)
-            )
-            return None
-    
-    async def update_all_factor_performance(self) -> Dict[str, FactorValidation]:
-        """
-        Update IC for all factors across multiple time horizons.
-        
-        Professional Practice: Track factor performance over time to detect decay.
-        
-        Returns:
-            Dictionary mapping factor_name to FactorValidation
-        """
-        factors = [
-            'smart_money_factor',
-            'sentiment_divergence_factor',
-            'crowding_risk_factor',
-            'smart_money_momentum_factor',
-            'tier_performance_factor',
-            'liquidity_factor',
-            'volume_factor',
-            'momentum_factor',
-            'volatility_factor'
-        ]
-        
-        results = {}
-        
-        for factor_name in factors:
-            try:
-                # Calculate IC for multiple horizons
-                ic_30d = await self.get_factor_ic(factor_name, lookback_days=30)
-                ic_90d = await self.get_factor_ic(factor_name, lookback_days=90)
-                ic_365d = await self.get_factor_ic(factor_name, lookback_days=365)
-                
-                # Store in database
-                query = text("""
-                    UPDATE factor_performance
-                    SET 
-                        ic_30d = :ic_30d,
-                        ic_90d = :ic_90d,
-                        ic_365d = :ic_365d,
-                        win_rate_30d = :win_rate_30d,
-                        win_rate_90d = :win_rate_90d,
-                        predictions_30d = :pred_30d,
-                        predictions_90d = :pred_90d,
-                        p_value_30d = :p_30d,
-                        p_value_90d = :p_90d,
-                        last_calculated = NOW(),
-                        updated_at = NOW()
-                    WHERE factor_name = :factor_name
-                """)
-                
-                await self.session.execute(query, {
-                    "factor_name": factor_name,
-                    "ic_30d": ic_30d.ic if ic_30d else None,
-                    "ic_90d": ic_90d.ic if ic_90d else None,
-                    "ic_365d": ic_365d.ic if ic_365d else None,
-                    "win_rate_30d": ic_30d.win_rate if ic_30d else None,
-                    "win_rate_90d": ic_90d.win_rate if ic_90d else None,
-                    "pred_30d": ic_30d.predictions if ic_30d else 0,
-                    "pred_90d": ic_90d.predictions if ic_90d else 0,
-                    "p_30d": ic_30d.p_value if ic_30d else None,
-                    "p_90d": ic_90d.p_value if ic_90d else None
+            if len(train_markets) >= min_markets and len(test_markets) >= min_markets // 3:
+                periods.append({
+                    'train_start': current_train_start,
+                    'train_end': train_end,
+                    'test_start': test_start,
+                    'test_end': test_end,
+                    'train_markets': train_markets,
+                    'test_markets': test_markets
                 })
-                
-                if ic_90d:  # Use 90-day as primary
-                    results[factor_name] = ic_90d
-                    
-            except Exception as e:
-                self.logger.error(
-                    "factor_performance_update_failed",
-                    factor=factor_name,
-                    error=str(e)
-                )
+            
+            # Roll forward by test_months
+            current_train_start = test_start
         
-        self.logger.info(
-            "all_factor_performance_updated",
-            factors_updated=len(results)
+        logger.info("validation_periods_created", periods=len(periods))
+        
+        # Calculate ICs for each period
+        results = {}
+        for i, period in enumerate(periods):
+            logger.info(
+                "processing_period",
+                period=i+1,
+                train_size=len(period['train_markets']),
+                test_size=len(period['test_markets'])
+            )
+            
+            # Calculate train ICs
+            train_ics = await self._calculate_ics_for_markets(period['train_markets'])
+            
+            # Calculate test ICs
+            test_ics = await self._calculate_ics_for_markets(period['test_markets'])
+            
+            period_key = f"period_{i+1}"
+            results[period_key] = {
+                'train_ics': train_ics,
+                'test_ics': test_ics,
+                'train_size': len(period['train_markets']),
+                'test_size': len(period['test_markets']),
+                'train_start': period['train_start'].isoformat(),
+                'test_start': period['test_start'].isoformat()
+            }
+        
+        # Calculate average degradation
+        degradation = self._calculate_ic_degradation(results)
+        
+        logger.info(
+            "walk_forward_validation_completed",
+            periods=len(results),
+            avg_degradation=degradation
         )
         
         return results
     
-    async def get_factor_performance_summary(self) -> List[Dict]:
+    async def _calculate_ics_for_markets(
+        self,
+        markets: List[MarketModel]
+    ) -> Dict[str, float]:
         """
-        Get summary of all factor performance metrics.
+        Calculate ICs for a set of markets.
+        
+        Args:
+            markets: List of markets
         
         Returns:
-            List of factor performance dictionaries
+            Dictionary of factor ICs
         """
-        query = text("""
-            SELECT 
-                factor_name,
-                ic_30d,
-                ic_90d,
-                win_rate_30d,
-                win_rate_90d,
-                predictions_30d,
-                predictions_90d,
-                p_value_30d,
-                p_value_90d,
-                CASE 
-                    WHEN ic_90d >= 0.15 THEN 'EXCEPTIONAL'
-                    WHEN ic_90d >= 0.10 THEN 'STRONG'
-                    WHEN ic_90d >= 0.05 THEN 'SIGNIFICANT'
-                    WHEN ic_90d >= 0.03 THEN 'MARGINAL'
-                    ELSE 'WEAK'
-                END as quality_90d,
-                last_calculated
-            FROM factor_performance
-            WHERE predictions_90d >= 10
-            ORDER BY ic_90d DESC NULLS LAST
-        """)
+        if len(markets) < 10:
+            return {}
         
-        result = await self.session.execute(query)
-        rows = result.fetchall()
+        factor_values = {'momentum': [], 'liquidity': [], 'volume': []}
+        outcomes = []
         
-        return [
-            {
-                'factor_name': row.factor_name,
-                'ic_30d': float(row.ic_30d) if row.ic_30d else None,
-                'ic_90d': float(row.ic_90d) if row.ic_90d else None,
-                'win_rate_30d': float(row.win_rate_30d) if row.win_rate_30d else None,
-                'win_rate_90d': float(row.win_rate_90d) if row.win_rate_90d else None,
-                'predictions_30d': row.predictions_30d,
-                'predictions_90d': row.predictions_90d,
-                'p_value_90d': float(row.p_value_90d) if row.p_value_90d else None,
-                'quality_90d': row.quality_90d,
-                'last_calculated': row.last_calculated
-            }
-            for row in rows
-        ]
-    
-    async def check_factor_health(self) -> Dict[str, str]:
-        """
-        Check if factors meet deployment thresholds.
-        
-        Professional Thresholds:
-        - IC >= 0.05 and p < 0.05 = PASS
-        - IC = 0.03-0.05 = WATCH
-        - IC < 0.03 = FAIL
-        
-        Returns:
-            Dictionary mapping factor_name to status
-        """
-        summary = await self.get_factor_performance_summary()
-        
-        health = {}
-        for factor in summary:
-            ic = factor['ic_90d']
-            p_value = factor['p_value_90d']
+        for market in markets:
+            # Get winning outcome
+            outcome_result = await self.session.execute(
+                select(OutcomeModel).where(
+                    OutcomeModel.id == market.resolved_outcome_id
+                )
+            )
+            winning_outcome = outcome_result.scalar_one_or_none()
             
-            if ic is None or p_value is None:
-                health[factor['factor_name']] = 'INSUFFICIENT_DATA'
-            elif ic >= 0.05 and p_value < 0.05:
-                health[factor['factor_name']] = 'PASS'
-            elif ic >= 0.03:
-                health[factor['factor_name']] = 'WATCH'
-            else:
-                health[factor['factor_name']] = 'FAIL'
+            if not winning_outcome:
+                continue
+            
+            # Simplified outcome value
+            outcome_value = 1.0 if 'yes' in winning_outcome.name.lower() else 0.0
+            outcomes.append(outcome_value)
+            
+            # Use market attributes as proxy factors
+            factor_values['momentum'].append(float(market.volume_24h or 0))
+            factor_values['liquidity'].append(float(market.liquidity or 0))
+            factor_values['volume'].append(float(market.volume_total or 0))
         
-        return health
+        if len(outcomes) < 10:
+            return {}
+        
+        # Calculate Spearman correlation
+        ics = {}
+        for factor_name, values in factor_values.items():
+            ic = self._calculate_spearman(values, outcomes)
+            ics[factor_name] = ic
+        
+        return ics
+    
+    def _calculate_spearman(self, x: List[float], y: List[float]) -> float:
+        """
+        Calculate Spearman rank correlation.
+        
+        Args:
+            x: Factor values
+            y: Outcome values
+        
+        Returns:
+            Spearman correlation coefficient
+        """
+        if len(x) != len(y) or len(x) < 3:
+            return 0.0
+        
+        n = len(x)
+        
+        # Rank the data
+        def rank(data):
+            sorted_data = sorted(enumerate(data), key=lambda item: item[1])
+            ranks = [0] * len(data)
+            for rank_val, (original_idx, _) in enumerate(sorted_data, 1):
+                ranks[original_idx] = rank_val
+            return ranks
+        
+        ranks_x = rank(x)
+        ranks_y = rank(y)
+        
+        # Calculate Spearman correlation
+        d_squared = sum((rx - ry) ** 2 for rx, ry in zip(ranks_x, ranks_y))
+        
+        rho = 1 - (6 * d_squared) / (n * (n**2 - 1))
+        
+        return rho
+    
+    def _calculate_ic_degradation(
+        self,
+        results: Dict[str, Dict]
+    ) -> Dict[str, float]:
+        """
+        Calculate average IC degradation from train to test.
+        
+        Args:
+            results: Walk-forward validation results
+        
+        Returns:
+            Dictionary of average degradation by factor
+        """
+        degradation = {'momentum': [], 'liquidity': [], 'volume': []}
+        
+        for period_results in results.values():
+            train_ics = period_results.get('train_ics', {})
+            test_ics = period_results.get('test_ics', {})
+            
+            for factor in degradation:
+                if factor in train_ics and factor in test_ics:
+                    train_ic = train_ics[factor]
+                    test_ic = test_ics[factor]
+                    
+                    if train_ic != 0:
+                        deg = (test_ic - train_ic) / abs(train_ic)
+                        degradation[factor].append(deg)
+        
+        # Calculate average degradation
+        avg_degradation = {}
+        for factor, values in degradation.items():
+            if values:
+                avg_degradation[factor] = sum(values) / len(values)
+            else:
+                avg_degradation[factor] = 0.0
+        
+        return avg_degradation
+    
+    def is_overfitted(
+        self,
+        validation_results: Dict[str, Dict],
+        degradation_threshold: float = 0.30
+    ) -> Tuple[bool, str]:
+        """
+        Determine if factors are overfitted based on validation results.
+        
+        Args:
+            validation_results: Walk-forward validation results
+            degradation_threshold: Maximum acceptable IC degradation (0.30 = 30%)
+        
+        Returns:
+            (is_overfitted, reason) tuple
+        """
+        degradation = self._calculate_ic_degradation(validation_results)
+        
+        # Check if any factor has excessive degradation
+        for factor, deg in degradation.items():
+            if abs(deg) > degradation_threshold:
+                reason = f"{factor} IC degrades {deg*100:.1f}% out-of-sample (threshold {degradation_threshold*100:.0f}%)"
+                logger.warning("overfitting_detected", factor=factor, degradation=deg)
+                return (True, reason)
+        
+        reason = f"All factors stable out-of-sample (max degradation {max(abs(d) for d in degradation.values())*100:.1f}%)"
+        logger.info("no_overfitting_detected", reason=reason)
+        return (False, reason)
