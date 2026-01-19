@@ -23,6 +23,24 @@ from polytrader.data.storage.models import (
     StrategyStateModel,
     TradeModel,
 )
+from polytrader.data.storage.trader_models import (
+    CrossMarketCorrelationModel,
+    MarketFlowMetricsModel,
+    MarketSuccessMetricsModel,
+    TraderMarketActivityModel,
+    TraderProfileModel,
+    WhaleAlertModel,
+)
+from polytrader.data.storage.factor_models import (
+    DailyFactorReturnModel,
+    MarketFactorExposureModel,
+    MarketFactorScoreModel,
+    PortfolioFactorExposureModel,
+)
+from polytrader.data.storage.ic_models import (
+    StrategyICDecayModel,
+    StrategyICMetricModel,
+)
 from polytrader.data.storage.repositories import (
     AccountRepository,
     AccountTransactionRepository,
@@ -40,10 +58,15 @@ from polytrader.data.storage.repositories import (
     StrategyStateRepository,
     TradeRepository,
 )
+from polytrader.data.storage.repositories.trader_repository import TraderRepository
+from polytrader.data.storage.repositories.factor_repository import FactorRepository
+from polytrader.data.storage.repositories.ic_repository import ICRepository
 
 __all__ = [
+    # Core
     "Database",
     "get_database",
+    # Models - Core
     "AccountModel",
     "AccountTransactionModel",
     "AlertModel",
@@ -60,9 +83,25 @@ __all__ = [
     "StrategyResultModel",
     "StrategyExecutionModel",
     "StrategyStateModel",
+    "RiskControlModel",
+    # Models - Trader Analysis
+    "TraderProfileModel",
+    "TraderMarketActivityModel",
+    "MarketSuccessMetricsModel",
+    "MarketFlowMetricsModel",
+    "CrossMarketCorrelationModel",
+    "WhaleAlertModel",
+    # Models - Factor Analysis
+    "MarketFactorScoreModel",
+    "DailyFactorReturnModel",
+    "PortfolioFactorExposureModel",
+    "MarketFactorExposureModel",
+    # Models - IC Metrics
+    "StrategyICMetricModel",
+    "StrategyICDecayModel",
+    # Repositories - Core
     "AccountRepository",
     "AccountTransactionRepository",
-    "RiskControlModel",
     "RiskControlRepository",
     "MarketRepository",
     "OutcomeRepository",
@@ -77,4 +116,8 @@ __all__ = [
     "StrategyResultRepository",
     "StrategyExecutionRepository",
     "StrategyStateRepository",
+    # Repositories - Analysis
+    "TraderRepository",
+    "FactorRepository",
+    "ICRepository",
 ]

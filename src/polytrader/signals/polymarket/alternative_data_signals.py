@@ -36,36 +36,77 @@ class AlternativeDataSignalGenerator:
     Can be used standalone or combined with other signal generators.
     """
     
-    def __init__(self, database: Optional[Database] = None):
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        min_signal_confidence: float = 0.6,
+        min_quality_score: float = 0.5,
+        require_cross_validation: bool = True,
+    ):
         """
-        Initialize signal generator.
+        Initialize signal generator with quality gates.
         
         Args:
             database: Database instance
+            min_signal_confidence: Minimum confidence threshold (default: 0.6)
+            min_quality_score: Minimum quality score threshold (default: 0.5)
+            require_cross_validation: Require 2+ sources (default: True)
         """
         self.alt_data = get_alternative_data_service(database)
-        logger.info("alternative_data_signal_generator_initialized")
+        self.min_signal_confidence = min_signal_confidence
+        self.min_quality_score = min_quality_score
+        self.require_cross_validation = require_cross_validation
+        
+        logger.info("alternative_data_signal_generator_initialized",
+                   min_confidence=min_signal_confidence,
+                   min_quality=min_quality_score,
+                   require_cross_validation=require_cross_validation)
     
     def generate_sentiment_signal(
         self,
         market: Market,
-        min_confidence: float = 0.5,
+        min_confidence: Optional[float] = None,
     ) -> Optional[dict]:
         """
-        Generate signal from combined sentiment (news + social).
+        Generate signal from combined sentiment (news + social) with quality gates.
+        
+        Quality gates:
+        1. Must be cross-validated (2+ sources)
+        2. Minimum confidence threshold
+        3. Minimum quality score
         
         Args:
             market: Market to analyze
-            min_confidence: Minimum confidence threshold
+            min_confidence: Minimum confidence threshold (overrides default)
         
         Returns:
-            Signal or None if no strong signal
+            Signal or None if quality gates not met
         """
         # Get combined sentiment
         combined = self.alt_data.get_combined_sentiment(market.id, hours=24)
         
-        # Skip if low confidence or no data
-        if combined["confidence"] < min_confidence:
+        # Quality Gate 1: Must be cross-validated
+        if self.require_cross_validation and not combined["is_validated"]:
+            logger.debug("signal_rejected_no_cross_validation",
+                        market_id=market.id[:16],
+                        sources=combined["sources_count"])
+            return None
+        
+        # Quality Gate 2: Minimum confidence threshold
+        min_conf = min_confidence or self.min_signal_confidence
+        if combined["confidence"] < min_conf:
+            logger.debug("signal_rejected_low_confidence",
+                        market_id=market.id[:16],
+                        confidence=combined["confidence"],
+                        threshold=min_conf)
+            return None
+        
+        # Quality Gate 3: Minimum quality score
+        if combined["avg_quality_score"] < self.min_quality_score:
+            logger.debug("signal_rejected_low_quality",
+                        market_id=market.id[:16],
+                        quality=combined["avg_quality_score"],
+                        threshold=self.min_quality_score)
             return None
         
         # Calculate signal strength
@@ -73,6 +114,9 @@ class AlternativeDataSignalGenerator:
         
         # Skip if weak signal
         if abs(signal_strength) < 0.3:
+            logger.debug("signal_rejected_weak_strength",
+                        market_id=market.id[:16],
+                        strength=abs(signal_strength))
             return None
         
         # Determine direction
@@ -83,7 +127,7 @@ class AlternativeDataSignalGenerator:
             direction = "SELL"
             outcome_idx = 1  # Assuming NO is second outcome
         
-        # Create signal dict
+        # Create signal dict with quality metadata
         signal = {
             "id": f"sentiment_{market.id}_{datetime.utcnow().timestamp()}",
             "market_id": market.id,
@@ -100,6 +144,12 @@ class AlternativeDataSignalGenerator:
                 "social_count": combined["social_count"],
                 "has_breaking_news": combined["has_breaking_news"],
                 "is_trending": combined["is_trending"],
+                # Quality metadata
+                "is_cross_validated": combined["is_validated"],
+                "sources_count": combined["sources_count"],
+                "agreement_score": combined["agreement_score"],
+                "avg_quality": combined["avg_quality_score"],
+                "avg_credibility": combined["avg_credibility"],
             },
             "created_at": datetime.utcnow().isoformat(),
         }

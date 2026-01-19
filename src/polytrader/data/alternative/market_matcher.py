@@ -46,7 +46,7 @@ class MarketMatcher:
         min_confidence: float = 0.5,
     ):
         """
-        Initialize market matcher.
+        Initialize market matcher with entity disambiguation.
         
         Args:
             keyword_weight: Weight for keyword matching
@@ -63,6 +63,10 @@ class MarketMatcher:
         self._spacy_nlp = None
         self._sentence_transformer = None
         self._market_embeddings_cache = {}
+        
+        # Entity disambiguator
+        from polytrader.data.alternative.entity_disambiguator import EntityDisambiguator
+        self.disambiguator = EntityDisambiguator()
         
         logger.info("market_matcher_initialized")
     
@@ -255,11 +259,18 @@ class MarketMatcher:
         
         # Extract entities from text
         doc = self._spacy_nlp(text)
-        text_entities = {
-            (ent.text.lower(), ent.label_)
+        raw_text_entities = [
+            (ent.text, ent.label_)
             for ent in doc.ents
             if ent.label_ in ['PERSON', 'ORG', 'GPE', 'EVENT', 'PRODUCT', 'LAW']
-        }
+        ]
+        
+        # Disambiguate entities to prevent false positives
+        text_entities = set()
+        for ent_text, ent_label in raw_text_entities:
+            resolved = self.disambiguator.disambiguate(text, ent_text, ent_label)
+            if resolved:  # Keep if disambiguator approves
+                text_entities.add((resolved.entity.lower(), ent_label))
         
         if not text_entities:
             return []
@@ -268,11 +279,18 @@ class MarketMatcher:
         for market in markets:
             # Extract entities from market question
             question_doc = self._spacy_nlp(market.question)
-            question_entities = {
-                (ent.text.lower(), ent.label_)
+            raw_question_entities = [
+                (ent.text, ent.label_)
                 for ent in question_doc.ents
                 if ent.label_ in ['PERSON', 'ORG', 'GPE', 'EVENT', 'PRODUCT', 'LAW']
-            }
+            ]
+            
+            # Disambiguate market entities too
+            question_entities = set()
+            for ent_text, ent_label in raw_question_entities:
+                resolved = self.disambiguator.disambiguate(market.question, ent_text, ent_label)
+                if resolved:
+                    question_entities.add((resolved.entity.lower(), ent_label))
             
             if not question_entities:
                 continue

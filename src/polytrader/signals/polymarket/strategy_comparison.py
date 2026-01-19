@@ -367,9 +367,9 @@ class StrategyComparisonEngine:
                 query = text("""
                     SELECT
                         timestamp,
-                        ABS(close_price - open_price) / open_price as price_change,
+                        ABS(close - open) / NULLIF(open, 0) as price_change,
                         volume
-                    FROM ohlcv
+                    FROM ohlcv_bars
                     WHERE timestamp >= :cutoff_date
                     ORDER BY timestamp ASC
                 """)

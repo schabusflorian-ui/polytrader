@@ -16,6 +16,7 @@ from decimal import Decimal
 from typing import Optional
 
 from polytrader.core.logging import get_logger
+from polytrader.core.types import SignalDirection
 from polytrader.data.ingestion.orderbook_streaming import OrderbookStreamingService
 from polytrader.signals.polymarket.orderbook_analyzer import (
     OrderbookAnalyzer,
@@ -124,30 +125,61 @@ class ImbalanceReversionStrategy(BaseStrategy):
         reasoning = []
         
         try:
-            market_id = context.market.id
-            outcome_id = context.outcome.id
+            market_id = market.id
+            # Get all outcomes to analyze
+            outcomes = market_data.all_outcomes or []
+            if not outcomes:
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={},
+                    metadata={"reasoning": ["No outcomes available"]},
+                    timestamp=datetime.utcnow()
+                )
+            
+            # Analyze primary outcome (or iterate over all)
+            outcome = outcomes[0]
+            outcome_id = outcome.id
             key = (market_id, outcome_id)
             
             # Get comprehensive microstructure analysis
             ob_signals = self.orderbook_analyzer.analyze_order_book(market_id, outcome_id)
             if not ob_signals:
-                return StrategyResult(signals=[], metadata={"reasoning": ["No orderbook data"]})
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={},
+                    metadata={"reasoning": ["No orderbook data"]},
+                    timestamp=datetime.utcnow()
+                )
             
             # Check if we have an active position
             if key in self.active_positions:
                 exit_signal = self._check_exit_conditions(
-                    context, market_data, ob_signals
+                    market, outcome, context, market_data, ob_signals
                 )
                 if exit_signal:
                     signals.append(exit_signal.signal)
                     reasoning.extend(exit_signal.reasoning)
                     del self.active_positions[key]
                 
-                return StrategyResult(signals=signals, metadata={"reasoning": reasoning})
+                # Calculate confidence based on signal count and strength
+                confidence = sum(s.strength for s in signals) / len(signals) if signals else 0.0
+                
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=signals,
+                    confidence=confidence,
+                    market_conditions={"imbalance": ob_signals.imbalance_ratio, "spread": ob_signals.spread_pct},
+                    metadata={"reasoning": reasoning},
+                    timestamp=datetime.utcnow()
+                )
             
             # Check entry conditions
             entry_signal = self._check_entry_conditions(
-                context, market_data, ob_signals
+                market, outcome, context, market_data, ob_signals
             )
             
             if entry_signal:
@@ -158,15 +190,28 @@ class ImbalanceReversionStrategy(BaseStrategy):
         except Exception as e:
             logger.error(
                 "imbalance_reversion_failed",
-                market_id=context.market.id,
+                market_id=market.id,
                 error=str(e)
             )
             reasoning.append(f"Error: {str(e)}")
         
-        return StrategyResult(signals=signals, metadata={"reasoning": reasoning})
+        # Calculate confidence based on signal count and strength
+        confidence = sum(s.strength for s in signals) / len(signals) if signals else 0.0
+        
+        return StrategyResult(
+            strategy_name=self.name,
+            signals=signals,
+            confidence=confidence,
+            market_conditions={"imbalance": ob_signals.imbalance_ratio if 'ob_signals' in locals() else 0.0,
+                             "spread": ob_signals.spread_pct if 'ob_signals' in locals() else 0.0},
+            metadata={"reasoning": reasoning},
+            timestamp=datetime.utcnow()
+        )
     
     def _check_entry_conditions(
         self,
+        market,
+        outcome,
         context: StrategyContext,
         market_data: MarketData,
         ob_signals: OrderbookSignals,
@@ -174,16 +219,19 @@ class ImbalanceReversionStrategy(BaseStrategy):
         """Check if entry conditions are met."""
         
         reasoning = []
-        market_id = context.market.id
-        outcome_id = context.outcome.id
+        market_id = market.id
+        outcome_id = outcome.id
         
         # 1. Check time to close
-        if context.hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
-            reasoning.append(f"Too close to resolution ({context.hours_to_close:.1f}h)")
+        from datetime import datetime
+        hours_to_close = (market.end_date - datetime.utcnow()).total_seconds() / 3600
+        
+        if hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
+            reasoning.append(f"Too close to resolution ({hours_to_close:.1f}h)")
             return None
         
-        if context.hours_to_close > self.MAX_TIME_TO_CLOSE_HOURS:
-            reasoning.append(f"Too far from resolution ({context.hours_to_close:.1f}h)")
+        if hours_to_close > self.MAX_TIME_TO_CLOSE_HOURS:
+            reasoning.append(f"Too far from resolution ({hours_to_close:.1f}h)")
             return None
         
         # 2. Check imbalance (must be extreme)
@@ -221,13 +269,13 @@ class ImbalanceReversionStrategy(BaseStrategy):
         
         # Determine direction (fade the imbalance)
         if imbalance > self.MIN_IMBALANCE_RATIO:
-            # Too much bid depth -> SELL
-            direction = "SELL"
+            # Too much bid depth -> SELL (SHORT)
+            direction = SignalDirection.SHORT
             confidence = min((imbalance - self.MIN_IMBALANCE_RATIO) / 2.0, 1.0)
             reasoning.append(f"Extreme bid imbalance ({imbalance:.2f}:1) -> SELL")
         else:
-            # Too much ask depth -> BUY
-            direction = "BUY"
+            # Too much ask depth -> BUY (LONG)
+            direction = SignalDirection.LONG
             confidence = min((1.0/imbalance - self.MIN_IMBALANCE_RATIO) / 2.0, 1.0)
             reasoning.append(f"Extreme ask imbalance (1:{1.0/imbalance:.2f}) -> BUY")
         
@@ -247,13 +295,13 @@ class ImbalanceReversionStrategy(BaseStrategy):
             market_id=market_id,
             outcome_id=outcome_id,
             direction=direction,
-            confidence=confidence,
-            strategy_name=self.name,
+            strength=confidence,
+            source=self.name,
             timestamp=datetime.utcnow(),
             metadata={
-                "imbalance_ratio": imbalance,
-                "spread_pct": ob_signals.spread_pct,
-                "toxicity_score": toxicity.toxicity_score if toxicity else None,
+                "imbalance_ratio": str(imbalance),
+                "spread_pct": str(ob_signals.spread_pct),
+                "toxicity_score": str(toxicity.toxicity_score) if toxicity else "None",
                 "signal_type": "ENTRY"
             }
         )
@@ -271,6 +319,8 @@ class ImbalanceReversionStrategy(BaseStrategy):
     
     def _check_exit_conditions(
         self,
+        market,
+        outcome,
         context: StrategyContext,
         market_data: MarketData,
         ob_signals: OrderbookSignals,
@@ -278,8 +328,8 @@ class ImbalanceReversionStrategy(BaseStrategy):
         """Check if exit conditions are met."""
         
         reasoning = []
-        market_id = context.market.id
-        outcome_id = context.outcome.id
+        market_id = market.id
+        outcome_id = outcome.id
         key = (market_id, outcome_id)
         
         entry_signal = self.active_positions.get(key)
@@ -289,18 +339,18 @@ class ImbalanceReversionStrategy(BaseStrategy):
         # 1. Check if imbalance normalized
         imbalance = ob_signals.imbalance_ratio
         
-        if self.NORMALIZE_IMBALANCE_RATIO < imbalance < (1.0 / self.NORMALIZE_IMBALANCE_RATIO):
+        if (1.0 / self.NORMALIZE_IMBALANCE_RATIO) < imbalance < self.NORMALIZE_IMBALANCE_RATIO:
             reasoning.append(f"✓ Imbalance normalized ({imbalance:.2f})")
             
             # Exit with opposite direction
-            exit_direction = "BUY" if entry_signal.signal.direction == "SELL" else "SELL"
+            exit_direction = SignalDirection.LONG if entry_signal.signal.direction == SignalDirection.SHORT else SignalDirection.SHORT
             
             signal = Signal(
                 market_id=market_id,
                 outcome_id=outcome_id,
                 direction=exit_direction,
-                confidence=0.8,
-                strategy_name=self.name,
+                strength=0.8,
+                source=self.name,
                 timestamp=datetime.utcnow(),
                 metadata={
                     "signal_type": "EXIT",
@@ -322,14 +372,14 @@ class ImbalanceReversionStrategy(BaseStrategy):
         if toxicity and toxicity.toxicity_score > 0.7:
             reasoning.append(f"✓ Toxicity spike ({toxicity.toxicity_score:.2f}) - exit")
             
-            exit_direction = "BUY" if entry_signal.signal.direction == "SELL" else "SELL"
+            exit_direction = SignalDirection.LONG if entry_signal.signal.direction == SignalDirection.SHORT else SignalDirection.SHORT
             
             signal = Signal(
                 market_id=market_id,
                 outcome_id=outcome_id,
                 direction=exit_direction,
-                confidence=0.9,
-                strategy_name=self.name,
+                strength=0.9,
+                source=self.name,
                 timestamp=datetime.utcnow(),
                 metadata={
                     "signal_type": "EXIT",
@@ -360,14 +410,14 @@ class ImbalanceReversionStrategy(BaseStrategy):
         if large_events:
             reasoning.append(f"✓ Large liquidity event ({large_events[0].event_type})")
             
-            exit_direction = "BUY" if entry_signal.signal.direction == "SELL" else "SELL"
+            exit_direction = SignalDirection.LONG if entry_signal.signal.direction == SignalDirection.SHORT else SignalDirection.SHORT
             
             signal = Signal(
                 market_id=market_id,
                 outcome_id=outcome_id,
                 direction=exit_direction,
-                confidence=0.7,
-                strategy_name=self.name,
+                strength=0.7,
+                source=self.name,
                 timestamp=datetime.utcnow(),
                 metadata={
                     "signal_type": "EXIT",
@@ -460,30 +510,61 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         reasoning = []
         
         try:
-            market_id = context.market.id
-            outcome_id = context.outcome.id
+            market_id = market.id
+            # Get all outcomes to analyze
+            outcomes = market_data.all_outcomes or []
+            if not outcomes:
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={},
+                    metadata={"reasoning": ["No outcomes available"]},
+                    timestamp=datetime.utcnow()
+                )
+            
+            # Analyze primary outcome (or iterate over all)
+            outcome = outcomes[0]
+            outcome_id = outcome.id
             key = (market_id, outcome_id)
             
             # Get microstructure analysis
             ob_signals = self.orderbook_analyzer.analyze_order_book(market_id, outcome_id)
             if not ob_signals:
-                return StrategyResult(signals=[], metadata={"reasoning": ["No orderbook data"]})
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={},
+                    metadata={"reasoning": ["No orderbook data"]},
+                    timestamp=datetime.utcnow()
+                )
             
             # Check if we have active position
             if key in self.active_positions:
                 exit_signal = self._check_exit_conditions_informed(
-                    context, market_data, ob_signals
+                    market, outcome, context, market_data, ob_signals
                 )
                 if exit_signal:
                     signals.append(exit_signal.signal)
                     reasoning.extend(exit_signal.reasoning)
                     del self.active_positions[key]
                 
-                return StrategyResult(signals=signals, metadata={"reasoning": reasoning})
+                # Calculate confidence based on signal count and strength
+                confidence = sum(s.strength for s in signals) / len(signals) if signals else 0.0
+                
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=signals,
+                    confidence=confidence,
+                    market_conditions={"informed_score": ob_signals.informed_score},
+                    metadata={"reasoning": reasoning},
+                    timestamp=datetime.utcnow()
+                )
             
             # Check entry conditions
             entry_signal = self._check_entry_conditions_informed(
-                context, market_data, ob_signals
+                market, outcome, context, market_data, ob_signals
             )
             
             if entry_signal:
@@ -494,15 +575,27 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         except Exception as e:
             logger.error(
                 "informed_flow_failed",
-                market_id=context.market.id,
+                market_id=market.id,
                 error=str(e)
             )
             reasoning.append(f"Error: {str(e)}")
         
-        return StrategyResult(signals=signals, metadata={"reasoning": reasoning})
+        # Calculate confidence based on signal count and strength
+        confidence = sum(s.strength for s in signals) / len(signals) if signals else 0.0
+        
+        return StrategyResult(
+            strategy_name=self.name,
+            signals=signals,
+            confidence=confidence,
+            market_conditions={"informed_score": ob_signals.informed_score if 'ob_signals' in locals() else 0.0},
+            metadata={"reasoning": reasoning},
+            timestamp=datetime.utcnow()
+        )
     
     def _check_entry_conditions_informed(
         self,
+        market,
+        outcome,
         context: StrategyContext,
         market_data: MarketData,
         ob_signals: OrderbookSignals,
@@ -510,16 +603,19 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         """Check if informed flow entry conditions are met."""
         
         reasoning = []
-        market_id = context.market.id
-        outcome_id = context.outcome.id
+        market_id = market.id
+        outcome_id = outcome.id
         
         # 1. Check time to close
-        if context.hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
-            reasoning.append(f"Too close to resolution ({context.hours_to_close:.1f}h)")
+        from datetime import datetime
+        hours_to_close = (market.end_date - datetime.utcnow()).total_seconds() / 3600
+        
+        if hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
+            reasoning.append(f"Too close to resolution ({hours_to_close:.1f}h)")
             return None
         
-        if context.hours_to_close > self.MAX_TIME_TO_CLOSE_HOURS:
-            reasoning.append(f"Too far from resolution ({context.hours_to_close:.1f}h)")
+        if hours_to_close > self.MAX_TIME_TO_CLOSE_HOURS:
+            reasoning.append(f"Too far from resolution ({hours_to_close:.1f}h)")
             return None
         
         # 2. Check informed trading score
@@ -541,7 +637,8 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         hidden_orders = self.orderbook_analyzer.detect_hidden_orders(market_id, outcome_id)
         
         # Determine direction (follow the flow)
-        direction = "BUY" if ob_signals.net_flow > 0 else "SELL"
+        direction = SignalDirection.LONG if ob_signals.net_flow > 0 else SignalDirection.SHORT
+        direction_str = "BUY" if direction == SignalDirection.LONG else "SELL"
         
         # Calculate confidence
         confidence = (
@@ -554,16 +651,16 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         if hidden_orders:
             aligned_hidden = [
                 h for h in hidden_orders
-                if (h.side == "BID" and direction == "BUY") or
-                   (h.side == "ASK" and direction == "SELL")
+                if (h.side == "BID" and direction == SignalDirection.LONG) or
+                   (h.side == "ASK" and direction == SignalDirection.SHORT)
             ]
             if aligned_hidden:
                 confidence = min(confidence * 1.2, 0.95)
-                reasoning.append(f"Hidden orders detected on {direction} side")
+                reasoning.append(f"Hidden orders detected on {direction_str} side")
         
         confidence = max(0.5, min(confidence, 0.95))
         
-        reasoning.append(f"✓ Informed flow detected: {direction}")
+        reasoning.append(f"✓ Informed flow detected: {direction_str}")
         reasoning.append(f"  - Informed score: {ob_signals.informed_score:.2f}")
         reasoning.append(f"  - Net flow: {ob_signals.net_flow:.2f}")
         reasoning.append(f"  - Large orders: {ob_signals.large_order_count}")
@@ -574,14 +671,14 @@ class InformedFlowFollowingStrategy(BaseStrategy):
             market_id=market_id,
             outcome_id=outcome_id,
             direction=direction,
-            confidence=confidence,
-            strategy_name=self.name,
+            strength=confidence,
+            source=self.name,
             timestamp=datetime.utcnow(),
             metadata={
-                "informed_score": ob_signals.informed_score,
-                "net_flow": ob_signals.net_flow,
-                "large_orders": ob_signals.large_order_count,
-                "hidden_orders": len(hidden_orders),
+                "informed_score": str(ob_signals.informed_score),
+                "net_flow": str(ob_signals.net_flow),
+                "large_orders": str(ob_signals.large_order_count),
+                "hidden_orders": str(len(hidden_orders)),
                 "signal_type": "ENTRY"
             }
         )
@@ -597,6 +694,8 @@ class InformedFlowFollowingStrategy(BaseStrategy):
     
     def _check_exit_conditions_informed(
         self,
+        market,
+        outcome,
         context: StrategyContext,
         market_data: MarketData,
         ob_signals: OrderbookSignals,
@@ -604,8 +703,8 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         """Check if informed flow exit conditions are met."""
         
         reasoning = []
-        market_id = context.market.id
-        outcome_id = context.outcome.id
+        market_id = market.id
+        outcome_id = outcome.id
         key = (market_id, outcome_id)
         
         entry_signal = self.active_positions.get(key)
@@ -616,14 +715,14 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         if ob_signals.informed_score < 0.5:
             reasoning.append(f"✓ Informed score dropped ({ob_signals.informed_score:.2f})")
             
-            exit_direction = "BUY" if entry_signal.signal.direction == "SELL" else "SELL"
+            exit_direction = SignalDirection.LONG if entry_signal.signal.direction == SignalDirection.SHORT else SignalDirection.SHORT
             
             signal = Signal(
                 market_id=market_id,
                 outcome_id=outcome_id,
                 direction=exit_direction,
-                confidence=0.8,
-                strategy_name=self.name,
+                strength=0.8,
+                source=self.name,
                 timestamp=datetime.utcnow(),
                 metadata={
                     "signal_type": "EXIT",
@@ -642,19 +741,19 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         
         # 2. Check if flow reversed
         entry_direction = entry_signal.signal.direction
-        current_flow_direction = "BUY" if ob_signals.net_flow > 0 else "SELL"
+        current_flow_direction = SignalDirection.LONG if ob_signals.net_flow > 0 else SignalDirection.SHORT
         
         if entry_direction != current_flow_direction and abs(ob_signals.net_flow) > 0.2:
             reasoning.append(f"✓ Flow reversed ({ob_signals.net_flow:.2f})")
             
-            exit_direction = "BUY" if entry_direction == "SELL" else "SELL"
+            exit_direction = SignalDirection.LONG if entry_direction == SignalDirection.SHORT else SignalDirection.SHORT
             
             signal = Signal(
                 market_id=market_id,
                 outcome_id=outcome_id,
                 direction=exit_direction,
-                confidence=0.9,
-                strategy_name=self.name,
+                strength=0.9,
+                source=self.name,
                 timestamp=datetime.utcnow(),
                 metadata={
                     "signal_type": "EXIT",

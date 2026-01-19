@@ -724,7 +724,7 @@ class OrderbookAnalyzer:
             # Get recent snapshots from database
             with self.database.session() as session:
                 repo = OrderbookSnapshotRepository(session)
-                snapshots = repo.get_recent_snapshots(
+                snapshots = repo.get_recent(
                     market_id=market_id,
                     outcome_id=outcome_id,
                     limit=lookback_window
@@ -829,10 +829,10 @@ class OrderbookAnalyzer:
         # Get relevant order book side
         if side.upper() == "BUY":
             levels = snapshot.asks or []
-            best_price = snapshot.best_ask
+            best_price = snapshot.best_ask_price
         else:
             levels = snapshot.bids or []
-            best_price = snapshot.best_bid
+            best_price = snapshot.best_bid_price
         
         if not levels or not best_price:
             # No liquidity - assume high impact
