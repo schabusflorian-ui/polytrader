@@ -1,0 +1,105 @@
+# Correlation and Portfolio Variance Configuration
+# Agent 11: Correlation-Aware Position Sizing
+
+correlation:
+  # Price-based correlation settings
+  lookback_hours: 168  # 7 days of price history
+  min_observations: 20  # Minimum price points needed
+  update_interval_seconds: 3600  # Update correlations hourly
+  use_price_based: true  # Use actual price data vs heuristics only
+  
+  # Cache settings
+  cache_ttl_seconds: 3600  # Cache TTL (1 hour)
+  decay_rate: 0.95  # Decay rate per hour
+  
+  # Portfolio variance limits
+  max_portfolio_variance: 0.0625  # (0.25 Kelly)^2
+  max_single_market_exposure: 0.25  # 25% of bankroll
+  
+  # Correlation thresholds
+  high_correlation_threshold: 0.7  # Threshold for "highly correlated"
+  max_correlated_positions: 3  # Max positions with corr > 0.7
+  
+  # Category defaults
+  default_correlation: 0.2  # Default for unknown markets
+  same_category_default: 0.5  # Same category, no keywords
+  
+  category_correlations:
+    politics_politics: 0.6
+    crypto_crypto: 0.5
+    sports_sports: 0.3
+    pop_culture_pop_culture: 0.4
+    business_business: 0.5
+    science_science: 0.4
+    
+    # Cross-category
+    politics_crypto: 0.1
+    politics_sports: 0.0
+    politics_business: 0.2
+    crypto_sports: 0.0
+    crypto_business: 0.3
+    sports_pop_culture: 0.2
+  
+  # Keyword overrides (higher specificity)
+  keyword_correlations:
+    trump: 0.8
+    biden: 0.8
+    republican: 0.7
+    democrat: 0.7
+    election: 0.7
+    president: 0.7
+    "2024": 0.6
+    
+    bitcoin: 0.6
+    ethereum: 0.6
+    btc: 0.6
+    eth: 0.6
+    crypto: 0.5
+    
+    nfl: 0.4
+    nba: 0.4
+    mlb: 0.4
+    superbowl: 0.5
+
+monitoring:
+  # Alert settings
+  alert_on_high_variance: true
+  alert_threshold_multiplier: 1.2  # Alert at 120% of max variance
+  
+  # Logging
+  log_correlation_updates: true
+  log_variance_checks: true
+  log_high_correlations: true
+
+# Systemic Risk Settings (Advanced Correlation Features)
+# ✅ TUNED based on threshold analysis (2026-01-18)
+systemic_risk:
+  enabled: true
+  correlation_threshold: 0.66  # 70th percentile of correlations (TUNED: was 0.5)
+  importance_threshold: 0.023  # Top 15% of markets (TUNED: was 0.15)
+  contagion_threshold: 0.98    # 75th percentile (TUNED: was 0.5)
+  position_multiplier: 0.7     # Reduce high-contagion positions by 30%
+
+# Correlation Arbitrage Settings
+# ✅ NEW - Optimized for production
+correlation_arbitrage:
+  enabled: true
+  mispricing_threshold: 0.05   # 5% mispricing minimum
+  min_correlation: 0.3         # Minimum correlation to consider
+  max_opportunities_per_scan: 10
+
+# Non-Linear Correlation Settings
+nonlinear_correlation:
+  enabled: true
+  use_mutual_information: true
+  mi_threshold: 0.3            # Significant mutual information score
+  n_neighbors: 3               # Neighbors for MI estimation
+  fallback_to_pearson: true    # Use Pearson if MI fails
+
+# Tail Dependency Settings
+# ✅ NEW - Crisis vs calm correlation
+tail_dependency:
+  enabled: true
+  crisis_quantile: 0.05        # Bottom 5%
+  calm_quantile: 0.95          # Top 5%
+  min_crisis_observations: 10

@@ -36,6 +36,12 @@ class DataError(PolytraderError):
     pass
 
 
+class DatabaseError(DataError):
+    """Database operation failures."""
+
+    pass
+
+
 class DataNotFoundError(DataError):
     """Requested data not found in storage."""
 
@@ -104,5 +110,23 @@ class ConfigurationError(PolytraderError):
 
 class ValidationError(PolytraderError):
     """Input validation errors."""
+
+    pass
+
+
+class BetSizingError(RiskError):
+    """Bet sizing calculation errors."""
+
+    pass
+
+
+class CalibrationError(BetSizingError):
+    """Probability calibration errors."""
+
+    pass
+
+
+class OptimizationError(BetSizingError):
+    """Portfolio optimization errors."""
 
     pass

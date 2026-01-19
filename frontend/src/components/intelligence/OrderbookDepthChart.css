@@ -1,0 +1,95 @@
+.orderbook-depth-chart {
+  background: white;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 1.5rem;
+}
+
+.orderbook-depth-chart.loading,
+.orderbook-depth-chart.empty {
+  text-align: center;
+  padding: 2rem 1.5rem;
+}
+
+.orderbook-depth-chart h3 {
+  margin: 0 0 1.5rem 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: #333;
+}
+
+.orderbook-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.orderbook-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.orderbook-metric .metric-label {
+  font-size: 0.75rem;
+  color: #6c757d;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.orderbook-metric .metric-value {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: #333;
+}
+
+.orderbook-metric .metric-value.positive {
+  color: #28a745;
+}
+
+.orderbook-metric .metric-value.negative {
+  color: #dc3545;
+}
+
+.depth-chart-container {
+  margin-bottom: 1rem;
+}
+
+.chart-legend {
+  display: flex;
+  gap: 1.5rem;
+  justify-content: center;
+  padding-top: 1rem;
+  border-top: 1px solid #f0f0f0;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  color: #6c757d;
+}
+
+.legend-color {
+  width: 16px;
+  height: 16px;
+  border-radius: 2px;
+}
+
+.legend-color.bid {
+  background: #28a745;
+}
+
+.legend-color.ask {
+  background: #dc3545;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .orderbook-metrics {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

@@ -1,0 +1,394 @@
+"""
+Risk management for Polymarket prediction markets.
+
+Handles unique risk considerations for prediction markets:
+- Binary outcomes: Max loss = position size (if wrong outcome)
+- Portfolio exposure per market category
+- Time decay risk (markets approaching resolution)
+- Liquidity risk (low volume markets)
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Optional
+
+from polytrader.core.exceptions import InsufficientEquityError, RiskLimitExceededError
+from polytrader.core.logging import get_logger
+from polytrader.core.models import Order, Position
+from polytrader.core.models_polymarket import Market
+from polytrader.core.types import OrderSide
+from polytrader.data.storage import Database, PositionRepository, get_database
+from polytrader.risk.polymarket.drawdown_protection import (
+    DrawdownProtection,
+    DrawdownStatus,
+)
+
+logger = get_logger(__name__)
+
+
+class PolymarketRiskManager:
+    """Risk manager for Polymarket prediction markets."""
+
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        drawdown_protection: Optional[DrawdownProtection] = None,
+    ) -> None:
+        """Initialize risk manager.
+
+        Args:
+            database: Database instance (uses global if None).
+            drawdown_protection: Optional drawdown protection (creates default if None).
+        """
+        self.database = database or get_database()
+        from polytrader.core.config import get_settings
+
+        self.settings = get_settings()
+        
+        # Initialize drawdown protection
+        self.drawdown_protection = drawdown_protection or DrawdownProtection(
+            max_drawdown_threshold=float(self.settings.max_drawdown),
+            hard_stop_threshold=float(self.settings.max_drawdown) * 1.25,  # 25% above max
+            cooldown_hours=24,
+            recovery_threshold=float(self.settings.max_drawdown) * 0.75,  # 75% of max
+        )
+
+    def calculate_position_size(
+        self,
+        signal_strength: float,
+        account_equity: Decimal,
+        market: Market,
+        outcome_id: str,
+        entry_price: Decimal,
+        edge: Optional[float] = None,
+        kelly_fraction: Optional[float] = None,
+    ) -> Decimal:
+        """Calculate position size based on signal and risk parameters.
+
+        For prediction markets:
+        - Max loss = position size (if wrong outcome)
+        - Risk per trade = risk_per_trade * equity
+        - Position size = risk_per_trade / (1 - entry_price) for LONG
+        - Position size = risk_per_trade / entry_price for SHORT
+
+        Args:
+            signal_strength: Signal strength (0.0 to 1.0) - legacy parameter.
+            account_equity: Current account equity.
+            market: Market being traded.
+            outcome_id: Outcome ID.
+            entry_price: Expected entry price.
+            edge: Optional true edge (probability - market_price) for improved sizing.
+            kelly_fraction: Optional Kelly fraction for optimal sizing.
+
+        Returns:
+            Calculated position size.
+
+        Raises:
+            InsufficientEquityError: If equity is insufficient.
+        """
+        # Use Kelly fraction if provided (world-class approach)
+        if kelly_fraction is not None and kelly_fraction > 0:
+            # Use fractional Kelly (50% of full Kelly for safety)
+            fractional_kelly = kelly_fraction * 0.5
+            position_size = account_equity * Decimal(str(fractional_kelly))
+            
+            logger.debug(
+                "position_size_calculated_with_kelly",
+                market_id=market.id,
+                kelly_fraction=kelly_fraction,
+                fractional_kelly=fractional_kelly,
+                position_size=str(position_size),
+            )
+        else:
+            # Legacy approach: base risk per trade
+            base_risk = account_equity * self.settings.risk_per_trade
+
+            # Scale by signal strength (or edge if provided)
+            if edge is not None:
+                # Use edge to scale risk (positive edge = larger position)
+                edge_multiplier = max(0.0, min(2.0, 1.0 + edge * 2.0))  # Scale edge to [0, 2]
+                adjusted_risk = base_risk * Decimal(str(edge_multiplier))
+            else:
+                # Scale by signal strength
+                adjusted_risk = base_risk * Decimal(str(signal_strength))
+
+        # For prediction markets, max loss = position size
+        # If buying at price P, max loss = P * quantity (if outcome loses, price goes to 0)
+        # If selling at price P, max loss = (1 - P) * quantity (if outcome wins, price goes to 1)
+
+        # For LONG positions (buying outcome tokens):
+        # Max loss = entry_price * quantity
+        # quantity = adjusted_risk / entry_price
+
+        # For SHORT positions (selling outcome tokens):
+        # Max loss = (1 - entry_price) * quantity
+        # quantity = adjusted_risk / (1 - entry_price)
+
+        # For now, assume LONG position
+        if entry_price > 0:
+            position_size = adjusted_risk / entry_price
+        else:
+            position_size = Decimal("0")
+
+        # Apply maximum position size limit
+        max_size = self.settings.max_position_size
+        position_size = min(position_size, max_size)
+
+        # Check minimum position size
+        min_size = Decimal("0.01")  # Minimum trade size
+        if position_size < min_size:
+            raise InsufficientEquityError(
+                f"Calculated position size ({position_size}) below minimum ({min_size})"
+            )
+
+        logger.debug(
+            "position_size_calculated",
+            market_id=market.id,
+            outcome_id=outcome_id,
+            position_size=str(position_size),
+            signal_strength=signal_strength,
+        )
+
+        return position_size
+
+    def check_position_limits(
+        self,
+        market_id: str,
+        outcome_id: str,
+        new_position_size: Decimal,
+        current_position: Optional[Position] = None,
+    ) -> bool:
+        """Check if new position would exceed limits.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+            new_position_size: Proposed position size.
+            current_position: Current position (if any).
+
+        Returns:
+            True if position is within limits.
+
+        Raises:
+            RiskLimitExceededError: If position exceeds limits.
+        """
+        # Check maximum position size
+        if new_position_size > self.settings.max_position_size:
+            raise RiskLimitExceededError(
+                f"Position size ({new_position_size}) exceeds maximum ({self.settings.max_position_size})"
+            )
+
+        # Check total exposure per market
+        total_exposure = self._calculate_market_exposure(market_id)
+        if total_exposure + new_position_size > self.settings.max_position_size * Decimal("2"):
+            raise RiskLimitExceededError(
+                f"Total market exposure ({total_exposure + new_position_size}) exceeds limit"
+            )
+
+        return True
+
+    def check_category_exposure(
+        self,
+        category: str,
+        new_position_size: Decimal,
+    ) -> bool:
+        """Check portfolio exposure per category.
+
+        Args:
+            category: Market category.
+            new_position_size: Proposed position size.
+
+        Returns:
+            True if category exposure is within limits.
+
+        Raises:
+            RiskLimitExceededError: If category exposure exceeds limits.
+        """
+        category_exposure = self._calculate_category_exposure(category)
+        max_category_exposure = self.settings.max_position_size * Decimal("5")  # 5x max position per category
+
+        if category_exposure + new_position_size > max_category_exposure:
+            raise RiskLimitExceededError(
+                f"Category exposure ({category_exposure + new_position_size}) exceeds limit ({max_category_exposure})"
+            )
+
+        return True
+
+    def check_time_decay_risk(self, market: Market) -> bool:
+        """Check if market is too close to resolution (time decay risk).
+
+        Args:
+            market: Market to check.
+
+        Returns:
+            True if time decay risk is acceptable.
+
+        Raises:
+            RiskLimitExceededError: If time decay risk is too high.
+        """
+        time_to_close = market.time_until_close()
+        if time_to_close is None:
+            return True  # No end date, no time decay risk
+
+        hours_to_close = time_to_close / 3600
+        min_hours = 1.0  # Minimum hours before resolution to allow trading
+
+        if hours_to_close < min_hours:
+            raise RiskLimitExceededError(
+                f"Market closes in {hours_to_close:.1f} hours - time decay risk too high"
+            )
+
+        return True
+
+    def check_liquidity_risk(self, market: Market, position_size: Decimal) -> bool:
+        """Check if market has sufficient liquidity for position size.
+
+        Args:
+            market: Market to check.
+            position_size: Proposed position size.
+
+        Returns:
+            True if liquidity is sufficient.
+
+        Raises:
+            RiskLimitExceededError: If liquidity is insufficient.
+        """
+        min_liquidity_ratio = Decimal("0.1")  # Position should be < 10% of liquidity
+        min_liquidity = position_size / min_liquidity_ratio
+
+        if market.liquidity < min_liquidity:
+            raise RiskLimitExceededError(
+                f"Market liquidity ({market.liquidity}) insufficient for position size ({position_size})"
+            )
+
+        return True
+
+    def validate_order(
+        self,
+        order: Order,
+        market: Market,
+        current_equity: Optional[Decimal] = None,
+    ) -> bool:
+        """Validate order against all risk rules.
+
+        Args:
+            order: Order to validate.
+            market: Market being traded.
+            current_equity: Current account equity (for drawdown check).
+
+        Returns:
+            True if order passes all risk checks.
+
+        Raises:
+            RiskLimitExceededError: If order fails risk checks.
+        """
+        # Check drawdown protection (if equity provided)
+        if current_equity is not None:
+            drawdown_state = self.drawdown_protection.update_equity(current_equity)
+            
+            if not self.drawdown_protection.should_allow_new_positions(drawdown_state):
+                raise RiskLimitExceededError(
+                    f"Drawdown protection active: {drawdown_state.status.value}. "
+                    f"Current drawdown: {drawdown_state.current_drawdown:.2%}. "
+                    f"New positions not allowed."
+                )
+            
+            # Apply position size multiplier if in warning
+            if self.drawdown_protection.should_reduce_positions(drawdown_state):
+                multiplier = self.drawdown_protection.get_position_size_multiplier(drawdown_state)
+                if multiplier < 1.0:
+                    order.quantity = order.quantity * Decimal(str(multiplier))
+                    logger.warning(
+                        "position_size_reduced_for_drawdown",
+                        order_id=order.id,
+                        multiplier=multiplier,
+                        drawdown=drawdown_state.current_drawdown,
+                    )
+
+        # Check time decay risk
+        self.check_time_decay_risk(market)
+
+        # Check liquidity risk
+        self.check_liquidity_risk(market, order.quantity)
+
+        # Check position limits
+        with self.database.session() as session:
+            position_repo = PositionRepository(session)
+            current_position = position_repo.get(
+                market_id=order.market_id,
+                outcome_id=order.outcome_id,
+            )
+
+            new_position_size = order.quantity
+            if current_position:
+                # Add to existing position
+                new_position_size = current_position.quantity + order.quantity
+
+            self.check_position_limits(
+                order.market_id,
+                order.outcome_id,
+                new_position_size,
+                current_position,
+            )
+
+        # Check category exposure
+        if market.category:
+            self.check_category_exposure(market.category, order.quantity)
+
+        logger.info("order_risk_validated", order_id=order.id, market_id=market.id)
+        return True
+
+    def _calculate_market_exposure(self, market_id: str) -> Decimal:
+        """Calculate total exposure for a market.
+
+        Args:
+            market_id: Market ID.
+
+        Returns:
+            Total exposure in base currency.
+        """
+        with self.database.session() as session:
+            from polytrader.data.storage.models import PositionModel
+
+            positions = session.query(PositionModel).filter(
+                PositionModel.market_id == market_id
+            ).all()
+
+            total = Decimal("0")
+            for pos in positions:
+                # Use current price if available, otherwise entry price, otherwise 0
+                price = pos.current_price if pos.current_price else (pos.entry_price if pos.entry_price else Decimal("0"))
+                # Calculate exposure as absolute value of position value
+                position_value = abs(pos.quantity * price)
+                total += position_value
+
+            return total
+
+    def _calculate_category_exposure(self, category: str) -> Decimal:
+        """Calculate total exposure for a category.
+
+        Args:
+            category: Market category.
+
+        Returns:
+            Total exposure in base currency.
+        """
+        with self.database.session() as session:
+            from polytrader.data.storage.models import PositionModel, MarketModel
+
+            # Join positions with markets to filter by category
+            positions = (
+                session.query(PositionModel)
+                .join(MarketModel, PositionModel.market_id == MarketModel.id)
+                .filter(MarketModel.category == category)
+                .all()
+            )
+
+            total = Decimal("0")
+            for pos in positions:
+                price = pos.current_price if pos.current_price else (pos.entry_price if pos.entry_price else Decimal("0"))
+                position_value = abs(pos.quantity * price)
+                total += position_value
+
+            return total

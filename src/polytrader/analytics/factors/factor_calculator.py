@@ -1,0 +1,1383 @@
+"""
+Factor Calculator for Polymarket Markets.
+
+Calculates factor scores for individual markets based on:
+- Liquidity: Market depth and trading capacity
+- Volume: 24-hour trading activity
+- Time-to-Close: Time decay characteristic
+- Categories: Market type (politics, crypto, sports)
+- Momentum: 7-day price change
+- Volatility: 7-day price volatility
+
+Adapted from the Investment Project's factorCalculator.js with Polymarket-specific factors.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Dict, List, Optional
+
+import numpy as np
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from polytrader.core.logging import get_logger
+from polytrader.data.storage.models import MarketModel, OHLCVBarModel
+
+# Import new Phase 2 services
+from polytrader.analytics.factors.trader_profiler import TraderProfiler
+from polytrader.analytics.factors.success_tracker import MarketSuccessTracker
+from polytrader.analytics.factors.flow_tracker import FlowTracker
+from polytrader.analytics.factors.quality_tracker import MarketQualityTracker
+
+# Import new Phase 3 professional whale services
+from polytrader.analytics.factors.sentiment_divergence import SentimentDivergenceCalculator
+from polytrader.analytics.factors.crowding_detector import CrowdingDetector
+from polytrader.analytics.factors.smart_money_momentum import SmartMoneyMomentumCalculator
+from polytrader.analytics.factors.tier_performance import TierPerformanceAnalyzer
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class MarketFactors:
+    """Factor exposures for a single market."""
+
+    market_id: str
+    
+    # Simple factors (raw values)
+    liquidity_factor: Optional[float] = None  # log(liquidity + 1)
+    volume_factor: Optional[float] = None  # log(volume_24h + 1)
+    time_to_close_factor: Optional[float] = None  # log(days_until_close)
+    
+    # Category factors (one-hot encoded, 0 or 1)
+    is_politics: float = 0.0
+    is_crypto: float = 0.0
+    is_sports: float = 0.0
+    
+    # Derived factors from price history
+    momentum_factor: Optional[float] = None  # 7-day price change (%)
+    volatility_factor: Optional[float] = None  # 7-day volatility (annualized %)
+    
+    # Trading Behavior Factors (NEW - Phase 2)
+    smart_money_factor: Optional[float] = None  # 0-1, higher = more smart money
+    whale_activity_factor: Optional[float] = None  # 0-1, higher = more whale interest
+    market_profitability_factor: Optional[float] = None  # Historical edge/Sharpe
+    
+    # Market Quality Factors (NEW - Phase 2)
+    quality_factor: Optional[float] = None  # 0-1, higher = cleaner resolution history
+    manipulation_risk_factor: Optional[float] = None  # 0-1, higher = more risky
+    
+    # Flow Factors (NEW - Phase 2)
+    flow_imbalance_factor: Optional[float] = None  # -1 to 1, positive = buy pressure
+    orderbook_pressure_factor: Optional[float] = None  # -1 to 1, positive = bid-heavy
+    
+    # Cross-Market Factors (NEW - Phase 2)
+    correlation_factor: Optional[float] = None  # Avg correlation to related markets
+    category_momentum_factor: Optional[float] = None  # Category trend strength
+    
+    # Professional Whale Factors (NEW - Phase 3)
+    sentiment_divergence_factor: Optional[float] = None  # -1 to 1, whale vs retail positioning
+    crowding_risk_factor: Optional[float] = None  # 0-1, higher = more crowded/risky
+    smart_money_momentum_factor: Optional[float] = None  # -1 to 1, recent whale activity
+    tier_performance_factor: Optional[float] = None  # 0-1, whale win rate in this market/category
+    
+    # Microstructure Factors (NEW - Agent 15)
+    price_impact_asymmetry: Optional[float] = None  # Buy vs sell impact ratio (1.0 = symmetric)
+    effective_spread: Optional[float] = None  # Actual transaction costs (%)
+    realized_spread: Optional[float] = None  # Informed vs uninformed (%)
+    quote_slope: Optional[float] = None  # Depth curve steepness (0-1)
+    flow_correlation: Optional[float] = None  # Order flow across outcomes (-1 to 1)
+    liquidity_score: Optional[float] = None  # Overall liquidity quality (0-1)
+    toxicity_score: Optional[float] = None  # Flow toxicity/adverse selection (0-1)
+    
+    # Percentile ranks (0-100, populated during cross-sectional ranking)
+    liquidity_percentile: Optional[float] = None
+    volume_percentile: Optional[float] = None
+    momentum_percentile: Optional[float] = None
+    volatility_percentile: Optional[float] = None
+    
+    # Composite score
+    composite_score: Optional[float] = None
+
+
+class FactorCalculator:
+    """
+    Calculates factor scores for Polymarket markets.
+    
+    This class computes both characteristic-based factors (liquidity, volume, time-to-close)
+    and return-based factors (momentum, volatility) for individual markets.
+    
+    Best practices from Investment Project:
+    - Use percentile rankings for cross-sectional comparison
+    - Calculate composite scores by averaging component percentiles
+    - Store both raw values and percentiles for flexibility
+    """
+
+    def __init__(self, session: AsyncSession):
+        """
+        Initialize the FactorCalculator.
+        
+        Args:
+            session: SQLAlchemy async session for database access
+        """
+        self.session = session
+        self.logger = logger
+        
+        # Initialize Phase 2 services
+        self.trader_profiler = TraderProfiler(session)
+        self.success_tracker = MarketSuccessTracker(session)
+        self.flow_tracker = FlowTracker(session)
+        self.quality_tracker = MarketQualityTracker(session)
+        
+        # Initialize Phase 3 professional whale services
+        self.sentiment_divergence = SentimentDivergenceCalculator(session)
+        self.crowding_detector = CrowdingDetector(session)
+        self.smart_money_momentum = SmartMoneyMomentumCalculator(session)
+        self.tier_performance = TierPerformanceAnalyzer(session)
+
+    async def calculate_factors(
+        self,
+        market: MarketModel,
+        outcome_id: str,
+        reference_date: Optional[datetime] = None,
+        include_phase2_factors: bool = True,
+    ) -> MarketFactors:
+        """
+        Calculate all factors for a market at a specific date.
+        
+        Args:
+            market: Market model from database
+            outcome_id: Outcome ID to analyze
+            reference_date: Date for factor calculation (default: now)
+            include_phase2_factors: Whether to calculate Phase 2 factors (default: True)
+            
+        Returns:
+            MarketFactors with all calculated factors
+        """
+        if reference_date is None:
+            reference_date = datetime.utcnow()
+        
+        # Calculate simple factors from market characteristics
+        liquidity_factor = self._calculate_liquidity_factor(market)
+        volume_factor = self._calculate_volume_factor(market)
+        time_to_close_factor = self._calculate_time_to_close_factor(market, reference_date)
+        
+        # Category factors (one-hot encoding)
+        is_politics, is_crypto, is_sports = self._calculate_category_factors(market)
+        
+        # Get price history for derived factors
+        price_history = await self._get_price_history(market.id, outcome_id, reference_date, days=30)
+        
+        # Calculate derived factors from price history
+        momentum_factor = self._calculate_momentum(price_history, days=7)
+        volatility_factor = self._calculate_volatility(price_history, days=7)
+        
+        # Initialize Phase 2 factors as None
+        smart_money = None
+        whale_activity = None
+        market_profitability = None
+        quality = None
+        manipulation_risk = None
+        flow_imbalance = None
+        orderbook_pressure = None
+        correlation = None
+        category_momentum = None
+        
+        # Initialize Phase 3 professional whale factors as None
+        sentiment_divergence = None
+        crowding_risk = None
+        smart_money_momentum = None
+        tier_performance = None
+        
+        # Calculate Phase 2 factors if requested
+        if include_phase2_factors:
+            try:
+                # Trading behavior factors
+                smart_money = await self._calculate_smart_money_factor(market.id)
+                whale_activity = await self._calculate_whale_activity_factor(market.id)
+                market_profitability = await self._calculate_market_profitability_factor(market.id)
+                
+                # Quality factors
+                quality = await self._calculate_quality_factor(market.id)
+                manipulation_risk = await self._calculate_manipulation_risk_factor(market.id)
+                
+                # Flow factors
+                flow_imbalance = await self._calculate_flow_imbalance_factor(market.id, outcome_id)
+                orderbook_pressure = await self._calculate_orderbook_pressure_factor(market.id, outcome_id)
+                
+                # Cross-market factors
+                correlation = await self._calculate_correlation_factor(market.id)
+                if market.category:
+                    category_momentum = await self._calculate_category_momentum_factor(market.category)
+                
+                # Phase 3 professional whale factors
+                sentiment_divergence = await self._calculate_sentiment_divergence_factor(market.id)
+                crowding_risk = await self._calculate_crowding_risk_factor(market.id)
+                smart_money_momentum = await self._calculate_smart_money_momentum_factor(market.id)
+                tier_performance = await self._calculate_tier_performance_factor(market.id, market.category)
+                    
+            except Exception as e:
+                self.logger.warning(
+                    "phase2_factors_calculation_failed",
+                    market_id=market.id,
+                    error=str(e)
+                )
+        
+        return MarketFactors(
+            market_id=market.id,
+            liquidity_factor=liquidity_factor,
+            volume_factor=volume_factor,
+            time_to_close_factor=time_to_close_factor,
+            is_politics=is_politics,
+            is_crypto=is_crypto,
+            is_sports=is_sports,
+            momentum_factor=momentum_factor,
+            volatility_factor=volatility_factor,
+            # Phase 2 factors
+            smart_money_factor=smart_money,
+            whale_activity_factor=whale_activity,
+            market_profitability_factor=market_profitability,
+            quality_factor=quality,
+            manipulation_risk_factor=manipulation_risk,
+            flow_imbalance_factor=flow_imbalance,
+            orderbook_pressure_factor=orderbook_pressure,
+            correlation_factor=correlation,
+            category_momentum_factor=category_momentum,
+            # Phase 3 professional whale factors
+            sentiment_divergence_factor=sentiment_divergence,
+            crowding_risk_factor=crowding_risk,
+            smart_money_momentum_factor=smart_money_momentum,
+            tier_performance_factor=tier_performance,
+        )
+
+    def _calculate_liquidity_factor(self, market: MarketModel) -> Optional[float]:
+        """
+        Calculate liquidity factor: log(liquidity + 1).
+        
+        Higher values indicate more liquid markets.
+        """
+        if market.liquidity is None or market.liquidity <= 0:
+            return None
+        
+        return float(np.log(float(market.liquidity) + 1))
+
+    def _calculate_volume_factor(self, market: MarketModel) -> Optional[float]:
+        """
+        Calculate volume factor: log(volume_24h + 1).
+        
+        Higher values indicate more active trading.
+        """
+        if market.volume_24h is None or market.volume_24h <= 0:
+            return None
+        
+        return float(np.log(float(market.volume_24h) + 1))
+
+    def _calculate_time_to_close_factor(
+        self,
+        market: MarketModel,
+        reference_date: datetime,
+    ) -> Optional[float]:
+        """
+        Calculate time-to-close factor: log(days_until_close).
+        
+        Higher values indicate markets with longer time horizons.
+        Returns None for markets without end_date or already closed.
+        """
+        if market.end_date is None:
+            return None
+        
+        # Remove timezone info if present for comparison
+        end_date = market.end_date.replace(tzinfo=None) if market.end_date.tzinfo else market.end_date
+        ref_date = reference_date.replace(tzinfo=None) if reference_date.tzinfo else reference_date
+        
+        days_until_close = (end_date - ref_date).total_seconds() / 86400
+        
+        if days_until_close <= 0:
+            return None  # Market already closed
+        
+        return float(np.log(max(days_until_close, 1)))
+
+    def _calculate_category_factors(self, market: MarketModel) -> tuple[float, float, float]:
+        """
+        Calculate category factors (one-hot encoding).
+        
+        Returns:
+            Tuple of (is_politics, is_crypto, is_sports)
+        """
+        category = (market.category or "").lower()
+        
+        is_politics = 1.0 if "polit" in category or "election" in category else 0.0
+        is_crypto = 1.0 if "crypto" in category or "bitcoin" in category or "ethereum" in category else 0.0
+        is_sports = 1.0 if "sport" in category or "nfl" in category or "nba" in category or "nhl" in category else 0.0
+        
+        return is_politics, is_crypto, is_sports
+
+    async def _get_price_history(
+        self,
+        market_id: str,
+        outcome_id: str,
+        reference_date: datetime,
+        days: int = 30,
+    ) -> List[tuple[datetime, Decimal]]:
+        """
+        Get price history for a market outcome.
+        
+        Returns:
+            List of (timestamp, close_price) tuples, sorted by timestamp DESC
+        """
+        cutoff_date = reference_date - timedelta(days=days)
+        
+        query = select(
+            OHLCVBarModel.timestamp,
+            OHLCVBarModel.close,
+        ).where(
+            OHLCVBarModel.market_id == market_id,
+            OHLCVBarModel.outcome_id == outcome_id,
+            OHLCVBarModel.timestamp <= reference_date,
+            OHLCVBarModel.timestamp >= cutoff_date,
+        ).order_by(OHLCVBarModel.timestamp.desc())
+        
+        result = await self.session.execute(query)
+        rows = result.all()
+        
+        return [(row[0], row[1]) for row in rows]
+
+    def _calculate_momentum(
+        self,
+        price_history: List[tuple[datetime, Decimal]],
+        days: int = 7,
+    ) -> Optional[float]:
+        """
+        Calculate momentum factor: percentage price change over last N days.
+        
+        Args:
+            price_history: List of (timestamp, price) tuples, sorted DESC
+            days: Lookback period
+            
+        Returns:
+            Percentage price change (e.g., 5.0 for 5% gain)
+        """
+        if len(price_history) < 2:
+            return None
+        
+        # Get most recent price and price N days ago
+        current_price = float(price_history[0][1])
+        
+        # Find price closest to N days ago
+        target_date = price_history[0][0] - timedelta(days=days)
+        
+        # Find closest price to target_date
+        past_price = None
+        min_diff = float('inf')
+        
+        for timestamp, price in price_history:
+            diff = abs((timestamp - target_date).total_seconds())
+            if diff < min_diff:
+                min_diff = diff
+                past_price = float(price)
+        
+        if past_price is None or past_price == 0:
+            return None
+        
+        # Calculate percentage change
+        return ((current_price - past_price) / past_price) * 100
+
+    def _calculate_volatility(
+        self,
+        price_history: List[tuple[datetime, Decimal]],
+        days: int = 7,
+    ) -> Optional[float]:
+        """
+        Calculate volatility factor: annualized standard deviation of returns.
+        
+        Args:
+            price_history: List of (timestamp, price) tuples, sorted DESC
+            days: Lookback period
+            
+        Returns:
+            Annualized volatility as percentage (e.g., 25.0 for 25% vol)
+        """
+        if len(price_history) < 3:
+            return None
+        
+        # Calculate returns
+        returns = []
+        for i in range(len(price_history) - 1):
+            current_price = float(price_history[i][1])
+            previous_price = float(price_history[i + 1][1])
+            
+            if previous_price > 0:
+                ret = np.log(current_price / previous_price)
+                returns.append(ret)
+        
+        if len(returns) < 2:
+            return None
+        
+        # Calculate standard deviation
+        returns_array = np.array(returns)
+        volatility = float(np.std(returns_array))
+        
+        # Annualize (assuming prices are roughly daily or more frequent)
+        # For prediction markets, use sqrt(365) for annualization
+        annualized_volatility = volatility * np.sqrt(365)
+        
+        return annualized_volatility * 100  # Convert to percentage
+
+    async def calculate_all_factors(
+        self,
+        reference_date: Optional[datetime] = None,
+        min_liquidity: float = 100.0,
+    ) -> Dict[str, MarketFactors]:
+        """
+        Calculate factors for all active markets.
+        
+        Args:
+            reference_date: Date for factor calculation (default: now)
+            min_liquidity: Minimum liquidity threshold
+            
+        Returns:
+            Dictionary mapping market_id to MarketFactors
+        """
+        if reference_date is None:
+            reference_date = datetime.utcnow()
+        
+        # Get all active markets with sufficient liquidity
+        query = select(MarketModel).where(
+            MarketModel.status == "open",
+            MarketModel.liquidity >= min_liquidity,
+        )
+        
+        result = await self.session.execute(query)
+        markets = result.scalars().all()
+        
+        self.logger.info(
+            "calculating_factors",
+            market_count=len(markets),
+            reference_date=reference_date.isoformat(),
+            min_liquidity=min_liquidity,
+        )
+        
+        factors_dict = {}
+        
+        for market in markets:
+            # Get primary outcome (first outcome)
+            if not market.outcomes or len(market.outcomes) == 0:
+                continue
+            
+            outcome_id = market.outcomes[0].id
+            
+            try:
+                factors = await self.calculate_factors(market, outcome_id, reference_date)
+                factors_dict[market.id] = factors
+            except Exception as e:
+                self.logger.warning(
+                    "factor_calculation_failed",
+                    market_id=market.id,
+                    error=str(e),
+                )
+                continue
+        
+        # Calculate percentile rankings
+        factors_dict = self._calculate_percentile_rankings(factors_dict)
+        
+        self.logger.info(
+            "factors_calculated",
+            markets_processed=len(factors_dict),
+        )
+        
+        return factors_dict
+
+    def _calculate_percentile_rankings(
+        self,
+        factors_dict: Dict[str, MarketFactors],
+    ) -> Dict[str, MarketFactors]:
+        """
+        Calculate percentile rankings for each factor across all markets.
+        
+        This implements cross-sectional ranking as used in the Investment Project.
+        
+        Args:
+            factors_dict: Dictionary of market_id -> MarketFactors
+            
+        Returns:
+            Updated dictionary with percentile rankings filled in
+        """
+        if len(factors_dict) == 0:
+            return factors_dict
+        
+        # Collect values for each factor
+        liquidity_values = []
+        volume_values = []
+        momentum_values = []
+        volatility_values = []
+        
+        market_ids = []
+        
+        for market_id, factors in factors_dict.items():
+            market_ids.append(market_id)
+            liquidity_values.append(factors.liquidity_factor if factors.liquidity_factor is not None else np.nan)
+            volume_values.append(factors.volume_factor if factors.volume_factor is not None else np.nan)
+            momentum_values.append(factors.momentum_factor if factors.momentum_factor is not None else np.nan)
+            volatility_values.append(factors.volatility_factor if factors.volatility_factor is not None else np.nan)
+        
+        # Calculate percentile ranks (higher value = higher percentile)
+        liquidity_percentiles = self._rank_percentile(liquidity_values, higher_is_better=True)
+        volume_percentiles = self._rank_percentile(volume_values, higher_is_better=True)
+        momentum_percentiles = self._rank_percentile(momentum_values, higher_is_better=True)
+        volatility_percentiles = self._rank_percentile(volatility_values, higher_is_better=False)  # Lower vol is better
+        
+        # Update factors with percentiles
+        for i, market_id in enumerate(market_ids):
+            factors_dict[market_id].liquidity_percentile = liquidity_percentiles[i]
+            factors_dict[market_id].volume_percentile = volume_percentiles[i]
+            factors_dict[market_id].momentum_percentile = momentum_percentiles[i]
+            factors_dict[market_id].volatility_percentile = volatility_percentiles[i]
+            
+            # Calculate composite score (average of non-null percentiles)
+            percentiles = [
+                p for p in [
+                    liquidity_percentiles[i],
+                    volume_percentiles[i],
+                    momentum_percentiles[i],
+                    volatility_percentiles[i],
+                ]
+                if p is not None and not np.isnan(p)
+            ]
+            
+            if len(percentiles) > 0:
+                factors_dict[market_id].composite_score = float(np.mean(percentiles))
+        
+        return factors_dict
+
+    def _rank_percentile(
+        self,
+        values: List[float],
+        higher_is_better: bool = True,
+    ) -> List[Optional[float]]:
+        """
+        Calculate percentile rank for a list of values.
+        
+        Args:
+            values: List of values (can contain NaN)
+            higher_is_better: If True, higher values get higher percentiles
+            
+        Returns:
+            List of percentiles (0-100), with None for NaN values
+        """
+        # Filter out NaN values
+        valid_indices = [i for i, v in enumerate(values) if not np.isnan(v)]
+        valid_values = [values[i] for i in valid_indices]
+        
+        if len(valid_values) == 0:
+            return [None] * len(values)
+        
+        # Sort values
+        sorted_pairs = sorted(
+            [(i, v) for i, v in zip(valid_indices, valid_values)],
+            key=lambda x: x[1],
+            reverse=not higher_is_better,
+        )
+        
+        # Assign percentiles
+        percentiles = [None] * len(values)
+        n = len(sorted_pairs)
+        
+        for rank, (original_idx, value) in enumerate(sorted_pairs):
+            # Percentile = rank / (n - 1) * 100
+            percentile = (rank / (n - 1)) * 100 if n > 1 else 50.0
+            percentiles[original_idx] = percentile
+        
+        return percentiles
+
+    # ========================================
+    # NEW PHASE 2 FACTOR CALCULATION METHODS
+    # ========================================
+    
+    async def _calculate_smart_money_factor(self, market_id: str) -> Optional[float]:
+        """
+        Calculate smart money factor (0-1) using REAL trader data AND historical accuracy.
+        
+        Measures presence of profitable/whale traders in the market using
+        actual win rates and P&L from the Polymarket API, weighted by their
+        historical accuracy in similar markets.
+        
+        Higher values = more "smart money" activity with proven track record.
+        
+        ENHANCED: Now uses historical position snapshots to validate predictive accuracy!
+        """
+        try:
+            # Get whales and profitable traders active in this market
+            query = text("""
+                SELECT 
+                    tp.trader_id,
+                    tp.win_rate,
+                    tp.total_pnl,
+                    tp.trader_tier,
+                    tma.position_count,
+                    tma.total_volume
+                FROM trader_profiles tp
+                JOIN trader_market_activity tma ON tp.trader_id = tma.trader_id
+                WHERE tma.market_id = :market_id
+                  AND tp.trader_tier IN ('whale', 'profitable')
+                  AND tp.api_last_updated > NOW() - INTERVAL '7 days'
+                  AND tp.total_trades >= 10  -- Minimum credibility threshold
+            """)
+            
+            result = await self.session.execute(query, {"market_id": market_id})
+            traders = result.fetchall()
+            
+            if not traders:
+                # No smart money detected - return low score
+                return 0.2  # Base score indicating no smart money presence
+            
+            # Calculate smart money score from REAL API data
+            # Components:
+            # 1. Average win rate of smart traders (30% weight)
+            # 2. Number of smart traders (25% weight)
+            # 3. Average P&L weighted by volume (25% weight)
+            # 4. Historical accuracy from snapshots (20% weight) - NEW!
+            
+            avg_win_rate = sum(t.win_rate for t in traders) / len(traders)
+            
+            # Normalize trader count (5+ whales = 1.0)
+            trader_count_score = min(len(traders) / 5.0, 1.0)
+            
+            # Weight P&L by trading volume (more volume = more conviction)
+            total_volume = sum(t.total_volume for t in traders)
+            if total_volume > 0:
+                weighted_pnl = sum(
+                    t.total_pnl * (t.total_volume / total_volume)
+                    for t in traders
+                )
+                # Normalize P&L score (positive = good, cap at 1.0)
+                pnl_score = min(max(weighted_pnl / 10000, 0), 1.0)  # $10k = 1.0
+            else:
+                pnl_score = 0.0
+            
+            # NEW: Historical accuracy score from snapshots
+            # Check if these traders historically made money when they took positions
+            historical_accuracy = await self._calculate_historical_whale_accuracy(market_id, [t.trader_id for t in traders])
+            
+            # Composite smart money factor (with historical weighting)
+            smart_money_score = (
+                avg_win_rate * 0.30 +
+                trader_count_score * 0.25 +
+                pnl_score * 0.25 +
+                historical_accuracy * 0.20
+            )
+            
+            self.logger.debug(
+                "smart_money_calculated",
+                market_id=market_id,
+                traders=len(traders),
+                avg_win_rate=avg_win_rate,
+                historical_accuracy=historical_accuracy,
+                score=smart_money_score
+            )
+            
+            return min(smart_money_score, 1.0)
+            
+        except Exception as e:
+            self.logger.warning("smart_money_calculation_failed", market_id=market_id, error=str(e))
+            return None
+    
+    async def _calculate_historical_whale_accuracy(
+        self,
+        market_id: str,
+        trader_ids: List[str]
+    ) -> float:
+        """
+        Calculate historical accuracy of whale positions.
+        
+        Queries whale_position_snapshots (JSONB schema) to analyze
+        historical PnL trends for these traders.
+        
+        Args:
+            market_id: Current market ID
+            trader_ids: List of trader addresses to analyze
+            
+        Returns:
+            Historical accuracy score (0-1), where 1.0 = always profitable
+        """
+        try:
+            if not trader_ids:
+                return 0.5  # Neutral if no traders
+            
+            # Query historical snapshots for these whales
+            # Use JSONB positions to calculate historical accuracy
+            query = text("""
+                WITH whale_snapshots AS (
+                    SELECT 
+                        whale_address,
+                        snapshot_timestamp,
+                        total_pnl,
+                        position_count
+                    FROM whale_position_snapshots
+                    WHERE whale_address = ANY(:trader_ids)
+                      AND snapshot_timestamp >= NOW() - INTERVAL '30 days'
+                      AND position_count > 0
+                    ORDER BY whale_address, snapshot_timestamp
+                ),
+                pnl_changes AS (
+                    SELECT 
+                        whale_address,
+                        total_pnl - LAG(total_pnl) OVER (
+                            PARTITION BY whale_address 
+                            ORDER BY snapshot_timestamp
+                        ) as pnl_change
+                    FROM whale_snapshots
+                )
+                SELECT 
+                    COUNT(*) as total_snapshots,
+                    SUM(CASE WHEN pnl_change > 0 THEN 1 ELSE 0 END) as profitable_periods,
+                    AVG(CASE WHEN pnl_change > 0 THEN 1.0 ELSE 0.0 END) as win_rate
+                FROM pnl_changes
+                WHERE pnl_change IS NOT NULL
+            """)
+            
+            result = await self.session.execute(query, {"trader_ids": trader_ids})
+            row = result.fetchone()
+            
+            if not row or not row.total_snapshots or row.total_snapshots < 3:
+                # Not enough historical data, use neutral
+                return 0.5
+            
+            # Historical accuracy = win rate on historical snapshots
+            historical_win_rate = row.win_rate if row.win_rate is not None else 0.5
+            
+            # Adjust for sample size (more history = more confidence)
+            sample_size_weight = min(row.total_snapshots / 10.0, 1.0)
+            
+            # Blend with neutral (0.5) based on sample size
+            accuracy_score = historical_win_rate * sample_size_weight + 0.5 * (1 - sample_size_weight)
+            
+            self.logger.debug(
+                "historical_accuracy_calculated",
+                market_id=market_id,
+                total_snapshots=row.total_snapshots,
+                win_rate=historical_win_rate,
+                accuracy_score=accuracy_score
+            )
+            
+            return min(max(accuracy_score, 0.0), 1.0)
+            
+        except Exception as e:
+            self.logger.warning(
+                "historical_accuracy_calculation_failed",
+                market_id=market_id,
+                error=str(e)
+            )
+            return 0.5  # Return neutral if calculation fails
+    
+    async def _calculate_whale_activity_factor(self, market_id: str) -> Optional[float]:
+        """
+        Calculate whale activity factor (0-1) using REAL position data.
+        
+        Measures presence and activity level of whale traders using
+        actual position sizes and trading volume from the API.
+        
+        Higher values = more whale interest and conviction.
+        
+        NEW: Uses real trader position data from whale tracking system!
+        """
+        try:
+            # Get whales active in this market with actual position data
+            query = text("""
+                SELECT 
+                    tp.trader_id,
+                    tp.total_pnl,
+                    tp.win_rate,
+                    tp.total_volume_traded,
+                    tp.avg_position_size,
+                    tma.position_count,
+                    tma.total_volume as market_volume,
+                    tma.avg_position_value,
+                    tma.last_activity
+                FROM trader_profiles tp
+                JOIN trader_market_activity tma ON tp.trader_id = tma.trader_id
+                WHERE tma.market_id = :market_id
+                  AND tp.trader_tier = 'whale'  -- Only actual whales
+                  AND tp.api_last_updated > NOW() - INTERVAL '7 days'
+                  AND tma.last_activity > NOW() - INTERVAL '30 days'
+            """)
+            
+            result = await self.session.execute(query, {"market_id": market_id})
+            whales = result.fetchall()
+            
+            if not whales:
+                return 0.0  # No whale activity
+            
+            # Calculate whale activity score from REAL position data
+            # Components:
+            # 1. Number of whales (40% weight) - more whales = more interest
+            # 2. Total whale volume (30% weight) - more $ = more conviction
+            # 3. Average position size (30% weight) - larger positions = more confident
+            
+            # Component 1: Whale count (5+ whales = 1.0)
+            whale_count_score = min(len(whales) / 5.0, 1.0)
+            
+            # Component 2: Total volume (normalize by $100k)
+            total_whale_volume = sum(w.market_volume for w in whales)
+            volume_score = min(total_whale_volume / 100000, 1.0)
+            
+            # Component 3: Average position size (normalize by $10k)
+            avg_whale_position = sum(w.avg_position_value for w in whales) / len(whales)
+            position_score = min(avg_whale_position / 10000, 1.0)
+            
+            # Composite whale activity factor
+            whale_factor = (
+                whale_count_score * 0.4 +
+                volume_score * 0.3 +
+                position_score * 0.3
+            )
+            
+            self.logger.debug(
+                "whale_activity_calculated",
+                market_id=market_id,
+                whales=len(whales),
+                total_volume=total_whale_volume,
+                avg_position=avg_whale_position,
+                score=whale_factor
+            )
+            
+            return min(whale_factor, 1.0)
+            
+        except Exception as e:
+            self.logger.warning("whale_activity_calculation_failed", market_id=market_id, error=str(e))
+            return 0.0  # Return 0 instead of None to indicate no whale activity
+    
+    async def _calculate_market_profitability_factor(self, market_id: str) -> Optional[float]:
+        """
+        Calculate market profitability factor (Sharpe ratio normalized to 0-1).
+        
+        Measures historical edge in this market.
+        Higher values = more profitable to trade historically.
+        """
+        try:
+            query = text("""
+                SELECT sharpe_ratio, win_rate_all_traders
+                FROM market_success_metrics
+                WHERE market_id = :market_id
+            """)
+            
+            result = await self.session.execute(query, {"market_id": market_id})
+            row = result.fetchone()
+            
+            if not row or row.sharpe_ratio is None:
+                return None
+            
+            # Normalize Sharpe ratio to [0, 1]
+            # Assume Sharpe > 2.0 is excellent (maps to 1.0)
+            sharpe_normalized = min(max(row.sharpe_ratio / 2.0, 0.0), 1.0)
+            
+            # Blend with win rate if available
+            if row.win_rate_all_traders:
+                win_rate_normalized = row.win_rate_all_traders  # Already 0-1
+                profitability = 0.7 * sharpe_normalized + 0.3 * win_rate_normalized
+            else:
+                profitability = sharpe_normalized
+            
+            return profitability
+            
+        except Exception as e:
+            self.logger.warning("profitability_calculation_failed", market_id=market_id, error=str(e))
+            return None
+    
+    async def _calculate_quality_factor(self, market_id: str) -> Optional[float]:
+        """
+        Calculate market quality factor (0-1).
+        
+        Measures resolution quality and trustworthiness.
+        Higher values = cleaner resolution history.
+        """
+        try:
+            return await self.quality_tracker.calculate_resolution_quality(market_id)
+        except Exception as e:
+            self.logger.warning("quality_calculation_failed", market_id=market_id, error=str(e))
+            return None
+    
+    async def _calculate_manipulation_risk_factor(self, market_id: str) -> Optional[float]:
+        """
+        Calculate manipulation risk factor (0-1).
+        
+        Detects suspicious price/volume patterns.
+        Higher values = more risky/suspicious.
+        """
+        try:
+            manipulation_score = await self.quality_tracker.detect_manipulation_patterns(market_id)
+            return float(manipulation_score)
+        except Exception as e:
+            self.logger.warning("manipulation_risk_calculation_failed", market_id=market_id, error=str(e))
+            return None
+    
+    async def _calculate_flow_imbalance_factor(
+        self,
+        market_id: str,
+        outcome_id: str,
+        window_minutes: int = 60
+    ) -> Optional[float]:
+        """
+        Calculate flow imbalance factor (-1 to 1).
+        
+        Measures buy vs sell pressure.
+        Positive = buy pressure, Negative = sell pressure.
+        """
+        try:
+            imbalance = await self.flow_tracker.calculate_flow_imbalance(
+                market_id, outcome_id, window_minutes
+            )
+            return float(imbalance)
+        except Exception as e:
+            self.logger.warning("flow_imbalance_calculation_failed", market_id=market_id, error=str(e))
+            return None
+    
+    async def _calculate_orderbook_pressure_factor(
+        self,
+        market_id: str,
+        outcome_id: str
+    ) -> Optional[float]:
+        """
+        Calculate orderbook pressure factor (-1 to 1).
+        
+        Measures bid vs ask depth imbalance.
+        Positive = bid-heavy (bullish), Negative = ask-heavy (bearish).
+        """
+        try:
+            pressure = await self.flow_tracker.analyze_orderbook_pressure(market_id, outcome_id)
+            return pressure.imbalance
+        except Exception as e:
+            self.logger.warning("orderbook_pressure_calculation_failed", market_id=market_id, error=str(e))
+            return None
+    
+    async def _calculate_correlation_factor(self, market_id: str) -> Optional[float]:
+        """
+        Calculate correlation factor.
+        
+        Average correlation to related markets (same category).
+        Higher absolute values = more correlated to peers.
+        """
+        try:
+            query = text("""
+                SELECT AVG(ABS(correlation_30d)) as avg_correlation
+                FROM cross_market_correlations
+                WHERE (market_id_1 = :market_id OR market_id_2 = :market_id)
+                  AND correlation_30d IS NOT NULL
+            """)
+            
+            result = await self.session.execute(query, {"market_id": market_id})
+            row = result.fetchone()
+            
+            if not row or row.avg_correlation is None:
+                return None
+            
+            return float(row.avg_correlation)
+            
+        except Exception as e:
+            self.logger.warning("correlation_calculation_failed", market_id=market_id, error=str(e))
+            return None
+    
+    async def _calculate_category_momentum_factor(self, category: str) -> Optional[float]:
+        """
+        Calculate category momentum factor.
+        
+        Average momentum of markets in the same category.
+        Positive = category trending up, Negative = trending down.
+        """
+        try:
+            query = text("""
+                SELECT AVG(momentum_factor) as avg_momentum
+                FROM market_factor_scores mfs
+                JOIN markets m ON mfs.market_id = m.id
+                WHERE m.category = :category
+                  AND mfs.momentum_factor IS NOT NULL
+                  AND mfs.timestamp > NOW() - INTERVAL '7 days'
+            """)
+            
+            result = await self.session.execute(query, {"category": category})
+            row = result.fetchone()
+            
+            if not row or row.avg_momentum is None:
+                return None
+            
+            return float(row.avg_momentum)
+            
+        except Exception as e:
+            self.logger.warning("category_momentum_calculation_failed", category=category, error=str(e))
+            return None
+    
+    # ========================================
+    # END PHASE 2 FACTOR METHODS
+    # ========================================
+    
+    # ========================================
+    # PHASE 3 PROFESSIONAL WHALE FACTOR METHODS
+    # ========================================
+    
+    async def _calculate_sentiment_divergence_factor(self, market_id: str) -> Optional[float]:
+        """
+        Calculate sentiment divergence factor (-1 to 1).
+        
+        Measures disagreement between whale/smart money and retail traders.
+        Professional quant approach: Trade when smart money disagrees with crowd.
+        
+        Returns:
+            +1: Whales buying, retail selling (bullish signal)
+            -1: Whales selling, retail buying (bearish signal)
+             0: Agreement (no edge)
+        """
+        try:
+            return await self.sentiment_divergence.get_divergence_factor(
+                market_id=market_id,
+                lookback_hours=24
+            )
+        except Exception as e:
+            self.logger.warning(
+                "sentiment_divergence_calculation_failed",
+                market_id=market_id,
+                error=str(e)
+            )
+            return None
+    
+    async def _calculate_crowding_risk_factor(self, market_id: str) -> Optional[float]:
+        """
+        Calculate crowding risk factor (0-1).
+        
+        Measures position concentration risk - when too many whales in same trade.
+        Professional quant risk management: Reduce size when crowded.
+        
+        Returns:
+            0-1, higher = more crowded = higher risk
+        """
+        try:
+            return await self.crowding_detector.get_crowding_factor(market_id)
+        except Exception as e:
+            self.logger.warning(
+                "crowding_risk_calculation_failed",
+                market_id=market_id,
+                error=str(e)
+            )
+            return None
+    
+    async def _calculate_smart_money_momentum_factor(self, market_id: str) -> Optional[float]:
+        """
+        Calculate smart money momentum factor (-1 to 1).
+        
+        Measures recent changes in whale positioning - timing matters!
+        Professional insight: Recent whale entry > stale positions.
+        
+        Returns:
+            +1: Strong recent accumulation
+            -1: Strong recent distribution
+             0: No recent activity
+        """
+        try:
+            return await self.smart_money_momentum.get_momentum_factor(
+                market_id=market_id,
+                lookback_hours=24
+            )
+        except Exception as e:
+            self.logger.warning(
+                "smart_money_momentum_calculation_failed",
+                market_id=market_id,
+                error=str(e)
+            )
+            return None
+    
+    async def _calculate_tier_performance_factor(
+        self,
+        market_id: Optional[str],
+        category: Optional[str]
+    ) -> Optional[float]:
+        """
+        Calculate tier performance factor (0-1).
+        
+        Returns whale win rate in this market/category.
+        Professional insight: Follow whales only where they have proven edge.
+        
+        Returns:
+            0-1, higher = whales more successful in this market/category
+        """
+        try:
+            return await self.tier_performance.get_tier_performance_factor(
+                market_id=market_id,
+                category=category,
+                lookback_days=90
+            )
+        except Exception as e:
+            self.logger.warning(
+                "tier_performance_calculation_failed",
+                market_id=market_id,
+                category=category,
+                error=str(e)
+            )
+            return None
+    
+    # ========================================
+    # END PHASE 3 FACTOR METHODS
+    # ========================================
+
+    def to_feature_vector(self, factors: MarketFactors) -> np.ndarray:
+        """
+        Convert factors to feature vector for regression.
+        
+        Args:
+            factors: MarketFactors object
+            
+        Returns:
+            NumPy array of feature values
+        """
+        return np.array([
+            factors.liquidity_factor or 0.0,
+            factors.volume_factor or 0.0,
+            factors.time_to_close_factor or 0.0,
+            factors.is_politics,
+            factors.is_crypto,
+            factors.is_sports,
+            factors.momentum_factor or 0.0,
+            factors.volatility_factor or 0.0,
+            # Phase 2 factors
+            factors.smart_money_factor or 0.0,
+            factors.whale_activity_factor or 0.0,
+            factors.market_profitability_factor or 0.0,
+            factors.quality_factor or 0.0,
+            factors.manipulation_risk_factor or 0.0,
+            factors.flow_imbalance_factor or 0.0,
+            factors.orderbook_pressure_factor or 0.0,
+            factors.correlation_factor or 0.0,
+            factors.category_momentum_factor or 0.0,
+        ])
+
+    # ========================================
+    # MICROSTRUCTURE FACTOR CALCULATIONS (Agent 15)
+    # ========================================
+    
+    async def _calculate_price_impact_asymmetry(
+        self,
+        market_id: str,
+        outcome_id: str
+    ) -> Optional[float]:
+        """Calculate asymmetry between buy and sell price impact.
+        
+        A ratio > 1.0 means buying has more impact than selling.
+        This can indicate:
+        - Directional pressure
+        - Asymmetric liquidity provision
+        - Informed buying
+        
+        Returns:
+            Impact ratio (1.0 = symmetric, >1.0 = buy-heavy impact).
+        """
+        try:
+            # Use OrderbookAnalyzer to estimate impact for both sides
+            from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
+            from polytrader.data.storage import get_database
+            
+            db = get_database()
+            analyzer = OrderbookAnalyzer(database=db)
+            snapshot = analyzer._get_latest_snapshot(market_id, outcome_id)
+            
+            if not snapshot:
+                return None
+            
+            # Estimate impact for $1000 on each side
+            test_size = Decimal("1000")
+            
+            buy_impact = analyzer.estimate_market_impact(snapshot, test_size, "BUY", model="sqrt")
+            sell_impact = analyzer.estimate_market_impact(snapshot, test_size, "SELL", model="sqrt")
+            
+            if sell_impact == 0:
+                return None
+            
+            asymmetry_ratio = float(buy_impact / sell_impact)
+            
+            return asymmetry_ratio
+            
+        except Exception as e:
+            self.logger.error(
+                "price_impact_asymmetry_calculation_failed",
+                market_id=market_id,
+                error=str(e)
+            )
+            return None
+    
+    async def _calculate_liquidity_score_microstructure(
+        self,
+        market_id: str,
+        outcome_id: str
+    ) -> Optional[float]:
+        """Calculate overall liquidity quality score (0-1).
+        
+        Combines:
+        - Total depth
+        - Spread tightness  
+        - Balance
+        
+        Returns:
+            Liquidity score (0-1, higher = better).
+        """
+        try:
+            from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
+            from polytrader.data.storage import get_database
+            
+            db = get_database()
+            analyzer = OrderbookAnalyzer(database=db)
+            ob_signals = analyzer.analyze_order_book(market_id, outcome_id)
+            
+            if not ob_signals:
+                return None
+            
+            # Component scores (normalized to 0-1)
+            
+            # 1. Depth score
+            depth = float(ob_signals.total_depth or 0)
+            depth_score = min(depth / 10000.0, 1.0)  # $10k depth = perfect
+            
+            # 2. Spread score (inverted - lower spread = better)
+            spread_pct = ob_signals.spread_pct
+            spread_score = max(0.0, 1.0 - spread_pct / 5.0)  # 5% spread = 0
+            
+            # 3. Balance score (not too imbalanced)
+            imbalance = ob_signals.imbalance_ratio
+            balance_score = 1.0 / (1.0 + abs(np.log(imbalance)))  # Log scale
+            
+            # Weighted combination
+            liquidity_score = (
+                depth_score * 0.45 +
+                spread_score * 0.35 +
+                balance_score * 0.20
+            )
+            
+            return liquidity_score
+            
+        except Exception as e:
+            self.logger.error(
+                "liquidity_score_calculation_failed",
+                market_id=market_id,
+                error=str(e)
+            )
+            return None
+    
+    async def _calculate_toxicity_score_microstructure(
+        self,
+        market_id: str,
+        outcome_id: str
+    ) -> Optional[float]:
+        """Calculate flow toxicity score (0-1).
+        
+        Uses OrderbookAnalyzer's flow toxicity calculation.
+        
+        Returns:
+            Toxicity score (0-1, higher = more toxic/informed).
+        """
+        try:
+            from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
+            from polytrader.data.storage import get_database
+            
+            db = get_database()
+            analyzer = OrderbookAnalyzer(database=db)
+            toxicity = analyzer.calculate_flow_toxicity(market_id, outcome_id)
+            
+            if not toxicity:
+                return None
+            
+            return toxicity.toxicity_score
+            
+        except Exception as e:
+            self.logger.error(
+                "toxicity_score_calculation_failed",
+                market_id=market_id,
+                error=str(e)
+            )
+            return None
+
+    async def store_factors(
+        self,
+        factors_dict: Dict[str, MarketFactors],
+        score_date: datetime,
+    ) -> int:
+        """
+        Store calculated factors in the database.
+        
+        Args:
+            factors_dict: Dictionary of market_id -> MarketFactors
+            score_date: Date of factor calculation
+            
+        Returns:
+            Number of records inserted
+        """
+        if len(factors_dict) == 0:
+            return 0
+        
+        # Prepare bulk insert
+        records = []
+        for market_id, factors in factors_dict.items():
+            records.append({
+                "market_id": market_id,
+                "score_date": score_date,
+                "liquidity_factor": factors.liquidity_factor,
+                "volume_factor": factors.volume_factor,
+                "time_to_close_factor": factors.time_to_close_factor,
+                "category_politics": factors.is_politics,
+                "category_crypto": factors.is_crypto,
+                "category_sports": factors.is_sports,
+                "momentum_factor": factors.momentum_factor,
+                "volatility_factor": factors.volatility_factor,
+                "liquidity_percentile": factors.liquidity_percentile,
+                "volume_percentile": factors.volume_percentile,
+                "momentum_percentile": factors.momentum_percentile,
+                "volatility_percentile": factors.volatility_percentile,
+                "composite_score": factors.composite_score,
+                "universe_size": len(factors_dict),
+                "calculation_version": "1.0",
+            })
+        
+        # Insert using raw SQL for efficiency
+        insert_query = text("""
+            INSERT INTO market_factor_scores (
+                market_id, score_date, liquidity_factor, volume_factor,
+                time_to_close_factor, category_politics, category_crypto, category_sports,
+                momentum_factor, volatility_factor,
+                liquidity_percentile, volume_percentile, momentum_percentile, volatility_percentile,
+                composite_score, universe_size, calculation_version, created_at
+            ) VALUES (
+                :market_id, :score_date, :liquidity_factor, :volume_factor,
+                :time_to_close_factor, :category_politics, :category_crypto, :category_sports,
+                :momentum_factor, :volatility_factor,
+                :liquidity_percentile, :volume_percentile, :momentum_percentile, :volatility_percentile,
+                :composite_score, :universe_size, :calculation_version, NOW()
+            )
+            ON CONFLICT (market_id, score_date)
+            DO UPDATE SET
+                liquidity_factor = EXCLUDED.liquidity_factor,
+                volume_factor = EXCLUDED.volume_factor,
+                time_to_close_factor = EXCLUDED.time_to_close_factor,
+                category_politics = EXCLUDED.category_politics,
+                category_crypto = EXCLUDED.category_crypto,
+                category_sports = EXCLUDED.category_sports,
+                momentum_factor = EXCLUDED.momentum_factor,
+                volatility_factor = EXCLUDED.volatility_factor,
+                liquidity_percentile = EXCLUDED.liquidity_percentile,
+                volume_percentile = EXCLUDED.volume_percentile,
+                momentum_percentile = EXCLUDED.momentum_percentile,
+                volatility_percentile = EXCLUDED.volatility_percentile,
+                composite_score = EXCLUDED.composite_score,
+                universe_size = EXCLUDED.universe_size,
+                updated_at = NOW()
+        """)
+        
+        for record in records:
+            await self.session.execute(insert_query, record)
+        
+        await self.session.commit()
+        
+        self.logger.info(
+            "factors_stored",
+            count=len(records),
+            score_date=score_date.isoformat(),
+        )
+        
+        return len(records)

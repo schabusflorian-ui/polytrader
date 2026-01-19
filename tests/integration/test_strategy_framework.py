@@ -56,12 +56,26 @@ from polytrader.signals.polymarket.signal_generator import PolymarketSignalGener
 def test_database():
     """Create test database."""
     import os
+    from sqlalchemy.dialects.sqlite import JSON as SQLiteJSON
+    from sqlalchemy.dialects.postgresql import JSONB
+    from polytrader.data.storage.models import Base
 
     test_url = os.getenv("TEST_DATABASE_URL", "sqlite:///./test_strategy_framework.db")
     db = Database(test_url, echo=False)
-    db.create_tables()
-    yield db
-    db.drop_tables()
+    
+    # For SQLite, replace JSONB with JSON in table metadata
+    if "sqlite" in test_url:
+        for table in Base.metadata.tables.values():
+            for column in table.columns:
+                # Check if column type is JSONB and replace with JSON for SQLite
+                if hasattr(column.type, '__class__') and column.type.__class__.__name__ == 'JSONB':
+                    column.type = SQLiteJSON()
+    
+    try:
+        db.create_tables()
+        yield db
+    finally:
+        db.drop_tables()
 
 
 @pytest.fixture
@@ -260,7 +274,13 @@ def test_signal_engine(test_database, test_market, test_strategy_context):
         outcome_repo = OutcomeRepository(session)
 
         market_repo.create(test_market)
-        outcome_repo.create(test_outcome())
+        test_outcome_obj = Outcome(
+            id="test_outcome_1",
+            market_id="test_market_1",
+            name="YES",
+            price=Decimal("0.5"),
+        )
+        outcome_repo.create(test_outcome_obj)
 
     # Create strategies
     strategy1 = MockStrategy("strategy_1", confidence=0.7)
@@ -322,7 +342,7 @@ def test_signal_aggregator():
 
 @pytest.mark.integration
 def test_signal_to_order_pipeline(
-    test_database, test_market, test_outcome, test_strategy_context
+    test_database, test_market, test_outcome, test_strategy_context, test_settings
 ):
     """Test signal-to-order pipeline."""
     # Setup market in database
@@ -335,7 +355,8 @@ def test_signal_to_order_pipeline(
         market_repo.create(test_market)
         outcome_repo.create(test_outcome)
 
-    # Create pipeline
+    # Create pipeline - test_settings fixture should prevent .env file access
+    # by setting environment variables before Settings() is called
     risk_manager = PolymarketRiskManager(database=test_database)
     pipeline = SignalToOrderPipeline(
         bet_sizing_engine=None,  # Not implemented yet
@@ -464,7 +485,7 @@ def test_legacy_adapter(test_database, test_market, test_outcome, test_strategy_
 
 @pytest.mark.integration
 def test_end_to_end_workflow(
-    test_database, test_market, test_outcome, test_strategy_context
+    test_database, test_market, test_outcome, test_strategy_context, test_settings
 ):
     """Test complete end-to-end workflow."""
     # Setup market in database
@@ -505,7 +526,7 @@ def test_end_to_end_workflow(
     aggregator = SignalAggregator()
     aggregated_signals = aggregator.aggregate(results)
 
-    # 6. Convert to orders
+    # 6. Convert to orders - settings should use test_settings from fixture
     risk_manager = PolymarketRiskManager(database=test_database)
     pipeline = SignalToOrderPipeline(
         bet_sizing_engine=None,

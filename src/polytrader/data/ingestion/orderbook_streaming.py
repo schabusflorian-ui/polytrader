@@ -1,0 +1,442 @@
+"""
+Real-time orderbook streaming service with WebSocket support.
+
+Provides continuous orderbook updates, diff tracking, and trade execution monitoring.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Callable, Optional
+
+from polytrader.core.logging import get_logger
+from polytrader.core.models_polymarket import OrderbookSnapshot
+from polytrader.data.polymarket import WebSocketClient
+from polytrader.data.storage import Database, OrderbookSnapshotRepository, get_database
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class OrderbookDiff:
+    """Orderbook differential - what changed from previous snapshot."""
+
+    market_id: str
+    outcome_id: str
+    timestamp: datetime
+    prev_snapshot: Optional[OrderbookSnapshot]
+    current_snapshot: OrderbookSnapshot
+
+    # Changes
+    bid_price_change: Optional[Decimal] = None
+    ask_price_change: Optional[Decimal] = None
+    bid_depth_change: Optional[Decimal] = None
+    ask_depth_change: Optional[Decimal] = None
+    spread_change: Optional[Decimal] = None
+
+    # New orders/cancellations (if tracked)
+    new_bids: list[tuple[Decimal, Decimal]] = None  # (price, size)
+    new_asks: list[tuple[Decimal, Decimal]] = None
+    cancelled_bids: list[tuple[Decimal, Decimal]] = None
+    cancelled_asks: list[tuple[Decimal, Decimal]] = None
+
+    def __post_init__(self):
+        """Calculate changes after initialization."""
+        if self.prev_snapshot and self.current_snapshot:
+            # Price changes
+            if self.prev_snapshot.best_bid_price and self.current_snapshot.best_bid_price:
+                self.bid_price_change = self.current_snapshot.best_bid_price - self.prev_snapshot.best_bid_price
+
+            if self.prev_snapshot.best_ask_price and self.current_snapshot.best_ask_price:
+                self.ask_price_change = self.current_snapshot.best_ask_price - self.prev_snapshot.best_ask_price
+
+            # Depth changes
+            if self.prev_snapshot.bid_depth and self.current_snapshot.bid_depth:
+                self.bid_depth_change = self.current_snapshot.bid_depth - self.prev_snapshot.bid_depth
+
+            if self.prev_snapshot.ask_depth and self.current_snapshot.ask_depth:
+                self.ask_depth_change = self.current_snapshot.ask_depth - self.prev_snapshot.ask_depth
+
+            # Spread change
+            if self.prev_snapshot.spread and self.current_snapshot.spread:
+                self.spread_change = self.current_snapshot.spread - self.prev_snapshot.spread
+
+
+@dataclass
+class TradeExecution:
+    """Trade execution event."""
+
+    market_id: str
+    outcome_id: str
+    timestamp: datetime
+    side: str  # "BUY" or "SELL"
+    price: Decimal
+    size: Decimal
+    trade_id: Optional[str] = None
+
+    def is_buy(self) -> bool:
+        """Check if trade is a buy."""
+        return self.side == "BUY"
+
+    def is_sell(self) -> bool:
+        """Check if trade is a sell."""
+        return self.side == "SELL"
+
+
+class OrderbookStreamingService:
+    """Service for real-time orderbook streaming."""
+
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        websocket_client: Optional[WebSocketClient] = None,
+        max_snapshot_history: int = 1000,
+    ) -> None:
+        """Initialize streaming service.
+
+        Args:
+            database: Database instance (uses global if None).
+            websocket_client: WebSocket client (creates new if None).
+            max_snapshot_history: Maximum number of snapshots to keep in memory per market.
+        """
+        self.database = database or get_database()
+        self.websocket_client = websocket_client or WebSocketClient()
+        self.max_snapshot_history = max_snapshot_history
+
+        # In-memory storage for recent snapshots (for diff calculation)
+        # Key: (market_id, outcome_id) -> deque of OrderbookSnapshot
+        self.snapshot_history: dict[tuple[str, str], deque[OrderbookSnapshot]] = {}
+
+        # Callbacks
+        self.orderbook_handlers: list[Callable[[OrderbookSnapshot], None]] = []
+        self.diff_handlers: list[Callable[[OrderbookDiff], None]] = []
+        self.trade_handlers: list[Callable[[TradeExecution], None]] = []
+
+        # Running state
+        self.running = False
+        self.subscribed_markets: set[tuple[str, str]] = set()
+
+    def subscribe_orderbook(self, market_id: str, outcome_id: str) -> None:
+        """Subscribe to orderbook updates for a market/outcome.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID (token ID).
+        """
+        key = (market_id, outcome_id)
+        if key not in self.subscribed_markets:
+            self.subscribed_markets.add(key)
+            # Initialize history deque
+            if key not in self.snapshot_history:
+                self.snapshot_history[key] = deque(maxlen=self.max_snapshot_history)
+            logger.info("orderbook_subscribed", market_id=market_id, outcome_id=outcome_id)
+
+    def unsubscribe_orderbook(self, market_id: str, outcome_id: str) -> None:
+        """Unsubscribe from orderbook updates.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+        """
+        key = (market_id, outcome_id)
+        if key in self.subscribed_markets:
+            self.subscribed_markets.remove(key)
+            logger.info("orderbook_unsubscribed", market_id=market_id, outcome_id=outcome_id)
+
+    def register_orderbook_handler(self, handler: Callable[[OrderbookSnapshot], None]) -> None:
+        """Register a callback for orderbook updates.
+
+        Args:
+            handler: Callback function receiving OrderbookSnapshot.
+        """
+        self.orderbook_handlers.append(handler)
+
+    def register_diff_handler(self, handler: Callable[[OrderbookDiff], None]) -> None:
+        """Register a callback for orderbook diffs.
+
+        Args:
+            handler: Callback function receiving OrderbookDiff.
+        """
+        self.diff_handlers.append(handler)
+
+    def register_trade_handler(self, handler: Callable[[TradeExecution], None]) -> None:
+        """Register a callback for trade executions.
+
+        Args:
+            handler: Callback function receiving TradeExecution.
+        """
+        self.trade_handlers.append(handler)
+
+    async def start(self) -> None:
+        """Start streaming orderbook updates via WebSocket."""
+        if self.running:
+            logger.warning("orderbook_streaming_already_running")
+            return
+
+        self.running = True
+
+        # Connect to WebSocket
+        try:
+            await self.websocket_client.connect(channel="market")
+
+            # Register WebSocket handlers
+            self.websocket_client.orderbook_update_handler = self._handle_orderbook_update
+            self.websocket_client.trade_update_handler = self._handle_trade_update
+
+            # Subscribe to all markets
+            for market_id, outcome_id in self.subscribed_markets:
+                await self.websocket_client.subscribe_orderbook(market_id, outcome_id)
+
+            logger.info("orderbook_streaming_started", markets_count=len(self.subscribed_markets))
+
+            # Start message loop
+            await self.websocket_client.listen()
+
+        except Exception as e:
+            logger.error("orderbook_streaming_failed", error=str(e), exc_info=True)
+            self.running = False
+            raise
+
+    async def stop(self) -> None:
+        """Stop streaming."""
+        if not self.running:
+            return
+
+        self.running = False
+
+        # Disconnect WebSocket
+        if self.websocket_client:
+            await self.websocket_client.disconnect()
+
+        logger.info("orderbook_streaming_stopped")
+
+    def _handle_orderbook_update(self, data: dict) -> None:
+        """Handle orderbook update from WebSocket.
+
+        Args:
+            data: WebSocket message data.
+        """
+        try:
+            # Parse orderbook data
+            snapshot = self._parse_orderbook_data(data)
+
+            if not snapshot:
+                return
+
+            key = (snapshot.market_id, snapshot.outcome_id)
+
+            # Check if subscribed
+            if key not in self.subscribed_markets:
+                return
+
+            # Calculate depth metrics
+            snapshot.calculate_depth_metrics()
+
+            # Get previous snapshot for diff calculation
+            history = self.snapshot_history.get(key, deque())
+            prev_snapshot = history[-1] if history else None
+
+            # Calculate diff
+            diff = OrderbookDiff(
+                market_id=snapshot.market_id,
+                outcome_id=snapshot.outcome_id,
+                timestamp=snapshot.timestamp,
+                prev_snapshot=prev_snapshot,
+                current_snapshot=snapshot,
+            )
+
+            # Store snapshot in history
+            history.append(snapshot)
+            self.snapshot_history[key] = history
+
+            # Store in database (async in background)
+            asyncio.create_task(self._store_snapshot(snapshot))
+
+            # Notify handlers
+            for handler in self.orderbook_handlers:
+                try:
+                    handler(snapshot)
+                except Exception as e:
+                    logger.error("orderbook_handler_failed", error=str(e))
+
+            for handler in self.diff_handlers:
+                try:
+                    handler(diff)
+                except Exception as e:
+                    logger.error("diff_handler_failed", error=str(e))
+
+        except Exception as e:
+            logger.error("orderbook_update_processing_failed", error=str(e), exc_info=True)
+
+    def _handle_trade_update(self, data: dict) -> None:
+        """Handle trade execution from WebSocket.
+
+        Args:
+            data: WebSocket message data.
+        """
+        try:
+            # Parse trade execution data
+            trade = self._parse_trade_data(data)
+
+            if not trade:
+                return
+
+            key = (trade.market_id, trade.outcome_id)
+
+            # Check if subscribed
+            if key not in self.subscribed_markets:
+                return
+
+            # Notify handlers
+            for handler in self.trade_handlers:
+                try:
+                    handler(trade)
+                except Exception as e:
+                    logger.error("trade_handler_failed", error=str(e))
+
+            logger.debug(
+                "trade_execution_received",
+                market_id=trade.market_id,
+                side=trade.side,
+                price=str(trade.price),
+                size=str(trade.size),
+            )
+
+        except Exception as e:
+            logger.error("trade_update_processing_failed", error=str(e), exc_info=True)
+
+    def _parse_orderbook_data(self, data: dict) -> Optional[OrderbookSnapshot]:
+        """Parse orderbook data from WebSocket message.
+
+        Args:
+            data: Raw WebSocket data.
+
+        Returns:
+            OrderbookSnapshot or None if parsing failed.
+        """
+        try:
+            # Extract fields from WebSocket message
+            # Format may vary based on Polymarket WebSocket spec
+            market_id = data.get("market")
+            outcome_id = data.get("asset_id")  # Token ID
+
+            if not market_id or not outcome_id:
+                return None
+
+            bids = data.get("bids", [])
+            asks = data.get("asks", [])
+
+            # Parse bids and asks
+            parsed_bids = [{"price": Decimal(str(b["price"])), "size": Decimal(str(b["size"]))} for b in bids]
+            parsed_asks = [{"price": Decimal(str(a["price"])), "size": Decimal(str(a["size"]))} for a in asks]
+
+            # Get best bid/ask
+            best_bid_price = Decimal(str(bids[0]["price"])) if bids else None
+            best_bid_size = Decimal(str(bids[0]["size"])) if bids else None
+            best_ask_price = Decimal(str(asks[0]["price"])) if asks else None
+            best_ask_size = Decimal(str(asks[0]["size"])) if asks else None
+
+            snapshot = OrderbookSnapshot(
+                market_id=market_id,
+                outcome_id=outcome_id,
+                timestamp=datetime.utcnow(),
+                best_bid_price=best_bid_price,
+                best_bid_size=best_bid_size,
+                best_ask_price=best_ask_price,
+                best_ask_size=best_ask_size,
+                bids=parsed_bids,
+                asks=parsed_asks,
+            )
+
+            # Calculate spread and midpoint
+            snapshot.spread = snapshot.calculate_spread()
+            snapshot.midpoint = snapshot.calculate_midpoint()
+
+            return snapshot
+
+        except Exception as e:
+            logger.error("orderbook_parsing_failed", error=str(e), data=data)
+            return None
+
+    def _parse_trade_data(self, data: dict) -> Optional[TradeExecution]:
+        """Parse trade execution data from WebSocket message.
+
+        Args:
+            data: Raw WebSocket data.
+
+        Returns:
+            TradeExecution or None if parsing failed.
+        """
+        try:
+            market_id = data.get("market")
+            outcome_id = data.get("asset_id")
+            side = data.get("side", "").upper()
+            price = Decimal(str(data.get("price", 0)))
+            size = Decimal(str(data.get("size", 0)))
+            trade_id = data.get("id")
+
+            if not market_id or not outcome_id or not side:
+                return None
+
+            return TradeExecution(
+                market_id=market_id,
+                outcome_id=outcome_id,
+                timestamp=datetime.utcnow(),
+                side=side,
+                price=price,
+                size=size,
+                trade_id=trade_id,
+            )
+
+        except Exception as e:
+            logger.error("trade_parsing_failed", error=str(e), data=data)
+            return None
+
+    async def _store_snapshot(self, snapshot: OrderbookSnapshot) -> None:
+        """Store snapshot in database (async).
+
+        Args:
+            snapshot: Orderbook snapshot to store.
+        """
+        try:
+            with self.database.session() as session:
+                repo = OrderbookSnapshotRepository(session)
+                repo.create(snapshot)
+        except Exception as e:
+            logger.error("snapshot_storage_failed", error=str(e))
+
+    def get_latest_snapshot(self, market_id: str, outcome_id: str) -> Optional[OrderbookSnapshot]:
+        """Get latest orderbook snapshot from memory.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+
+        Returns:
+            Latest snapshot or None if not available.
+        """
+        key = (market_id, outcome_id)
+        history = self.snapshot_history.get(key)
+        return history[-1] if history else None
+
+    def get_snapshot_history(
+        self, market_id: str, outcome_id: str, limit: int = 100
+    ) -> list[OrderbookSnapshot]:
+        """Get recent snapshot history from memory.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+            limit: Maximum number of snapshots to return.
+
+        Returns:
+            List of recent snapshots (newest first).
+        """
+        key = (market_id, outcome_id)
+        history = self.snapshot_history.get(key, deque())
+        # Return newest first
+        return list(reversed(list(history)))[:limit]

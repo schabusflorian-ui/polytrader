@@ -98,3 +98,47 @@ def test_settings() -> Generator[Settings, None, None]:
     os.environ.clear()
     os.environ.update(original_env)
     reload_settings()
+
+
+def pytest_configure(config):
+    """Configure pytest markers."""
+    config.addinivalue_line(
+        "markers", "network: marks tests as requiring network access (deselect with '-m \"not network\"')"
+    )
+    config.addinivalue_line(
+        "markers", "kelly: marks tests that use kelly engine (may segfault on macOS, skip with '-m \"not kelly\"')"
+    )
+    config.addinivalue_line(
+        "markers", "integration: marks tests as integration tests"
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    """Automatically mark tests based on their location and imports."""
+    # Check if network access is disabled
+    skip_network = os.getenv("SKIP_NETWORK_TESTS", "false").lower() == "true"
+    skip_kelly = os.getenv("SKIP_KELLY_TESTS", "false").lower() == "true"
+    
+    for item in items:
+        # Mark integration tests
+        if "integration" in str(item.fspath):
+            item.add_marker(pytest.mark.integration)
+        
+        # Mark network tests (tests that import API clients)
+        if any(keyword in str(item.fspath) for keyword in ["ingestion", "api", "websocket", "clob", "gamma", "data"]):
+            if "integration" in str(item.fspath):
+                item.add_marker(pytest.mark.network)
+        
+        # Mark kelly tests
+        if "kelly" in str(item.fspath) or "kelly" in str(item.name):
+            item.add_marker(pytest.mark.kelly)
+        
+        # Skip network tests if SKIP_NETWORK_TESTS is set
+        if skip_network and "network" in [mark.name for mark in item.iter_markers()]:
+            skip_marker = pytest.mark.skip(reason="Network tests disabled via SKIP_NETWORK_TESTS")
+            item.add_marker(skip_marker)
+        
+        # Skip kelly tests if SKIP_KELLY_TESTS is set
+        if skip_kelly and "kelly" in [mark.name for mark in item.iter_markers()]:
+            skip_marker = pytest.mark.skip(reason="Kelly tests disabled via SKIP_KELLY_TESTS")
+            item.add_marker(skip_marker)

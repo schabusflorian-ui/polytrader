@@ -1,0 +1,674 @@
+"""
+Microstructure-based trading strategies.
+
+Strategies that exploit orderbook microstructure signals:
+- Imbalance reversion
+- Informed flow following
+- Liquidity provision
+- Quote stuffing detection
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+
+from polytrader.core.logging import get_logger
+from polytrader.data.ingestion.orderbook_streaming import OrderbookStreamingService
+from polytrader.signals.polymarket.orderbook_analyzer import (
+    OrderbookAnalyzer,
+    OrderbookSignals,
+    LiquidityEvent,
+    FlowToxicity,
+    HiddenOrderSignal,
+)
+from polytrader.signals.polymarket.strategies.base_strategy import (
+    BaseStrategy,
+    Signal,
+    StrategyResult,
+)
+from polytrader.signals.polymarket.strategies.market_data import MarketData
+from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class MicrostructureSignal:
+    """Microstructure-based signal with detailed reasoning."""
+    
+    signal: Signal
+    microstructure_signals: Optional[OrderbookSignals]
+    liquidity_events: list[LiquidityEvent]
+    toxicity: Optional[FlowToxicity]
+    hidden_orders: list[HiddenOrderSignal]
+    reasoning: list[str]
+
+
+class ImbalanceReversionStrategy(BaseStrategy):
+    """
+    Trade against extreme order imbalances (mean reversion).
+    
+    Core Thesis:
+    - Extreme orderbook imbalances often revert to balance
+    - Large one-sided depth suggests temporary mispricing
+    - Works best in liquid markets with no new information
+    
+    Entry Signals:
+    - Extreme imbalance (>3:1 ratio) on one side
+    - No recent large liquidity events (avoid manipulation)
+    - Low flow toxicity (no informed trading)
+    - Stable spread (not widening)
+    
+    Edge Requirements:
+    - Orderbook imbalance > 3:1
+    - Flow toxicity < 0.4 (mostly uninformed flow)
+    - Spread < 3%
+    - No large liquidity removals in last 5 minutes
+    - Time to close: 6-48 hours
+    
+    Exit Signals:
+    - Imbalance normalizes (<1.5:1)
+    - Liquidity event on our side (support/resistance)
+    - Toxicity spikes (informed traders entering)
+    - Target profit reached (0.5-2%)
+    - Stop loss (0.3%)
+    """
+    
+    @property
+    def name(self) -> str:
+        return "imbalance_reversion"
+    
+    @property
+    def version(self) -> str:
+        return "1.0.0"
+    
+    # Thresholds
+    MIN_IMBALANCE_RATIO = 3.0  # Minimum for entry (3:1)
+    NORMALIZE_IMBALANCE_RATIO = 1.5  # Exit when imbalance normalizes
+    MAX_TOXICITY_SCORE = 0.4  # Maximum flow toxicity for entry
+    MAX_SPREAD_PCT = 3.0  # Maximum spread (3%)
+    MIN_TIME_TO_CLOSE_HOURS = 6
+    MAX_TIME_TO_CLOSE_HOURS = 48
+    
+    # P&L targets
+    TARGET_PROFIT_MIN = 0.005  # 0.5%
+    TARGET_PROFIT_MAX = 0.02  # 2%
+    STOP_LOSS = 0.003  # 0.3%
+    
+    def __init__(
+        self,
+        orderbook_analyzer: Optional[OrderbookAnalyzer] = None,
+        streaming_service: Optional[OrderbookStreamingService] = None,
+    ):
+        """Initialize strategy."""
+        self.orderbook_analyzer = orderbook_analyzer or OrderbookAnalyzer(
+            streaming_service=streaming_service
+        )
+        self.streaming_service = streaming_service
+        
+        # Track active positions
+        self.active_positions: dict[tuple[str, str], MicrostructureSignal] = {}
+    
+    def analyze(
+        self,
+        market,
+        market_data: MarketData,
+        context: StrategyContext,
+    ) -> StrategyResult:
+        """Generate mean reversion signals from orderbook imbalances."""
+        
+        signals = []
+        reasoning = []
+        
+        try:
+            market_id = context.market.id
+            outcome_id = context.outcome.id
+            key = (market_id, outcome_id)
+            
+            # Get comprehensive microstructure analysis
+            ob_signals = self.orderbook_analyzer.analyze_order_book(market_id, outcome_id)
+            if not ob_signals:
+                return StrategyResult(signals=[], metadata={"reasoning": ["No orderbook data"]})
+            
+            # Check if we have an active position
+            if key in self.active_positions:
+                exit_signal = self._check_exit_conditions(
+                    context, market_data, ob_signals
+                )
+                if exit_signal:
+                    signals.append(exit_signal.signal)
+                    reasoning.extend(exit_signal.reasoning)
+                    del self.active_positions[key]
+                
+                return StrategyResult(signals=signals, metadata={"reasoning": reasoning})
+            
+            # Check entry conditions
+            entry_signal = self._check_entry_conditions(
+                context, market_data, ob_signals
+            )
+            
+            if entry_signal:
+                signals.append(entry_signal.signal)
+                reasoning.extend(entry_signal.reasoning)
+                self.active_positions[key] = entry_signal
+            
+        except Exception as e:
+            logger.error(
+                "imbalance_reversion_failed",
+                market_id=context.market.id,
+                error=str(e)
+            )
+            reasoning.append(f"Error: {str(e)}")
+        
+        return StrategyResult(signals=signals, metadata={"reasoning": reasoning})
+    
+    def _check_entry_conditions(
+        self,
+        context: StrategyContext,
+        market_data: MarketData,
+        ob_signals: OrderbookSignals,
+    ) -> Optional[MicrostructureSignal]:
+        """Check if entry conditions are met."""
+        
+        reasoning = []
+        market_id = context.market.id
+        outcome_id = context.outcome.id
+        
+        # 1. Check time to close
+        if context.hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
+            reasoning.append(f"Too close to resolution ({context.hours_to_close:.1f}h)")
+            return None
+        
+        if context.hours_to_close > self.MAX_TIME_TO_CLOSE_HOURS:
+            reasoning.append(f"Too far from resolution ({context.hours_to_close:.1f}h)")
+            return None
+        
+        # 2. Check imbalance (must be extreme)
+        imbalance = ob_signals.imbalance_ratio
+        
+        if imbalance < self.MIN_IMBALANCE_RATIO and imbalance > (1.0 / self.MIN_IMBALANCE_RATIO):
+            reasoning.append(f"Imbalance not extreme enough ({imbalance:.2f})")
+            return None
+        
+        # 3. Check spread (must be reasonable)
+        if ob_signals.spread_pct > self.MAX_SPREAD_PCT:
+            reasoning.append(f"Spread too wide ({ob_signals.spread_pct:.2f}%)")
+            return None
+        
+        # 4. Check flow toxicity (want uninformed flow only)
+        toxicity = self.orderbook_analyzer.calculate_flow_toxicity(market_id, outcome_id)
+        if toxicity and toxicity.toxicity_score > self.MAX_TOXICITY_SCORE:
+            reasoning.append(f"Flow too toxic ({toxicity.toxicity_score:.2f})")
+            return None
+        
+        # 5. Check for recent liquidity events (avoid manipulation)
+        liquidity_events = self.orderbook_analyzer.detect_liquidity_events(
+            market_id, outcome_id, lookback_window=5
+        )
+        
+        recent_removals = [
+            e for e in liquidity_events
+            if e.event_type == "REMOVE" and
+               (datetime.utcnow() - e.timestamp).total_seconds() < 300
+        ]
+        
+        if recent_removals:
+            reasoning.append(f"Recent liquidity removal detected ({len(recent_removals)})")
+            return None
+        
+        # Determine direction (fade the imbalance)
+        if imbalance > self.MIN_IMBALANCE_RATIO:
+            # Too much bid depth -> SELL
+            direction = "SELL"
+            confidence = min((imbalance - self.MIN_IMBALANCE_RATIO) / 2.0, 1.0)
+            reasoning.append(f"Extreme bid imbalance ({imbalance:.2f}:1) -> SELL")
+        else:
+            # Too much ask depth -> BUY
+            direction = "BUY"
+            confidence = min((1.0/imbalance - self.MIN_IMBALANCE_RATIO) / 2.0, 1.0)
+            reasoning.append(f"Extreme ask imbalance (1:{1.0/imbalance:.2f}) -> BUY")
+        
+        # Adjust confidence based on other factors
+        if toxicity:
+            confidence *= (1.0 - toxicity.toxicity_score * 0.5)
+            reasoning.append(f"Toxicity adjustment: {toxicity.toxicity_score:.2f}")
+        
+        if ob_signals.spread_pct > 1.0:
+            confidence *= (1.0 - ob_signals.spread_pct / 100.0)
+            reasoning.append(f"Spread adjustment: {ob_signals.spread_pct:.2f}%")
+        
+        confidence = max(0.4, min(confidence, 0.9))
+        
+        # Create signal
+        signal = Signal(
+            market_id=market_id,
+            outcome_id=outcome_id,
+            direction=direction,
+            confidence=confidence,
+            strategy_name=self.name,
+            timestamp=datetime.utcnow(),
+            metadata={
+                "imbalance_ratio": imbalance,
+                "spread_pct": ob_signals.spread_pct,
+                "toxicity_score": toxicity.toxicity_score if toxicity else None,
+                "signal_type": "ENTRY"
+            }
+        )
+        
+        reasoning.append(f"✓ Entry signal: {direction} @ {confidence:.2f} confidence")
+        
+        return MicrostructureSignal(
+            signal=signal,
+            microstructure_signals=ob_signals,
+            liquidity_events=liquidity_events,
+            toxicity=toxicity,
+            hidden_orders=[],
+            reasoning=reasoning
+        )
+    
+    def _check_exit_conditions(
+        self,
+        context: StrategyContext,
+        market_data: MarketData,
+        ob_signals: OrderbookSignals,
+    ) -> Optional[MicrostructureSignal]:
+        """Check if exit conditions are met."""
+        
+        reasoning = []
+        market_id = context.market.id
+        outcome_id = context.outcome.id
+        key = (market_id, outcome_id)
+        
+        entry_signal = self.active_positions.get(key)
+        if not entry_signal:
+            return None
+        
+        # 1. Check if imbalance normalized
+        imbalance = ob_signals.imbalance_ratio
+        
+        if self.NORMALIZE_IMBALANCE_RATIO < imbalance < (1.0 / self.NORMALIZE_IMBALANCE_RATIO):
+            reasoning.append(f"✓ Imbalance normalized ({imbalance:.2f})")
+            
+            # Exit with opposite direction
+            exit_direction = "BUY" if entry_signal.signal.direction == "SELL" else "SELL"
+            
+            signal = Signal(
+                market_id=market_id,
+                outcome_id=outcome_id,
+                direction=exit_direction,
+                confidence=0.8,
+                strategy_name=self.name,
+                timestamp=datetime.utcnow(),
+                metadata={
+                    "signal_type": "EXIT",
+                    "exit_reason": "imbalance_normalized"
+                }
+            )
+            
+            return MicrostructureSignal(
+                signal=signal,
+                microstructure_signals=ob_signals,
+                liquidity_events=[],
+                toxicity=None,
+                hidden_orders=[],
+                reasoning=reasoning
+            )
+        
+        # 2. Check toxicity spike
+        toxicity = self.orderbook_analyzer.calculate_flow_toxicity(market_id, outcome_id)
+        if toxicity and toxicity.toxicity_score > 0.7:
+            reasoning.append(f"✓ Toxicity spike ({toxicity.toxicity_score:.2f}) - exit")
+            
+            exit_direction = "BUY" if entry_signal.signal.direction == "SELL" else "SELL"
+            
+            signal = Signal(
+                market_id=market_id,
+                outcome_id=outcome_id,
+                direction=exit_direction,
+                confidence=0.9,
+                strategy_name=self.name,
+                timestamp=datetime.utcnow(),
+                metadata={
+                    "signal_type": "EXIT",
+                    "exit_reason": "toxicity_spike"
+                }
+            )
+            
+            return MicrostructureSignal(
+                signal=signal,
+                microstructure_signals=ob_signals,
+                liquidity_events=[],
+                toxicity=toxicity,
+                hidden_orders=[],
+                reasoning=reasoning
+            )
+        
+        # 3. Check for large liquidity events
+        liquidity_events = self.orderbook_analyzer.detect_liquidity_events(
+            market_id, outcome_id, lookback_window=3
+        )
+        
+        large_events = [
+            e for e in liquidity_events
+            if abs(e.pct_change) > 20.0 and
+               (datetime.utcnow() - e.timestamp).total_seconds() < 60
+        ]
+        
+        if large_events:
+            reasoning.append(f"✓ Large liquidity event ({large_events[0].event_type})")
+            
+            exit_direction = "BUY" if entry_signal.signal.direction == "SELL" else "SELL"
+            
+            signal = Signal(
+                market_id=market_id,
+                outcome_id=outcome_id,
+                direction=exit_direction,
+                confidence=0.7,
+                strategy_name=self.name,
+                timestamp=datetime.utcnow(),
+                metadata={
+                    "signal_type": "EXIT",
+                    "exit_reason": "liquidity_event"
+                }
+            )
+            
+            return MicrostructureSignal(
+                signal=signal,
+                microstructure_signals=ob_signals,
+                liquidity_events=liquidity_events,
+                toxicity=toxicity,
+                hidden_orders=[],
+                reasoning=reasoning
+            )
+        
+        return None
+
+
+class InformedFlowFollowingStrategy(BaseStrategy):
+    """
+    Follow direction of informed/whale orders.
+    
+    Core Thesis:
+    - Informed traders (whales, insiders) have edge
+    - Following their flow can be profitable
+    - Must distinguish informed from noise
+    
+    Entry Signals:
+    - High informed trading score (>0.7)
+    - Consistent directional flow
+    - Large orders detected
+    - Low flow toxicity initially, then spike (informed entering)
+    - Hidden orders detected on one side
+    
+    Edge Requirements:
+    - Informed score > 0.7
+    - Net flow in consistent direction
+    - Large order activity (>$1000)
+    - Time to close: 12-72 hours (enough time for thesis to play out)
+    
+    Exit Signals:
+    - Informed score drops
+    - Flow reverses direction
+    - Target profit reached (1-5%)
+    - Stop loss (0.5%)
+    """
+    
+    @property
+    def name(self) -> str:
+        return "informed_flow_following"
+    
+    @property
+    def version(self) -> str:
+        return "1.0.0"
+    
+    # Thresholds
+    MIN_INFORMED_SCORE = 0.7
+    MIN_NET_FLOW = 0.3  # 30% directional bias
+    MIN_LARGE_ORDERS = 2
+    MIN_TIME_TO_CLOSE_HOURS = 12
+    MAX_TIME_TO_CLOSE_HOURS = 72
+    
+    # P&L targets
+    TARGET_PROFIT_MIN = 0.01  # 1%
+    TARGET_PROFIT_MAX = 0.05  # 5%
+    STOP_LOSS = 0.005  # 0.5%
+    
+    def __init__(
+        self,
+        orderbook_analyzer: Optional[OrderbookAnalyzer] = None,
+        streaming_service: Optional[OrderbookStreamingService] = None,
+    ):
+        """Initialize strategy."""
+        self.orderbook_analyzer = orderbook_analyzer or OrderbookAnalyzer(
+            streaming_service=streaming_service
+        )
+        self.streaming_service = streaming_service
+        self.active_positions: dict[tuple[str, str], MicrostructureSignal] = {}
+    
+    def analyze(
+        self,
+        market,
+        market_data: MarketData,
+        context: StrategyContext,
+    ) -> StrategyResult:
+        """Generate signals following informed order flow."""
+        
+        signals = []
+        reasoning = []
+        
+        try:
+            market_id = context.market.id
+            outcome_id = context.outcome.id
+            key = (market_id, outcome_id)
+            
+            # Get microstructure analysis
+            ob_signals = self.orderbook_analyzer.analyze_order_book(market_id, outcome_id)
+            if not ob_signals:
+                return StrategyResult(signals=[], metadata={"reasoning": ["No orderbook data"]})
+            
+            # Check if we have active position
+            if key in self.active_positions:
+                exit_signal = self._check_exit_conditions_informed(
+                    context, market_data, ob_signals
+                )
+                if exit_signal:
+                    signals.append(exit_signal.signal)
+                    reasoning.extend(exit_signal.reasoning)
+                    del self.active_positions[key]
+                
+                return StrategyResult(signals=signals, metadata={"reasoning": reasoning})
+            
+            # Check entry conditions
+            entry_signal = self._check_entry_conditions_informed(
+                context, market_data, ob_signals
+            )
+            
+            if entry_signal:
+                signals.append(entry_signal.signal)
+                reasoning.extend(entry_signal.reasoning)
+                self.active_positions[key] = entry_signal
+            
+        except Exception as e:
+            logger.error(
+                "informed_flow_failed",
+                market_id=context.market.id,
+                error=str(e)
+            )
+            reasoning.append(f"Error: {str(e)}")
+        
+        return StrategyResult(signals=signals, metadata={"reasoning": reasoning})
+    
+    def _check_entry_conditions_informed(
+        self,
+        context: StrategyContext,
+        market_data: MarketData,
+        ob_signals: OrderbookSignals,
+    ) -> Optional[MicrostructureSignal]:
+        """Check if informed flow entry conditions are met."""
+        
+        reasoning = []
+        market_id = context.market.id
+        outcome_id = context.outcome.id
+        
+        # 1. Check time to close
+        if context.hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
+            reasoning.append(f"Too close to resolution ({context.hours_to_close:.1f}h)")
+            return None
+        
+        if context.hours_to_close > self.MAX_TIME_TO_CLOSE_HOURS:
+            reasoning.append(f"Too far from resolution ({context.hours_to_close:.1f}h)")
+            return None
+        
+        # 2. Check informed trading score
+        if ob_signals.informed_score < self.MIN_INFORMED_SCORE:
+            reasoning.append(f"Informed score too low ({ob_signals.informed_score:.2f})")
+            return None
+        
+        # 3. Check net flow (must be directional)
+        if abs(ob_signals.net_flow) < self.MIN_NET_FLOW:
+            reasoning.append(f"Flow not directional enough ({ob_signals.net_flow:.2f})")
+            return None
+        
+        # 4. Check large order activity
+        if ob_signals.large_order_count < self.MIN_LARGE_ORDERS:
+            reasoning.append(f"Insufficient large orders ({ob_signals.large_order_count})")
+            return None
+        
+        # 5. Detect hidden orders (additional confirmation)
+        hidden_orders = self.orderbook_analyzer.detect_hidden_orders(market_id, outcome_id)
+        
+        # Determine direction (follow the flow)
+        direction = "BUY" if ob_signals.net_flow > 0 else "SELL"
+        
+        # Calculate confidence
+        confidence = (
+            ob_signals.informed_score * 0.5 +
+            abs(ob_signals.net_flow) * 0.3 +
+            min(ob_signals.large_order_count / 5.0, 1.0) * 0.2
+        )
+        
+        # Boost confidence if hidden orders align
+        if hidden_orders:
+            aligned_hidden = [
+                h for h in hidden_orders
+                if (h.side == "BID" and direction == "BUY") or
+                   (h.side == "ASK" and direction == "SELL")
+            ]
+            if aligned_hidden:
+                confidence = min(confidence * 1.2, 0.95)
+                reasoning.append(f"Hidden orders detected on {direction} side")
+        
+        confidence = max(0.5, min(confidence, 0.95))
+        
+        reasoning.append(f"✓ Informed flow detected: {direction}")
+        reasoning.append(f"  - Informed score: {ob_signals.informed_score:.2f}")
+        reasoning.append(f"  - Net flow: {ob_signals.net_flow:.2f}")
+        reasoning.append(f"  - Large orders: {ob_signals.large_order_count}")
+        reasoning.append(f"  - Confidence: {confidence:.2f}")
+        
+        # Create signal
+        signal = Signal(
+            market_id=market_id,
+            outcome_id=outcome_id,
+            direction=direction,
+            confidence=confidence,
+            strategy_name=self.name,
+            timestamp=datetime.utcnow(),
+            metadata={
+                "informed_score": ob_signals.informed_score,
+                "net_flow": ob_signals.net_flow,
+                "large_orders": ob_signals.large_order_count,
+                "hidden_orders": len(hidden_orders),
+                "signal_type": "ENTRY"
+            }
+        )
+        
+        return MicrostructureSignal(
+            signal=signal,
+            microstructure_signals=ob_signals,
+            liquidity_events=[],
+            toxicity=None,
+            hidden_orders=hidden_orders,
+            reasoning=reasoning
+        )
+    
+    def _check_exit_conditions_informed(
+        self,
+        context: StrategyContext,
+        market_data: MarketData,
+        ob_signals: OrderbookSignals,
+    ) -> Optional[MicrostructureSignal]:
+        """Check if informed flow exit conditions are met."""
+        
+        reasoning = []
+        market_id = context.market.id
+        outcome_id = context.outcome.id
+        key = (market_id, outcome_id)
+        
+        entry_signal = self.active_positions.get(key)
+        if not entry_signal:
+            return None
+        
+        # 1. Check if informed score dropped
+        if ob_signals.informed_score < 0.5:
+            reasoning.append(f"✓ Informed score dropped ({ob_signals.informed_score:.2f})")
+            
+            exit_direction = "BUY" if entry_signal.signal.direction == "SELL" else "SELL"
+            
+            signal = Signal(
+                market_id=market_id,
+                outcome_id=outcome_id,
+                direction=exit_direction,
+                confidence=0.8,
+                strategy_name=self.name,
+                timestamp=datetime.utcnow(),
+                metadata={
+                    "signal_type": "EXIT",
+                    "exit_reason": "informed_score_dropped"
+                }
+            )
+            
+            return MicrostructureSignal(
+                signal=signal,
+                microstructure_signals=ob_signals,
+                liquidity_events=[],
+                toxicity=None,
+                hidden_orders=[],
+                reasoning=reasoning
+            )
+        
+        # 2. Check if flow reversed
+        entry_direction = entry_signal.signal.direction
+        current_flow_direction = "BUY" if ob_signals.net_flow > 0 else "SELL"
+        
+        if entry_direction != current_flow_direction and abs(ob_signals.net_flow) > 0.2:
+            reasoning.append(f"✓ Flow reversed ({ob_signals.net_flow:.2f})")
+            
+            exit_direction = "BUY" if entry_direction == "SELL" else "SELL"
+            
+            signal = Signal(
+                market_id=market_id,
+                outcome_id=outcome_id,
+                direction=exit_direction,
+                confidence=0.9,
+                strategy_name=self.name,
+                timestamp=datetime.utcnow(),
+                metadata={
+                    "signal_type": "EXIT",
+                    "exit_reason": "flow_reversed"
+                }
+            )
+            
+            return MicrostructureSignal(
+                signal=signal,
+                microstructure_signals=ob_signals,
+                liquidity_events=[],
+                toxicity=None,
+                hidden_orders=[],
+                reasoning=reasoning
+            )
+        
+        return None

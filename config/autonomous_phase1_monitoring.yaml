@@ -1,0 +1,54 @@
+# PHASE 1: MONITORING ONLY
+# Duration: Week 1
+# Goal: Collect baseline performance data
+
+autonomous_optimization:
+  enabled: true
+  
+  # PHASE 1: Enable monitoring ONLY
+  live_monitoring:
+    enabled: true
+    update_frequency: "on_trade"
+    rolling_windows: [3600, 86400, 604800, 2592000]  # 1h, 1d, 7d, 30d
+    persist_to_database: true
+    
+    # Conservative alert thresholds (won't trigger actions in Phase 1)
+    alert_thresholds:
+      min_sharpe: 0.3
+      max_drawdown: 0.40
+      min_win_rate: 0.35
+      max_loss_streak: 10
+      min_trades_for_alert: 20
+  
+  # PHASE 1: Disable all automation
+  ranking_loop:
+    enabled: false
+  
+  ab_testing:
+    enabled: false
+  
+  online_learning:
+    enabled: false
+  
+  regime_detection:
+    enabled: false
+  
+  bandit:
+    enabled: false
+  
+  feedback_control:
+    enabled: false
+
+# What to expect in Phase 1:
+# ✅ Trade-by-trade performance tracking
+# ✅ Rolling metrics calculation (1h, 24h, 7d, 30d)
+# ✅ Database persistence
+# ✅ Alert detection (logged only, no actions)
+# ❌ No automated actions
+# ❌ No capital reallocation
+# ❌ No strategy changes
+
+# How to monitor:
+# 1. Check logs: grep "live_monitor" logs/polytrader.log
+# 2. Query metrics: sqlite3 polytrader.db "SELECT * FROM live_strategy_metrics ORDER BY timestamp DESC LIMIT 10;"
+# 3. View alerts: sqlite3 polytrader.db "SELECT * FROM performance_alerts ORDER BY timestamp DESC;"

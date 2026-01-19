@@ -7,6 +7,7 @@ This package provides the fundamental building blocks for the polytrader system:
 - Domain models (OHLCVBar, Order, Position, Trade, Signal, Account)
 """
 
+from polytrader.core.cache import Cache, InMemoryCache, RedisCache, get_cache, reset_cache
 from polytrader.core.config import Settings, get_settings, reload_settings
 from polytrader.core.logging import (
     get_logger,
@@ -39,7 +40,16 @@ from polytrader.core.models import (
     Signal,
     Trade,
 )
+from polytrader.core.models_polymarket import (
+    Market,
+    MarketStatus,
+    MarketType,
+    OrderbookSnapshot,
+    Outcome,
+)
 from polytrader.core.types import (
+    MarketID,
+    OutcomeID,
     OrderSide,
     OrderStatus,
     OrderType,
@@ -50,6 +60,12 @@ from polytrader.core.types import (
 )
 
 __all__ = [
+    # Cache
+    "Cache",
+    "InMemoryCache",
+    "RedisCache",
+    "get_cache",
+    "reset_cache",
     # Configuration
     "Settings",
     "get_settings",
@@ -62,6 +78,8 @@ __all__ = [
     "log_state_change",
     # Types
     "Symbol",
+    "MarketID",
+    "OutcomeID",
     "OrderSide",
     "OrderType",
     "OrderStatus",
@@ -90,4 +108,10 @@ __all__ = [
     "Trade",
     "Signal",
     "Account",
+    # Polymarket Models
+    "Market",
+    "MarketStatus",
+    "MarketType",
+    "Outcome",
+    "OrderbookSnapshot",
 ]

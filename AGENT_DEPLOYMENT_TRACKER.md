@@ -178,6 +178,94 @@ python scripts/backtest_cli.py backtest list-strategies
 
 ---
 
+### Agent Kelly: Advanced Kelly Bet Sizing Engine
+
+**Status**: ✅ Deployed to GitHub  
+**Feature Flag**: `USE_KELLY_BET_SIZING` (default: OFF)  
+**Risk Level**: LOW (tested, flag-controlled, backward compatible)
+
+**What's Deployed**:
+- ✅ 13 Kelly engine core components (config, engine, calculators, managers, optimizers)
+- ✅ Price-based correlation estimation (Agent 11 integration)
+- ✅ Database-backed correlation storage and retrieval
+- ✅ Category/keyword-based correlation defaults
+- ✅ Liquidity analysis with orderbook depth and slippage calculation
+- ✅ Robust Kelly calculator with probability calibration
+- ✅ Tail risk management (VaR, CVaR, fat-tail detection)
+- ✅ Orderbook-aware sizing with optimal entry calculation
+- ✅ CLV (Closing Line Value) tracking for bet skill assessment
+- ✅ Market regime detection (calm, volatile, crisis)
+- ✅ Bankroll management with Kelly number calculation
+- ✅ Portfolio optimization with correlation-aware sizing
+- ✅ Constraint enforcement (position limits, total exposure, drawdown)
+- ✅ Fractional Kelly scaling with uncertainty and confidence adjustments
+- ✅ Comprehensive metrics collection (118 unit tests passing)
+
+**What's Pending**:
+- [ ] Integration with SignalToOrderPipeline (bet sizing endpoint)
+- [ ] Integration with ResolutionMonitor (bet settlement tracking)
+- [ ] API endpoints for Kelly metrics and configuration
+- [ ] Frontend dashboard for Kelly performance visualization
+- [ ] Production validation with live markets
+- [ ] Performance tuning based on real-world data
+
+**To Enable**:
+```bash
+# Enable Kelly bet sizing
+export USE_KELLY_BET_SIZING=true
+
+# Optional: Configure Kelly parameters
+export KELLY_BASE_FRACTION=0.25  # Use 25% Kelly by default
+export KELLY_MAX_BET_FRACTION=0.10  # Max 10% per bet
+export KELLY_MAX_TOTAL_EXPOSURE=0.50  # Max 50% total exposure
+
+# Restart services
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+```
+
+**Monitoring**:
+```bash
+# Check Kelly metrics
+psql -d polytrader -c "SELECT position_id_1, position_id_2, correlation, calculation_timestamp FROM expert_metrics.portfolio_correlations ORDER BY calculation_timestamp DESC LIMIT 10;"
+
+# Monitor Kelly calculations
+tail -f logs/polytrader.log | grep "kelly_fraction"
+
+# Check CLV performance
+tail -f logs/polytrader.log | grep "clv_"
+
+# View regime detection
+tail -f logs/polytrader.log | grep "regime_detected"
+
+# Check tail risk adjustments
+tail -f logs/polytrader.log | grep "tail_adjusted"
+```
+
+**Rollback**:
+```bash
+export USE_KELLY_BET_SIZING=false
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+```
+
+**Documentation**: 
+- `docs/KELLY_BET_SIZING.md`
+- `docs/EXPERT_PANEL_REVIEW.md`
+- Test coverage: 118 unit tests in `tests/unit/test_kelly_*.py`
+
+**Key Features**:
+1. **Price-Based Correlation**: Uses actual OHLCV data to compute correlations between markets
+2. **Database Integration**: Stores and retrieves correlation matrices from expert_metrics schema
+3. **Tail Risk Management**: Adjusts Kelly fractions for fat-tailed distributions
+4. **Liquidity-Aware**: Accounts for orderbook depth, slippage, and market impact
+5. **Probability Calibration**: Calibrates raw probabilities based on historical strategy performance
+6. **CLV Tracking**: Measures betting skill by comparing entry vs closing prices
+7. **Regime Detection**: Adapts sizing based on market conditions (calm/volatile/crisis)
+8. **Portfolio Optimization**: Optimizes multi-bet portfolios accounting for correlations
+
+---
+
 ## Template for New Agents
 
 ### Agent XX: [Feature Name]
@@ -266,6 +354,8 @@ Centralized list of all feature flags:
 | `USE_UNIFIED_SIGNALS` | OFF | Agent 17 | Multi-source signal fusion | MINIMAL |
 | `UNIFIED_SIGNALS_TRAINING_MODE` | ON | Agent 17 | 50% position sizing for testing | MINIMAL |
 | N/A | N/A | Backtest | CLI tool (no runtime flag) | MINIMAL |
+| `USE_KELLY_BET_SIZING` | OFF | Agent Kelly | Advanced Kelly bet sizing | LOW |
+| `KELLY_BASE_FRACTION` | 0.25 | Agent Kelly | Base Kelly fraction multiplier | LOW |
 | | | | | |
 | _Add your flag here_ | | | | |
 

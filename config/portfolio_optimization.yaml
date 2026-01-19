@@ -1,0 +1,71 @@
+# Portfolio Optimization Configuration
+
+portfolio_optimization:
+  # HRP Engine Settings
+  hrp:
+    # Minimum weight per position (2% of portfolio)
+    min_weight: 0.02
+    
+    # Maximum weight per position (25% of portfolio)
+    max_weight: 0.25
+    
+    # Clustering method for hierarchical clustering
+    # Options: "single", "complete", "average", "ward"
+    # Recommendation: "single" for more conservative diversification
+    clustering_method: "single"
+    
+    # Enable HRP optimization (vs. fallback equal-weight)
+    enabled: true
+  
+  # Category Exposure Limits
+  category_limits:
+    # Maximum exposure per category
+    politics: 0.40  # 40% max
+    crypto: 0.35    # 35% max
+    sports: 0.30    # 30% max
+    entertainment: 0.25  # 25% max
+    economics: 0.35  # 35% max
+    
+    # Default max for unlisted categories
+    default: 0.40   # 40% max
+  
+  # Rebalancing Settings
+  rebalancing:
+    # Time-based rebalancing: Rebalance every N days
+    interval_days: 7
+    
+    # Variance-based rebalancing: Rebalance if portfolio variance increases by this %
+    variance_threshold: 0.20  # 20% increase
+    
+    # Drift-based rebalancing: Rebalance if weights drift by this amount
+    drift_threshold: 0.10  # 10% drift
+    
+    # Enable rebalancing (set to false to disable automatic rebalancing)
+    enabled: true
+  
+  # Integration with Kelly Engine
+  kelly_integration:
+    # How to combine HRP and Kelly sizing
+    # Options: "min" (take minimum), "hrp_only" (ignore Kelly), "kelly_only" (ignore HRP)
+    sizing_method: "min"
+    
+    # Fractional Kelly to apply (0.5 = half Kelly)
+    fractional_kelly: 0.5
+    
+    # Minimum position size as fraction of bankroll (1% min)
+    min_position_size: 0.01
+  
+  # Risk Management
+  risk:
+    # Maximum total portfolio exposure (100% = full bankroll)
+    max_total_exposure: 1.0
+    
+    # Maximum number of simultaneous positions (0 = unlimited)
+    max_positions: 0
+    
+    # Require minimum correlation data before using HRP
+    # If false, uses category-based correlation priors
+    require_correlation_data: false
+    
+    # Minimum price history days for volatility estimation
+    min_price_history_days: 7

@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+"""
+Ingest historical closed markets from Polymarket Gamma API.
+
+This script fetches markets from 2020-2021 that are already resolved,
+enabling immediate factor validation with real outcome data.
+
+Usage:
+    # Test with 50 markets
+    python scripts/ingest_historical_markets.py --limit 50 --test
+    
+    # Full ingestion of all historical markets
+    python scripts/ingest_historical_markets.py --limit 1000
+    
+    # Resume from offset
+    python scripts/ingest_historical_markets.py --limit 1000 --offset 500
+"""
+
+import argparse
+import json
+import sys
+import time
+import requests
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Dict, List, Any, Optional
+
+# Add src to path
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
+from polytrader.core.logging import get_logger, setup_logging
+from polytrader.core.models_polymarket import Market, MarketStatus, MarketType, Outcome
+from polytrader.data.storage import get_database, MarketRepository, OutcomeRepository
+
+setup_logging()
+logger = get_logger(__name__)
+
+
+def fetch_closed_markets_from_api(
+    limit: int = 100,
+    offset: int = 0,
+    category: Optional[str] = None,
+    base_url: str = "https://gamma-api.polymarket.com"
+) -> List[Dict[str, Any]]:
+    """
+    Fetch closed markets from Polymarket /markets API endpoint.
+    
+    Args:
+        limit: Maximum number of markets to fetch
+        offset: Starting offset for pagination
+        category: Filter by category (optional)
+        base_url: API base URL
+        
+    Returns:
+        List of market dictionaries from API
+    """
+    try:
+        params = {
+            "closed": "true",
+            "limit": limit,
+            "offset": offset
+        }
+        
+        if category:
+            params["category"] = category
+        
+        response = requests.get(
+            f"{base_url}/markets",
+            params=params,
+            timeout=30
+        )
+        
+        if response.status_code != 200:
+            logger.error("api_request_failed", status=response.status_code, category=category)
+            return []
+        
+        markets = response.json()
+        logger.info("api_markets_fetched", count=len(markets), offset=offset, category=category or "all")
+        return markets
+    
+    except Exception as e:
+        logger.error("api_fetch_failed", error=str(e), category=category, exc_info=True)
+        return []
+
+
+def parse_market_from_api(market_data: Dict[str, Any]) -> Optional[Market]:
+    """
+    Parse market data from API response into Market model.
+    
+    The API returns markets with integer IDs, but we need to use
+    a different ID format for our database (slug or condition_id).
+    
+    Args:
+        market_data: Market dictionary from API
+        
+    Returns:
+        Market model instance or None if parsing fails
+    """
+    try:
+        # Extract basic fields
+        api_id = market_data.get('id')
+        slug = market_data.get('slug')
+        question = market_data.get('question') or market_data.get('title', '')
+        
+        if not slug:
+            logger.warning("market_missing_slug", api_id=api_id)
+            return None
+        
+        # Use slug as our primary ID (compatible with our schema)
+        # This allows matching with existing markets if they exist
+        market_id = slug
+        
+        # Parse status
+        closed = market_data.get('closed', False)
+        if closed:
+            status = MarketStatus.CLOSED
+        else:
+            status = MarketStatus.OPEN
+        
+        # Parse timestamps
+        def parse_timestamp(ts_str: Optional[str]) -> Optional[datetime]:
+            if not ts_str:
+                return None
+            try:
+                from dateutil import parser
+                return parser.parse(ts_str)
+            except:
+                return None
+        
+        end_date = parse_timestamp(market_data.get('endDate'))
+        closed_time = parse_timestamp(market_data.get('closedTime'))
+        
+        # Create market model
+        market = Market(
+            id=market_id,
+            slug=slug,
+            question=question,
+            description=market_data.get('description'),
+            category=market_data.get('category'),
+            status=status,
+            market_type=MarketType.BINARY,  # Most markets are binary
+            start_date=parse_timestamp(market_data.get('startDate')),
+            end_date=end_date or closed_time,
+            resolution_date=closed_time,
+            resolved_outcome_id=None,  # Will be filled by backfill script
+            volume_total=Decimal(str(market_data.get('volume', 0))),
+            volume_24h=Decimal(str(market_data.get('volume24hr', 0))),
+            liquidity=Decimal(str(market_data.get('liquidity', 0))),
+        )
+        
+        return market
+    
+    except Exception as e:
+        logger.error(
+            "market_parse_failed",
+            api_id=market_data.get('id'),
+            error=str(e),
+            exc_info=True
+        )
+        return None
+
+
+def parse_outcomes_from_api(
+    market_data: Dict[str, Any],
+    market_id: str
+) -> List[Outcome]:
+    """
+    Parse outcomes from API market data.
+    
+    Args:
+        market_data: Market dictionary from API
+        market_id: Market ID (slug) in our database
+        
+    Returns:
+        List of Outcome models
+    """
+    outcomes = []
+    
+    try:
+        # Extract outcomes and prices
+        outcomes_raw = market_data.get('outcomes')
+        prices_raw = market_data.get('outcomePrices')
+        
+        if not outcomes_raw or not prices_raw:
+            logger.debug("market_missing_outcomes", market_id=market_id)
+            return []
+        
+        # Parse JSON if needed
+        outcomes_list = json.loads(outcomes_raw) if isinstance(outcomes_raw, str) else outcomes_raw
+        prices_list = json.loads(prices_raw) if isinstance(prices_raw, str) else prices_raw
+        
+        if not isinstance(outcomes_list, list) or not isinstance(prices_list, list):
+            return []
+        
+        # Create outcome models
+        for i, (outcome_name, price) in enumerate(zip(outcomes_list, prices_list)):
+            if not outcome_name or not isinstance(outcome_name, str):
+                continue
+            
+            # Parse price
+            try:
+                price_val = float(price) if isinstance(price, str) else price
+            except:
+                price_val = 0.0
+            
+            outcome = Outcome(
+                id=f"{market_id}-outcome-{i}",
+                market_id=market_id,
+                name=outcome_name.strip(),
+                clob_token_id=None,  # Not available in this endpoint
+                price=Decimal(str(price_val)),
+                resolved_price=None,  # Will be filled by backfill script
+                is_winning=None,  # Will be filled by backfill script
+            )
+            outcomes.append(outcome)
+        
+        return outcomes
+    
+    except Exception as e:
+        logger.error(
+            "outcomes_parse_failed",
+            market_id=market_id,
+            error=str(e),
+            exc_info=True
+        )
+        return []
+
+
+def ingest_historical_markets(
+    limit: int = 1000,
+    offset: int = 0,
+    test_mode: bool = False,
+    rate_limit_delay: float = 0.5,
+    categories: Optional[List[str]] = None,
+    target_per_category: Optional[int] = None
+) -> dict:
+    """
+    Ingest historical closed markets from API into database.
+    
+    Args:
+        limit: Maximum number of markets to process
+        offset: Starting offset for pagination
+        test_mode: If True, rollback at the end (for testing)
+        rate_limit_delay: Delay between API calls (seconds)
+        
+    Returns:
+        Statistics dictionary
+    """
+    db = get_database()
+    
+    stats = {
+        "api_markets_fetched": 0,
+        "markets_created": 0,
+        "markets_updated": 0,
+        "markets_skipped": 0,
+        "outcomes_created": 0,
+        "api_errors": 0,
+    }
+    
+    try:
+        logger.info(
+            "ingestion_started",
+            limit=limit,
+            offset=offset,
+            test_mode=test_mode
+        )
+        
+        # Fetch markets from API in batches
+        batch_size = 100
+        current_offset = offset
+        
+        while stats["api_markets_fetched"] < limit:
+            batch_limit = min(batch_size, limit - stats["api_markets_fetched"])
+            
+            logger.info("fetching_batch", offset=current_offset, limit=batch_limit)
+            
+            # Fetch batch from API
+            markets_data = fetch_closed_markets_from_api(
+                limit=batch_limit,
+                offset=current_offset
+            )
+            
+            if not markets_data:
+                logger.info("no_more_markets_from_api")
+                break
+            
+            stats["api_markets_fetched"] += len(markets_data)
+            
+            # Process batch
+            with db.session() as session:
+                market_repo = MarketRepository(session)
+                outcome_repo = OutcomeRepository(session)
+                
+                for market_data in markets_data:
+                    try:
+                        # Parse market
+                        market = parse_market_from_api(market_data)
+                        if not market:
+                            stats["api_errors"] += 1
+                            continue
+                        
+                        # Check if market already exists
+                        existing_market = market_repo.get(market.id)
+                        
+                        if existing_market:
+                            # Market already exists, skip
+                            stats["markets_skipped"] += 1
+                            logger.debug("market_already_exists", market_id=market.id)
+                            continue
+                        
+                        # Create new market
+                        db_market = market_repo.create(market)
+                        stats["markets_created"] += 1
+                        
+                        # Flush to ensure market is in DB before adding outcomes
+                        session.flush()
+                        
+                        # Parse and create outcomes
+                        outcomes = parse_outcomes_from_api(market_data, market.id)
+                        for outcome in outcomes:
+                            outcome_repo.get_or_create(outcome)
+                            stats["outcomes_created"] += 1
+                        
+                        logger.info(
+                            "market_ingested",
+                            market_id=market.id,
+                            question=market.question[:60],
+                            outcomes_count=len(outcomes)
+                        )
+                    
+                    except Exception as e:
+                        stats["api_errors"] += 1
+                        logger.error(
+                            "market_ingestion_failed",
+                            market_id=market_data.get('id'),
+                            error=str(e),
+                            exc_info=True
+                        )
+                        continue
+                
+                # Commit or rollback based on test mode
+                if test_mode:
+                    session.rollback()
+                    logger.info("test_mode_rollback")
+                else:
+                    session.commit()
+            
+            # Move to next batch
+            current_offset += batch_size
+            time.sleep(rate_limit_delay)
+        
+        logger.info("ingestion_completed", **stats)
+        return stats
+    
+    except Exception as e:
+        logger.error("ingestion_failed", error=str(e), exc_info=True)
+        raise
+
+
+def main():
+    """Main entry point."""
+    parser = argparse.ArgumentParser(
+        description="Ingest historical closed markets from Polymarket API"
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=1000,
+        help="Maximum number of markets to ingest (default: 1000)"
+    )
+    parser.add_argument(
+        "--offset",
+        type=int,
+        default=0,
+        help="Starting offset for pagination (default: 0)"
+    )
+    parser.add_argument(
+        "--test",
+        action="store_true",
+        help="Test mode - rollback changes at the end"
+    )
+    parser.add_argument(
+        "--rate-limit-delay",
+        type=float,
+        default=0.5,
+        help="Delay between API calls in seconds (default: 0.5)"
+    )
+    
+    args = parser.parse_args()
+    
+    print("=" * 80)
+    print("HISTORICAL MARKET INGESTION")
+    print("=" * 80)
+    print(f"\nLimit: {args.limit}")
+    print(f"Offset: {args.offset}")
+    print(f"Test Mode: {args.test}")
+    print(f"Rate Limit Delay: {args.rate_limit_delay}s")
+    print()
+    
+    try:
+        stats = ingest_historical_markets(
+            limit=args.limit,
+            offset=args.offset,
+            test_mode=args.test,
+            rate_limit_delay=args.rate_limit_delay
+        )
+        
+        print("\n" + "=" * 80)
+        print("INGESTION COMPLETE")
+        print("=" * 80)
+        print(f"API Markets Fetched: {stats['api_markets_fetched']}")
+        print(f"Markets Created:     {stats['markets_created']}")
+        print(f"Markets Updated:     {stats['markets_updated']}")
+        print(f"Markets Skipped:     {stats['markets_skipped']}")
+        print(f"Outcomes Created:    {stats['outcomes_created']}")
+        print(f"API Errors:          {stats['api_errors']}")
+        print("=" * 80)
+        
+        if args.test:
+            print("\n⚠️  TEST MODE - Changes were rolled back")
+        else:
+            print("\n✅ Markets ingested successfully")
+            print("\nNext Step: Run resolution backfill")
+            print("  python scripts/backfill_market_resolutions.py")
+        
+    except Exception as e:
+        print(f"\n❌ Ingestion failed: {e}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

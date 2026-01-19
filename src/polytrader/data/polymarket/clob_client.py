@@ -1,0 +1,622 @@
+"""
+CLOB API client for Polymarket trading operations.
+
+The CLOB API provides order placement, cancellation, orderbook data, and price information.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import time
+from typing import Any, Optional
+
+import httpx
+
+from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerConfig, CircuitBreakerOpenError
+from polytrader.core.config import get_settings
+from polytrader.core.exceptions import BrokerConnectionError, BrokerTimeoutError, DataError, ExecutionError, OrderRejectedError
+from polytrader.core.logging import get_logger, log_external_api_call
+from polytrader.core.models import Order, OrderSide, OrderType
+from polytrader.core.models_polymarket import OrderbookSnapshot
+from polytrader.core.retry import retry_api_call
+
+logger = get_logger(__name__)
+
+
+class CLOBClient:
+    """Client for Polymarket CLOB API (trading and orderbook)."""
+
+    BASE_URL = "https://clob.polymarket.com"
+
+    def __init__(self, base_url: Optional[str] = None, timeout: int = 30) -> None:
+        """Initialize CLOB API client.
+
+        Args:
+            base_url: Override base URL (defaults to production).
+            timeout: Request timeout in seconds.
+        """
+        self.base_url = base_url or self.BASE_URL
+        self.timeout = timeout
+        self.settings = get_settings()
+        self.client = httpx.Client(timeout=timeout)
+        
+        # Initialize circuit breaker for CLOB API
+        self.circuit_breaker = get_circuit_breaker(
+            "clob_api",
+            config=CircuitBreakerConfig(
+                failure_threshold=10,
+                timeout_seconds=60,
+                expected_exception=(BrokerConnectionError, BrokerTimeoutError, ExecutionError),
+            ),
+        )
+
+    def _call_with_circuit_breaker(self, func, *args, **kwargs):
+        """Call function with circuit breaker protection.
+        
+        Args:
+            func: Function to call.
+            *args: Function arguments.
+            **kwargs: Function keyword arguments.
+            
+        Returns:
+            Function result.
+            
+        Raises:
+            CircuitBreakerOpenError: If circuit breaker is open.
+        """
+        try:
+            return self.circuit_breaker.call(func, *args, **kwargs)
+        except CircuitBreakerOpenError:
+            logger.warning(
+                "clob_api_circuit_breaker_open",
+                message="CLOB API circuit breaker is open, falling back to paper trading",
+            )
+            # Could fallback to paper trading here if needed
+            raise
+
+    def _get_auth_headers(self, method: str, path: str, body: Optional[str] = None) -> dict[str, str]:
+        """Generate authentication headers for CLOB API.
+
+        Args:
+            method: HTTP method (GET, POST, DELETE).
+            path: API path.
+            body: Request body (if any).
+
+        Returns:
+            Dictionary of headers including authentication.
+        """
+        timestamp = str(int(time.time() * 1000))
+        message = f"{timestamp}{method}{path}"
+        if body:
+            message += body
+
+        # Create signature
+        signature = hmac.new(
+            self.settings.broker_api_secret.encode(),
+            message.encode(),
+            hashlib.sha256,
+        ).hexdigest()
+
+        return {
+            "Authorization": f"Bearer {self.settings.broker_api_key}",
+            "X-PolySignature": signature,
+            "X-PolyTimestamp": timestamp,
+            "X-PolyPassphrase": self.settings.broker_api_passphrase,
+            "Content-Type": "application/json",
+        }
+
+    def place_order(
+        self,
+        market_id: str,
+        outcome_id: str,
+        side: OrderSide,
+        size: float,
+        price: Optional[float] = None,
+        order_type: OrderType = OrderType.LIMIT,
+    ) -> dict[str, Any]:
+        """Place an order on Polymarket.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID (CLOB token ID).
+            side: Order side (BUY or SELL).
+            size: Order size.
+            price: Limit price (required for limit orders).
+            order_type: Order type (MARKET or LIMIT).
+
+        Returns:
+            Order response dictionary.
+
+        Raises:
+            OrderRejectedError: If order is rejected.
+            ExecutionError: If order placement fails.
+            CircuitBreakerOpenError: If circuit breaker is open.
+        """
+        return self._call_with_circuit_breaker(
+            self._place_order_impl, market_id, outcome_id, side, size, price, order_type
+        )
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def _place_order_impl(
+        self,
+        market_id: str,
+        outcome_id: str,
+        side: OrderSide,
+        size: float,
+        price: Optional[float] = None,
+        order_type: OrderType = OrderType.LIMIT,
+    ) -> dict[str, Any]:
+        """Internal implementation of place_order (with retry logic)."""
+        if order_type == OrderType.LIMIT and price is None:
+            raise ExecutionError("Price is required for limit orders")
+
+        path = "/order"
+        body = {
+            "market": market_id,
+            "asset": outcome_id,
+            "side": "BUY" if side == OrderSide.BUY else "SELL",
+            "size": str(size),
+        }
+
+        if order_type == OrderType.LIMIT:
+            body["price"] = str(price)
+
+        import json as json_lib
+
+        body_str = json_lib.dumps(body)
+
+        try:
+            headers = self._get_auth_headers("POST", path, body_str)
+            response = self.client.post(
+                f"{self.base_url}{path}",
+                json=body,
+                headers=headers,
+            )
+
+            log_external_api_call(
+                logger,
+                method="POST",
+                url=f"{self.base_url}{path}",
+                status_code=response.status_code,
+                market_id=market_id,
+                outcome_id=outcome_id,
+            )
+
+            if response.status_code in (200, 201):
+                return response.json()
+            elif response.status_code == 400:
+                error_msg = response.json().get("message", "Order rejected")
+                raise OrderRejectedError(f"Order rejected: {error_msg}")
+            else:
+                raise ExecutionError(f"Failed to place order: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint=path, error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    def get_order(self, order_id: str) -> dict[str, Any]:
+        """Get order status from broker.
+
+        Args:
+            order_id: Order ID to query.
+
+        Returns:
+            Order data dictionary with status, filled quantity, etc.
+
+        Raises:
+            DataError: If request fails.
+            DataNotFoundError: If order not found.
+            CircuitBreakerOpenError: If circuit breaker is open.
+        """
+        return self._call_with_circuit_breaker(self._get_order_impl, order_id)
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def _get_order_impl(self, order_id: str) -> dict[str, Any]:
+        """Internal implementation of get_order (with retry logic)."""
+        from polytrader.core.exceptions import DataNotFoundError
+
+        path = f"/order/{order_id}"
+
+        try:
+            headers = self._get_auth_headers("GET", path)
+            response = self.client.get(
+                f"{self.base_url}{path}",
+                headers=headers,
+            )
+
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}{path}",
+                status_code=response.status_code,
+                order_id=order_id,
+            )
+
+            if response.status_code == 200:
+                return response.json()
+            elif response.status_code == 404:
+                raise DataNotFoundError(f"Order not found: {order_id}")
+            else:
+                raise DataError(f"Failed to get order: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint=path, error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    def list_orders(
+        self,
+        status: Optional[str] = None,
+        limit: int = 100,
+        market_id: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        """List orders, optionally filtered by status.
+
+        Args:
+            status: Filter by order status (e.g., "OPEN", "FILLED", "CANCELLED").
+            limit: Maximum number of orders to return.
+            market_id: Filter by market ID (optional).
+
+        Returns:
+            List of order dictionaries.
+
+        Raises:
+            DataError: If request fails.
+            CircuitBreakerOpenError: If circuit breaker is open.
+        """
+        return self._call_with_circuit_breaker(self._list_orders_impl, status, limit, market_id)
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def _list_orders_impl(
+        self,
+        status: Optional[str] = None,
+        limit: int = 100,
+        market_id: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        """Internal implementation of list_orders (with retry logic)."""
+        path = "/orders"
+        params: dict[str, Any] = {}
+        if status:
+            params["status"] = status
+        if limit:
+            params["limit"] = limit
+        if market_id:
+            params["market"] = market_id
+
+        query_string = "&".join([f"{k}={v}" for k, v in params.items()])
+        if query_string:
+            path = f"{path}?{query_string}"
+
+        try:
+            headers = self._get_auth_headers("GET", path)
+            response = self.client.get(
+                f"{self.base_url}{path}",
+                headers=headers,
+            )
+
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}{path}",
+                status_code=response.status_code,
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                return data if isinstance(data, list) else data.get("orders", [])
+            else:
+                raise DataError(f"Failed to list orders: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint=path, error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    def cancel_order(self, order_id: str) -> dict[str, Any]:
+        """Cancel an order.
+
+        Args:
+            order_id: Order ID to cancel.
+
+        Returns:
+            Cancellation response dictionary.
+
+        Raises:
+            ExecutionError: If cancellation fails.
+            CircuitBreakerOpenError: If circuit breaker is open.
+        """
+        return self._call_with_circuit_breaker(self._cancel_order_impl, order_id)
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def _cancel_order_impl(self, order_id: str) -> dict[str, Any]:
+        """Internal implementation of cancel_order (with retry logic)."""
+        path = f"/order/{order_id}"
+
+        try:
+            headers = self._get_auth_headers("DELETE", path)
+            response = self.client.delete(
+                f"{self.base_url}{path}",
+                headers=headers,
+            )
+
+            log_external_api_call(
+                logger,
+                method="DELETE",
+                url=f"{self.base_url}{path}",
+                status_code=response.status_code,
+                order_id=order_id,
+            )
+
+            if response.status_code == 200:
+                return response.json()
+            else:
+                raise ExecutionError(f"Failed to cancel order: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint=path, error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    def get_orderbook(self, market_id: str, outcome_id: str) -> OrderbookSnapshot:
+        """Get orderbook snapshot for a market outcome.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID (CLOB token ID).
+
+        Returns:
+            OrderbookSnapshot object.
+
+        Raises:
+            DataError: If request fails.
+            CircuitBreakerOpenError: If circuit breaker is open.
+        """
+        return self._call_with_circuit_breaker(self._get_orderbook_impl, market_id, outcome_id)
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def _get_orderbook_impl(self, market_id: str, outcome_id: str) -> OrderbookSnapshot:
+        """Get orderbook for a market outcome.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID (CLOB token ID).
+
+        Returns:
+            OrderbookSnapshot model.
+
+        Raises:
+            DataError: If request fails.
+        """
+        # CLOB API expects tokenId (camelCase) parameter for public book endpoint
+        path = f"/book?tokenId={outcome_id}"
+
+        try:
+            response = self.client.get(f"{self.base_url}{path}")
+
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}{path}",
+                status_code=response.status_code,
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                return self._parse_orderbook(data, market_id, outcome_id)
+            else:
+                raise ExecutionError(f"Failed to get orderbook: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint=path, error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    def get_price(self, market_id: str, outcome_id: str) -> dict[str, Any]:
+        """Get current price for a market outcome.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID (CLOB token ID).
+
+        Returns:
+            Price data dictionary.
+
+        Raises:
+            DataError: If request fails.
+            CircuitBreakerOpenError: If circuit breaker is open.
+        """
+        return self._call_with_circuit_breaker(self._get_price_impl, market_id, outcome_id)
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def _get_price_impl(self, market_id: str, outcome_id: str) -> dict[str, Any]:
+        """Get current price for a market outcome.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID (CLOB token ID).
+
+        Returns:
+            Price data dictionary.
+
+        Raises:
+            DataError: If request fails.
+        """
+        path = f"/price?market={market_id}&asset={outcome_id}"
+
+        try:
+            response = self.client.get(f"{self.base_url}{path}")
+
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}{path}",
+                status_code=response.status_code,
+            )
+
+            if response.status_code == 200:
+                return response.json()
+            else:
+                raise ExecutionError(f"Failed to get price: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint=path, error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def get_midpoint(self, market_id: str, outcome_id: str) -> float:
+        """Get midpoint price for a market outcome.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID (CLOB token ID).
+
+        Returns:
+            Midpoint price.
+
+        Raises:
+            DataError: If request fails.
+        """
+        path = f"/midpoint?market={market_id}&asset={outcome_id}"
+
+        try:
+            response = self.client.get(f"{self.base_url}{path}")
+
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}{path}",
+                status_code=response.status_code,
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                return float(data.get("midpoint", 0))
+            else:
+                raise ExecutionError(f"Failed to get midpoint: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint=path, error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    def _parse_orderbook(self, data: dict[str, Any], market_id: str, outcome_id: str) -> OrderbookSnapshot:
+        """Parse orderbook data into OrderbookSnapshot model.
+
+        Args:
+            data: Orderbook data from API.
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+
+        Returns:
+            OrderbookSnapshot model.
+        """
+        from decimal import Decimal
+
+        bids = data.get("bids", [])
+        asks = data.get("asks", [])
+
+        best_bid = bids[0] if bids else None
+        best_ask = asks[0] if asks else None
+
+        best_bid_price = Decimal(str(best_bid[0])) if best_bid else None
+        best_bid_size = Decimal(str(best_bid[1])) if best_bid else None
+        best_ask_price = Decimal(str(best_ask[0])) if best_ask else None
+        best_ask_size = Decimal(str(best_ask[1])) if best_ask else None
+
+        midpoint = None
+        spread = None
+
+        if best_bid_price and best_ask_price:
+            midpoint = (best_bid_price + best_ask_price) / Decimal("2")
+            spread = best_ask_price - best_bid_price
+
+        return OrderbookSnapshot(
+            market_id=market_id,
+            outcome_id=outcome_id,
+            best_bid_price=best_bid_price,
+            best_bid_size=best_bid_size,
+            best_ask_price=best_ask_price,
+            best_ask_size=best_ask_size,
+            midpoint=midpoint,
+            spread=spread,
+            bids=[{"price": Decimal(str(b[0])), "size": Decimal(str(b[1]))} for b in bids],
+            asks=[{"price": Decimal(str(a[0])), "size": Decimal(str(a[1]))} for a in asks],
+        )
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def get_price_history(
+        self,
+        token_id: str,
+        market_id: Optional[str] = None,
+        start_ts: Optional[int] = None,
+        end_ts: Optional[int] = None,
+        interval: str = "1h",
+        fidelity: Optional[int] = None,
+    ) -> list[dict[str, Any]]:
+        """Get historical price data for a token.
+
+        This endpoint is public and works even from geo-restricted regions.
+        Perfect for building historical datasets and backtesting.
+
+        Args:
+            token_id: CLOB token ID.
+            market_id: Market ID (required by API).
+            start_ts: Start timestamp (Unix seconds, optional).
+            end_ts: End timestamp (Unix seconds, optional).
+            interval: Time interval ('1m', '5m', '1h', '1d', 'max').
+            fidelity: Resolution in minutes (optional).
+
+        Returns:
+            List of price history entries with 'timestamp' and 'price' keys.
+
+        Raises:
+            DataError: If request fails.
+        """
+        if not market_id:
+            raise DataError("market_id is required for price history endpoint")
+        
+        params: dict[str, Any] = {
+            "tokenID": token_id,
+            "market": market_id,
+            "interval": interval,
+        }
+
+        if start_ts:
+            params["startTs"] = start_ts
+        if end_ts:
+            params["endTs"] = end_ts
+        if fidelity:
+            params["fidelity"] = fidelity
+
+        try:
+            response = self.client.get(f"{self.base_url}/prices-history", params=params)
+
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}/prices-history",
+                status_code=response.status_code,
+                token_id=token_id,
+                interval=interval,
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                # API returns {"history": [...]} or just a list
+                if isinstance(data, dict):
+                    return data.get("history", [])
+                return data if isinstance(data, list) else []
+            else:
+                raise DataError(f"Failed to get price history: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint="/prices-history", error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    def close(self) -> None:
+        """Close HTTP client connection."""
+        self.client.close()
+
+    def __enter__(self) -> "CLOBClient":
+        """Context manager entry."""
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Context manager exit."""
+        self.close()

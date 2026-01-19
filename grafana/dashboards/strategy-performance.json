@@ -1,0 +1,98 @@
+{
+  "dashboard": {
+    "title": "Strategy Performance",
+    "tags": ["strategy", "performance"],
+    "timezone": "browser",
+    "schemaVersion": 38,
+    "version": 1,
+    "refresh": "30s",
+    "panels": [
+      {
+        "id": 1,
+        "title": "Win Rate by Strategy",
+        "type": "bargauge",
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+        "targets": [
+          {
+            "expr": "polytrader_strategy_win_rate",
+            "refId": "A",
+            "legendFormat": "{{strategy}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percentunit",
+            "min": 0,
+            "max": 1
+          }
+        }
+      },
+      {
+        "id": 2,
+        "title": "Total P&L by Strategy",
+        "type": "bargauge",
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+        "targets": [
+          {
+            "expr": "polytrader_strategy_total_pnl",
+            "refId": "A",
+            "legendFormat": "{{strategy}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "currencyUSD"
+          }
+        }
+      },
+      {
+        "id": 3,
+        "title": "Signals Generated",
+        "type": "timeseries",
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+        "targets": [
+          {
+            "expr": "polytrader_strategy_total_signals",
+            "refId": "A",
+            "legendFormat": "{{strategy}}"
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "title": "Trades Executed",
+        "type": "timeseries",
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+        "targets": [
+          {
+            "expr": "polytrader_strategy_total_trades",
+            "refId": "A",
+            "legendFormat": "{{strategy}}"
+          }
+        ]
+      },
+      {
+        "id": 5,
+        "title": "Error Rate by Strategy",
+        "type": "timeseries",
+        "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16},
+        "targets": [
+          {
+            "expr": "polytrader_strategy_error_count / (polytrader_strategy_error_count + polytrader_strategy_success_count)",
+            "refId": "A",
+            "legendFormat": "{{strategy}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percentunit"
+          }
+        }
+      }
+    ],
+    "time": {
+      "from": "now-7d",
+      "to": "now"
+    }
+  }
+}

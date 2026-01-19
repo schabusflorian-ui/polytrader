@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any, Optional
 
 from polytrader.core.models import Position, Signal
-from polytrader.core.models_polymarket import Market
+from polytrader.core.models_polymarket import Market, OrderbookSnapshot
 
 
 @dataclass
@@ -57,6 +57,13 @@ class BetSizingRequest:
     """Expected payoff ratio.
     
     If provided, used by Kelly criterion. If None, Kelly engine will estimate.
+    """
+    
+    orderbook: Optional[OrderbookSnapshot] = None
+    """Current orderbook snapshot.
+    
+    Used for liquidity analysis, slippage calculation, and market impact.
+    If None, engine will use conservative estimates.
     """
 
 

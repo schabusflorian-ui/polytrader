@@ -18,7 +18,9 @@ from polytrader.signals.polymarket.signal_aggregator import (
     SignalAggregator,
 )
 from polytrader.signals.polymarket.signal_engine import SignalEngine
-from polytrader.signals.polymarket.signal_to_order import SignalToOrderPipeline
+# NOTE: SignalToOrderPipeline imports from strategies, which can cause circular imports
+# when strategies need to import from this package. Import it directly where needed instead.
+# from polytrader.signals.polymarket.signal_to_order import SignalToOrderPipeline
 from polytrader.signals.polymarket.strategy_performance import (
     StrategyPerformance,
     StrategyPerformanceTracker,
@@ -31,6 +33,18 @@ from polytrader.signals.polymarket.market_conditions import (
     MarketConditionAnalyzer,
     MarketConditions,
 )
+from polytrader.signals.polymarket.integrated_strategy_evaluator import (
+    IntegratedStrategyEvaluation,
+    IntegratedStrategyEvaluator,
+)
+from polytrader.signals.polymarket.orderbook_analyzer import (
+    OrderbookAnalyzer,
+    OrderbookSignals,
+    InformedTradingScore,
+    LiquidityEvent,
+    HiddenOrderSignal,
+    FlowToxicity,
+)
 
 __all__ = [
     "MarketFilter",
@@ -39,11 +53,19 @@ __all__ = [
     "SignalAggregator",
     "AggregatedSignal",
     "AggregationMethod",
-    "SignalToOrderPipeline",
+    # "SignalToOrderPipeline",  # Import directly to avoid circular dependency
     "StrategySelector",
     "StrategySelection",
     "StrategyPerformanceTracker",
     "StrategyPerformance",
     "MarketConditionAnalyzer",
     "MarketConditions",
+    "IntegratedStrategyEvaluator",
+    "IntegratedStrategyEvaluation",
+    "OrderbookAnalyzer",
+    "OrderbookSignals",
+    "InformedTradingScore",
+    "LiquidityEvent",
+    "HiddenOrderSignal",
+    "FlowToxicity",
 ]

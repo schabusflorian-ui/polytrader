@@ -1,0 +1,435 @@
+"""
+Account service for managing account state and bankroll.
+
+Provides high-level interface for account operations including cash updates,
+equity calculations, and account initialization.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional
+
+from polytrader.core.config import get_settings
+from polytrader.core.logging import get_logger
+from polytrader.core.models import Account
+from polytrader.data.storage import Database, get_database
+from polytrader.data.storage.repositories import AccountRepository, AccountTransactionRepository, PositionRepository
+
+logger = get_logger(__name__)
+
+
+class AccountService:
+    """Service for managing account state and bankroll."""
+
+    def __init__(self, database: Optional[Database] = None) -> None:
+        """Initialize account service.
+
+        Args:
+            database: Database instance (uses global if None).
+        """
+        self.database = database or get_database()
+        self.settings = get_settings()
+
+    def get_account(self, account_id: str = "default") -> Account:
+        """Get account by ID.
+
+        Args:
+            account_id: Account identifier (default: "default").
+
+        Returns:
+            Account model.
+
+        Raises:
+            DataNotFoundError: If account not found.
+        """
+        from polytrader.core.exceptions import DataNotFoundError
+
+        with self.database.session() as session:
+            account_repo = AccountRepository(session)
+            db_account = account_repo.get(account_id)
+
+            if not db_account:
+                raise DataNotFoundError(f"Account not found: {account_id}")
+
+            return Account(
+                account_id=db_account.account_id,
+                equity=db_account.equity,
+                cash=db_account.cash,
+                margin_used=db_account.margin_used,
+                margin_available=db_account.margin_available,
+                unrealized_pnl=db_account.unrealized_pnl,
+                realized_pnl=db_account.realized_pnl,
+                updated_at=db_account.updated_at,
+            )
+
+    def initialize_account(self, account_id: str = "default", initial_cash: Optional[Decimal] = None) -> Account:
+        """Initialize account if it doesn't exist.
+
+        Args:
+            account_id: Account identifier (default: "default").
+            initial_cash: Initial cash balance (uses default from config if None).
+
+        Returns:
+            Account model (existing or newly created).
+        """
+        if initial_cash is None:
+            # Default to 10000 if not specified
+            initial_cash = Decimal("10000")
+
+        with self.database.session() as session:
+            account_repo = AccountRepository(session)
+            db_account = account_repo.get_or_create(account_id, initial_cash)
+
+            # Check if account already existed (updated_at will be different from initial creation)
+            existing = db_account.updated_at != datetime.utcnow().replace(microsecond=0)
+
+            logger.info(
+                "account_initialized",
+                account_id=account_id,
+                initial_cash=str(initial_cash),
+                existing=existing,
+            )
+
+            return Account(
+                account_id=db_account.account_id,
+                equity=db_account.equity,
+                cash=db_account.cash,
+                margin_used=db_account.margin_used,
+                margin_available=db_account.margin_available,
+                unrealized_pnl=db_account.unrealized_pnl,
+                realized_pnl=db_account.realized_pnl,
+                updated_at=db_account.updated_at,
+            )
+
+    def update_cash(
+        self,
+        account_id: str,
+        delta: Decimal,
+        reason: str = "",
+        transaction_type: str = "TRADE",
+        reference_id: Optional[str] = None,
+        metadata: Optional[dict] = None,
+    ) -> Account:
+        """Update account cash balance.
+
+        Args:
+            account_id: Account identifier.
+            delta: Cash delta (positive for credit, negative for debit).
+            reason: Reason for cash update (for logging).
+            transaction_type: Type of transaction (TRADE, RESOLUTION, etc.).
+            reference_id: Reference ID (order_id, trade_id, market_id).
+            metadata: Additional transaction metadata.
+
+        Returns:
+            Updated account model.
+
+        Raises:
+            DataNotFoundError: If account not found.
+        """
+        from polytrader.core.exceptions import DataNotFoundError
+
+        with self.database.session() as session:
+            account_repo = AccountRepository(session)
+            transaction_repo = AccountTransactionRepository(session)
+
+            # Get account before update
+            db_account_before = account_repo.get(account_id)
+            if not db_account_before:
+                raise DataNotFoundError(f"Account not found: {account_id}")
+
+            balance_before = db_account_before.cash
+            equity_before = db_account_before.equity
+
+            # Update cash
+            db_account = account_repo.update_cash(account_id, delta)
+            balance_after = db_account.cash
+
+            # Recalculate equity
+            equity_after = self.calculate_equity(account_id)
+            db_account = account_repo.update_equity(account_id, equity_after)
+
+            # Log transaction
+            transaction_repo.create(
+                account_id=account_id,
+                transaction_type=transaction_type,
+                amount=delta,
+                balance_before=balance_before,
+                balance_after=balance_after,
+                equity_before=equity_before,
+                equity_after=equity_after,
+                reference_id=reference_id,
+                description=reason or f"{transaction_type}: {delta}",
+                metadata=metadata,
+            )
+
+            logger.info(
+                "account_cash_updated",
+                account_id=account_id,
+                delta=str(delta),
+                new_cash=str(balance_after),
+                reason=reason,
+            )
+
+            return Account(
+                account_id=db_account.account_id,
+                equity=db_account.equity,
+                cash=db_account.cash,
+                margin_used=db_account.margin_used,
+                margin_available=db_account.margin_available,
+                unrealized_pnl=db_account.unrealized_pnl,
+                realized_pnl=db_account.realized_pnl,
+                updated_at=db_account.updated_at,
+            )
+
+    def update_equity(
+        self,
+        account_id: str,
+        equity: Decimal,
+        reason: str = "",
+        reference_id: Optional[str] = None,
+    ) -> Account:
+        """Update account equity.
+
+        Args:
+            account_id: Account identifier.
+            equity: New equity value.
+            reason: Reason for equity update (for logging).
+            reference_id: Reference ID (optional).
+
+        Returns:
+            Updated account model.
+
+        Raises:
+            DataNotFoundError: If account not found.
+        """
+        from polytrader.core.exceptions import DataNotFoundError
+
+        with self.database.session() as session:
+            account_repo = AccountRepository(session)
+            transaction_repo = AccountTransactionRepository(session)
+
+            # Get account before update
+            db_account_before = account_repo.get(account_id)
+            if not db_account_before:
+                raise DataNotFoundError(f"Account not found: {account_id}")
+
+            balance_before = db_account_before.cash
+            equity_before = db_account_before.equity
+
+            # Update equity
+            db_account = account_repo.update_equity(account_id, equity)
+            equity_after = equity
+
+            # Log transaction if equity changed
+            if equity_before != equity_after:
+                transaction_repo.create(
+                    account_id=account_id,
+                    transaction_type="EQUITY_UPDATE",
+                    amount=equity_after - equity_before,
+                    balance_before=balance_before,
+                    balance_after=balance_before,  # Cash unchanged
+                    equity_before=equity_before,
+                    equity_after=equity_after,
+                    reference_id=reference_id,
+                    description=reason or f"Equity update: {equity_before} -> {equity_after}",
+                    metadata=None,
+                )
+
+            logger.debug(
+                "account_equity_updated",
+                account_id=account_id,
+                equity=str(equity),
+            )
+
+            return Account(
+                account_id=db_account.account_id,
+                equity=db_account.equity,
+                cash=db_account.cash,
+                margin_used=db_account.margin_used,
+                margin_available=db_account.margin_available,
+                unrealized_pnl=db_account.unrealized_pnl,
+                realized_pnl=db_account.realized_pnl,
+                updated_at=db_account.updated_at,
+            )
+
+    def calculate_equity(self, account_id: str) -> Decimal:
+        """Calculate account equity from cash, positions, and unrealized P&L.
+
+        Equity = cash + sum(position_value for all positions) + unrealized_pnl
+
+        Args:
+            account_id: Account identifier.
+
+        Returns:
+            Calculated equity.
+        """
+        with self.database.session() as session:
+            account_repo = AccountRepository(session)
+            position_repo = PositionRepository(session)
+
+            # Get account cash
+            db_account = account_repo.get(account_id)
+            if not db_account:
+                return Decimal("0")
+
+            cash = db_account.cash
+
+            # Get all positions and calculate their value and unrealized P&L
+            positions = position_repo.get_all_active_positions()
+            positions_value = Decimal("0")
+            unrealized_pnl = Decimal("0")
+
+            for position in positions:
+                if position.current_price and position.outcome_token_quantity:
+                    # Position value = current_price * quantity
+                    position_value = position.current_price * position.outcome_token_quantity
+                    positions_value += position_value
+
+                    # Unrealized P&L = (current_price - entry_price) * quantity
+                    if position.entry_price:
+                        position_pnl = (position.current_price - position.entry_price) * position.outcome_token_quantity
+                        unrealized_pnl += position_pnl
+
+            equity = cash + positions_value + unrealized_pnl
+
+            # Update account unrealized_pnl field
+            db_account.unrealized_pnl = unrealized_pnl
+            session.commit()
+
+            logger.debug(
+                "equity_calculated",
+                account_id=account_id,
+                cash=str(cash),
+                positions_value=str(positions_value),
+                unrealized_pnl=str(unrealized_pnl),
+                equity=str(equity),
+            )
+
+            return equity
+
+    def get_buying_power(self, account_id: str) -> Decimal:
+        """Get account buying power.
+
+        Buying power = cash + margin_available
+
+        Args:
+            account_id: Account identifier.
+
+        Returns:
+            Buying power.
+        """
+        account = self.get_account(account_id)
+        return account.buying_power()
+
+    def get_transaction_history(
+        self,
+        account_id: str,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+        limit: int = 1000,
+    ) -> list[dict]:
+        """Get transaction history for an account.
+
+        Args:
+            account_id: Account identifier.
+            start_date: Start date filter (optional).
+            end_date: End date filter (optional).
+            limit: Maximum number of results.
+
+        Returns:
+            List of transaction dictionaries.
+        """
+        with self.database.session() as session:
+            transaction_repo = AccountTransactionRepository(session)
+            transactions = transaction_repo.get_by_account(account_id, start_date, end_date, limit)
+
+            return [
+                {
+                    "id": t.id,
+                    "account_id": t.account_id,
+                    "transaction_type": t.transaction_type,
+                    "amount": t.amount,
+                    "balance_before": t.balance_before,
+                    "balance_after": t.balance_after,
+                    "equity_before": t.equity_before,
+                    "equity_after": t.equity_after,
+                    "reference_id": t.reference_id,
+                    "description": t.description,
+                    "metadata": t.metadata,
+                    "created_at": t.created_at.isoformat() if t.created_at else None,
+                }
+                for t in transactions
+            ]
+
+    def get_all_positions(self, account_id: str) -> list:
+        """Get all active positions for an account.
+
+        Args:
+            account_id: Account identifier.
+
+        Returns:
+            List of Position models.
+        """
+        from polytrader.core.models import Position
+
+        with self.database.session() as session:
+            position_repo = PositionRepository(session)
+            db_positions = position_repo.get_all_active_positions()
+
+            # Filter by account_id if needed (depends on schema)
+            # For now, return all positions as we have a single account
+            return [
+                Position(
+                    position_id=p.position_id,
+                    account_id=account_id,
+                    market_id=p.market_id,
+                    outcome_id=p.outcome_id,
+                    outcome_token_quantity=p.outcome_token_quantity,
+                    entry_price=p.entry_price,
+                    current_price=p.current_price,
+                    unrealized_pnl=p.unrealized_pnl,
+                    strategy_id=p.strategy_id if hasattr(p, "strategy_id") else None,
+                    created_at=p.created_at,
+                    updated_at=p.updated_at,
+                )
+                for p in db_positions
+            ]
+
+    def get_positions_for_strategy(self, strategy_id: str) -> list:
+        """Get all active positions for a specific strategy.
+
+        Args:
+            strategy_id: Strategy identifier.
+
+        Returns:
+            List of Position models for the strategy.
+        """
+        from polytrader.core.models import Position
+
+        with self.database.session() as session:
+            position_repo = PositionRepository(session)
+            db_positions = position_repo.get_all_active_positions()
+
+            # Filter by strategy_id
+            strategy_positions = [
+                Position(
+                    position_id=p.position_id,
+                    account_id="default",  # Single account
+                    market_id=p.market_id,
+                    outcome_id=p.outcome_id,
+                    outcome_token_quantity=p.outcome_token_quantity,
+                    entry_price=p.entry_price,
+                    current_price=p.current_price,
+                    unrealized_pnl=p.unrealized_pnl,
+                    strategy_id=p.strategy_id if hasattr(p, "strategy_id") else None,
+                    created_at=p.created_at,
+                    updated_at=p.updated_at,
+                )
+                for p in db_positions
+                if hasattr(p, "strategy_id") and p.strategy_id == strategy_id
+            ]
+
+            return strategy_positions
+

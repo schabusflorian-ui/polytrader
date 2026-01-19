@@ -1,0 +1,905 @@
+"""
+Main Kelly bet sizing engine.
+
+Integrates all components to provide comprehensive Kelly-based bet sizing
+with portfolio optimization.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+
+import numpy as np
+
+from polytrader.core.exceptions import BetSizingError, ValidationError
+from polytrader.core.logging import get_logger
+from polytrader.core.models import Position
+from polytrader.core.models_polymarket import Market
+from polytrader.core.types import OrderSide
+from polytrader.risk.polymarket.bet_sizing_interface import (
+    BetSizingEngine,
+    BetSizingRequest,
+    BetSizingResult,
+)
+from polytrader.risk.polymarket.kelly.config import KellyConfig
+from polytrader.risk.polymarket.kelly.constraint_enforcer import ConstraintEnforcer
+from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEstimator
+from polytrader.risk.polymarket.kelly.fractional_scaler import FractionalKellyScaler
+from polytrader.risk.polymarket.kelly.bankroll_manager import (
+    BankrollManager,
+    BankrollMetrics,
+)
+from polytrader.risk.polymarket.kelly.clv_tracker import CLVTracker
+from polytrader.risk.polymarket.kelly.kelly_metrics import KellyMetrics, MetricsCollector
+from polytrader.risk.polymarket.kelly.liquidity_analyzer import LiquidityAnalyzer
+from polytrader.risk.polymarket.kelly.models import ActiveBet, CorrelationMatrix
+from polytrader.risk.polymarket.kelly.orderbook_aware_sizer import OrderbookAwareSizer
+from polytrader.risk.polymarket.kelly.regime_detector import RegimeDetector
+from polytrader.risk.polymarket.kelly.robust_kelly import RobustKellyCalculator
+from polytrader.risk.polymarket.kelly.tail_risk_manager import TailRiskManager
+from polytrader.risk.polymarket.kelly.portfolio_optimizer import PortfolioKellyOptimizer
+from polytrader.risk.polymarket.kelly.probability_calibrator import (
+    ProbabilityCalibrator,
+)
+from polytrader.risk.polymarket.kelly.rebalancer import Rebalancer
+from polytrader.risk.polymarket.kelly.portfolio_variance import PortfolioVarianceCalculator
+from polytrader.risk.polymarket.kelly.systemic_risk_analyzer import SystemicRiskAnalyzer
+from polytrader.risk.polymarket.liquidity_tiers import (
+    LiquidityTierClassifier,
+    LiquidityTierConfig,
+)
+from polytrader.risk.polymarket.risk_manager import PolymarketRiskManager
+from polytrader.signals.polymarket.strategy_performance import StrategyPerformanceTracker
+
+logger = get_logger(__name__)
+
+
+class KellyBetSizingEngine(BetSizingEngine):
+    """Kelly bet sizing engine with portfolio optimization.
+    
+    Implements the BetSizingEngine interface and provides comprehensive
+    Kelly-based position sizing with:
+    - Probability calibration
+    - Portfolio optimization
+    - Correlation handling
+    - Fractional Kelly with adaptive scaling
+    - Constraint enforcement
+    - Rebalancing
+    """
+
+    def __init__(
+        self,
+        config: KellyConfig,
+        risk_manager: PolymarketRiskManager,
+        performance_tracker: Optional[StrategyPerformanceTracker] = None,
+        database = None,
+    ):
+        """Initialize Kelly bet sizing engine.
+        
+        Args:
+            config: Kelly configuration.
+            risk_manager: Risk manager for constraint validation.
+            performance_tracker: Optional strategy performance tracker for calibration.
+            database: Optional database instance for price-based correlation.
+        """
+        self.config = config
+        self.risk_manager = risk_manager
+        self.performance_tracker = performance_tracker
+        self.database = database
+        
+        # Initialize components
+        self.probability_calibrator = ProbabilityCalibrator(
+            config, performance_tracker
+        )
+        self.correlation_estimator = CorrelationEstimator(config, database=database)
+        self.portfolio_optimizer = PortfolioKellyOptimizer(config)
+        self.portfolio_variance_calculator = PortfolioVarianceCalculator(config)
+        self.systemic_risk_analyzer = SystemicRiskAnalyzer(
+            correlation_threshold=getattr(config, 'systemic_risk_correlation_threshold', 0.5),
+            importance_threshold=getattr(config, 'systemic_risk_importance_threshold', 0.15),
+            contagion_threshold=getattr(config, 'systemic_risk_contagion_threshold', 0.5),
+        )
+        self.fractional_scaler = FractionalKellyScaler(config)
+        self.constraint_enforcer = ConstraintEnforcer(config, risk_manager)
+        self.rebalancer = Rebalancer(config)
+        self.liquidity_analyzer = LiquidityAnalyzer(config)
+        self.robust_kelly = RobustKellyCalculator(config)
+        self.tail_risk_manager = TailRiskManager(config)
+        self.orderbook_aware_sizer = OrderbookAwareSizer(config)
+        self.clv_tracker = CLVTracker(config)
+        self.regime_detector = RegimeDetector(config)
+        self.bankroll_manager = BankrollManager(config)
+        self.metrics_collector = MetricsCollector()
+        
+        # Initialize liquidity tier classifier
+        self.liquidity_classifier = LiquidityTierClassifier(LiquidityTierConfig())
+        
+        # Initialize edge estimation integration
+        from polytrader.risk.polymarket.edge_integration import EdgeEstimationIntegration
+        self.edge_integration = EdgeEstimationIntegration(
+            performance_tracker=performance_tracker
+        )
+        self._use_enhanced_edge = getattr(config, 'use_enhanced_edge', True)
+        
+        # Track active bets
+        self._active_bets: dict[str, ActiveBet] = {}
+        self._markets: dict[str, Market] = {}
+        self._peak_equity: Optional[Decimal] = None
+        
+        # Performance optimization: caching
+        self._correlation_cache: Optional[CorrelationMatrix] = None
+        self._correlation_cache_time: Optional[datetime] = None
+        self._calibration_cache: dict[str, tuple[float, float, datetime]] = {}
+        """Cache of (probability, uncertainty, timestamp) per strategy."""
+        
+        # Track return history for dynamic correlation updates
+        self._return_history: dict[str, list[float]] = defaultdict(list)
+
+    def calculate_position_size(
+        self, request: BetSizingRequest
+    ) -> BetSizingResult:
+        """Calculate optimal position size using Kelly criterion.
+        
+        This method implements portfolio-aware bet sizing by:
+        1. Calibrating probabilities
+        2. Estimating correlations
+        3. Optimizing portfolio allocation
+        4. Applying fractional scaling
+        5. Enforcing constraints
+        
+        Args:
+            request: Bet sizing request.
+        
+        Returns:
+            Bet sizing result with recommended position size.
+        """
+        try:
+            # Initialize warnings list
+            warnings: list[str] = []
+            
+            # Extract signal information
+            signal = request.signal
+            market = request.market
+            entry_price = request.entry_price
+            account_equity = request.account_equity
+            
+            # Update peak equity tracking
+            if self._peak_equity is None or account_equity > self._peak_equity:
+                self._peak_equity = account_equity
+            
+            # Calculate current drawdown
+            current_drawdown = self.fractional_scaler.calculate_current_drawdown(
+                self._peak_equity or account_equity, account_equity
+            )
+            
+            # Get strategy name for tracking
+            strategy_name = signal.source or "unknown"
+            
+            # Get or estimate win probability
+            win_prob = request.win_probability
+            if win_prob is None:
+                # Use signal strength as proxy for probability
+                # For LONG: prob = entry_price + edge
+                # For SHORT: prob = 1 - entry_price + edge
+                if signal.direction.value > 0:  # LONG
+                    win_prob = float(entry_price) + signal.strength * 0.1
+                else:  # SHORT
+                    win_prob = 1.0 - float(entry_price) + signal.strength * 0.1
+                win_prob = max(0.0, min(1.0, win_prob))
+            
+            # Calibrate probability (strategy_name already set above)
+            calibrated = self.probability_calibrator.calibrate(
+                strategy_name=strategy_name,
+                raw_probability=win_prob,
+                strategy_confidence=request.strategy_confidence,
+            )
+            
+            # Record entry for CLV tracking
+            bet_id_for_clv = f"{signal.market_id}_{signal.outcome_id}"
+            self.clv_tracker.record_entry(
+                bet_id=bet_id_for_clv,
+                entry_price=entry_price,
+                strategy_name=strategy_name,
+            )
+            
+            # Create or update active bet
+            bet_id = f"{signal.market_id}_{signal.outcome_id}"
+            bet = ActiveBet(
+                bet_id=bet_id,
+                market_id=signal.market_id or "",
+                outcome_id=signal.outcome_id or "",
+                entry_price=effective_entry_price,  # Use effective price with slippage
+                calibrated_probability=calibrated.probability,
+                uncertainty=calibrated.uncertainty,
+                expected_payoff=self._calculate_expected_payoff(
+                    effective_entry_price, calibrated.probability
+                ),
+                current_fraction=0.0,
+                entry_time=signal.timestamp,
+                strategy_confidence=request.strategy_confidence,
+                category=market.category if market else None,
+            )
+            
+            # Store market
+            if market:
+                self._markets[market.id] = market
+            
+            # Get all active bets (including this new one)
+            active_bets_list = list(self._active_bets.values())
+            if bet_id not in self._active_bets:
+                active_bets_list.append(bet)
+            
+            # Estimate correlation matrix (with caching)
+            correlation_matrix = self._get_correlation_matrix(active_bets_list)
+            
+            # Estimate variances
+            variances = self.correlation_estimator.estimate_variance_vector(
+                active_bets_list
+            )
+            
+            # Update correlation estimator with current regime
+            # (regime was set earlier, but ensure it's applied)
+            self.correlation_estimator.set_regime(current_regime)
+            
+            # Optimize portfolio
+            optimal_fractions = self.portfolio_optimizer.optimize(
+                active_bets_list, correlation_matrix, variances
+            )
+            
+            # Find fraction for this bet
+            bet_index = next(
+                (
+                    i
+                    for i, b in enumerate(active_bets_list)
+                    if b.bet_id == bet_id
+                ),
+                len(active_bets_list) - 1,
+            )
+            
+            if bet_index < len(optimal_fractions):
+                kelly_fraction = float(optimal_fractions[bet_index])
+            else:
+                # Fallback: calculate robust Kelly (with confidence intervals)
+                robust_kelly_result = self.robust_kelly.calculate_robust_kelly(
+                    bet, calibrated
+                )
+                # Use conservative estimate (lower bound)
+                kelly_fraction = robust_kelly_result.conservative_fraction(
+                    safety_factor=1.0  # Will be scaled by base_fraction later
+                )
+            
+            # Apply fractional scaling
+            scaled_fraction = self.fractional_scaler.scale_kelly_fraction(
+                kelly_fraction=kelly_fraction,
+                uncertainty=calibrated.uncertainty,
+                strategy_confidence=request.strategy_confidence,
+                current_drawdown=current_drawdown,
+            )
+            
+            # Apply regime-based adjustment
+            scaled_fraction = scaled_fraction * regime_adjustment
+            
+            # Apply liquidity-based adjustment (Tier system)
+            liquidity_tier = self.liquidity_classifier.classify_market(market)
+            tier_warnings = []
+            
+            if liquidity_tier.value != "filter":  # Don't filter in Kelly, just adjust
+                # Calculate spread cost if available
+                spread_cost = 0.0
+                if hasattr(request, 'bid_price') and hasattr(request, 'ask_price'):
+                    if request.bid_price and request.ask_price:
+                        mid = (float(request.bid_price) + float(request.ask_price)) / 2
+                        if mid > 0:
+                            spread_cost = (float(request.ask_price) - float(request.bid_price)) / mid
+                
+                # Adjust Kelly for liquidity tier
+                scaled_fraction, tier_warnings = self.liquidity_classifier.adjust_kelly_for_liquidity(
+                    base_kelly_fraction=scaled_fraction,
+                    tier=liquidity_tier,
+                    market_liquidity=market.liquidity if market.liquidity else market.volume_24h,
+                    spread_cost=spread_cost,
+                )
+                
+                warnings.extend(tier_warnings)
+                
+                logger.debug(
+                    "liquidity_adjustment_applied",
+                    market_id=market.id,
+                    liquidity_tier=liquidity_tier.value,
+                    liquidity=str(market.liquidity) if market.liquidity else str(market.volume_24h),
+                    spread_cost=f"{spread_cost:.2%}",
+                    final_kelly=f"{scaled_fraction:.3f}",
+                )
+            else:
+                # Market in FILTER tier - set Kelly to 0
+                scaled_fraction = 0.0
+                warnings.append(f"Market filtered due to very low liquidity (< $500)")
+                logger.warning(
+                    "market_filtered_by_liquidity",
+                    market_id=market.id,
+                    liquidity=str(market.liquidity) if market.liquidity else str(market.volume_24h),
+                )
+            
+            # Enforce constraints
+            constraint_result = self.constraint_enforcer.enforce_constraints(
+                kelly_fractions=optimal_fractions,
+                active_bets=active_bets_list,
+                account_equity=account_equity,
+                correlation_matrix=correlation_matrix,
+                current_drawdown=current_drawdown,
+            )
+            
+            # Get constrained fraction for this bet
+            if bet_index < len(constraint_result.adjusted_fractions):
+                final_fraction = float(constraint_result.adjusted_fractions[bet_index])
+            else:
+                final_fraction = scaled_fraction
+            
+            # Agent 11: Portfolio variance check
+            # Calculate portfolio variance with proposed position
+            # Update the bet with proposed size for variance calculation
+            proposed_bet = ActiveBet(
+                bet_id=bet.bet_id,
+                market_id=bet.market_id,
+                outcome_id=bet.outcome_id,
+                entry_price=bet.entry_price,
+                calibrated_probability=bet.calibrated_probability,
+                uncertainty=bet.uncertainty,
+                expected_payoff=bet.expected_payoff,
+                current_fraction=0.0,
+                size=Decimal(str(final_fraction * float(account_equity))),
+                entry_time=bet.entry_time,
+                strategy_confidence=bet.strategy_confidence,
+                category=bet.category,
+            )
+            
+            # Calculate portfolio variance with proposed position
+            proposed_bets = [b for b in active_bets_list if b.bet_id != bet_id] + [proposed_bet]
+            portfolio_variance = self.portfolio_variance_calculator.calculate_portfolio_variance(
+                positions=proposed_bets,
+                correlations=correlation_matrix,
+                variances=variances,
+                bankroll=float(account_equity),
+            )
+            
+            # Check variance constraint
+            within_limit, scale_factor = self.portfolio_variance_calculator.check_variance_constraint(
+                portfolio_variance=portfolio_variance,
+            )
+            
+            if not within_limit:
+                # Scale down position to meet variance constraint
+                final_fraction = final_fraction * scale_factor
+                
+                warnings.append(
+                    f"Position size reduced by {(1-scale_factor)*100:.1f}% due to portfolio "
+                    f"correlation risk (variance: {portfolio_variance:.4f}, "
+                    f"max: {self.config.max_portfolio_variance:.4f})"
+                )
+                
+                logger.warning(
+                    "position_size_reduced_correlation",
+                    market_id=market.id,
+                    original_fraction=final_fraction / scale_factor,
+                    adjusted_fraction=final_fraction,
+                    portfolio_variance=portfolio_variance,
+                    max_variance=self.config.max_portfolio_variance,
+                    scale_factor=scale_factor,
+                )
+            
+            # Check for highly correlated positions
+            corr_stats = self.portfolio_variance_calculator.count_highly_correlated_positions(
+                positions=proposed_bets,
+                correlations=correlation_matrix,
+            )
+            
+            if corr_stats['total_pairs'] > self.config.max_correlated_positions:
+                warnings.append(
+                    f"Warning: {corr_stats['total_pairs']} highly correlated position pairs detected "
+                    f"(threshold: {self.config.high_correlation_threshold:.2f})"
+                )
+            
+            # Systemic Risk Analysis (Advanced Correlation Features)
+            if getattr(self.config, 'enable_systemic_risk_checks', True):
+                try:
+                    # Build correlation network
+                    active_market_ids = [b.market_id for b in proposed_bets]
+                    network = self.systemic_risk_analyzer.build_correlation_network(
+                        markets=active_market_ids,
+                        correlation_matrix=correlation_matrix.matrix,
+                    )
+                    
+                    # Calculate systemic importance
+                    importance_scores = self.systemic_risk_analyzer.calculate_systemic_importance(network)
+                    market_importance = importance_scores.get(market.id, 0.0)
+                    
+                    if market_importance > self.systemic_risk_analyzer.importance_threshold:
+                        warnings.append(
+                            f"High systemic importance: {market_importance:.2%} "
+                            f"(market is highly interconnected with portfolio)"
+                        )
+                        logger.warning(
+                            "high_systemic_importance_detected",
+                            market_id=market.id,
+                            importance_score=market_importance,
+                        )
+                    
+                    # Check contagion risk
+                    contagion_analysis = self.systemic_risk_analyzer.detect_contagion_risk(
+                        G=network,
+                        source_market=market.id,
+                    )
+                    
+                    if contagion_analysis['contagion_score'] > self.systemic_risk_analyzer.contagion_threshold:
+                        # High contagion risk: Scale down position
+                        contagion_multiplier = getattr(self.config, 'systemic_risk_position_multiplier', 0.7)
+                        original_fraction = final_fraction
+                        final_fraction *= contagion_multiplier
+                        
+                        warnings.append(
+                            f"Position reduced by {(1-contagion_multiplier)*100:.0f}% due to high contagion risk: "
+                            f"{contagion_analysis['contagion_score']:.1%} of portfolio at risk. "
+                            f"Direct contagion: {len(contagion_analysis['direct_contagion'])} markets, "
+                            f"Indirect: {len(contagion_analysis['indirect_contagion'])} markets."
+                        )
+                        
+                        logger.warning(
+                            "high_contagion_risk_detected",
+                            market_id=market.id,
+                            contagion_score=contagion_analysis['contagion_score'],
+                            direct_contagion_count=len(contagion_analysis['direct_contagion']),
+                            indirect_contagion_count=len(contagion_analysis['indirect_contagion']),
+                            original_fraction=original_fraction,
+                            adjusted_fraction=final_fraction,
+                        )
+                    
+                except Exception as e:
+                    logger.error(
+                        "systemic_risk_analysis_failed",
+                        error=str(e),
+                        market_id=market.id,
+                    )
+            
+            # Calculate position size using effective price
+            position_size = Decimal(str(final_fraction)) * account_equity / effective_entry_price
+            
+            # Cap at maximum safe size from liquidity analysis
+            if position_size > max_safe_size:
+                position_size = max_safe_size
+                warnings.append("position_capped_by_liquidity")
+            
+            # Apply tier-based position size cap (% of liquidity)
+            tier_max_position = self.liquidity_classifier.get_max_position_size(
+                tier=liquidity_tier,
+                market_liquidity=market.liquidity if market.liquidity else market.volume_24h,
+            )
+            if position_size > tier_max_position:
+                original_size = position_size
+                position_size = tier_max_position
+                warnings.append(
+                    f"Position reduced from ${float(original_size):.2f} to ${float(tier_max_position):.2f} "
+                    f"due to {liquidity_tier.value} tier liquidity cap"
+                )
+                logger.debug(
+                    "position_capped_by_tier",
+                    market_id=market.id,
+                    tier=liquidity_tier.value,
+                    original_size=str(original_size),
+                    capped_size=str(tier_max_position),
+                )
+            
+            # Enforce minimum bet size and round to lot size
+            position_size = self.constraint_enforcer.enforce_minimum_bet_size(
+                position_size, account_equity
+            )
+            position_size = self.constraint_enforcer.round_to_lot_size(position_size)
+            
+            if position_size == 0:
+                warnings.append("position_below_minimum")
+            
+            # Update active bet
+            bet.current_fraction = final_fraction
+            self._active_bets[bet_id] = bet
+            
+            # Calculate edge after fees
+            edge_before_fees = bet.calculate_edge()
+            edge_after_fees = bet.calculate_edge_after_fees(
+                self.config.transaction_cost_rate
+            )
+            
+            # Enhanced edge estimation (if enabled)
+            if self._use_enhanced_edge:
+                try:
+                    edge_estimate = self.edge_integration.estimate_edge_for_bet(
+                        strategy_name=strategy_name,
+                        strategy_probability=calibrated.probability,
+                        market=market,
+                        entry_price=entry_price,
+                        order_size=position_size,
+                        regime=current_regime if 'current_regime' in locals() else "normal",
+                        recent_bot_activity=0.0,  # TODO: Get from market analysis
+                        volatility=0.0,  # TODO: Calculate from price history
+                    )
+                    
+                    # Check if edge is reliable enough
+                    if not edge_estimate.is_reliable(self.config.min_edge_confidence):
+                        warnings.append("low_edge_confidence")
+                        logger.warning(
+                            "low_edge_confidence",
+                            strategy=strategy_name,
+                            confidence=edge_estimate.confidence_score,
+                        )
+                    
+                    # Log enhanced edge info
+                    logger.debug(
+                        "enhanced_edge_estimate",
+                        strategy=strategy_name,
+                        raw_edge=f"{edge_estimate.raw_edge:.4f}",
+                        adjusted_edge=f"{edge_estimate.adjusted_edge:.4f}",
+                        conservative=f"{edge_estimate.lower_bound_95pct:.4f}",
+                        confidence=f"{edge_estimate.confidence_score:.2f}",
+                        sample_size=edge_estimate.sample_size,
+                    )
+                    
+                except Exception as e:
+                    logger.warning(
+                        "enhanced_edge_estimation_failed",
+                        error=str(e),
+                        strategy=strategy_name,
+                    )
+                    edge_estimate = None
+            else:
+                edge_estimate = None
+            
+            # Calculate risk metrics
+            risk_metrics = {
+                "max_loss": float(position_size * effective_entry_price),
+                "expected_return": float(
+                    final_fraction * edge_after_fees * float(account_equity)
+                ),
+                "kelly_fraction_full": kelly_fraction,
+                "kelly_fraction_scaled": scaled_fraction,
+                "kelly_fraction_final": final_fraction,
+                "uncertainty": calibrated.uncertainty,
+                "calibration_method": calibrated.calibration_method,
+                "edge_before_fees": edge_before_fees,
+                "edge_after_fees": edge_after_fees,
+                "transaction_cost_rate": self.config.transaction_cost_rate,
+                "slippage": float(liquidity_analysis.slippage),
+                "market_impact": float(liquidity_analysis.market_impact),
+                "effective_entry_price": float(effective_entry_price),
+                "base_entry_price": float(entry_price),
+                "liquidity_utilization": liquidity_analysis.orderbook_depth_utilization,
+                "max_safe_size": float(max_safe_size),
+            }
+            
+            # Add enhanced edge metrics if available
+            if edge_estimate is not None:
+                risk_metrics.update({
+                    "edge_raw_enhanced": edge_estimate.raw_edge,
+                    "edge_adjusted_enhanced": edge_estimate.adjusted_edge,
+                    "edge_conservative": edge_estimate.lower_bound_95pct,
+                    "edge_mean": edge_estimate.mean,
+                    "edge_optimistic": edge_estimate.upper_bound_95pct,
+                    "edge_confidence": edge_estimate.confidence_score,
+                    "edge_confidence_width": edge_estimate.confidence_width,
+                    "cost_adjustment_enhanced": float(edge_estimate.cost_adjustment),
+                    "regime_adjustment": edge_estimate.regime_adjustment,
+                    "sample_adjustment": edge_estimate.sample_adjustment,
+                    "edge_sample_size": edge_estimate.sample_size,
+                    "edge_warnings": edge_estimate.warnings,
+                })
+            
+            # Add warning if fees eliminate edge
+            if edge_after_fees <= 0 and edge_before_fees > 0:
+                warnings.append("fees_eliminate_edge")
+            
+            # Add warning if high slippage
+            if liquidity_analysis.slippage > entry_price * Decimal("0.02"):  # >2% slippage
+                warnings.append("high_slippage")
+            
+            # Add warning if low liquidity
+            if liquidity_analysis.orderbook_depth_utilization > 0.5:  # >50% of orderbook
+                warnings.append("low_liquidity")
+            
+            # Calculate tail risk metrics and adjust Kelly if needed
+            try:
+                # Simulate returns for tail risk analysis
+                simulated_returns = np.array([
+                    bet.expected_payoff if np.random.random() < calibrated.probability else -1.0
+                    for _ in range(1000)
+                ])
+                
+                tail_metrics = self.tail_risk_manager.calculate_tail_metrics(
+                    simulated_returns, kelly_fraction
+                )
+                
+                # Apply tail risk adjustment
+                tail_adjusted_kelly = self.tail_risk_manager.calculate_tail_adjusted_kelly(
+                    kelly_fraction, tail_metrics
+                )
+                
+                # Use the more conservative of the two
+                if tail_adjusted_kelly < kelly_fraction:
+                    kelly_fraction = tail_adjusted_kelly
+                    warnings.append("tail_risk_adjusted")
+                
+                # Add tail risk metrics
+                risk_metrics.update({
+                    "var_95": tail_metrics.var_95,
+                    "cvar_95": tail_metrics.cvar_95,
+                    "tail_index": tail_metrics.tail_index,
+                    "is_fat_tailed": tail_metrics.is_fat_tailed,
+                    "risk_of_ruin": tail_metrics.risk_of_ruin,
+                })
+            except Exception as e:
+                logger.warning("tail_risk_calculation_failed", error=str(e))
+            
+            # Generate additional warnings
+            if calibrated.uncertainty > 0.3:
+                warnings.append("high_uncertainty")
+            if current_drawdown > 0.1:
+                warnings.append("drawdown_active")
+            if final_fraction < kelly_fraction * 0.5:
+                warnings.append("heavily_constrained")
+            warnings.extend(constraint_result.warnings)
+            
+            # Add bankroll metrics to risk_metrics
+            risk_metrics.update({
+                "bankroll_stage": bankroll_metrics.bankroll_stage,
+                "kelly_number": bankroll_metrics.kelly_number,
+                "growth_efficiency": bankroll_metrics.growth_efficiency,
+                "regime": current_regime,
+                "regime_adjustment": regime_adjustment,
+            })
+            
+            # Record metrics
+            kelly_metrics = KellyMetrics(
+                kelly_fraction=kelly_fraction,
+                kelly_fraction_used=final_fraction,
+                position_size=position_size,
+                edge_before_fees=edge_before_fees,
+                edge_after_fees=edge_after_fees,
+                calibrated_probability=calibrated.probability,
+                probability_uncertainty=calibrated.uncertainty,
+                slippage=liquidity_analysis.slippage,
+                market_impact=liquidity_analysis.market_impact,
+                effective_price=effective_entry_price,
+                total_kelly_fraction=total_kelly_fraction,
+                num_active_bets=len(active_bets_list),
+                expected_return=float(final_fraction * edge_after_fees * float(account_equity)),
+                bet_id=bet_id,
+                strategy_name=strategy_name,
+                market_id=signal.market_id or "",
+                warnings=warnings,
+            )
+            
+            # Add tail risk metrics if available
+            if "var_95" in risk_metrics:
+                kelly_metrics.var_95 = risk_metrics.get("var_95")
+                kelly_metrics.cvar_95 = risk_metrics.get("cvar_95")
+                kelly_metrics.tail_index = risk_metrics.get("tail_index")
+                kelly_metrics.risk_of_ruin = risk_metrics.get("risk_of_ruin")
+            
+            self.metrics_collector.record_metrics(kelly_metrics)
+            
+            logger.info(
+                "position_size_calculated",
+                bet_id=bet_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                position_size=str(position_size),
+                kelly_fraction=kelly_fraction,
+                final_fraction=final_fraction,
+                edge=bet.calculate_edge(),
+                regime=current_regime,
+                bankroll_stage=bankroll_metrics.bankroll_stage,
+            )
+            
+            return BetSizingResult(
+                recommended_size=position_size,
+                kelly_fraction=kelly_fraction,
+                confidence_adjusted=scaled_fraction,
+                risk_metrics=risk_metrics,
+                calculation_method="kelly_portfolio",
+                warnings=warnings,
+            )
+        
+        except BetSizingError:
+            # Re-raise bet sizing errors
+            raise
+        except Exception as e:
+            logger.error(
+                "bet_sizing_calculation_failed",
+                error=str(e),
+                market_id=request.signal.market_id,
+                exc_info=True,
+            )
+            # For non-critical errors, return zero size with warning
+            # This allows the system to continue operating
+            logger.warning(
+                "bet_sizing_fallback",
+                error=str(e),
+                market_id=request.signal.market_id,
+            )
+            return BetSizingResult(
+                recommended_size=Decimal("0"),
+                kelly_fraction=0.0,
+                confidence_adjusted=0.0,
+                risk_metrics={"error": str(e)},
+                calculation_method="error_fallback",
+                warnings=["calculation_error"],
+            )
+
+    def calculate_portfolio_allocation(
+        self, requests: list[BetSizingRequest]
+    ) -> dict[str, BetSizingResult]:
+        """Calculate optimal allocation across portfolio of bets.
+        
+        Args:
+            requests: List of bet sizing requests.
+        
+        Returns:
+            Dictionary mapping bet_id -> BetSizingResult.
+        """
+        results = {}
+        
+        for request in requests:
+            bet_id = f"{request.signal.market_id}_{request.signal.outcome_id}"
+            result = self.calculate_position_size(request)
+            results[bet_id] = result
+        
+        return results
+
+    def update_active_bets(self, settled_bet_id: str) -> None:
+        """Remove settled bet from active set.
+        
+        Args:
+            settled_bet_id: Bet ID that was settled.
+        """
+        if settled_bet_id in self._active_bets:
+            del self._active_bets[settled_bet_id]
+            logger.debug("active_bet_removed", bet_id=settled_bet_id)
+
+    def rebalance(self) -> None:
+        """Trigger rebalancing of active bets."""
+        # Check if rebalancing is needed
+        should_rebalance, trigger = self.rebalancer.should_rebalance()
+        
+        if should_rebalance and trigger:
+            logger.info("rebalancing_triggered", trigger=trigger.reason)
+            # Rebalancing logic would go here
+            # For now, just record it
+            self.rebalancer.record_rebalance(trigger=trigger)
+
+    def _calculate_expected_payoff(
+        self, entry_price: Decimal, win_probability: float
+    ) -> float:
+        """Calculate expected payoff ratio.
+        
+        For binary bets: b = (1/price - 1) if win, -1 if lose
+        
+        Args:
+            entry_price: Entry price.
+            win_probability: Win probability.
+        
+        Returns:
+            Expected payoff ratio.
+        """
+        price = float(entry_price)
+        if price <= 0:
+            return 0.0
+        
+        win_payoff = (1.0 - price) / price
+        loss_payoff = -1.0
+        
+        expected = win_probability * win_payoff + (1 - win_probability) * loss_payoff
+        return expected
+
+    def update_bet_settlement(
+        self,
+        bet_id: str,
+        closing_price: Decimal,
+        was_profitable: bool,
+        final_return: float,
+    ) -> None:
+        """Update bet settlement and update tracking systems.
+        
+        Args:
+            bet_id: Bet identifier.
+            closing_price: Closing line price.
+            was_profitable: Whether bet was profitable.
+            final_return: Final return (e.g., 0.5 for 50% gain, -1.0 for 100% loss).
+        """
+        # Update CLV tracker
+        bet = self._active_bets.get(bet_id)
+        strategy_name = None
+        if bet:
+            # Try to get strategy name from bet
+            strategy_name = getattr(bet, 'strategy_name', None)
+            self.clv_tracker.update_closing_line(
+                bet_id=bet_id,
+                closing_price=closing_price,
+                strategy_name=strategy_name,
+            )
+        
+        # Update return history for correlation estimation
+        if bet_id in self._active_bets:
+            self._return_history[bet_id].append(final_return)
+            # Keep only recent returns
+            if len(self._return_history[bet_id]) > 100:
+                self._return_history[bet_id] = self._return_history[bet_id][-100:]
+        
+        # Update correlation matrix from returns
+        if len(self._return_history) >= 2:
+            updated_matrix = self.correlation_estimator.update_correlations_from_returns(
+                self._return_history
+            )
+            if updated_matrix.bet_ids:
+                self._correlation_cache = updated_matrix
+        
+        # Update regime detector
+        if self._return_history:
+            # Aggregate returns for regime detection
+            market_returns = {}
+            for bid, returns in self._return_history.items():
+                if returns:
+                    market_returns[bid] = returns
+            if market_returns:
+                self.regime_detector.detect_regime(market_returns)
+        
+        # Remove from active bets
+        if bet_id in self._active_bets:
+            del self._active_bets[bet_id]
+        
+        logger.info(
+            "bet_settled",
+            bet_id=bet_id,
+            closing_price=closing_price,
+            was_profitable=was_profitable,
+            final_return=final_return,
+        )
+    
+    def _get_correlation_matrix(
+        self, active_bets: list[ActiveBet]
+    ) -> CorrelationMatrix:
+        """Get correlation matrix with caching.
+        
+        Args:
+            active_bets: List of active bets.
+        
+        Returns:
+            Correlation matrix.
+        """
+        # Check cache validity
+        cache_ttl = timedelta(seconds=self.config.correlation_cache_ttl_seconds)
+        now = datetime.utcnow()
+        
+        if (
+            self._correlation_cache is not None
+            and self._correlation_cache_time is not None
+            and (now - self._correlation_cache_time) < cache_ttl
+        ):
+            # Check if bet set changed
+            cached_bet_ids = set(self._correlation_cache.bet_ids)
+            current_bet_ids = {bet.bet_id for bet in active_bets}
+            
+            if cached_bet_ids == current_bet_ids:
+                # Apply time decay to cached matrix
+                hours_elapsed = (now - self._correlation_cache_time).total_seconds() / 3600
+                self._correlation_cache.apply_time_decay(hours_elapsed)
+                return self._correlation_cache
+        
+        # Recalculate
+        correlation_matrix = self.correlation_estimator.estimate_correlation_matrix(
+            active_bets, self._markets
+        )
+        
+        # Update cache
+        self._correlation_cache = correlation_matrix
+        self._correlation_cache_time = now
+        
+        return correlation_matrix

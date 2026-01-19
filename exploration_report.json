@@ -1,0 +1,136 @@
+{
+  "timestamp": "2026-01-16T16:31:23.220010",
+  "summary": {
+    "total_markets": 272,
+    "analysis_timestamp": "2026-01-16T16:31:23.220011"
+  },
+  "structural_observations": [
+    "100.0% of markets are illiquid (< $10k liquidity)",
+    "60.2% of liquidity is concentrated in top 10% of markets",
+    "Average correlation between markets is 0.00"
+  ],
+  "strategy_recommendations": [
+    "Consider market-making strategies for illiquid markets. Higher spreads may provide arbitrage opportunities.",
+    "High diversification potential (score: 1.00). Consider building diversified portfolios.",
+    "High liquidity risk detected. Focus on liquid markets or adjust position sizing."
+  ],
+  "market_structure": {
+    "total_markets": 272,
+    "liquidity_analysis": {
+      "total_markets": 272,
+      "illiquid_markets": 272,
+      "illiquid_percentage": 100.0,
+      "liquidity_distribution": {
+        "high": 0,
+        "medium": 0,
+        "low": 272
+      },
+      "liquidity_concentration": 60.19,
+      "total_liquidity": 68835.75,
+      "average_liquidity": 253.07,
+      "median_liquidity": 50.0
+    },
+    "market_type_distribution": {
+      "market_types": {
+        "binary": 268,
+        "scalar": 4
+      },
+      "status_distribution": {
+        "open": 272
+      },
+      "category_distribution": {
+        "Sports": 81,
+        "Chess": 12,
+        "Pop-Culture ": 13,
+        "NFTs": 5,
+        "Ukraine & Russia": 3,
+        "Business": 6,
+        "Crypto": 20,
+        "US-current-affairs": 20,
+        "NBA Playoffs": 7,
+        "Coronavirus": 13,
+        "Art": 4,
+        "Olympics": 4,
+        "Poker": 2,
+        "Global Politics": 2,
+        "Science": 7
+      },
+      "total_categories": 15
+    },
+    "volume_analysis": {
+      "volume_24h": {
+        "total": 0.0,
+        "average": 0.0,
+        "median": 0.0,
+        "std_dev": 0,
+        "skewness": 0
+      },
+      "volume_total": {
+        "total": 140593052.9,
+        "average": 516886.22
+      },
+      "volume_concentration": 0
+    },
+    "market_lifecycle": {
+      "markets_with_end_date": 272,
+      "markets_with_start_date": 183,
+      "resolved_markets": 0,
+      "average_duration_days": null,
+      "median_duration_days": null,
+      "markets_approaching_resolution_7d": 0,
+      "markets_approaching_resolution_ids": []
+    }
+  },
+  "statistics": {
+    "correlation": {
+      "average_correlation": 0.0,
+      "correlation_clusters": [],
+      "highly_correlated_pairs": [],
+      "total_pairs": 0
+    }
+  },
+  "patterns": {
+    "mean_reversion_markets": 0,
+    "trending_markets": 0,
+    "volatility_clusters": [],
+    "anomalies": {}
+  },
+  "strategy_insights": {
+    "strategy_opportunities": {
+      "liquidity_arbitrage": {
+        "markets": 272,
+        "percentage": 100.0,
+        "recommendation": "Consider market-making strategies for illiquid markets. Higher spreads may provide arbitrage opportunities."
+      }
+    },
+    "risk_insights": {
+      "diversification_score": 1.0,
+      "diversification_assessment": "high",
+      "correlation_risk": "low",
+      "correlation_risk_details": {
+        "highly_correlated_pairs": 0,
+        "average_correlation": 0.0
+      },
+      "liquidity_risk": "high",
+      "liquidity_risk_details": {
+        "illiquid_percentage": 100.0,
+        "illiquid_markets": 272
+      }
+    },
+    "market_regime": {
+      "regime": "normal",
+      "description": "Normal market conditions with moderate correlation",
+      "indicators": {
+        "average_correlation": 0.0,
+        "mean_reversion_markets": 0,
+        "trending_markets": 0,
+        "liquidity_concentration": 60.19
+      }
+    },
+    "recommendations": [
+      "Consider market-making strategies for illiquid markets. Higher spreads may provide arbitrage opportunities.",
+      "High diversification potential (score: 1.00). Consider building diversified portfolios.",
+      "High liquidity risk detected. Focus on liquid markets or adjust position sizing."
+    ]
+  }
+}

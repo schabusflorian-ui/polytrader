@@ -1,0 +1,459 @@
+"""
+HRP-Enhanced Trade Planner.
+
+Wraps the existing TradePlanner with HRP portfolio optimization to provide
+portfolio-level diversification and risk management.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional
+
+from polytrader.core.logging import get_logger
+from polytrader.core.models import Order, Position, Signal
+from polytrader.core.models_polymarket import Market
+from polytrader.data.storage import Database, PositionRepository, get_database
+from polytrader.portfolio.category_diversification import CategoryDiversificationFilter
+from polytrader.portfolio.hrp_engine import HRPEngine
+from polytrader.portfolio.models import PortfolioConstraints
+from polytrader.portfolio.optimizer_service import PortfolioOptimizerService
+from polytrader.portfolio.rebalancing_manager import RebalancingManager
+from polytrader.risk.polymarket.kelly.config import KellyConfig
+from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEstimator
+from polytrader.risk.polymarket.kelly.engine import KellyBetSizingEngine
+from polytrader.signals.polymarket.trade_planner import TradePlanner
+
+logger = get_logger(__name__)
+
+
+class HRPTradePlanner:
+    """
+    HRP-Enhanced Trade Planner.
+    
+    Integrates Hierarchical Risk Parity (HRP) portfolio optimization with
+    the existing trade planning infrastructure. Provides:
+    - Portfolio-level diversification
+    - Category exposure limits
+    - Smart rebalancing
+    - Correlation-aware position sizing
+    """
+    
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        enable_hrp: bool = True,
+        hrp_config: Optional[dict] = None,
+    ):
+        """Initialize HRP-enhanced trade planner.
+        
+        Args:
+            database: Database instance.
+            enable_hrp: Whether to use HRP optimization (default: True).
+            hrp_config: HRP configuration dict (uses defaults if None).
+        """
+        self.database = database or get_database()
+        self.enable_hrp = enable_hrp
+        
+        # Initialize base trade planner
+        self.base_planner = TradePlanner(database=self.database)
+        
+        # Initialize HRP components if enabled
+        if self.enable_hrp:
+            self._initialize_hrp_components(hrp_config or {})
+        else:
+            logger.info("hrp_disabled", message="Using base trade planner without HRP")
+    
+    def _initialize_hrp_components(self, config: dict):
+        """Initialize HRP portfolio optimization components.
+        
+        Args:
+            config: HRP configuration dictionary.
+        """
+        # Kelly engine components (reuse from base planner if available)
+        # The base planner already has a kelly_engine that we can reuse
+        if hasattr(self.base_planner, 'kelly_engine') and self.base_planner.kelly_engine:
+            self.kelly_engine = self.base_planner.kelly_engine
+            self.kelly_config = self.kelly_engine.config if hasattr(self.kelly_engine, 'config') else KellyConfig()
+        else:
+            # Fallback: create our own (needs risk_manager from base planner)
+            self.kelly_config = KellyConfig()
+            self.kelly_engine = KellyBetSizingEngine(
+                config=self.kelly_config,
+                risk_manager=self.base_planner.risk_manager,
+                performance_tracker=getattr(self.base_planner, 'performance_tracker', None),
+            )
+        self.correlation_estimator = CorrelationEstimator(self.kelly_config)
+        
+        # HRP components
+        self.hrp_engine = HRPEngine()
+        
+        # Portfolio constraints from config
+        hrp_settings = config.get('hrp', {})
+        self.constraints = PortfolioConstraints(
+            min_weight=hrp_settings.get('min_weight', 0.02),
+            max_weight=hrp_settings.get('max_weight', 0.25),
+        )
+        
+        # Portfolio optimizer service
+        self.portfolio_optimizer = PortfolioOptimizerService(
+            hrp_engine=self.hrp_engine,
+            correlation_estimator=self.correlation_estimator,
+            kelly_engine=self.kelly_engine,
+            constraints=self.constraints,
+        )
+        
+        # Category diversification filter
+        category_limits = config.get('category_limits', {})
+        self.category_filter = CategoryDiversificationFilter(
+            max_category_exposure=category_limits,
+            default_max_exposure=category_limits.get('default', 0.40),
+        )
+        
+        # Rebalancing manager
+        rebalancing_config = config.get('rebalancing', {})
+        self.rebalancing_manager = RebalancingManager(
+            rebalance_interval_days=rebalancing_config.get('interval_days', 7),
+            variance_threshold=rebalancing_config.get('variance_threshold', 0.20),
+            drift_threshold=rebalancing_config.get('drift_threshold', 0.10),
+        )
+        
+        # State tracking
+        self._last_allocation = None
+        
+        logger.info(
+            "hrp_components_initialized",
+            min_weight=self.constraints.min_weight,
+            max_weight=self.constraints.max_weight,
+            rebalance_interval=self.rebalancing_manager.rebalance_interval,
+        )
+    
+    def plan_trades(
+        self,
+        account_equity: Decimal,
+        max_trades: int = 10,
+        min_signal_strength: float = 0.6,
+    ) -> list[Order]:
+        """Plan trades with optional HRP portfolio optimization.
+        
+        Workflow:
+        1. Check if rebalancing is needed (HRP only)
+        2. Generate signals using base planner
+        3. If HRP enabled: Optimize portfolio allocation
+        4. If HRP enabled: Apply category limits
+        5. Adjust order sizes based on HRP weights
+        6. Return final orders
+        
+        Args:
+            account_equity: Current account equity.
+            max_trades: Maximum number of trades.
+            min_signal_strength: Minimum signal strength.
+        
+        Returns:
+            List of planned orders (with HRP-adjusted sizes if enabled).
+        """
+        if not self.enable_hrp:
+            # HRP disabled, use base planner
+            return self.base_planner.plan_trades(
+                account_equity=account_equity,
+                max_trades=max_trades,
+                min_signal_strength=min_signal_strength,
+            )
+        
+        logger.info(
+            "hrp_trade_planning_started",
+            account_equity=float(account_equity),
+            max_trades=max_trades,
+        )
+        
+        # Get current positions
+        current_positions = self._get_current_positions()
+        
+        # Step 1: Check if rebalancing is needed
+        should_rebalance, rebalance_reason = self.rebalancing_manager.should_rebalance(
+            current_positions=current_positions,
+            target_allocation=self._last_allocation,
+            current_portfolio_variance=None,  # TODO: Calculate from positions
+        )
+        
+        if not should_rebalance:
+            logger.info(
+                "hrp_rebalancing_skipped",
+                reason="within_thresholds",
+                days_since_last=self._days_since_last_rebalance(),
+            )
+            # No rebalancing needed, return empty (maintain current positions)
+            return []
+        
+        logger.info(
+            "hrp_rebalancing_triggered",
+            reason=rebalance_reason,
+        )
+        
+        # Step 2: Generate signals using base planner
+        # Note: Base planner returns orders, we need signals for HRP
+        # So we'll need to extract signals from the planner
+        base_orders = self.base_planner.plan_trades(
+            account_equity=account_equity,
+            max_trades=max_trades * 2,  # Get more candidates for HRP to optimize
+            min_signal_strength=min_signal_strength,
+        )
+        
+        if not base_orders:
+            logger.info("hrp_no_signals", message="Base planner returned no orders")
+            return []
+        
+        # Convert orders to signals for HRP optimization
+        signals, markets = self._extract_signals_from_orders(base_orders)
+        
+        if not signals:
+            logger.info("hrp_no_valid_signals")
+            return []
+        
+        # Step 3: Optimize portfolio using HRP
+        try:
+            allocation = self._optimize_portfolio_async_wrapper(
+                signals=signals,
+                markets=markets,
+                current_positions=current_positions,
+                bankroll=account_equity,
+            )
+        except Exception as e:
+            logger.error(
+                "hrp_optimization_failed",
+                error=str(e),
+                falling_back_to_base=True,
+            )
+            # Fall back to base planner if HRP fails
+            return base_orders[:max_trades]
+        
+        # Step 4: Apply category limits
+        filtered_allocation = self.category_filter.apply_category_limits(
+            allocation=allocation,
+            markets=markets,
+        )
+        
+        # Validate category exposures
+        is_valid, violations = self.category_filter.validate_exposures(
+            filtered_allocation,
+            markets,
+        )
+        
+        if not is_valid:
+            logger.warning(
+                "hrp_category_violations",
+                violations=violations,
+            )
+        
+        # Step 5: Convert allocation to orders
+        hrp_orders = self._allocation_to_orders(
+            allocation=filtered_allocation,
+            base_orders=base_orders,
+            markets=markets,
+            max_trades=max_trades,
+        )
+        
+        # Step 6: Record rebalance
+        self.rebalancing_manager.record_rebalance(
+            allocation=filtered_allocation,
+            portfolio_variance=None,  # TODO: Calculate
+        )
+        self._last_allocation = filtered_allocation
+        
+        logger.info(
+            "hrp_trade_planning_complete",
+            n_orders=len(hrp_orders),
+            total_size=float(filtered_allocation.total_size),
+            n_categories=len(filtered_allocation.get_category_weights()),
+        )
+        
+        return hrp_orders
+    
+    def _get_current_positions(self) -> list[Position]:
+        """Get all active positions from database.
+        
+        Returns:
+            List of active positions.
+        """
+        with self.database.session() as session:
+            position_repo = PositionRepository(session)
+            return position_repo.get_all_active_positions()
+    
+    def _days_since_last_rebalance(self) -> Optional[int]:
+        """Get days since last rebalance."""
+        if not self.rebalancing_manager._last_rebalance:
+            return None
+        
+        delta = datetime.utcnow() - self.rebalancing_manager._last_rebalance
+        return delta.days
+    
+    def _extract_signals_from_orders(
+        self,
+        orders: list[Order],
+    ) -> tuple[list[Signal], dict[str, Market]]:
+        """Extract signals and markets from orders.
+        
+        This converts Order objects back to Signal objects for HRP.
+        
+        Args:
+            orders: List of planned orders.
+        
+        Returns:
+            Tuple of (signals, markets_dict).
+        """
+        signals = []
+        markets = {}
+        
+        for order in orders:
+            # Reconstruct signal from order
+            # Note: This is a simplified conversion
+            # In production, you'd want to preserve the original signal
+            signal = Signal(
+                market_id=order.market_id,
+                outcome_id=order.outcome_id,
+                probability=0.6,  # Placeholder - would come from original signal
+                confidence=0.7,  # Placeholder
+                entry_price=float(order.limit_price) if order.limit_price else 0.5,
+            )
+            signals.append(signal)
+            
+            # Get market info from database
+            market = self._get_market(order.market_id)
+            if market:
+                markets[market.id] = market
+        
+        return signals, markets
+    
+    def _get_market(self, market_id: str) -> Optional[Market]:
+        """Get market from database.
+        
+        Args:
+            market_id: Market ID.
+        
+        Returns:
+            Market or None.
+        """
+        with self.database.session() as session:
+            from polytrader.data.storage import MarketRepository
+            
+            market_repo = MarketRepository(session)
+            return market_repo.get_by_id(market_id)
+    
+    def _optimize_portfolio_async_wrapper(
+        self,
+        signals: list[Signal],
+        markets: dict[str, Market],
+        current_positions: list[Position],
+        bankroll: Decimal,
+    ):
+        """Wrapper for async portfolio optimization (sync context).
+        
+        Args:
+            signals: List of signals.
+            markets: Dictionary of markets.
+            current_positions: Current positions.
+            bankroll: Total bankroll.
+        
+        Returns:
+            Portfolio allocation.
+        """
+        import asyncio
+        
+        # Run async optimization in sync context
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            allocation = loop.run_until_complete(
+                self.portfolio_optimizer.optimize_portfolio(
+                    signals=signals,
+                    markets=markets,
+                    current_positions=current_positions,
+                    bankroll=bankroll,
+                    price_history=None,  # TODO: Get from database
+                )
+            )
+            return allocation
+        finally:
+            loop.close()
+    
+    def _allocation_to_orders(
+        self,
+        allocation,
+        base_orders: list[Order],
+        markets: dict[str, Market],
+        max_trades: int,
+    ) -> list[Order]:
+        """Convert HRP allocation to orders.
+        
+        Takes base orders and adjusts their sizes according to HRP weights.
+        
+        Args:
+            allocation: Portfolio allocation from HRP.
+            base_orders: Original orders from base planner.
+            markets: Dictionary of markets.
+            max_trades: Maximum number of orders.
+        
+        Returns:
+            List of HRP-adjusted orders.
+        """
+        # Create lookup of base orders
+        base_order_lookup = {
+            f"{o.market_id}_{o.outcome_id}": o
+            for o in base_orders
+        }
+        
+        hrp_orders = []
+        
+        # For each allocation, find corresponding base order and adjust size
+        for alloc in allocation.allocations[:max_trades]:
+            key = f"{alloc.market_id}_{alloc.outcome_id}"
+            base_order = base_order_lookup.get(key)
+            
+            if not base_order:
+                # No base order for this allocation, skip
+                logger.debug(
+                    "hrp_allocation_without_base_order",
+                    market_id=alloc.market_id,
+                    outcome_id=alloc.outcome_id,
+                )
+                continue
+            
+            # Create new order with HRP-adjusted size
+            hrp_order = Order(
+                market_id=alloc.market_id,
+                outcome_id=alloc.outcome_id,
+                order_type=base_order.order_type,
+                side=base_order.side,
+                size=alloc.size,  # HRP size
+                limit_price=base_order.limit_price,
+                strategy_name=base_order.strategy_name,
+                metadata={
+                    **(base_order.metadata or {}),
+                    'hrp_weight': alloc.hrp_weight,
+                    'kelly_fraction': alloc.kelly_fraction,
+                    'sizing_method': 'hrp',
+                },
+            )
+            
+            hrp_orders.append(hrp_order)
+        
+        return hrp_orders
+    
+    def execute_planned_trades(
+        self,
+        orders: list[Order],
+        markets: dict[str, Market],
+    ) -> list[Order]:
+        """Execute planned trades.
+        
+        Delegates to base planner's execution service.
+        
+        Args:
+            orders: Planned orders.
+            markets: Dictionary of markets.
+        
+        Returns:
+            Executed orders.
+        """
+        return self.base_planner.execute_planned_trades(orders, markets)

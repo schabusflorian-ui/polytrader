@@ -1,0 +1,274 @@
+"""
+Resolution monitoring and settlement service.
+
+Monitors market resolutions and calculates realized P&L.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Optional
+
+from polytrader.core.account_service import AccountService
+from polytrader.core.logging import get_logger, log_state_change
+from polytrader.core.models import Account, Position
+from polytrader.core.models_polymarket import Market, MarketStatus, Outcome
+from polytrader.data.polymarket import GammaClient
+from polytrader.data.storage import Database, MarketRepository, OutcomeRepository, PositionRepository, get_database
+from polytrader.data.storage.models import PositionModel
+
+logger = get_logger(__name__)
+
+
+class ResolutionMonitor:
+    """Service for monitoring market resolutions and settling positions."""
+
+    def __init__(self, database: Optional[Database] = None, gamma_client: Optional[GammaClient] = None) -> None:
+        """Initialize resolution monitor.
+
+        Args:
+            database: Database instance (uses global if None).
+            gamma_client: Gamma API client (creates new if None).
+        """
+        self.database = database or get_database()
+        self.gamma_client = gamma_client or GammaClient()
+        self.account_service = AccountService(database=self.database)
+
+    def check_market_resolution(self, market_id: str) -> bool:
+        """Check if a market has resolved and process settlement.
+
+        Args:
+            market_id: Market ID to check.
+
+        Returns:
+            True if market was resolved and processed.
+        """
+        logger.info("checking_market_resolution", market_id=market_id)
+
+        try:
+            # Fetch market from API to get latest status
+            market_data = self.gamma_client.get_market(market_id)
+            market = self.gamma_client.parse_market(market_data)
+
+            # Check if market is resolved
+            if market.status != MarketStatus.RESOLVED:
+                return False
+
+            # Check if we've already processed this resolution
+            with self.database.session() as session:
+                market_repo = MarketRepository(session)
+                db_market = market_repo.get(market_id)
+
+                if not db_market:
+                    logger.warning("market_not_found", market_id=market_id)
+                    return False
+
+                # If already resolved in DB, skip
+                if db_market.status == "resolved" and db_market.resolved_outcome_id:
+                    logger.debug("market_already_resolved", market_id=market_id)
+                    return False
+
+                # Update market in database
+                market_repo.update(market)
+
+                # Process settlement for all positions
+                self._settle_positions(market_id, market.resolved_outcome_id)
+
+                log_state_change(
+                    logger,
+                    event="market_resolved",
+                    old_state="open",
+                    new_state="resolved",
+                    market_id=market_id,
+                    resolved_outcome_id=market.resolved_outcome_id,
+                )
+
+            logger.info("market_resolution_processed", market_id=market_id)
+            return True
+
+        except Exception as e:
+            logger.error("resolution_check_failed", market_id=market_id, error=str(e), exc_info=True)
+            return False
+
+    def _settle_positions(self, market_id: str, resolved_outcome_id: Optional[str]) -> None:
+        """Settle all positions for a resolved market.
+
+        Args:
+            market_id: Market ID.
+            resolved_outcome_id: ID of winning outcome.
+        """
+        logger.info("settling_positions", market_id=market_id, resolved_outcome_id=resolved_outcome_id)
+
+        with self.database.session() as session:
+            position_repo = PositionRepository(session)
+            outcome_repo = OutcomeRepository(session)
+
+            # Get all positions for this market
+            # Note: This is simplified - would need to query by market_id
+            # For now, we'll get positions individually
+
+            if not resolved_outcome_id:
+                logger.warning("no_resolved_outcome", market_id=market_id)
+                return
+
+            # Get resolved outcome
+            resolved_outcome = outcome_repo.get(resolved_outcome_id)
+            if not resolved_outcome:
+                logger.warning("resolved_outcome_not_found", outcome_id=resolved_outcome_id)
+                return
+
+            # Resolved price is 1.0 for winning outcome, 0.0 for losing
+            resolved_price = Decimal("1.0") if resolved_outcome.is_winning else Decimal("0.0")
+
+            # Update all outcomes with resolved prices
+            outcomes = outcome_repo.get_by_market(market_id)
+            for outcome in outcomes:
+                if outcome.id == resolved_outcome_id:
+                    outcome.resolved_price = Decimal("1.0")
+                    outcome.is_winning = True
+                else:
+                    outcome.resolved_price = Decimal("0.0")
+                    outcome.is_winning = False
+                outcome_repo.update_price(outcome.id, outcome.resolved_price)
+
+            # Get all positions for this market
+            positions = position_repo.get_by_market(market_id)
+
+            total_realized_pnl = Decimal("0")
+            total_cash_credit = Decimal("0")
+            position_ids_to_delete = []
+
+            # Calculate realized P&L for each position
+            for position in positions:
+                if not position.outcome_token_quantity or not position.entry_price:
+                    continue
+
+                # Determine if this position's outcome won
+                position_outcome = outcome_repo.get(position.outcome_id or "")
+                if not position_outcome:
+                    continue
+
+                # Resolved price is 1.0 for winning outcome, 0.0 for losing
+                position_resolved_price = Decimal("1.0") if position_outcome.is_winning else Decimal("0.0")
+
+                # Calculate realized P&L
+                realized_pnl = (position_resolved_price - position.entry_price) * position.outcome_token_quantity
+                total_realized_pnl += realized_pnl
+
+                # Credit cash with resolved value
+                cash_credit = position_resolved_price * position.outcome_token_quantity
+                total_cash_credit += cash_credit
+
+                logger.info(
+                    "position_settled",
+                    market_id=market_id,
+                    outcome_id=position.outcome_id,
+                    entry_price=str(position.entry_price),
+                    resolved_price=str(position_resolved_price),
+                    quantity=str(position.outcome_token_quantity),
+                    realized_pnl=str(realized_pnl),
+                    cash_credit=str(cash_credit),
+                )
+
+                # Mark position for deletion
+                position_ids_to_delete.append(position.id)
+
+            # Delete positions
+            for position_id in position_ids_to_delete:
+                position = position_repo.session.query(PositionModel).filter(PositionModel.id == position_id).first()
+                if position:
+                    position_repo.session.delete(position)
+
+            logger.info("positions_settled", market_id=market_id, positions_count=len(positions))
+
+            # Update account with realized P&L and cash credit (outside session)
+        if total_cash_credit > 0:
+            try:
+                # Credit cash
+                self.account_service.update_cash(
+                    account_id="default",
+                    delta=total_cash_credit,
+                    reason=f"Market resolution: {market_id}",
+                    transaction_type="RESOLUTION",
+                    reference_id=market_id,
+                    metadata={
+                        "market_id": market_id,
+                        "resolved_outcome_id": resolved_outcome_id,
+                        "realized_pnl": str(total_realized_pnl),
+                        "positions_settled": len(positions),
+                    },
+                )
+
+                # Update realized P&L
+                account = self.account_service.get_account("default")
+                account.realized_pnl += total_realized_pnl
+                self.account_service.update_equity(
+                    "default",
+                    account.equity,
+                    reason=f"Equity update after resolution: {market_id}",
+                    reference_id=market_id,
+                )
+
+                logger.info(
+                    "account_settled",
+                    market_id=market_id,
+                    total_realized_pnl=str(total_realized_pnl),
+                    total_cash_credit=str(total_cash_credit),
+                )
+            except Exception as e:
+                logger.error(
+                    "account_settlement_failed",
+                    market_id=market_id,
+                    error=str(e),
+                    exc_info=True,
+                )
+
+    def monitor_resolutions(self, market_ids: list[str]) -> int:
+        """Monitor multiple markets for resolution.
+
+        Args:
+            market_ids: List of market IDs to monitor.
+
+        Returns:
+            Number of markets that were resolved.
+        """
+        resolved_count = 0
+
+        for market_id in market_ids:
+            if self.check_market_resolution(market_id):
+                resolved_count += 1
+
+        logger.info("resolution_monitoring_completed", checked=len(market_ids), resolved=resolved_count)
+        return resolved_count
+
+    def get_pending_resolutions(self) -> list[str]:
+        """Get list of market IDs that are pending resolution check.
+
+        Returns:
+            List of market IDs that should be checked for resolution.
+        """
+        with self.database.session() as session:
+            from polytrader.data.storage.models import MarketModel
+            from sqlalchemy import and_
+
+            # Get markets that are closed but not yet resolved
+            markets = (
+                session.query(MarketModel)
+                .filter(
+                    and_(
+                        MarketModel.status.in_(["closed", "resolved"]),  # Include "resolved" to catch edge cases
+                        MarketModel.resolved_outcome_id.is_(None),
+                    )
+                )
+                .all()
+            )
+
+            # Filter out markets that are already marked as resolved
+            pending = [m.id for m in markets if m.status != "resolved"]
+
+            logger.debug("pending_resolutions_found", count=len(pending))
+            return pending
+
+    def close(self) -> None:
+        """Close API client connections."""
+        self.gamma_client.close()

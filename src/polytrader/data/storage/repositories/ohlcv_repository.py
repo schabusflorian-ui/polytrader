@@ -1,0 +1,239 @@
+"""
+Repository for OHLCV bar operations.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+
+from sqlalchemy import and_, desc
+from sqlalchemy.orm import Session
+
+from polytrader.core.logging import get_logger
+from polytrader.core.models import OHLCVBar
+from polytrader.data.storage.models import OHLCVBarModel
+
+logger = get_logger(__name__)
+
+
+class OHLCVBarRepository:
+    """Repository for OHLCV bar operations."""
+
+    def __init__(self, session: Session) -> None:
+        """Initialize repository with session.
+
+        Args:
+            session: Database session.
+        """
+        self.session = session
+
+    def create(self, bar: OHLCVBar) -> OHLCVBarModel:
+        """Create a new OHLCV bar.
+
+        Args:
+            bar: OHLCVBar model.
+
+        Returns:
+            Created bar model.
+        """
+        db_bar = OHLCVBarModel(
+            symbol=bar.symbol,
+            market_id=bar.market_id,
+            outcome_id=bar.outcome_id,
+            timestamp=bar.timestamp,
+            timeframe=bar.timeframe.value,
+            open=bar.open,
+            high=bar.high,
+            low=bar.low,
+            close=bar.close,
+            volume=bar.volume,
+        )
+        self.session.add(db_bar)
+        self.session.flush()  # Ensure bar is persisted before calculating metrics
+        
+        # Trigger real-time metrics calculation for Polymarket bars
+        if bar.market_id and bar.outcome_id:
+            self._trigger_metric_calculation(db_bar)
+        
+        return db_bar
+    
+    def _trigger_metric_calculation(self, bar: OHLCVBarModel) -> None:
+        """Calculate and save metrics after new bar creation.
+        
+        This triggers real-time metric calculation whenever a new OHLCV bar
+        is created, ensuring metrics are always up-to-date.
+        
+        Calculates both basic market metrics AND expert metrics:
+        - Market metrics (liquidity, volatility, value, risk)
+        - Expert metrics will be calculated when strategies place bets
+        
+        Args:
+            bar: The newly created OHLCV bar.
+        """
+        try:
+            from polytrader.data.metrics.calculator import MarketMetricsCalculator
+            from polytrader.data.storage.repositories.metrics_repository import MarketMetricsRepository
+            
+            calculator = MarketMetricsCalculator(self.session)
+            metrics_repo = MarketMetricsRepository(self.session)
+            
+            # Calculate basic market metrics
+            metrics = calculator.calculate_all_metrics(
+                market_id=bar.market_id,
+                outcome_id=bar.outcome_id,
+                timeframe=bar.timeframe
+            )
+            
+            # Save metrics
+            metrics_repo.create(metrics)
+            
+            logger.debug(
+                "metrics_calculated_on_bar_creation",
+                market_id=bar.market_id[:16],
+                outcome_id=bar.outcome_id[:16] if bar.outcome_id else None,
+                timeframe=bar.timeframe
+            )
+            
+        except Exception as e:
+            # Don't fail bar creation if metrics calculation fails
+            logger.error(
+                "metrics_calculation_failed",
+                market_id=bar.market_id[:16] if bar.market_id else None,
+                error=str(e),
+                exc_info=True
+            )
+
+    def get_recent(
+        self,
+        market_id: Optional[str] = None,
+        outcome_id: Optional[str] = None,
+        symbol: Optional[str] = None,
+        timeframe: Optional[str] = None,
+        limit: int = 100,
+        since: Optional[datetime] = None,
+    ) -> list[OHLCVBarModel]:
+        """Get recent OHLCV bars.
+
+        Args:
+            market_id: Market ID (for Polymarket).
+            outcome_id: Outcome ID (for Polymarket).
+            symbol: Symbol (for traditional trading).
+            timeframe: Timeframe filter.
+            limit: Maximum number of results.
+            since: Get bars since this time (optional).
+
+        Returns:
+            List of bar models.
+        """
+        query = self.session.query(OHLCVBarModel)
+
+        if market_id and outcome_id:
+            query = query.filter(
+                and_(
+                    OHLCVBarModel.market_id == market_id,
+                    OHLCVBarModel.outcome_id == outcome_id,
+                )
+            )
+        elif symbol:
+            query = query.filter(OHLCVBarModel.symbol == symbol)
+
+        if timeframe:
+            # Convert Timeframe enum to string value for database query
+            timeframe_value = timeframe.value if hasattr(timeframe, "value") else str(timeframe)
+            query = query.filter(OHLCVBarModel.timeframe == timeframe_value)
+
+        if since:
+            query = query.filter(OHLCVBarModel.timestamp >= since)
+
+        return query.order_by(desc(OHLCVBarModel.timestamp)).limit(limit).all()
+
+    def bulk_create(self, bars: list[OHLCVBar]) -> list[OHLCVBarModel]:
+        """Bulk create OHLCV bars.
+
+        Args:
+            bars: List of OHLCVBar models.
+
+        Returns:
+            List of created bar models.
+        """
+        db_bars = [
+            OHLCVBarModel(
+                symbol=bar.symbol,
+                market_id=bar.market_id,
+                outcome_id=bar.outcome_id,
+                timestamp=bar.timestamp,
+                timeframe=bar.timeframe.value,
+                open=bar.open,
+                high=bar.high,
+                low=bar.low,
+                close=bar.close,
+                volume=bar.volume,
+            )
+            for bar in bars
+        ]
+
+        self.session.bulk_save_objects(db_bars)
+        return db_bars
+
+    def get_recent_prices_for_markets(
+        self,
+        market_ids: list[str],
+        hours: int = 168,  # 7 days
+        timeframe: str = "1h",
+    ) -> dict[str, list[tuple[datetime, Decimal]]]:
+        """Get recent prices for correlation calculation.
+        
+        Returns closing prices for each market over the specified time window.
+        Used by correlation estimator to compute price-based correlations.
+        
+        Args:
+            market_ids: List of market IDs to fetch prices for.
+            hours: Number of hours to look back (default: 168 = 7 days).
+            timeframe: Timeframe of OHLCV bars (default: "1h").
+        
+        Returns:
+            Dictionary mapping market_id to list of (timestamp, price) tuples,
+            ordered by timestamp ascending.
+        """
+        if not market_ids:
+            return {}
+        
+        since = datetime.utcnow() - timedelta(hours=hours)
+        
+        # Query all bars for the markets in one go
+        query = (
+            self.session.query(OHLCVBarModel)
+            .filter(
+                and_(
+                    OHLCVBarModel.market_id.in_(market_ids),
+                    OHLCVBarModel.timeframe == timeframe,
+                    OHLCVBarModel.timestamp >= since,
+                )
+            )
+            .order_by(OHLCVBarModel.market_id, OHLCVBarModel.timestamp)
+        )
+        
+        bars = query.all()
+        
+        # Group by market_id
+        prices_by_market: dict[str, list[tuple[datetime, Decimal]]] = {
+            market_id: [] for market_id in market_ids
+        }
+        
+        for bar in bars:
+            if bar.market_id in prices_by_market:
+                prices_by_market[bar.market_id].append(
+                    (bar.timestamp, bar.close)
+                )
+        
+        logger.debug(
+            "prices_fetched_for_correlation",
+            num_markets=len(market_ids),
+            num_bars=len(bars),
+            hours=hours,
+            timeframe=timeframe,
+        )
+        
+        return prices_by_market

@@ -1,0 +1,396 @@
+"""
+Repository for market, outcome, and orderbook snapshot operations.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional
+
+from sqlalchemy import and_, desc
+from sqlalchemy.orm import Session
+
+from polytrader.core.exceptions import DataNotFoundError
+from polytrader.core.logging import get_logger
+from polytrader.core.models_polymarket import Market, OrderbookSnapshot, Outcome
+from polytrader.data.storage.models import (
+    MarketModel,
+    OrderbookSnapshotModel,
+    OutcomeModel,
+)
+
+logger = get_logger(__name__)
+
+
+class MarketRepository:
+    """Repository for market operations."""
+
+    def __init__(self, session: Session) -> None:
+        """Initialize repository with session.
+
+        Args:
+            session: Database session.
+        """
+        self.session = session
+
+    def create(self, market: Market) -> MarketModel:
+        """Create a new market.
+
+        Args:
+            market: Market model.
+
+        Returns:
+            Created market model.
+        """
+        db_market = MarketModel(
+            id=market.id,
+            slug=market.slug,
+            question=market.question,
+            description=market.description,
+            category=market.category,
+            status=market.status.value,
+            market_type=market.market_type.value if market.market_type else None,
+            start_date=market.start_date,
+            end_date=market.end_date,
+            resolution_date=market.resolution_date,
+            resolved_outcome_id=market.resolved_outcome_id,
+            volume_total=market.volume_total,
+            volume_24h=market.volume_24h,
+            liquidity=market.liquidity,
+        )
+        self.session.add(db_market)
+        return db_market
+
+    def get(self, market_id: str) -> Optional[MarketModel]:
+        """Get market by ID.
+
+        Args:
+            market_id: Market ID.
+
+        Returns:
+            Market model or None if not found.
+        """
+        return self.session.query(MarketModel).filter(MarketModel.id == market_id).first()
+
+    def get_by_slug(self, slug: str) -> Optional[MarketModel]:
+        """Get market by slug.
+
+        Args:
+            slug: Market slug.
+
+        Returns:
+            Market model or None if not found.
+        """
+        return self.session.query(MarketModel).filter(MarketModel.slug == slug).first()
+
+    def get_or_create(self, market: Market) -> MarketModel:
+        """Get existing market or create new one.
+
+        Args:
+            market: Market model.
+
+        Returns:
+            Market model (existing or newly created).
+        """
+        db_market = self.get(market.id)
+        if db_market:
+            return db_market
+        return self.create(market)
+
+    def list_open(self, category: Optional[str] = None, limit: int = 100) -> list[MarketModel]:
+        """List open markets.
+
+        Args:
+            category: Filter by category (optional).
+            limit: Maximum number of markets to return.
+
+        Returns:
+            List of open market models.
+        """
+        query = self.session.query(MarketModel).filter(MarketModel.status == "open")
+        if category:
+            query = query.filter(MarketModel.category == category)
+        return query.order_by(desc(MarketModel.volume_24h)).limit(limit).all()
+
+    def get_all_by_category(self, category: str, limit: int = 100) -> list[MarketModel]:
+        """Get all markets in a category.
+
+        Args:
+            category: Category name.
+            limit: Maximum number of markets to return.
+
+        Returns:
+            List of market models.
+        """
+        return (
+            self.session.query(MarketModel)
+            .filter(MarketModel.category == category)
+            .order_by(desc(MarketModel.volume_24h))
+            .limit(limit)
+            .all()
+        )
+
+    def update(self, market: Market) -> MarketModel:
+        """Update existing market.
+
+        Args:
+            market: Market model with updated data.
+
+        Returns:
+            Updated market model.
+
+        Raises:
+            DataNotFoundError: If market not found.
+        """
+        db_market = self.get(market.id)
+        if db_market is None:
+            raise DataNotFoundError(f"Market not found: {market.id}")
+
+        db_market.slug = market.slug
+        db_market.question = market.question
+        db_market.description = market.description
+        db_market.category = market.category
+        db_market.status = market.status.value
+        db_market.market_type = market.market_type.value if market.market_type else None
+        db_market.start_date = market.start_date
+        db_market.end_date = market.end_date
+        db_market.resolution_date = market.resolution_date
+        db_market.resolved_outcome_id = market.resolved_outcome_id
+        db_market.volume_total = market.volume_total
+        db_market.volume_24h = market.volume_24h
+        db_market.liquidity = market.liquidity
+        db_market.updated_at = datetime.utcnow()
+
+        return db_market
+
+
+class OutcomeRepository:
+    """Repository for outcome operations."""
+
+    def __init__(self, session: Session) -> None:
+        """Initialize repository with session.
+
+        Args:
+            session: Database session.
+        """
+        self.session = session
+
+    def create(self, outcome: Outcome) -> OutcomeModel:
+        """Create a new outcome.
+
+        Args:
+            outcome: Outcome model.
+
+        Returns:
+            Created outcome model.
+        """
+        db_outcome = OutcomeModel(
+            id=outcome.id,
+            market_id=outcome.market_id,
+            name=outcome.name,
+            clob_token_id=outcome.clob_token_id,
+            price=outcome.price,
+            resolved_price=outcome.resolved_price,
+            is_winning=outcome.is_winning,
+        )
+        self.session.add(db_outcome)
+        return db_outcome
+
+    def get(self, outcome_id: str) -> Optional[OutcomeModel]:
+        """Get outcome by ID.
+
+        Args:
+            outcome_id: Outcome ID.
+
+        Returns:
+            Outcome model or None if not found.
+        """
+        return self.session.query(OutcomeModel).filter(OutcomeModel.id == outcome_id).first()
+
+    def get_by_market(self, market_id: str) -> list[OutcomeModel]:
+        """Get all outcomes for a market.
+
+        Args:
+            market_id: Market ID.
+
+        Returns:
+            List of outcome models.
+        """
+        return self.session.query(OutcomeModel).filter(OutcomeModel.market_id == market_id).all()
+
+    def get_or_create(self, outcome: Outcome) -> OutcomeModel:
+        """Get existing outcome or create new one.
+
+        Args:
+            outcome: Outcome model.
+
+        Returns:
+            Outcome model (existing or newly created).
+        """
+        db_outcome = self.get(outcome.id)
+        if db_outcome:
+            return db_outcome
+        return self.create(outcome)
+
+    def update_price(self, outcome_id: str, price: Decimal) -> OutcomeModel:
+        """Update outcome price.
+
+        Args:
+            outcome_id: Outcome ID.
+            price: New price.
+
+        Returns:
+            Updated outcome model.
+
+        Raises:
+            DataNotFoundError: If outcome not found.
+        """
+        db_outcome = self.get(outcome_id)
+        if not db_outcome:
+            raise DataNotFoundError(f"Outcome not found: {outcome_id}")
+
+        db_outcome.price = price
+        db_outcome.updated_at = datetime.utcnow()
+        return db_outcome
+
+    def bulk_update_prices(self, updates: list[tuple[str, Decimal]]) -> int:
+        """Bulk update outcome prices.
+
+        Args:
+            updates: List of (outcome_id, price) tuples.
+
+        Returns:
+            Number of outcomes updated.
+        """
+        if not updates:
+            return 0
+
+        updated_count = 0
+        for outcome_id, price in updates:
+            try:
+                self.update_price(outcome_id, price)
+                updated_count += 1
+            except DataNotFoundError:
+                logger.warning("outcome_not_found_for_price_update", outcome_id=outcome_id)
+                continue
+
+        return updated_count
+
+
+class OrderbookSnapshotRepository:
+    """Repository for orderbook snapshot operations."""
+
+    def __init__(self, session: Session) -> None:
+        """Initialize repository with session.
+
+        Args:
+            session: Database session.
+        """
+        self.session = session
+
+    def create(self, snapshot: OrderbookSnapshot) -> OrderbookSnapshotModel:
+        """Create a new orderbook snapshot.
+
+        Args:
+            snapshot: OrderbookSnapshot model.
+
+        Returns:
+            Created snapshot model.
+        """
+        db_snapshot = OrderbookSnapshotModel(
+            market_id=snapshot.market_id,
+            outcome_id=snapshot.outcome_id,
+            timestamp=snapshot.timestamp,
+            best_bid_price=snapshot.best_bid_price,
+            best_bid_size=snapshot.best_bid_size,
+            best_ask_price=snapshot.best_ask_price,
+            best_ask_size=snapshot.best_ask_size,
+            midpoint=snapshot.midpoint,
+            spread=snapshot.spread,
+            bids=snapshot.bids if snapshot.bids else None,
+            asks=snapshot.asks if snapshot.asks else None,
+        )
+        self.session.add(db_snapshot)
+        return db_snapshot
+
+    def get_latest(
+        self, market_id: str, outcome_id: str
+    ) -> Optional[OrderbookSnapshotModel]:
+        """Get latest orderbook snapshot for market/outcome.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+
+        Returns:
+            Latest snapshot or None if not found.
+        """
+        return (
+            self.session.query(OrderbookSnapshotModel)
+            .filter(
+                OrderbookSnapshotModel.market_id == market_id,
+                OrderbookSnapshotModel.outcome_id == outcome_id,
+            )
+            .order_by(desc(OrderbookSnapshotModel.timestamp))
+            .first()
+        )
+
+    def get_recent(
+        self,
+        market_id: str,
+        outcome_id: str,
+        limit: int = 100,
+        since: Optional[datetime] = None,
+    ) -> list[OrderbookSnapshotModel]:
+        """Get recent orderbook snapshots.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+            limit: Maximum number of results.
+            since: Get snapshots since this time (optional).
+
+        Returns:
+            List of snapshot models.
+        """
+        query = self.session.query(OrderbookSnapshotModel).filter(
+            and_(
+                OrderbookSnapshotModel.market_id == market_id,
+                OrderbookSnapshotModel.outcome_id == outcome_id,
+            )
+        )
+
+        if since:
+            query = query.filter(OrderbookSnapshotModel.timestamp >= since)
+
+        return query.order_by(desc(OrderbookSnapshotModel.timestamp)).limit(limit).all()
+
+    def bulk_create(self, snapshots: list[OrderbookSnapshot]) -> list[OrderbookSnapshotModel]:
+        """Bulk create orderbook snapshots (optimized for high-frequency writes).
+
+        Args:
+            snapshots: List of OrderbookSnapshot models.
+
+        Returns:
+            List of created snapshot models.
+        """
+        db_snapshots = [
+            OrderbookSnapshotModel(
+                market_id=snapshot.market_id,
+                outcome_id=snapshot.outcome_id,
+                timestamp=snapshot.timestamp,
+                best_bid_price=snapshot.best_bid_price,
+                best_bid_size=snapshot.best_bid_size,
+                best_ask_price=snapshot.best_ask_price,
+                best_ask_size=snapshot.best_ask_size,
+                midpoint=snapshot.midpoint,
+                spread=snapshot.spread,
+                bids=snapshot.bids if snapshot.bids else None,
+                asks=snapshot.asks if snapshot.asks else None,
+            )
+            for snapshot in snapshots
+        ]
+
+        self.session.bulk_save_objects(db_snapshots)
+        return db_snapshots

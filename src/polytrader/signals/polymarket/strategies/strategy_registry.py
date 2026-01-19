@@ -6,9 +6,11 @@ Allows dynamic registration, discovery, and instantiation of strategies.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any, Optional, Type
 
 from polytrader.core.logging import get_logger
+from polytrader.core.models_polymarket import MarketType
 from polytrader.signals.polymarket.market_conditions import MarketConditions
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 
@@ -16,7 +18,11 @@ logger = get_logger(__name__)
 
 
 class StrategyMetadata:
-    """Metadata about a registered strategy."""
+    """Metadata about a registered strategy.
+    
+    Includes market preferences for filtering markets before analysis.
+    This reduces computational waste by only analyzing relevant markets.
+    """
 
     def __init__(
         self,
@@ -24,6 +30,16 @@ class StrategyMetadata:
         default_config: dict[str, Any],
         description: Optional[str] = None,
         tags: Optional[list[str]] = None,
+        name: Optional[str] = None,
+        version: Optional[str] = None,
+        # Market preferences (Phase 1 enhancement)
+        categories_preferred: Optional[list[str]] = None,
+        categories_excluded: Optional[list[str]] = None,
+        market_types_preferred: Optional[list[MarketType]] = None,
+        min_volume_24h: Optional[Decimal] = None,
+        min_liquidity: Optional[Decimal] = None,
+        max_time_to_close_hours: Optional[float] = None,
+        min_time_to_close_hours: Optional[float] = None,
     ):
         """Initialize strategy metadata.
         
@@ -32,11 +48,53 @@ class StrategyMetadata:
             default_config: Default configuration for the strategy.
             description: Human-readable description.
             tags: Tags for categorization (e.g., ["trend", "momentum"]).
+            name: Strategy name (extracted from instance if None).
+            version: Strategy version (extracted from instance if None).
+            
+            Market preferences (optional):
+            categories_preferred: List of preferred categories (e.g., ["politics", "crypto"]).
+            categories_excluded: List of categories to exclude.
+            market_types_preferred: List of preferred market types (e.g., [MarketType.BINARY]).
+            min_volume_24h: Minimum 24h volume requirement.
+            min_liquidity: Minimum liquidity requirement.
+            max_time_to_close_hours: Maximum hours until market closes.
+            min_time_to_close_hours: Minimum hours until market closes.
         """
         self.strategy_class = strategy_class
         self.default_config = default_config
         self.description = description or ""
         self.tags = tags or []
+        
+        # Market preferences
+        self.categories_preferred = categories_preferred
+        self.categories_excluded = categories_excluded
+        self.market_types_preferred = market_types_preferred
+        self.min_volume_24h = min_volume_24h
+        self.min_liquidity = min_liquidity
+        self.max_time_to_close_hours = max_time_to_close_hours
+        self.min_time_to_close_hours = min_time_to_close_hours
+        
+        # Extract name and version from strategy instance if not provided
+        if name is None or version is None:
+            try:
+                temp_instance = strategy_class()
+                self.name = name or temp_instance.name
+                self.version = version or temp_instance.version
+            except Exception:
+                # Fallback if instantiation fails
+                self.name = name or strategy_class.__name__
+                self.version = version or "1.0.0"
+        else:
+            self.name = name
+            self.version = version
+    
+    def get_parameters(self) -> dict[str, Any]:
+        """Get strategy parameters from default config.
+        
+        Returns:
+            Dictionary of parameter names to default values.
+        """
+        return self.default_config.copy()
 
 
 class StrategyRegistry:
@@ -74,6 +132,14 @@ class StrategyRegistry:
         description: Optional[str] = None,
         tags: Optional[list[str]] = None,
         name: Optional[str] = None,
+        # Market preferences
+        categories_preferred: Optional[list[str]] = None,
+        categories_excluded: Optional[list[str]] = None,
+        market_types_preferred: Optional[list[MarketType]] = None,
+        min_volume_24h: Optional[Decimal] = None,
+        min_liquidity: Optional[Decimal] = None,
+        max_time_to_close_hours: Optional[float] = None,
+        min_time_to_close_hours: Optional[float] = None,
     ) -> None:
         """Register a strategy class.
         
@@ -83,6 +149,15 @@ class StrategyRegistry:
             description: Human-readable description.
             tags: Tags for categorization.
             name: Override strategy name (uses strategy.name() if not provided).
+            
+            Market preferences (optional):
+            categories_preferred: List of preferred categories.
+            categories_excluded: List of categories to exclude.
+            market_types_preferred: List of preferred market types.
+            min_volume_24h: Minimum 24h volume requirement.
+            min_liquidity: Minimum liquidity requirement.
+            max_time_to_close_hours: Maximum hours until market closes.
+            min_time_to_close_hours: Minimum hours until market closes.
             
         Raises:
             ValueError: If strategy is already registered or invalid.
@@ -101,11 +176,30 @@ class StrategyRegistry:
                 action="overwriting",
             )
 
+        # Extract name and version from strategy instance
+        try:
+            temp_instance = strategy_class()
+            extracted_name = name or temp_instance.name
+            extracted_version = temp_instance.version
+        except Exception:
+            extracted_name = name or strategy_class.__name__
+            extracted_version = "1.0.0"
+        
         self._strategies[strategy_name] = StrategyMetadata(
             strategy_class=strategy_class,
             default_config=default_config or {},
             description=description,
             tags=tags or [],
+            name=extracted_name,
+            version=extracted_version,
+            # Market preferences
+            categories_preferred=categories_preferred,
+            categories_excluded=categories_excluded,
+            market_types_preferred=market_types_preferred,
+            min_volume_24h=min_volume_24h,
+            min_liquidity=min_liquidity,
+            max_time_to_close_hours=max_time_to_close_hours,
+            min_time_to_close_hours=min_time_to_close_hours,
         )
 
         logger.info(
@@ -189,6 +283,16 @@ class StrategyRegistry:
             List of all strategy names.
         """
         return list(self._strategies.keys())
+    
+    def get_all_strategies(self) -> list[StrategyMetadata]:
+        """Get all registered strategies with metadata.
+        
+        This method is used by the backtest engine to discover available strategies.
+        
+        Returns:
+            List of StrategyMetadata for all registered strategies.
+        """
+        return list(self._strategies.values())
 
     def get_metadata(self, name: str) -> Optional[StrategyMetadata]:
         """Get strategy metadata.
@@ -200,6 +304,28 @@ class StrategyRegistry:
             Strategy metadata or None.
         """
         return self._strategies.get(name)
+    
+    def get_strategy_info(self, name: str) -> Optional[dict[str, Any]]:
+        """Get strategy information including metadata, version, and parameters.
+        
+        Args:
+            name: Strategy name.
+            
+        Returns:
+            Dictionary with strategy info or None if not found.
+        """
+        metadata = self.get(name)
+        if not metadata:
+            return None
+        
+        return {
+            "name": metadata.name,
+            "version": metadata.version,
+            "description": metadata.description,
+            "tags": metadata.tags,
+            "parameters": metadata.get_parameters(),
+            "is_stateful": metadata.strategy_class().is_stateful if hasattr(metadata.strategy_class(), 'is_stateful') else False,
+        }
 
     def unregister(self, name: str) -> bool:
         """Unregister a strategy.

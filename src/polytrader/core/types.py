@@ -8,10 +8,20 @@ trading operations, orders, positions, and signals.
 from __future__ import annotations
 
 from enum import Enum, IntEnum
+# StrEnum is only available in Python 3.11+, provide backward compatibility
+try:
+    from enum import StrEnum
+except ImportError:
+    # Python 3.9/3.10 compatibility
+    class StrEnum(str, Enum):
+        """String Enum for Python < 3.11"""
+        pass
 from typing import Literal
 
 # Type aliases for common trading concepts
-Symbol = str  # Trading symbol (e.g., "BTCUSD", "AAPL")
+Symbol = str  # Trading symbol (e.g., "BTCUSD", "AAPL") - legacy, use MarketID + OutcomeID for Polymarket
+MarketID = str  # Polymarket market ID
+OutcomeID = str  # Polymarket outcome ID
 Timestamp = str  # ISO 8601 timestamp string (UTC)
 Decimal = str  # Decimal values as strings to avoid floating point issues
 
@@ -152,3 +162,22 @@ Price = float
 
 # Type alias for quantity
 Quantity = float
+
+
+class RiskControlType(StrEnum):
+    """Risk control types for automated position management."""
+
+    STOP_LOSS = "stop_loss"
+    TAKE_PROFIT = "take_profit"
+    TRAILING_STOP = "trailing_stop"
+    TIME_BASED_EXIT = "time_based_exit"
+    PORTFOLIO_STOP = "portfolio_stop"
+
+
+class RiskControlStatus(StrEnum):
+    """Risk control status in lifecycle."""
+
+    ACTIVE = "active"
+    TRIGGERED = "triggered"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"

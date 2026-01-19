@@ -12,7 +12,16 @@ from typing import Any, Optional
 
 import pandas as pd
 
-from polytrader.core.models_polymarket import Market, OrderbookSnapshot
+from polytrader.core.models_polymarket import Market, OrderbookSnapshot, Outcome
+
+
+@dataclass
+class OHLCVConfig:
+    """Configuration for OHLCV data loading."""
+    
+    timeframe: str = "1m"  # Timeframe (1m, 5m, 15m, 1h, 1d)
+    limit: Optional[int] = 100  # Number of bars to load (None = all available)
+    outcome_id: Optional[str] = None  # Specific outcome ID (None = primary outcome)
 
 
 @dataclass
@@ -20,8 +29,9 @@ class MarketData:
     """Flexible market data container for strategy analysis.
     
     This container can hold any data source needed by strategies:
-    - OHLCV price data
-    - Orderbook snapshots
+    - OHLCV price data (single or multiple timeframes)
+    - Orderbook snapshots (current and history)
+    - All outcomes for cross-outcome analysis
     - External API data (news, sentiment, etc.)
     - Pre-computed indicators
     
@@ -35,10 +45,41 @@ class MarketData:
     """OHLCV price data as pandas DataFrame.
     
     Expected columns: timestamp, open, high, low, close, volume
+    For primary outcome (default).
+    """
+    
+    ohlcv_by_outcome: Optional[dict[str, pd.DataFrame]] = None
+    """OHLCV data for all outcomes.
+    
+    Key: outcome_id, Value: OHLCV DataFrame
+    """
+    
+    ohlcv_by_timeframe: Optional[dict[str, pd.DataFrame]] = None
+    """OHLCV data for multiple timeframes.
+    
+    Key: timeframe (e.g., "1m", "5m", "1h"), Value: OHLCV DataFrame
+    """
+    
+    all_outcomes: Optional[list[Outcome]] = None
+    """All outcomes for this market.
+    
+    Enables cross-outcome analysis, margin calculation, arbitrage detection.
     """
     
     orderbook: Optional[OrderbookSnapshot] = None
-    """Current orderbook snapshot."""
+    """Current orderbook snapshot for primary outcome."""
+    
+    orderbook_by_outcome: Optional[dict[str, OrderbookSnapshot]] = None
+    """Orderbook snapshots for all outcomes.
+    
+    Key: outcome_id, Value: OrderbookSnapshot
+    """
+    
+    orderbook_history: Optional[list[OrderbookSnapshot]] = None
+    """Historical orderbook snapshots.
+    
+    List of recent snapshots for spread analysis, liquidity tracking.
+    """
     
     external_data: Optional[dict[str, Any]] = None
     """External data from APIs or other sources.
@@ -57,6 +98,34 @@ class MarketData:
         - RSI, MACD, Bollinger Bands
         - Volatility measures
         - Volume indicators
+    """
+
+    # Intelligence data (NEW)
+    intelligence: Optional[Any] = None
+    """Market intelligence from intelligence service.
+    
+    Contains:
+        - Quality score
+        - Trading opportunities
+        - Market efficiency metrics
+        - Risk factors
+    """
+
+    historical_resolutions: Optional[list[dict[str, Any]]] = None
+    """Historical resolved markets for calibration.
+    
+    List of similar resolved markets with outcomes.
+    Critical for Value Hunter strategies.
+    """
+
+    market_quality: Optional[Any] = None
+    """Market quality score from intelligence service.
+    
+    Detailed quality metrics including:
+        - Liquidity score
+        - Efficiency score
+        - Volatility score
+        - Spread score
     """
     
     timestamp: datetime = field(default_factory=datetime.utcnow)

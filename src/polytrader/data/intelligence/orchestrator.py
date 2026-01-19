@@ -1,0 +1,173 @@
+"""
+Intelligence Orchestrator - Coordinates intelligence gathering and analysis.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+from typing import Optional
+
+from polytrader.core.config import get_settings
+from polytrader.core.logging import get_logger
+from polytrader.data.intelligence.analyzer import IntelligenceAnalyzer
+from polytrader.data.intelligence.cache import get_intelligence_cache
+from polytrader.data.intelligence.collector import IntelligenceCollector
+from polytrader.data.intelligence.discovery import IntelligenceDiscovery
+from polytrader.data.storage import Database, get_database
+from polytrader.orchestration.events import EventBus
+
+logger = get_logger(__name__)
+
+
+class IntelligenceOrchestrator:
+    """Orchestrates continuous intelligence gathering and analysis."""
+
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        event_bus: Optional[EventBus] = None,
+    ):
+        """Initialize intelligence orchestrator.
+
+        Args:
+            database: Database instance (uses global if None).
+            event_bus: Event bus for publishing intelligence events (optional).
+        """
+        self.settings = get_settings()
+        self.database = database or get_database()
+        self.event_bus = event_bus
+        self.cache = get_intelligence_cache()
+
+        # Initialize components
+        self.discovery = IntelligenceDiscovery(database=self.database)
+        self.collector = IntelligenceCollector(database=self.database)
+        self.analyzer = IntelligenceAnalyzer(
+            database=self.database, cache=self.cache, event_bus=self.event_bus
+        )
+
+        self.running = False
+        self._tasks: list[asyncio.Task] = []
+
+        logger.info("intelligence_orchestrator_initialized")
+
+    async def start(self) -> None:
+        """Start the intelligence orchestrator."""
+        if self.running:
+            logger.warning("intelligence_orchestrator_already_running")
+            return
+
+        logger.info("intelligence_orchestrator_starting")
+        self.running = True
+
+        # Perform initial discovery
+        await self.discover_markets()
+
+        logger.info("intelligence_orchestrator_started")
+
+    async def stop(self) -> None:
+        """Stop the intelligence orchestrator."""
+        if not self.running:
+            return
+
+        logger.info("intelligence_orchestrator_stopping")
+        self.running = False
+
+        # Cancel all running tasks
+        for task in self._tasks:
+            if not task.done():
+                task.cancel()
+
+        # Wait for tasks to complete
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+
+        self._tasks.clear()
+
+        logger.info("intelligence_orchestrator_stopped")
+
+    async def discover_markets(self) -> None:
+        """Run market discovery cycle."""
+        if not self.settings.intelligence_enabled:
+            logger.debug("intelligence_service_disabled")
+            return
+
+        try:
+            logger.info("intelligence_discovery_started")
+            start_time = datetime.utcnow()
+
+            # Discover new markets
+            count = await self.discovery.discover_markets()
+
+            duration = (datetime.utcnow() - start_time).total_seconds()
+            logger.info(
+                "intelligence_discovery_completed",
+                markets_discovered=count,
+                duration_seconds=duration,
+            )
+
+        except Exception as e:
+            logger.error("intelligence_discovery_failed", error=str(e), exc_info=True)
+
+    async def collect_data(self) -> None:
+        """Run data collection cycle."""
+        if not self.settings.intelligence_enabled:
+            logger.debug("intelligence_service_disabled")
+            return
+
+        try:
+            logger.info("intelligence_collection_started")
+            start_time = datetime.utcnow()
+
+            # Collect data for all markets
+            stats = await self.collector.collect_all()
+
+            duration = (datetime.utcnow() - start_time).total_seconds()
+            logger.info(
+                "intelligence_collection_completed",
+                markets_collected=stats.get("markets_collected", 0),
+                errors=stats.get("errors", 0),
+                duration_seconds=duration,
+            )
+
+        except Exception as e:
+            logger.error("intelligence_collection_failed", error=str(e), exc_info=True)
+
+    async def analyze_markets(self) -> None:
+        """Run market analysis cycle."""
+        if not self.settings.intelligence_enabled:
+            logger.debug("intelligence_service_disabled")
+            return
+
+        try:
+            logger.info("intelligence_analysis_started")
+            start_time = datetime.utcnow()
+
+            # Analyze all markets
+            stats = await self.analyzer.analyze_all_markets()
+
+            duration = (datetime.utcnow() - start_time).total_seconds()
+            logger.info(
+                "intelligence_analysis_completed",
+                markets_analyzed=stats.get("markets_analyzed", 0),
+                opportunities_detected=stats.get("opportunities_detected", 0),
+                alerts_generated=stats.get("alerts_generated", 0),
+                duration_seconds=duration,
+            )
+
+        except Exception as e:
+            logger.error("intelligence_analysis_failed", error=str(e), exc_info=True)
+
+    def get_stats(self) -> dict:
+        """Get orchestrator statistics.
+
+        Returns:
+            Dictionary with statistics.
+        """
+        return {
+            "running": self.running,
+            "cache_stats": self.cache.get_stats(),
+            "discovery_stats": self.discovery.get_stats(),
+            "collector_stats": self.collector.get_stats(),
+            "analyzer_stats": self.analyzer.get_stats(),
+        }

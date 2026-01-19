@@ -1,0 +1,24 @@
+{
+  "total_synced": 50,
+  "processed_categories": [
+    "tech",
+    "travel",
+    "inflation",
+    "fed-interest-rates",
+    "business",
+    "biden",
+    "sports",
+    "commodity-prices",
+    "trump",
+    "academia",
+    "forex",
+    "politics",
+    "unemployment",
+    "elections",
+    "crypto"
+  ],
+  "processed_statuses": [
+    "closed"
+  ],
+  "batch_count": 15
+}

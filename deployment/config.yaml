@@ -1,0 +1,136 @@
+# Deployment Configuration for HRP System
+# Week 1-2: Shadow Mode & Paper Trading
+
+# Deployment phase (controls which mode to run)
+deployment:
+  phase: "shadow"  # Options: shadow, paper, limited_live, full_live
+  
+  # Shadow mode settings (Week 1)
+  shadow_mode:
+    enabled: true
+    run_baseline: true  # Run baseline planner for comparison
+    run_hrp: true  # Run HRP planner
+    log_comparisons: true
+    output_file: "deployment/shadow_mode_results.jsonl"
+  
+  # Paper trading settings (Week 2)
+  paper_trading:
+    enabled: false  # Enable after Week 1 shadow mode validation
+    starting_bankroll: 10000.0
+    max_trades_per_day: 10
+    min_signal_strength: 0.6
+    output_file: "deployment/paper_trading_results.jsonl"
+  
+  # Limited live settings (Week 3)
+  limited_live:
+    enabled: false
+    allocation_pct: 0.25  # Start with 25% of bankroll
+    max_positions: 3
+  
+  # Full live settings (Week 4)
+  full_live:
+    enabled: false
+    allocation_pct: 1.0  # 100% of bankroll
+
+# HRP Configuration
+hrp:
+  enabled: true
+  config_path: "config/portfolio_optimization.yaml"
+  
+  # Monitoring
+  monitoring:
+    track_category_exposure: true
+    track_portfolio_variance: true
+    track_optimization_duration: true
+    alert_on_category_violations: true
+    alert_on_optimization_failures: true
+
+# Baseline Planner (for comparison)
+baseline:
+  enabled: true
+  # Uses existing TradePlanner configuration
+
+# Success Criteria for Each Phase
+success_criteria:
+  # Shadow mode (Week 1) - Must pass to proceed to paper trading
+  shadow_mode:
+    min_comparisons: 5  # At least 5 comparison runs
+    max_category_violations: 3  # Max 3 category violations
+    max_optimization_failure_rate: 0.05  # Max 5% failure rate
+    max_avg_max_weight: 0.35  # Max weight should be < 35%
+  
+  # Paper trading (Week 2) - Must pass to proceed to limited live
+  paper_trading:
+    min_days: 5  # At least 5 trading days
+    min_return_pct: -0.05  # Loss must be < 5%
+    max_drawdown_pct: 0.25  # Drawdown must be < 25%
+    max_category_violations: 0  # No category violations
+    min_sharpe_ratio: 0.0  # Sharpe must be >= 0
+  
+  # Limited live (Week 3) - Must pass to proceed to full live
+  limited_live:
+    min_days: 7  # At least 7 days
+    min_return_pct: -0.03  # Loss must be < 3%
+    max_drawdown_pct: 0.20  # Drawdown must be < 20%
+    max_category_violations: 0  # No category violations
+
+# Monitoring & Alerts
+monitoring:
+  # Metrics collection
+  collect_metrics: true
+  metrics_interval_seconds: 60  # Collect every minute
+  
+  # Alerts
+  alerts:
+    category_violation:
+      enabled: true
+      severity: "HIGH"
+      threshold: 0.41  # Alert if category > 41% (over 40% limit)
+    
+    optimization_failure:
+      enabled: true
+      severity: "MEDIUM"
+      threshold: 3  # Alert after 3 consecutive failures
+    
+    excessive_rebalancing:
+      enabled: true
+      severity: "LOW"
+      threshold: 2  # Alert if rebalancing > 2x per week
+    
+    variance_spike:
+      enabled: true
+      severity: "HIGH"
+      threshold: 1.5  # Alert if variance increases > 50%
+
+# Rollback Configuration
+rollback:
+  # Automatic rollback triggers
+  auto_rollback:
+    enabled: true
+    triggers:
+      - category_violations_per_day: 5
+      - optimization_failure_rate: 0.10
+      - portfolio_variance_multiplier: 3.0
+  
+  # Manual rollback
+  manual:
+    disable_hrp_flag: false  # Set to true to immediately disable HRP
+
+# Logging
+logging:
+  level: "INFO"
+  log_to_file: true
+  log_file: "deployment/deployment.log"
+  log_comparisons: true
+  log_paper_trades: true
+  log_performance: true
+
+# Analysis & Reporting
+reporting:
+  generate_daily_reports: true
+  daily_report_time: "00:00"  # Midnight UTC
+  report_output_dir: "deployment/reports"
+  
+  # Charts & visualizations
+  generate_charts: true
+  chart_output_dir: "deployment/charts"

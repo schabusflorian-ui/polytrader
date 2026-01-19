@@ -1,0 +1,189 @@
+"""
+Configuration for Kelly bet sizing engine.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass
+class KellyConfig:
+    """Configuration parameters for Kelly bet sizing engine.
+    
+    All parameters are tunable to adjust risk appetite and behavior.
+    """
+
+    base_fraction: float = 0.5
+    """Base fractional Kelly (0.5 = half Kelly).
+    
+    Full Kelly can lead to large drawdowns. Using fractional Kelly
+    (typically 0.25 to 0.5) reduces volatility while maintaining
+    most of the growth benefits.
+    """
+    
+    max_bet_fraction: float = 0.07
+    """Maximum fraction of bankroll per bet (7%).
+    
+    Caps any single bet to prevent over-concentration.
+    """
+    
+    max_total_exposure: float = 0.20
+    """Maximum total exposure across all active bets (20%).
+    
+    Limits total capital at risk across the entire portfolio.
+    """
+    
+    min_edge_threshold: float = 0.01
+    """Minimum edge required to place a bet (1%).
+    
+    Prevents betting on very small edges where transaction costs
+    and uncertainty may eliminate the advantage.
+    """
+    
+    rebalance_interval_seconds: int = 300
+    """Time-based rebalancing interval (5 minutes).
+    
+    How often to recalculate bet sizes even without new signals.
+    """
+    
+    bankroll_change_threshold: float = 0.05
+    """Bankroll change threshold to trigger rebalance (5%).
+    
+    If bankroll changes by more than this, recalculate allocations.
+    """
+    
+    correlation_decay_rate: float = 0.95
+    """Correlation decay rate per hour.
+    
+    How quickly correlations decay over time. 0.95 means correlations
+    decay by 5% per hour.
+    """
+    
+    calibration_alpha: float = 0.7
+    """Weight for strategy probability in calibration.
+    
+    p_calibrated = alpha * p_strategy + (1 - alpha) * p_historical
+    
+    Higher alpha trusts strategy more, lower alpha trusts history more.
+    """
+    
+    uncertainty_shrinkage_factor: float = 1.0
+    """Factor to adjust uncertainty-based shrinkage.
+    
+    Higher values = more conservative when uncertainty is high.
+    """
+    
+    drawdown_adjustment_enabled: bool = True
+    """Whether to adjust bet sizes based on current drawdown.
+    
+    When enabled, reduces position sizes during drawdowns.
+    """
+    
+    max_drawdown_threshold: float = 0.20
+    """Maximum drawdown threshold (20%).
+    
+    If drawdown exceeds this, significantly reduce position sizes.
+    """
+    
+    min_calibration_samples: int = 10
+    """Minimum samples needed for reliable calibration.
+    
+    Strategies with fewer samples use more conservative estimates.
+    """
+    
+    correlation_cache_ttl_seconds: int = 3600
+    """Time-to-live for correlation cache (1 hour).
+    
+    How long to cache correlation estimates before recalculating.
+    """
+    
+    portfolio_optimization_max_bets: int = 50
+    """Maximum number of bets to include in portfolio optimization.
+    
+    For performance, limit to top N bets by edge when portfolio is large.
+    """
+    
+    transaction_cost_rate: float = 0.02
+    """Transaction cost rate (2% default for Polymarket).
+    
+    Trading fees that reduce the effective edge. Kelly formula should be
+    adjusted: f* = (p * b - q - c) / b where c is transaction cost.
+    
+    For Polymarket, typical fees are 2-3% on some markets.
+    """
+    
+    def validate(self) -> None:
+        """Validate configuration parameters.
+        
+        Raises:
+            ValueError: If any parameter is invalid.
+        """
+        if not 0 < self.base_fraction <= 1.0:
+            raise ValueError(f"base_fraction must be in (0, 1], got {self.base_fraction}")
+        
+        if not 0 < self.max_bet_fraction <= 1.0:
+            raise ValueError(
+                f"max_bet_fraction must be in (0, 1], got {self.max_bet_fraction}"
+            )
+        
+        if not 0 < self.max_total_exposure <= 1.0:
+            raise ValueError(
+                f"max_total_exposure must be in (0, 1], got {self.max_total_exposure}"
+            )
+        
+        if self.max_bet_fraction > self.max_total_exposure:
+            raise ValueError(
+                f"max_bet_fraction ({self.max_bet_fraction}) must be <= "
+                f"max_total_exposure ({self.max_total_exposure})"
+            )
+        
+        if not 0 <= self.min_edge_threshold < 1.0:
+            raise ValueError(
+                f"min_edge_threshold must be in [0, 1), got {self.min_edge_threshold}"
+            )
+        
+        if not 0 < self.calibration_alpha <= 1.0:
+            raise ValueError(
+                f"calibration_alpha must be in (0, 1], got {self.calibration_alpha}"
+            )
+        
+        if not 0 < self.correlation_decay_rate <= 1.0:
+            raise ValueError(
+                f"correlation_decay_rate must be in (0, 1], got {self.correlation_decay_rate}"
+            )
+        
+        if not 0 <= self.transaction_cost_rate < 1.0:
+            raise ValueError(
+                f"transaction_cost_rate must be in [0, 1), got {self.transaction_cost_rate}"
+            )    
+    use_enhanced_edge: bool = True
+    """Enable enhanced edge estimation with uncertainty quantification."""
+    
+    min_edge_confidence: float = 0.5
+    """Minimum confidence score to trade on edge estimate."""
+    
+    use_conservative_edge: bool = True
+    """Use conservative edge estimate (lower bound) for Kelly sizing."""    
+    # Correlation settings (Agent 11)
+    correlation_lookback_hours: int = 168
+    """Lookback window for price-based correlation (7 days)."""
+    
+    correlation_min_observations: int = 20
+    """Minimum price observations needed for reliable correlation."""
+    
+    correlation_update_interval_seconds: int = 3600
+    """How often to recompute correlations in background (1 hour)."""
+    
+    use_price_based_correlation: bool = True
+    """Use actual price data for correlations (vs category-only)."""
+    
+    # Portfolio variance limits (Agent 11)
+    max_portfolio_variance: float = 0.0625
+    """Maximum acceptable portfolio variance ((0.25)^2)."""
+    
+    max_correlated_positions: int = 3
+    """Maximum number of highly correlated positions allowed."""
+    
+    high_correlation_threshold: float = 0.7
+    """Threshold for considering positions highly correlated."""

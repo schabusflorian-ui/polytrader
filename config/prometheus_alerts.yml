@@ -1,0 +1,106 @@
+# Prometheus alert rules for Polytrader
+groups:
+  - name: strategy_alerts
+    interval: 30s
+    rules:
+      - alert: StrategyCircuitBreakerOpen
+        expr: polytrader_strategy_circuit_breaker_open{strategy=~".+"} == 1
+        for: 1m
+        labels:
+          severity: critical
+          component: strategy
+        annotations:
+          summary: "Circuit breaker opened for strategy {{ $labels.strategy }}"
+          description: "Strategy {{ $labels.strategy }} has triggered circuit breaker due to high error rate"
+
+      - alert: HighErrorRate
+        expr: |
+          (
+            polytrader_strategy_error_count{strategy=~".+"} 
+            / 
+            (polytrader_strategy_error_count{strategy=~".+"} + polytrader_strategy_success_count{strategy=~".+"})
+          ) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          component: strategy
+        annotations:
+          summary: "High error rate for strategy {{ $labels.strategy }}"
+          description: "Strategy {{ $labels.strategy }} has error rate > 10% for 5 minutes"
+
+      - alert: StrategyPerformanceDegradation
+        expr: |
+          (
+            polytrader_strategy_win_rate{strategy=~".+"} 
+            < 
+            (polytrader_strategy_win_rate{strategy=~".+"} offset 1h) * 0.8
+          )
+        for: 10m
+        labels:
+          severity: warning
+          component: strategy
+        annotations:
+          summary: "Performance degradation for strategy {{ $labels.strategy }}"
+          description: "Strategy {{ $labels.strategy }} win rate dropped > 20% compared to 1 hour ago"
+
+  - name: system_alerts
+    interval: 30s
+    rules:
+      - alert: HighLatency
+        expr: polytrader_latency_seconds{operation=~".+",quantile="0.95"} > 1.0
+        for: 5m
+        labels:
+          severity: warning
+          component: system
+        annotations:
+          summary: "High latency for operation {{ $labels.operation }}"
+          description: "P95 latency for {{ $labels.operation }} is > 1s for 5 minutes"
+
+      - alert: DatabaseConnectionFailure
+        expr: up{job="polytrader"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "Database connection failure"
+          description: "Polytrader API is unreachable, possible database connection issue"
+
+      - alert: NoSignalsGenerated
+        expr: |
+          increase(polytrader_strategy_total_signals{strategy=~".+"}[10m]) == 0
+        for: 10m
+        labels:
+          severity: info
+          component: strategy
+        annotations:
+          summary: "No signals generated in last 10 minutes"
+          description: "Strategy {{ $labels.strategy }} has not generated any signals in the last 10 minutes"
+
+  - name: trading_alerts
+    interval: 30s
+    rules:
+      - alert: HighSlippage
+        expr: polytrader_slippage_bps{quantile="avg"} > 50
+        for: 5m
+        labels:
+          severity: warning
+          component: execution
+        annotations:
+          summary: "High average slippage detected"
+          description: "Average slippage is > 50 bps for 5 minutes"
+
+      - alert: ExcessiveNegativeSlippage
+        expr: |
+          (
+            polytrader_slippage_trades_negative 
+            / 
+            polytrader_slippage_trades_total
+          ) > 0.7
+        for: 5m
+        labels:
+          severity: warning
+          component: execution
+        annotations:
+          summary: "Excessive negative slippage"
+          description: "More than 70% of trades have negative slippage for 5 minutes"

@@ -1,0 +1,371 @@
+"""
+Circuit Breaker Pattern.
+
+Implements circuit breakers for external services to prevent cascading failures
+and improve system resilience.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import Enum
+from typing import Callable, Optional, TypeVar
+
+from polytrader.core.logging import get_logger
+# Import metrics lazily to avoid circular import with storage/database
+# Metrics are only used when initializing circuit breaker metrics, not at module level
+
+logger = get_logger(__name__)
+
+# Metrics (lazy initialization)
+_metrics_initialized = False
+_circuit_breaker_state_gauge = None
+_circuit_breaker_failures_counter = None
+_circuit_breaker_opens_counter = None
+_circuit_breaker_requests_rejected_counter = None
+
+
+def _init_circuit_breaker_metrics() -> None:
+    """Initialize circuit breaker metrics.
+    
+    Uses lazy import of metrics to avoid circular import with storage/database.
+    """
+    global _metrics_initialized
+    global _circuit_breaker_state_gauge
+    global _circuit_breaker_failures_counter
+    global _circuit_breaker_opens_counter
+    global _circuit_breaker_requests_rejected_counter
+
+    if _metrics_initialized:
+        return
+
+    # Lazy import to break circular dependency:
+    # circuit_breaker -> observability.metrics -> observability.alerts -> storage.models -> storage.database -> circuit_breaker
+    from polytrader.observability.metrics import get_counter, get_gauge
+
+    _circuit_breaker_state_gauge = get_gauge(
+        "polytrader_circuit_breaker_state",
+        "Circuit breaker state (0=closed, 1=open, 2=half-open)",
+    )
+    _circuit_breaker_failures_counter = get_counter(
+        "polytrader_circuit_breaker_failures",
+        "Total circuit breaker failures",
+    )
+    _circuit_breaker_opens_counter = get_counter(
+        "polytrader_circuit_breaker_opens",
+        "Circuit breaker opened count",
+    )
+    _circuit_breaker_requests_rejected_counter = get_counter(
+        "polytrader_circuit_breaker_requests_rejected",
+        "Requests rejected due to open circuit breaker",
+    )
+
+    _metrics_initialized = True
+
+T = TypeVar("T")
+
+
+class CircuitState(str, Enum):
+    """Circuit breaker state."""
+
+    CLOSED = "closed"
+    """Normal operation - requests pass through."""
+
+    OPEN = "open"
+    """Circuit is open - requests fail fast."""
+
+    HALF_OPEN = "half_open"
+    """Testing recovery - limited requests allowed."""
+
+
+@dataclass
+class CircuitBreakerConfig:
+    """Circuit breaker configuration."""
+
+    failure_threshold: int = 5
+    """Number of failures before opening circuit."""
+
+    success_threshold: int = 2
+    """Number of successes in half-open state before closing."""
+
+    timeout_seconds: int = 60
+    """Time to wait before attempting recovery (half-open)."""
+
+    expected_exception: type[Exception] = Exception
+    """Exception type that counts as failure."""
+
+
+@dataclass
+class CircuitBreakerState:
+    """Current circuit breaker state."""
+
+    state: CircuitState
+    """Current state."""
+
+    failure_count: int
+    """Current failure count."""
+
+    success_count: int
+    """Current success count (in half-open state)."""
+
+    last_failure_time: Optional[datetime]
+    """Time of last failure."""
+
+    opened_at: Optional[datetime]
+    """Time when circuit was opened."""
+
+
+class CircuitBreaker:
+    """Circuit breaker for external service calls.
+    
+    Implements the circuit breaker pattern:
+    - CLOSED: Normal operation
+    - OPEN: Failing fast after threshold failures
+    - HALF_OPEN: Testing recovery with limited requests
+    
+    Usage:
+        breaker = CircuitBreaker("database", failure_threshold=5)
+        
+        @breaker.protect
+        def database_query():
+            # ... database operation ...
+            pass
+    """
+
+    def __init__(
+        self,
+        name: str,
+        config: Optional[CircuitBreakerConfig] = None,
+    ):
+        """Initialize circuit breaker.
+        
+        Args:
+            name: Circuit breaker name (for logging).
+            config: Optional configuration (uses defaults if None).
+        """
+        self.name = name
+        self.config = config or CircuitBreakerConfig()
+        self._state = CircuitBreakerState(
+            state=CircuitState.CLOSED,
+            failure_count=0,
+            success_count=0,
+            last_failure_time=None,
+            opened_at=None,
+        )
+
+    def protect(self, func: Callable[..., T]) -> Callable[..., T]:
+        """Decorator to protect a function with circuit breaker.
+        
+        Args:
+            func: Function to protect.
+        
+        Returns:
+            Wrapped function.
+        """
+        def wrapper(*args, **kwargs) -> T:
+            return self.call(func, *args, **kwargs)
+        return wrapper
+
+    def call(self, func: Callable[..., T], *args, **kwargs) -> T:
+        """Call function with circuit breaker protection.
+        
+        Args:
+            func: Function to call.
+            *args: Function arguments.
+            **kwargs: Function keyword arguments.
+        
+        Returns:
+            Function result.
+        
+        Raises:
+            CircuitBreakerOpenError: If circuit is open.
+            Exception: Original exception from function.
+        """
+        _init_circuit_breaker_metrics()
+        
+        # Check circuit state
+        if self._state.state == CircuitState.OPEN:
+            # Check if timeout has passed
+            if self._should_attempt_recovery():
+                self._transition_to_half_open()
+            else:
+                # Record rejected request
+                _circuit_breaker_requests_rejected_counter.inc(labels={"service": self.name})
+                raise CircuitBreakerOpenError(
+                    f"Circuit breaker '{self.name}' is OPEN. "
+                    f"Last failure: {self._state.last_failure_time}"
+                )
+
+        # Update metrics
+        state_value = 0 if self._state.state == CircuitState.CLOSED else (1 if self._state.state == CircuitState.OPEN else 2)
+        _circuit_breaker_state_gauge.set(state_value, labels={"service": self.name})
+
+        # Call function
+        try:
+            result = func(*args, **kwargs)
+            self._on_success()
+            return result
+        except self.config.expected_exception as e:
+            self._on_failure()
+            _circuit_breaker_failures_counter.inc(labels={"service": self.name})
+            raise
+
+    def _should_attempt_recovery(self) -> bool:
+        """Check if we should attempt recovery (transition to half-open).
+        
+        Returns:
+            True if timeout has passed.
+        """
+        if self._state.opened_at is None:
+            return False
+
+        timeout = timedelta(seconds=self.config.timeout_seconds)
+        return datetime.utcnow() - self._state.opened_at >= timeout
+
+    def _transition_to_half_open(self) -> None:
+        """Transition circuit to half-open state."""
+        self._state.state = CircuitState.HALF_OPEN
+        self._state.success_count = 0
+        _init_circuit_breaker_metrics()
+        _circuit_breaker_state_gauge.set(2, labels={"service": self.name})
+        logger.info("circuit_breaker_half_open", name=self.name)
+
+    def _on_success(self) -> None:
+        """Handle successful call."""
+        if self._state.state == CircuitState.HALF_OPEN:
+            self._state.success_count += 1
+            if self._state.success_count >= self.config.success_threshold:
+                self._transition_to_closed()
+        elif self._state.state == CircuitState.CLOSED:
+            # Reset failure count on success
+            self._state.failure_count = 0
+
+    def _on_failure(self) -> None:
+        """Handle failed call."""
+        self._state.failure_count += 1
+        self._state.last_failure_time = datetime.utcnow()
+
+        if self._state.state == CircuitState.HALF_OPEN:
+            # Failure in half-open state - open circuit again
+            self._transition_to_open()
+        elif self._state.state == CircuitState.CLOSED:
+            # Check if we've exceeded threshold
+            if self._state.failure_count >= self.config.failure_threshold:
+                self._transition_to_open()
+
+    def _transition_to_open(self) -> None:
+        """Transition circuit to open state."""
+        self._state.state = CircuitState.OPEN
+        self._state.opened_at = datetime.utcnow()
+        _init_circuit_breaker_metrics()
+        _circuit_breaker_opens_counter.inc(labels={"service": self.name})
+        _circuit_breaker_state_gauge.set(1, labels={"service": self.name})
+        logger.warning(
+            "circuit_breaker_opened",
+            name=self.name,
+            failure_count=self._state.failure_count,
+        )
+
+    def _transition_to_closed(self) -> None:
+        """Transition circuit to closed state."""
+        self._state.state = CircuitState.CLOSED
+        self._state.failure_count = 0
+        self._state.success_count = 0
+        self._state.opened_at = None
+        _init_circuit_breaker_metrics()
+        _circuit_breaker_state_gauge.set(0, labels={"service": self.name})
+        logger.info("circuit_breaker_closed", name=self.name)
+
+    def get_state(self) -> CircuitBreakerState:
+        """Get current circuit breaker state.
+        
+        Returns:
+            Current state.
+        """
+        return self._state
+
+    def reset(self) -> None:
+        """Manually reset circuit breaker to closed state.
+        
+        Use with caution - only for testing or manual intervention.
+        """
+        self._transition_to_closed()
+        logger.warning("circuit_breaker_manually_reset", name=self.name)
+
+
+class CircuitBreakerOpenError(Exception):
+    """Raised when circuit breaker is open."""
+
+    pass
+
+
+class CircuitBreakerManager:
+    """Manages multiple circuit breakers."""
+
+    def __init__(self):
+        """Initialize circuit breaker manager."""
+        self._breakers: dict[str, CircuitBreaker] = {}
+
+    def get_breaker(
+        self,
+        name: str,
+        config: Optional[CircuitBreakerConfig] = None,
+    ) -> CircuitBreaker:
+        """Get or create circuit breaker.
+        
+        Args:
+            name: Breaker name.
+            config: Optional configuration.
+        
+        Returns:
+            CircuitBreaker instance.
+        """
+        if name not in self._breakers:
+            self._breakers[name] = CircuitBreaker(name, config)
+        return self._breakers[name]
+
+    def get_all_breakers(self) -> dict[str, CircuitBreaker]:
+        """Get all circuit breakers.
+        
+        Returns:
+            Dictionary of breaker name to CircuitBreaker.
+        """
+        return self._breakers.copy()
+
+    def reset_all(self) -> None:
+        """Reset all circuit breakers."""
+        for breaker in self._breakers.values():
+            breaker.reset()
+
+
+# Global circuit breaker manager instance
+_global_manager: Optional["CircuitBreakerManager"] = None
+
+
+def get_circuit_breaker_manager() -> "CircuitBreakerManager":
+    """Get global circuit breaker manager instance.
+    
+    Returns:
+        Global CircuitBreakerManager instance.
+    """
+    global _global_manager
+    if _global_manager is None:
+        _global_manager = CircuitBreakerManager()
+    return _global_manager
+
+
+def get_circuit_breaker(
+    name: str,
+    config: Optional[CircuitBreakerConfig] = None,
+) -> CircuitBreaker:
+    """Get circuit breaker by name.
+    
+    Args:
+        name: Breaker name.
+        config: Optional configuration.
+    
+    Returns:
+        CircuitBreaker instance.
+    """
+    return get_circuit_breaker_manager().get_breaker(name, config)
