@@ -569,6 +569,47 @@ class Settings(BaseSettings):
         description="Automatically create take-profit on every position entry",
     )
 
+    # Alternative Data Quality Control Settings
+    alt_data_min_news_credibility: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description="Minimum news source credibility score (Tier 3+)",
+    )
+    alt_data_min_social_credibility: float = Field(
+        default=0.3,
+        ge=0.0,
+        le=1.0,
+        description="Minimum social media author credibility score",
+    )
+    alt_data_min_engagement: float = Field(
+        default=10.0,
+        ge=1.0,
+        description="Minimum engagement score for social posts (upvotes+comments)",
+    )
+    alt_data_require_cross_validation: bool = Field(
+        default=True,
+        description="Require 2+ independent sources for high-confidence signals",
+    )
+    alt_data_min_sources: int = Field(
+        default=2,
+        ge=1,
+        le=5,
+        description="Minimum number of sources required for cross-validation",
+    )
+    alt_data_min_signal_confidence: float = Field(
+        default=0.6,
+        ge=0.0,
+        le=1.0,
+        description="Minimum confidence threshold for alternative data signals",
+    )
+    alt_data_min_quality_score: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description="Minimum overall quality score for signals",
+    )
+
     @field_validator("risk_per_trade", "max_drawdown")
     @classmethod
     def validate_risk_percentage(cls, v: Decimal) -> Decimal:

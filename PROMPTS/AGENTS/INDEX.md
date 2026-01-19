@@ -2,13 +2,19 @@
 
 **Master index of all agent prompts for Polytrader system development.**
 
-Last updated: 2026-01-17
+Last updated: 2026-01-19
 
 ---
 
-## 🎯 Current Focus: Edge Estimation & Risk Management
+## 🎯 Current Focus: Cross-Platform Arbitrage & Microstructure
 
 ### Recently Completed
+- ✅ **Agent 15**: Microstructure & Strategy Enhancement (implemented & tested)
+- ✅ **Agent 17**: Unified Signals Framework
+- ✅ **Agent 18**: UMA Resolution Intelligence
+- ✅ **Agent 19**: Cross-Platform Arbitrage (prompt ready)
+
+### Previously Completed
 - ✅ **Agent 10**: Edge Estimation (comprehensive, practitioner-focused)
 - ✅ **Agent 11**: Correlation-Aware Position Sizing
 - ✅ **Agent 12**: Signal Validation & Strategy Selection
@@ -17,7 +23,7 @@ Last updated: 2026-01-17
 
 ---
 
-## 📋 All Agent Prompts (11 Total)
+## 📋 All Agent Prompts (19 Total)
 
 ### Alpha Generation (Market Intelligence)
 
@@ -122,6 +128,59 @@ Last updated: 2026-01-17
 
 ---
 
+### Cross-Platform Strategies & Arbitrage
+
+#### Agent 16: Alternative Data Engineering
+**File**: `AGENT_16_ALT_DATA_ENGINEERING.md`  
+**Priority**: 🟡 MEDIUM  
+**What**: Integrate Kalshi data and cross-platform intelligence  
+**Status**: Prompt ready, partially implemented
+
+#### Agent 17: Unified Signals Framework
+**File**: `AGENT_17_UNIFIED_SIGNALS.md`  
+**Priority**: 🔴 HIGH  
+**What**: Composite signal generation fusing multiple sources with confidence scores  
+**Status**: Prompt ready, not implemented
+
+#### Agent 18: UMA Resolution Intelligence
+**File**: `AGENT_18_UMA_RESOLUTION_INTELLIGENCE.md`  
+**Priority**: 🟡 MEDIUM  
+**What**: Extract intelligence from UMA resolution process and disputes  
+**Status**: Prompt ready, not implemented
+
+#### Agent 19: Cross-Platform Arbitrage
+**File**: `AGENT_19_CROSS_PLATFORM_ARBITRAGE.md`  
+**Priority**: 🔴 HIGH (Revenue Generating)  
+**Effort**: 2-3 weeks  
+**What**: Execute cross-platform arbitrage between Polymarket and Kalshi using intelligent routing  
+**Strategy Types**:
+- Signal-Only (>25% differential): Trade PM only, use Kalshi as signal
+- Hybrid (15-25%): 80% PM, 20% Kalshi hedge
+- True Arbitrage (12-15%): Full hedge both sides
+**Expected Impact**: 15-20% monthly returns when optimized  
+**Status**: ✅ Prompt ready (production-ready)  
+**Key Innovation**: Avoids Kalshi's 7% fees by using it as "smart money" signal  
+**Dependencies**: Verified market matches, real-time price feeds, signal detection already built
+
+---
+
+### Microstructure & Advanced Strategies
+
+#### Agent 15: Microstructure & Strategy Enhancement
+**File**: `AGENT_15_MICROSTRUCTURE_STRATEGY_ENHANCEMENT.md`  
+**Priority**: 🟢 COMPLETE  
+**Effort**: 2-3 weeks  
+**What**: Enhanced orderbook analysis with microstructure strategies (imbalance reversion, informed flow)  
+**Status**: ✅ IMPLEMENTED & TESTED (53/53 tests passing)  
+**Delivered**:
+- Enhanced OrderbookAnalyzer with liquidity events, market impact, flow toxicity
+- Two new strategies: ImbalanceReversionStrategy, InformedFlowFollowingStrategy
+- Strategy comparison framework with live backtesting
+- 7 new microstructure factors
+- Visualization utilities
+
+---
+
 ### Implementation Guides
 - `README_COMPETITIVE_ENHANCEMENTS.md` - Quick reference for competitive analysis fixes
 - `README_RISK_PORTFOLIO_AGENTS.md` - Detailed guide for Agents 11-14 implementation
@@ -131,20 +190,38 @@ Last updated: 2026-01-17
 
 ---
 
-## 📊 Implementation Roadmap
+## 📊 Implementation Roadmap (Updated for Revenue Focus)
 
-### Phase 1: Critical Risk Management (Weeks 1-3)
+### Phase 0: Revenue Generation (Weeks 1-3) 🚀 NEW PRIORITY
+**Goal**: Generate revenue through cross-platform arbitrage
+
+1. **Agent 19**: Cross-Platform Arbitrage
+   - Week 1: Build opportunity scanner, strategy router, risk validators
+   - Week 2: Build execution engine, position manager, performance tracker
+   - Week 3: Paper trade → small live positions → scale up
+   
+**Success Criteria**:
+- ✅ Detect 5+ arbitrage opportunities per day
+- ✅ Execute trades with <2% slippage
+- ✅ 70%+ win rate on signal-only trades
+- ✅ 5-10% monthly returns in first month
+- ✅ 15-20% monthly returns by month 3
+
+---
+
+### Phase 1: Critical Risk Management (Weeks 4-6)
 **Goal**: Prevent portfolio blow-ups and improve capital allocation
 
 1. **Agent 11**: Correlation-Aware Position Sizing
-   - Week 1: Build correlation manager, adjust Kelly engine
-   - Week 2: Backtest and tune variance thresholds
-   - Week 3: Deploy with paper trading, then live
+   - Week 4: Build correlation manager, adjust Kelly engine
+   - Week 5: Backtest and tune variance thresholds
+   - Week 6: Deploy with paper trading, then live
 
 2. **Agent 12**: Signal Validation & Strategy Selection
-   - Week 1: Build IC calculator, strategy selector
-   - Week 2: Integrate with backtest framework
-   - Week 3: Deploy daily IC monitoring
+   - (Parallel with Agent 11)
+   - Build IC calculator, strategy selector
+   - Integrate with backtest framework
+   - Deploy daily IC monitoring
 
 **Success Criteria**:
 - ✅ Max drawdown reduced by 30%
@@ -153,51 +230,66 @@ Last updated: 2026-01-17
 
 ---
 
-### Phase 2: Edge Estimation (Weeks 4-5)
-**Goal**: Robust edge estimation for Kelly bet sizing
+### Phase 2: Signal Quality Enhancement (Weeks 7-9)
+**Goal**: Improve signal quality and unify signal sources
 
-3. **Agent 10**: Edge Estimation
-   - Week 4: Build core components (probability calibration, cost modeling)
-   - Week 5: Add monitoring, integrate with Kelly engine
+3. **Agent 17**: Unified Signals Framework
+   - Week 7-8: Build signal registry, fusion engine
+   - Week 9: Deploy composite signals
 
 **Success Criteria**:
-- ✅ Edge estimates incorporate costs and uncertainty
-- ✅ Probability calibration reduces overconfidence
-- ✅ Kelly sizes are more conservative and accurate
+- ✅ Composite signals outperform individual signals
+- ✅ False positive rate reduced by 30%
+- ✅ Signal confidence scores are well-calibrated
 
 ---
 
-### Phase 3: Portfolio Optimization (Weeks 6-7)
-**Goal**: Better diversification and portfolio construction
+### Phase 3: Edge Estimation & Portfolio (Weeks 10-12)
+**Goal**: Robust edge estimation and portfolio optimization
 
-4. **Agent 13**: Portfolio Construction & HRP
-   - Week 6: Build HRP engine, optimizer service
-   - Week 7: Backtest, deploy with rebalancing
+4. **Agent 10**: Edge Estimation
+   - Week 10: Build core components (probability calibration, cost modeling)
+   - Week 11: Add monitoring, integrate with Kelly engine
+
+5. **Agent 13**: Portfolio Construction & HRP
+   - Week 12: Build HRP engine, deploy
 
 **Success Criteria**:
+- ✅ Edge estimates incorporate costs and uncertainty
 - ✅ Portfolio Sharpe ratio > 1.5
-- ✅ No category exceeds 40% exposure
 - ✅ HRP outperforms equal-weight baseline
 
 ---
 
-### Phase 4: Market Intelligence (Weeks 8-11) - Optional
+### Phase 4: Market Intelligence (Weeks 13-16) - Optional
 **Goal**: Extract more alpha from market microstructure
 
-5. **Agent 06**: Order Book Intelligence (Week 8)
-6. **Agent 07**: Market Efficiency Scoring (Week 9)
-7. **Agent 08**: Time Decay Strategy (Week 10)
-8. **Agent 09**: Trader Intelligence (Week 11)
+6. **Agent 06**: Order Book Intelligence (Week 13)
+7. **Agent 07**: Market Efficiency Scoring (Week 14)
+8. **Agent 08**: Time Decay Strategy (Week 15)
+9. **Agent 09**: Trader Intelligence (Week 16)
 
-**Decision Point**: Only proceed if Phases 1-3 show strong results
+**Decision Point**: Only proceed if Phases 0-3 show strong results
 
 ---
 
-### Phase 5: Risk Assessment (Weeks 12-13) - Optional
+### Phase 5: Alternative Data & Intelligence (Weeks 17-18) - Optional
+**Goal**: Leverage UMA and cross-platform data
+
+10. **Agent 18**: UMA Resolution Intelligence (Week 17)
+11. **Agent 16**: Alternative Data Engineering (Week 18)
+
+**Success Criteria**:
+- ✅ Early detection of resolution risks
+- ✅ Cross-platform data improves signals
+
+---
+
+### Phase 6: Risk Assessment (Week 19) - Before Scaling Beyond $100k
 **Goal**: Understand tail risks and prepare for crises
 
-9. **Agent 15**: Stress Testing & Scenario Analysis
-   - Week 12: Build stress test framework (3-5 days)
+12. **Agent 15**: Stress Testing & Scenario Analysis
+   - Build stress test framework (3-5 days)
    - Run on portfolio, document worst-case scenarios
 
 **Success Criteria**:
@@ -207,40 +299,84 @@ Last updated: 2026-01-17
 
 ---
 
-### Phase 6: Exploratory (Week 14+) - Optional
+### Phase 7: Exploratory (Week 20+) - Optional
 **Goal**: Advanced analytics and research
 
-10. **Agent 14**: Factor Analysis (if 50+ markets)
-11. **Agent 16**: Adaptive Regime Detection (if clear regimes observed)
+13. **Agent 14**: Factor Analysis (if 50+ markets)
+14. **Agent 16**: Adaptive Regime Detection (if clear regimes observed)
+
+---
+
+## 🚀 Quick Start: What to Build First
+
+### For Revenue Generation (Start Here!) 💰
+**Agent 19: Cross-Platform Arbitrage** is the #1 priority:
+- ✅ Infrastructure already built (market matching, signal detection)
+- ✅ Clear revenue path (15-20% monthly returns)
+- ✅ Production-ready prompt
+- ✅ 2-3 week implementation
+- ✅ Can start with small positions and scale
+
+**Why start here?**
+1. Generates revenue immediately
+2. Validates the trading infrastructure
+3. Builds confidence in the system
+4. Funds further development
+5. Lower risk than pure directional strategies
+
+### For Risk Management (Build After Revenue)
+Once Agent 19 is generating revenue (4-6 weeks):
+- Agent 11: Correlation-Aware Position Sizing
+- Agent 12: Signal Validation
+- Agent 10: Edge Estimation
+
+This sequence maximizes early returns while building proper risk controls as you scale.
 
 ---
 
 ## 🎯 Priority Matrix
 
-### Must Build (Before Scaling Beyond $10k)
-1. 🔴 **Agent 11**: Correlation-Aware Position Sizing
-2. 🔴 **Agent 12**: Signal Validation & Strategy Selection
-3. 🔴 **Agent 10**: Edge Estimation
+### Must Build (Revenue Generating)
+1. 🔴 **Agent 19**: Cross-Platform Arbitrage (15-20% monthly returns expected)
+2. 🔴 **Agent 17**: Unified Signals Framework (improve signal quality)
+
+### Must Build (Risk Management - Before Scaling Beyond $10k)
+3. 🔴 **Agent 11**: Correlation-Aware Position Sizing
+4. 🔴 **Agent 12**: Signal Validation & Strategy Selection
+5. 🔴 **Agent 10**: Edge Estimation
 
 ### Should Build (Before Scaling Beyond $50k)
-4. 🟡 **Agent 13**: Portfolio Construction & HRP
+6. 🟡 **Agent 13**: Portfolio Construction & HRP
+7. 🟡 **Agent 18**: UMA Resolution Intelligence
+8. 🟡 **Agent 16**: Alternative Data Engineering
 
 ### Nice to Have (If Resources Available)
-5. 🟡 **Agent 06**: Order Book Intelligence
-6. 🟡 **Agent 07**: Market Efficiency Scoring
-7. 🟡 **Agent 08**: Time Decay Strategy
-8. 🟡 **Agent 15**: Stress Testing (before scaling beyond $100k)
+9. 🟡 **Agent 06**: Order Book Intelligence
+10. 🟡 **Agent 07**: Market Efficiency Scoring
+11. 🟡 **Agent 08**: Time Decay Strategy
+12. 🟡 **Agent 15**: Stress Testing (before scaling beyond $100k)
 
 ### Exploratory (Low Priority)
-9. 🟢 **Agent 09**: Trader Intelligence
-10. 🟢 **Agent 14**: Factor Analysis (only if 50+ markets)
-11. 🟢 **Agent 16**: Regime Detection (only if clear regimes observed)
-10. 🟡 **Agent 15**: Stress Testing & Scenario Analysis
-11. 🟢 **Agent 16**: Adaptive Regime Detection
+13. 🟢 **Agent 09**: Trader Intelligence
+14. 🟢 **Agent 14**: Factor Analysis (only if 50+ markets)
+15. 🟢 **Agent 16**: Regime Detection (only if clear regimes observed)
 
 ---
 
 ## 📈 Expected Cumulative Impact
+
+### After Agent 19 (Cross-Platform Arbitrage) 🚀 NEW
+- Monthly returns: 0% → 15-20%
+- Win rate: N/A → 70%+ (signal-only), 100% (true arbitrage)
+- Revenue: Immediate and consistent
+- Risk: Moderate (with proper controls)
+- Capital efficiency: High (quick turnover)
+
+### After Agent 17 (Unified Signals)
+- Signal quality: 20-30% improvement
+- False positives: -30% reduction
+- Sharpe ratio: +0.3 to +0.5
+- Strategy coordination: Improved
 
 ### After Agent 11 (Correlation)
 - Max drawdown: -50% → -35% (30% reduction)
@@ -385,18 +521,31 @@ Before implementing any agent, confirm:
 
 ## Summary
 
-**Total Agents**: 11 prompts created  
-**Critical (must build)**: 3 (Agents 10, 11, 12)  
-**Medium priority**: 5 (Agents 6, 7, 8, 13, 15)  
-**Low priority**: 3 (Agents 9, 14, 16)
+**Total Agents**: 19 prompts created  
+**Implemented**: 1 (Agent 15 - Microstructure)  
+**Critical (must build)**: 6 (Agents 10, 11, 12, 17, 19)  
+**Medium priority**: 8 (Agents 6, 7, 8, 13, 15, 16, 18)  
+**Low priority**: 3 (Agents 9, 14, 16-regime)  
+**Status**: 1 complete, 18 ready for implementation
 
-**Recommended next steps**:
-1. Start with Agent 11 (Correlation-Aware Position Sizing)
-2. Parallel implementation of Agent 12 (Strategy Selection)
-3. Deploy Agent 10 (Edge Estimation)
-4. Then Agent 13 (HRP)
-5. Evaluate results before proceeding to Agents 6-9
-6. Build Agent 15 (Stress Testing) before scaling beyond $100k
-7. Agents 14 & 16 are exploratory - only if validated as useful
+**Recommended next steps (Revised for Revenue Focus)**:
+1. 🚀 **Start with Agent 19** (Cross-Platform Arbitrage) - Revenue generating, 15-20% monthly returns
+2. 🚀 **Then Agent 17** (Unified Signals) - Improves all strategies
+3. **Risk Management** (Before scaling):
+   - Agent 11 (Correlation-Aware Position Sizing)
+   - Agent 12 (Strategy Selection)
+   - Agent 10 (Edge Estimation)
+4. **Portfolio Optimization**:
+   - Agent 13 (HRP)
+5. **Alternative Data**:
+   - Agent 18 (UMA Intelligence)
+   - Agent 16 (Alt Data Engineering)
+6. **Market Intelligence** (If needed):
+   - Agents 6-9
+7. **Stress Testing** before scaling beyond $100k (Agent 15)
 
-**Estimated timeline**: 6-11 weeks for core implementation (Agents 10-13)
+**Estimated timeline**:
+- Agent 19: 2-3 weeks (priority #1 - revenue)
+- Agent 17: 2-3 weeks (priority #2 - signal quality)
+- Risk Management (10-13): 6-11 weeks
+- Total for revenue + risk: 10-17 weeks

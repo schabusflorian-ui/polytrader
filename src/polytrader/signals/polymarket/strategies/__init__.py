@@ -14,6 +14,10 @@ from polytrader.signals.polymarket.strategies.auto_register import (
     register_strategy_from_class,
     get_default_registry,
 )
+from polytrader.signals.polymarket.strategies.microstructure_strategies import (
+    ImbalanceReversionStrategy,
+    InformedFlowFollowingStrategy,
+)
 
 __all__ = [
     "BaseStrategy",
@@ -21,4 +25,9 @@ __all__ = [
     "StrategyContext",
     "StrategyResult",
     "StrategyRegistry",
+    "ImbalanceReversionStrategy",
+    "InformedFlowFollowingStrategy",
+    "auto_register_strategies",
+    "register_strategy_from_class",
+    "get_default_registry",
 ]

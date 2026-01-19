@@ -25,7 +25,7 @@ from polytrader.data.storage import get_database
 from polytrader.data.storage.repositories import MarketRepository
 from polytrader.signals.polymarket.signal_generator import PolymarketSignalGenerator
 from polytrader.signals.polymarket.alternative_data_signals import AlternativeDataSignalGenerator
-from polytrader.execution.polymarket.execution_service import ExecutionService
+from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
 from polytrader.risk.polymarket.kelly.kelly_optimizer import KellyOptimizer
 from polytrader.data.metrics.expert_integration import ExpertMetricsIntegration
 
@@ -45,7 +45,7 @@ class Phase2PaperTrader:
         self.market_repo = MarketRepository(self.database.get_session())
         self.signal_generator = PolymarketSignalGenerator(database=self.database)
         self.alt_data_signal_gen = AlternativeDataSignalGenerator(database=self.database)
-        self.execution_service = ExecutionService(database=self.database)
+        self.execution_service = PolymarketExecutionService(database=self.database)
         self.kelly_optimizer = KellyOptimizer(database=self.database)
         self.expert_metrics = ExpertMetricsIntegration(database=self.database)
         

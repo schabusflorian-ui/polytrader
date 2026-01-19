@@ -803,6 +803,10 @@ class NewsEventModel(Base):
     sentiment_label = Column(String, nullable=True)
     confidence = Column(Float, nullable=True)
     
+    # Quality scores
+    credibility_score = Column(Float, nullable=True, default=0.5)
+    quality_score = Column(Float, nullable=True, default=0.5)
+    
     # Metadata
     entity_tags = Column(ARRAY(String), nullable=True)
     keywords = Column(ARRAY(String), nullable=True)
@@ -848,6 +852,10 @@ class SocialSentimentModel(Base):
     author = Column(String, nullable=True)
     author_karma = Column(Integer, nullable=True)
     is_influential = Column(Boolean, default=False)
+    
+    # Quality scores
+    author_credibility_score = Column(Float, nullable=True, default=0.5)
+    quality_score = Column(Float, nullable=True, default=0.5)
     
     # Special features
     has_rockets = Column(Integer, default=0)

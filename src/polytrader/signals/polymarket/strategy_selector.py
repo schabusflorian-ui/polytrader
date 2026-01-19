@@ -339,3 +339,93 @@ class StrategySelector:
                 error=str(e),
             )
             return 0.0
+
+    def get_category_preferred_strategies(self, category: str) -> list[str]:
+        """
+        Get preferred strategies for a specific category based on IC analysis.
+        
+        Args:
+            category: Market category (e.g., 'crypto', 'sports', 'politics')
+        
+        Returns:
+            List of strategy names optimized for this category
+        """
+        # Map based on IC analysis results:
+        # - Crypto: IC = 0.67 (momentum dominant)
+        # - Sports: IC = 0.53 (momentum + time decay)
+        # - NBA: IC = 0.65 (momentum + volume)
+        # - US-Affairs: IC = 0.33 (moderate momentum)
+        # - Pop-Culture: IC = 0.48 (momentum + liquidity contrarian)
+        
+        category_lower = category.lower().replace(' ', '-').replace('_', '-')
+        
+        category_strategy_map = {
+            'crypto': ['momentum_long', 'breakout', 'trend_following', 'volume_surge'],
+            'sports': ['momentum_long', 'time_decay', 'favorite_longshot', 'momentum_short'],
+            'nba': ['momentum_long', 'volume_surge', 'orderbook_imbalance', 'momentum_short'],
+            'nba-playoffs': ['momentum_long', 'volume_surge', 'orderbook_imbalance'],
+            'politics': ['momentum_long', 'sentiment_divergence', 'news_momentum'],
+            'us-current-affairs': ['momentum_long', 'sentiment_divergence'],
+            'pop-culture': ['momentum_long', 'contrarian_liquidity', 'sentiment_divergence'],
+            'business': ['momentum_long', 'fundamental_value'],
+        }
+        
+        strategies = category_strategy_map.get(category_lower, ['momentum_long'])
+        
+        logger.debug(
+            "category_strategies_selected",
+            category=category,
+            strategies=strategies
+        )
+        
+        return strategies
+    
+    def adjust_strategy_priority_by_category(
+        self,
+        selections: list[StrategySelection],
+        category: str
+    ) -> list[StrategySelection]:
+        """
+        Adjust strategy priority scores based on category fit.
+        
+        Boosts priority for strategies that work well in this category.
+        
+        Args:
+            selections: Original strategy selections
+            category: Market category
+        
+        Returns:
+            Adjusted strategy selections
+        """
+        preferred = self.get_category_preferred_strategies(category)
+        
+        adjusted = []
+        for selection in selections:
+            strategy_name = selection.strategy_name
+            
+            # Boost priority if in preferred list
+            if strategy_name in preferred:
+                boost_factor = 1.2  # 20% boost
+                new_priority = min(1.0, selection.priority_score * boost_factor)
+                
+                adjusted_selection = StrategySelection(
+                    strategy_name=strategy_name,
+                    priority_score=new_priority,
+                    reason=f"{selection.reason} + category_boost"
+                )
+                adjusted.append(adjusted_selection)
+                
+                logger.debug(
+                    "strategy_priority_boosted",
+                    strategy=strategy_name,
+                    category=category,
+                    original_priority=selection.priority_score,
+                    adjusted_priority=new_priority
+                )
+            else:
+                adjusted.append(selection)
+        
+        # Re-sort by adjusted priority
+        adjusted.sort(key=lambda x: x.priority_score, reverse=True)
+        
+        return adjusted

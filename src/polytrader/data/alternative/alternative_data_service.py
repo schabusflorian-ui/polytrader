@@ -121,6 +121,8 @@ class AlternativeDataService:
                 "article_count": 0,
                 "breaking_count": 0,
                 "avg_impact": 0,
+                "avg_credibility": 0,
+                "avg_quality": 0,
                 "latest_article": None,
                 "hours_since_news": None,
             }
@@ -190,13 +192,22 @@ class AlternativeDataService:
                         SUM(CASE WHEN is_influential = 1 THEN 1 ELSE 0 END) as influential_count,
                         SUM(has_rockets) as rocket_count,
                         SUM(CASE WHEN mentions_buy = 1 THEN 1 ELSE 0 END) as buy_mentions,
-                        SUM(CASE WHEN mentions_sell = 1 THEN 1 ELSE 0 END) as sell_mentions
+                        SUM(CASE WHEN mentions_sell = 1 THEN 1 ELSE 0 END) as sell_mentions,
+                        AVG(author_credibility_score) as avg_credibility,
+                        AVG(quality_score) as avg_quality
                     FROM social_sentiment
                     WHERE market_id = :market_id
                       AND timestamp > :cutoff
+                      AND author_credibility_score >= :min_credibility
+                      AND engagement_score >= :min_engagement
                 """)
                 
-                result = session.execute(query, {"market_id": market_id, "cutoff": cutoff}).fetchone()
+                result = session.execute(query, {
+                    "market_id": market_id,
+                    "cutoff": cutoff,
+                    "min_credibility": self.MIN_SOCIAL_CREDIBILITY,
+                    "min_engagement": self.MIN_SOCIAL_ENGAGEMENT,
+                }).fetchone()
                 
                 return {
                     "avg_sentiment": float(result.avg_sentiment or 0),
@@ -207,6 +218,8 @@ class AlternativeDataService:
                     "buy_mentions": int(result.buy_mentions or 0),
                     "sell_mentions": int(result.sell_mentions or 0),
                     "buy_sell_ratio": result.buy_mentions / result.sell_mentions if result.sell_mentions else None,
+                    "avg_credibility": float(result.avg_credibility or 0),
+                    "avg_quality": float(result.avg_quality or 0),
                 }
         except Exception as e:
             logger.error("get_market_social_sentiment_failed", market_id=market_id, error=str(e))
@@ -219,6 +232,8 @@ class AlternativeDataService:
                 "buy_mentions": 0,
                 "sell_mentions": 0,
                 "buy_sell_ratio": None,
+                "avg_credibility": 0,
+                "avg_quality": 0,
             }
     
     def is_trending(self, market_id: str) -> tuple[bool, float]:
@@ -250,7 +265,55 @@ class AlternativeDataService:
             return False, 0.0
     
     # ============================================
-    # COMBINED SENTIMENT METHODS
+    # QUALITY SCORING METHODS
+    # ============================================
+    
+    def calculate_signal_quality_score(
+        self,
+        credibility: float,
+        engagement: float,
+        recency_hours: float,
+    ) -> float:
+        """
+        Calculate overall signal quality (0-1).
+        
+        Factors:
+        - Credibility (40%): Source trustworthiness
+        - Engagement (30%): Community validation
+        - Recency (30%): Fresh signals matter more
+        
+        Args:
+            credibility: Source credibility score (0-1)
+            engagement: Engagement score (upvotes, likes, etc.)
+            recency_hours: Hours since signal was created
+        
+        Returns:
+            Quality score from 0.0 to 1.0
+        """
+        # Credibility score (already 0-1)
+        credibility_score = credibility
+        
+        # Normalize engagement (log scale)
+        # 1000 engagement = 1.0
+        if engagement <= 0:
+            engagement_score = 0.0
+        else:
+            engagement_score = min(1.0, math.log10(engagement + 1) / 3.0)
+        
+        # Recency decay (half-life = 12 hours)
+        recency_score = 0.5 ** (recency_hours / 12.0)
+        
+        # Weighted combination
+        quality = (
+            credibility_score * 0.40 +
+            engagement_score * 0.30 +
+            recency_score * 0.30
+        )
+        
+        return quality
+    
+    # ============================================
+    # COMBINED SENTIMENT METHODS WITH CROSS-VALIDATION
     # ============================================
     
     def get_combined_sentiment(
@@ -259,9 +322,10 @@ class AlternativeDataService:
         hours: int = 24,
     ) -> dict:
         """
-        Get combined sentiment from news + social media.
+        Get combined sentiment from news + social media with cross-validation.
         
         Provides weighted average based on source reliability and recency.
+        Requires multiple sources for high confidence (cross-validation).
         Used by signal fusion to create composite sentiment signals.
         
         Args:
@@ -269,10 +333,35 @@ class AlternativeDataService:
             hours: Hours to look back
         
         Returns:
-            Dict with: combined_sentiment, confidence, source_breakdown
+            Dict with: combined_sentiment, confidence, is_validated, agreement_score, etc.
         """
         news = self.get_market_news_sentiment(market_id, hours)
         social = self.get_market_social_sentiment(market_id, hours)
+        
+        # Count independent sources with significant signal
+        sources_with_signal = 0
+        if news["article_count"] >= 2:  # At least 2 news articles
+            sources_with_signal += 1
+        if social["mention_count"] >= 5:  # At least 5 social posts
+            sources_with_signal += 1
+        
+        # Require 2+ sources for validation
+        is_validated = sources_with_signal >= 2
+        
+        # Agreement check (sources must point same direction)
+        if news["article_count"] > 0 and social["mention_count"] > 0:
+            if news["avg_sentiment"] * social["avg_sentiment"] < 0:
+                # Sources disagree (one positive, one negative)
+                is_validated = False
+                agreement_score = 0.0
+            else:
+                # Calculate agreement (1.0 = perfect agreement, 0.0 = opposite)
+                agreement_score = 1.0 - min(1.0, abs(
+                    news["avg_sentiment"] - social["avg_sentiment"]
+                ))
+        else:
+            # Only one source, no agreement to calculate
+            agreement_score = 0.5  # Neutral
         
         # Weight news more heavily (70%) than social (30%)
         # News is typically more reliable and fact-based
@@ -283,27 +372,82 @@ class AlternativeDataService:
         if news["article_count"] > 0 and social["mention_count"] > 0:
             combined = (news["avg_sentiment"] * news_weight + 
                        social["avg_sentiment"] * social_weight)
-            confidence = 0.8  # High confidence with both sources
         elif news["article_count"] > 0:
             combined = news["avg_sentiment"]
-            confidence = 0.6  # Medium confidence with only news
         elif social["mention_count"] > 0:
             combined = social["avg_sentiment"]
-            confidence = 0.4  # Lower confidence with only social
         else:
             combined = 0.0
-            confidence = 0.0  # No data
+        
+        # Calculate combined quality
+        avg_quality = (
+            (news["avg_quality"] * news_weight if news["article_count"] > 0 else 0) +
+            (social["avg_quality"] * social_weight if social["mention_count"] > 0 else 0)
+        )
+        
+        # Calculate confidence based on cross-validation
+        confidence = self._calculate_combined_confidence(
+            news_count=news["article_count"],
+            social_count=social["mention_count"],
+            avg_quality=avg_quality,
+            agreement_score=agreement_score,
+        )
         
         return {
             "combined_sentiment": combined,
             "confidence": confidence,
+            "is_validated": is_validated,
+            "sources_count": sources_with_signal,
+            "agreement_score": agreement_score,
+            "avg_quality_score": avg_quality,
             "news_sentiment": news["avg_sentiment"],
             "social_sentiment": social["avg_sentiment"],
             "news_count": news["article_count"],
             "social_count": social["mention_count"],
             "has_breaking_news": news["breaking_count"] > 0,
             "is_trending": social["mention_count"] >= 10,
+            "avg_credibility": (
+                (news["avg_credibility"] * news_weight if news["article_count"] > 0 else 0) +
+                (social["avg_credibility"] * social_weight if social["mention_count"] > 0 else 0)
+            ),
         }
+    
+    def _calculate_combined_confidence(
+        self,
+        news_count: int,
+        social_count: int,
+        avg_quality: float,
+        agreement_score: float,
+    ) -> float:
+        """
+        Calculate confidence in combined signal (0-1).
+        
+        High confidence requires:
+        - Multiple sources (2+)
+        - High quality sources
+        - Sources agree
+        
+        Args:
+            news_count: Number of news articles
+            social_count: Number of social posts
+            avg_quality: Average quality score
+            agreement_score: Agreement score between sources
+        
+        Returns:
+            Confidence score from 0.0 to 1.0
+        """
+        # Sample size factor (more sources = higher confidence)
+        total_sources = news_count + social_count
+        sample_size_score = min(1.0, total_sources / 10.0)  # 10+ sources = 1.0
+        
+        # Combined confidence
+        confidence = (
+            sample_size_score * 0.30 +
+            avg_quality * 0.40 +
+            agreement_score * 0.30
+        )
+        
+        return max(0.0, min(1.0, confidence))
     
     # ============================================
     # CROSS-PLATFORM METHODS
