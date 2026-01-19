@@ -1,0 +1,910 @@
+"""
+SQLAlchemy models for database tables.
+
+These models map to the database schema and provide ORM functionality.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.orm import declarative_base, relationship
+
+Base = declarative_base()
+
+
+class MarketModel(Base):
+    """SQLAlchemy model for markets table."""
+
+    __tablename__ = "markets"
+
+    id = Column(String(255), primary_key=True)
+    slug = Column(String(255), unique=True, nullable=True)
+    question = Column(Text, nullable=False)
+    description = Column(Text, nullable=True)
+    category = Column(String(255), nullable=True)
+    status = Column(String(50), nullable=False, default="open")
+    market_type = Column(String(50), nullable=True)
+    start_date = Column(DateTime(timezone=True), nullable=True)
+    end_date = Column(DateTime(timezone=True), nullable=True)
+    resolution_date = Column(DateTime(timezone=True), nullable=True)
+    resolved_outcome_id = Column(String(255), ForeignKey("outcomes.id"), nullable=True)
+    volume_total = Column(Numeric(20, 8), default=0)
+    volume_24h = Column(Numeric(20, 8), default=0)
+    liquidity = Column(Numeric(20, 8), default=0)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    outcomes = relationship(
+        "OutcomeModel",
+        back_populates="market",
+        cascade="all, delete-orphan",
+        primaryjoin="MarketModel.id == OutcomeModel.market_id",  # Explicit join condition
+    )
+    resolved_outcome = relationship("OutcomeModel", foreign_keys=[resolved_outcome_id])
+
+    # Constraints
+    __table_args__ = (
+        CheckConstraint(
+            "end_date IS NULL OR start_date IS NULL OR end_date > start_date",
+            name="check_market_dates"
+        ),
+        CheckConstraint(
+            "resolution_date IS NULL OR end_date IS NULL OR resolution_date >= end_date",
+            name="check_market_resolution_date"
+        ),
+    )
+
+
+class OutcomeModel(Base):
+    """SQLAlchemy model for outcomes table."""
+
+    __tablename__ = "outcomes"
+
+    id = Column(String(255), primary_key=True)
+    market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=False)
+    name = Column(String(255), nullable=False)
+    clob_token_id = Column(String(255), nullable=True)
+    price = Column(Numeric(5, 4), default=0)
+    resolved_price = Column(Numeric(5, 4), nullable=True)
+    is_winning = Column(Boolean, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    market = relationship(
+        "MarketModel",
+        back_populates="outcomes",
+        primaryjoin="OutcomeModel.market_id == MarketModel.id",  # Explicit join condition
+    )
+
+    # Constraints
+    __table_args__ = (
+        UniqueConstraint("market_id", "name", name="uq_outcomes_market_name"),
+        Index("idx_outcomes_market_id", "market_id"),  # Standalone FK index
+        CheckConstraint("price >= 0 AND price <= 1", name="check_outcome_price_range"),
+        CheckConstraint(
+            "resolved_price IS NULL OR (resolved_price >= 0 AND resolved_price <= 1)",
+            name="check_outcome_resolved_price_range"
+        ),
+    )
+
+
+class OrderbookSnapshotModel(Base):
+    """SQLAlchemy model for orderbook_snapshots table."""
+
+    __tablename__ = "orderbook_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=False)
+    outcome_id = Column(String(255), ForeignKey("outcomes.id", ondelete="CASCADE"), nullable=False)
+    timestamp = Column(DateTime(timezone=True), nullable=False)
+    best_bid_price = Column(Numeric(5, 4), nullable=True)
+    best_bid_size = Column(Numeric(20, 8), nullable=True)
+    best_ask_price = Column(Numeric(5, 4), nullable=True)
+    best_ask_size = Column(Numeric(20, 8), nullable=True)
+    midpoint = Column(Numeric(5, 4), nullable=True)
+    spread = Column(Numeric(5, 4), nullable=True)
+    bids = Column(JSONB, nullable=True)
+    asks = Column(JSONB, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+
+    # Indexes (defined in migration, but can add here for documentation)
+    __table_args__ = (
+        Index("idx_orderbook_snapshots_market_outcome_timestamp", "market_id", "outcome_id", "timestamp"),
+        Index("idx_orderbook_snapshots_outcome_id", "outcome_id"),  # Standalone FK index
+        CheckConstraint(
+            "(best_bid_price IS NULL OR (best_bid_price >= 0 AND best_bid_price <= 1)) AND "
+            "(best_ask_price IS NULL OR (best_ask_price >= 0 AND best_ask_price <= 1)) AND "
+            "(midpoint IS NULL OR (midpoint >= 0 AND midpoint <= 1))",
+            name="check_orderbook_price_range"
+        ),
+        CheckConstraint("spread IS NULL OR spread >= 0", name="check_orderbook_spread"),
+    )
+
+
+class OHLCVBarModel(Base):
+    """SQLAlchemy model for ohlcv_bars table."""
+
+    __tablename__ = "ohlcv_bars"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    symbol = Column(String(255), nullable=True)  # Legacy
+    market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=True)
+    outcome_id = Column(String(255), ForeignKey("outcomes.id", ondelete="CASCADE"), nullable=True)
+    timestamp = Column(DateTime(timezone=True), nullable=False)
+    timeframe = Column(String(50), nullable=False)
+    open = Column(Numeric(20, 8), nullable=False)
+    high = Column(Numeric(20, 8), nullable=False)
+    low = Column(Numeric(20, 8), nullable=False)
+    close = Column(Numeric(20, 8), nullable=False)
+    volume = Column(Numeric(20, 8), default=0)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+
+    # Constraints
+    __table_args__ = (
+        CheckConstraint(
+            "(symbol IS NOT NULL AND market_id IS NULL AND outcome_id IS NULL) OR "
+            "(symbol IS NULL AND market_id IS NOT NULL AND outcome_id IS NOT NULL)",
+            name="check_identifier",
+        ),
+        Index("idx_ohlcv_bars_market_outcome_timeframe_timestamp", "market_id", "outcome_id", "timeframe", "timestamp"),
+        Index("idx_ohlcv_bars_outcome_id", "outcome_id"),  # Standalone FK index
+        CheckConstraint("open > 0 AND high > 0 AND low > 0 AND close > 0", name="check_ohlcv_positive_prices"),
+        CheckConstraint(
+            "high >= low AND high >= open AND high >= close AND low <= open AND low <= close",
+            name="check_ohlcv_consistency"
+        ),
+        CheckConstraint("volume >= 0", name="check_ohlcv_volume"),
+    )
+
+
+class OrderModel(Base):
+    """SQLAlchemy model for orders table."""
+
+    __tablename__ = "orders"
+
+    id = Column(String(255), primary_key=True)
+    symbol = Column(String(255), nullable=True)  # Legacy
+    market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=True)
+    outcome_id = Column(String(255), ForeignKey("outcomes.id", ondelete="CASCADE"), nullable=True)
+    side = Column(String(10), nullable=False)  # 'BUY' or 'SELL'
+    order_type = Column(String(20), nullable=False)
+    quantity = Column(Numeric(20, 8), nullable=False)
+    price = Column(Numeric(20, 8), nullable=True)
+    status = Column(String(50), nullable=False, default="PENDING")
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    filled_quantity = Column(Numeric(20, 8), default=0)
+    filled_price = Column(Numeric(20, 8), nullable=True)
+    broker_order_id = Column(String(255), nullable=True)
+    error_message = Column(Text, nullable=True)
+
+    # Constraints
+    __table_args__ = (
+        CheckConstraint(
+            "(symbol IS NOT NULL AND market_id IS NULL AND outcome_id IS NULL) OR "
+            "(symbol IS NULL AND market_id IS NOT NULL AND outcome_id IS NOT NULL)",
+            name="check_order_identifier",
+        ),
+        Index("idx_orders_market_outcome_status", "market_id", "outcome_id", "status", "created_at"),
+        Index("idx_orders_outcome_id_fk", "outcome_id"),  # Standalone FK index
+        CheckConstraint("price IS NULL OR price > 0", name="check_order_price_positive"),
+        CheckConstraint("quantity > 0", name="check_order_quantity_positive"),
+    )
+
+
+class PositionModel(Base):
+    """SQLAlchemy model for positions table."""
+
+    __tablename__ = "positions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    symbol = Column(String(255), nullable=True)  # Legacy
+    market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=True)
+    outcome_id = Column(String(255), ForeignKey("outcomes.id", ondelete="CASCADE"), nullable=True)
+    quantity = Column(Numeric(20, 8), default=0)
+    outcome_token_quantity = Column(Numeric(20, 8), nullable=True)  # For Polymarket
+    entry_price = Column(Numeric(20, 8), nullable=True)
+    current_price = Column(Numeric(20, 8), nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Constraints
+    __table_args__ = (
+        CheckConstraint(
+            "(symbol IS NOT NULL AND market_id IS NULL AND outcome_id IS NULL) OR "
+            "(symbol IS NULL AND market_id IS NOT NULL AND outcome_id IS NOT NULL)",
+            name="check_position_identifier",
+        ),
+        Index("idx_positions_market_id_fk", "market_id"),  # Standalone FK index
+        Index("idx_positions_outcome_id_fk", "outcome_id"),  # Standalone FK index
+    )
+
+
+class TradeModel(Base):
+    """SQLAlchemy model for trades table."""
+
+    __tablename__ = "trades"
+
+    id = Column(String(255), primary_key=True)
+    order_id = Column(String(255), nullable=False)
+    symbol = Column(String(255), nullable=True)  # Legacy
+    market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=True)
+    outcome_id = Column(String(255), ForeignKey("outcomes.id", ondelete="CASCADE"), nullable=True)
+    side = Column(String(10), nullable=False)
+    quantity = Column(Numeric(20, 8), nullable=False)
+    price = Column(Numeric(20, 8), nullable=False)
+    fee = Column(Numeric(20, 8), default=0)
+    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow)
+    broker_trade_id = Column(String(255), nullable=True)
+
+    # Constraints
+    __table_args__ = (
+        CheckConstraint(
+            "(symbol IS NOT NULL AND market_id IS NULL AND outcome_id IS NULL) OR "
+            "(symbol IS NULL AND market_id IS NOT NULL AND outcome_id IS NOT NULL)",
+            name="check_trade_identifier",
+        ),
+        Index("idx_trades_market_outcome_timestamp", "market_id", "outcome_id", "timestamp"),
+        Index("idx_trades_order_id", "order_id"),
+        Index("idx_trades_outcome_id", "outcome_id"),  # Standalone FK index
+        CheckConstraint("price > 0", name="check_trade_price_positive"),
+        CheckConstraint("quantity > 0", name="check_trade_quantity_positive"),
+    )
+
+
+class SignalModel(Base):
+    """SQLAlchemy model for signals table."""
+
+    __tablename__ = "signals"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    symbol = Column(String(255), nullable=True)  # Legacy
+    market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=True)
+    outcome_id = Column(String(255), ForeignKey("outcomes.id", ondelete="CASCADE"), nullable=True)
+    outcome_direction = Column(String(50), nullable=True)  # For Polymarket
+    direction = Column(Integer, nullable=False)  # 1 (LONG), -1 (SHORT), 0 (NEUTRAL)
+    strength = Column(Numeric(3, 2), nullable=False)  # 0.00 to 1.00
+    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow)
+    source = Column(String(255), nullable=True)
+    signal_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
+
+    # Constraints
+    __table_args__ = (
+        CheckConstraint(
+            "(symbol IS NOT NULL AND market_id IS NULL AND outcome_id IS NULL) OR "
+            "(symbol IS NULL AND market_id IS NOT NULL AND outcome_id IS NOT NULL)",
+            name="check_signal_identifier",
+        ),
+        Index("idx_signals_market_outcome_timestamp", "market_id", "outcome_id", "timestamp"),
+        Index("idx_signals_outcome_id", "outcome_id"),  # Standalone FK index
+    )
+
+
+class StrategyPerformanceModel(Base):
+    """SQLAlchemy model for strategy performance metrics."""
+
+    __tablename__ = "strategy_performance"
+
+    strategy_name = Column(String(255), primary_key=True)
+    total_signals = Column(Integer, default=0, nullable=False)
+    total_trades = Column(Integer, default=0, nullable=False)
+    profitable_trades = Column(Integer, default=0, nullable=False)
+    total_pnl = Column(Numeric(20, 8), default=0, nullable=False)
+    win_rate = Column(Numeric(5, 4), default=0, nullable=False)
+    average_pnl = Column(Numeric(20, 8), default=0, nullable=False)
+    last_signal_time = Column(DateTime(timezone=True), nullable=True)
+    last_trade_time = Column(DateTime(timezone=True), nullable=True)
+    performance_by_condition = Column(JSONB, nullable=True)  # Market condition breakdown
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Indexes for querying
+    __table_args__ = (
+        Index("idx_strategy_performance_win_rate", "win_rate"),
+        Index("idx_strategy_performance_total_pnl", "total_pnl"),
+    )
+
+
+class StrategyHealthModel(Base):
+    """SQLAlchemy model for strategy health metrics."""
+
+    __tablename__ = "strategy_health"
+
+    strategy_name = Column(String(255), primary_key=True)
+    status = Column(String(50), nullable=False, default="healthy")  # healthy, degraded, unhealthy, circuit_open
+    total_executions = Column(Integer, default=0, nullable=False)
+    error_count = Column(Integer, default=0, nullable=False)
+    success_count = Column(Integer, default=0, nullable=False)
+    average_latency_ms = Column(Numeric(10, 2), default=0, nullable=False)
+    last_error_time = Column(DateTime(timezone=True), nullable=True)
+    last_success_time = Column(DateTime(timezone=True), nullable=True)
+    circuit_breaker_opened_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Indexes for querying
+    __table_args__ = (
+        Index("idx_strategy_health_status", "status"),
+        Index("idx_strategy_health_latency", "average_latency_ms"),
+    )
+
+
+class StrategyResultModel(Base):
+    """SQLAlchemy model for strategy execution results."""
+
+    __tablename__ = "strategy_results"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    strategy_name = Column(String(255), nullable=False, index=True)
+    market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=True, index=True)
+    outcome_id = Column(String(255), ForeignKey("outcomes.id", ondelete="CASCADE"), nullable=True)
+    signals_generated = Column(Integer, default=0, nullable=False)
+    confidence = Column(Numeric(5, 4), nullable=False)
+    market_conditions = Column(JSONB, nullable=True)
+    result_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
+    execution_latency_ms = Column(Numeric(10, 2), nullable=False)
+    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False, index=True)
+
+    # Indexes for common queries
+    __table_args__ = (
+        Index("idx_strategy_results_strategy_timestamp", "strategy_name", "timestamp"),
+        Index("idx_strategy_results_market_timestamp", "market_id", "timestamp"),
+        Index("idx_strategy_results_confidence", "confidence"),
+    )
+
+
+class StrategyExecutionModel(Base):
+    """SQLAlchemy model for strategy execution history."""
+
+    __tablename__ = "strategy_executions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    strategy_name = Column(String(255), nullable=False, index=True)
+    market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=True, index=True)
+    outcome_id = Column(String(255), ForeignKey("outcomes.id", ondelete="CASCADE"), nullable=True)
+    execution_time_ms = Column(Numeric(10, 2), nullable=False)
+    success = Column(Boolean, nullable=False, default=True)
+    error_message = Column(Text, nullable=True)
+    error_type = Column(String(255), nullable=True)
+    signals_generated = Column(Integer, default=0, nullable=False)
+    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False, index=True)
+
+    # Indexes for common queries
+    __table_args__ = (
+        Index("idx_strategy_executions_strategy_timestamp", "strategy_name", "timestamp"),
+        Index("idx_strategy_executions_success", "success"),
+        Index("idx_strategy_executions_market_timestamp", "market_id", "timestamp"),
+    )
+
+
+class KellyBetSizingHistoryModel(Base):
+    """SQLAlchemy model for Kelly bet sizing history."""
+
+    __tablename__ = "kelly_bet_sizing_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    bet_id = Column(String(255), nullable=False)  # market_id + outcome_id
+    market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=False)
+    outcome_id = Column(String(255), ForeignKey("outcomes.id", ondelete="CASCADE"), nullable=False)
+    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    
+    # Inputs
+    raw_probability = Column(Numeric(5, 4), nullable=False)
+    calibrated_probability = Column(Numeric(5, 4), nullable=False)
+    uncertainty = Column(Numeric(5, 4), nullable=False)
+    strategy_confidence = Column(Numeric(3, 2), nullable=False)
+    entry_price = Column(Numeric(20, 8), nullable=False)
+    account_equity = Column(Numeric(20, 8), nullable=False)
+    
+    # Outputs
+    kelly_fraction_full = Column(Numeric(5, 4), nullable=False)
+    kelly_fraction_scaled = Column(Numeric(5, 4), nullable=False)
+    kelly_fraction_final = Column(Numeric(5, 4), nullable=False)
+    recommended_size = Column(Numeric(20, 8), nullable=False)
+    
+    # Additional data
+    calculation_method = Column(String(50), nullable=False)
+    risk_metrics = Column(JSONB, nullable=True)
+    warnings = Column(JSONB, nullable=True)
+    calibration_method = Column(String(50), nullable=True)
+    
+    # Constraints
+    __table_args__ = (
+        Index("idx_kelly_history_bet_timestamp", "bet_id", "timestamp"),
+        Index("idx_kelly_history_market_outcome", "market_id", "outcome_id"),
+    )
+
+
+class KellyCorrelationCacheModel(Base):
+    """SQLAlchemy model for Kelly correlation cache."""
+
+    __tablename__ = "kelly_correlation_cache"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    bet_id_1 = Column(String(255), nullable=False)
+    bet_id_2 = Column(String(255), nullable=False)
+    correlation = Column(Numeric(5, 4), nullable=False)  # -1.0 to 1.0
+    last_updated = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    correlation_metadata = Column(JSONB, name="metadata", nullable=True)  # Additional correlation metadata, column name is 'metadata' in DB
+    
+    # Constraints
+    __table_args__ = (
+        UniqueConstraint("bet_id_1", "bet_id_2", name="uq_correlation_bet_pair"),
+        Index("idx_correlation_cache_bet1", "bet_id_1", "last_updated"),
+        Index("idx_correlation_cache_bet2", "bet_id_2", "last_updated"),
+    )
+
+
+class AlertModel(Base):
+    """SQLAlchemy model for alerts table."""
+
+    __tablename__ = "alerts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    severity = Column(String(20), nullable=False)  # critical, warning, info
+    title = Column(String(255), nullable=False)
+    message = Column(Text, nullable=False)
+    strategy_name = Column(String(255), nullable=True)
+    component = Column(String(100), nullable=True)
+    alert_rule = Column(String(255), nullable=True)
+    alert_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
+    acknowledged = Column(Boolean, nullable=False, default=False)
+    acknowledged_at = Column(DateTime(timezone=True), nullable=True)
+    resolved = Column(Boolean, nullable=False, default=False)
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Indexes for common queries
+    __table_args__ = (
+        CheckConstraint(
+            "severity IN ('critical', 'warning', 'info')",
+            name="check_alert_severity",
+        ),
+        Index("idx_alerts_severity", "severity"),
+        Index("idx_alerts_strategy", "strategy_name"),
+        Index("idx_alerts_component", "component"),
+        Index("idx_alerts_created", "created_at"),
+        Index("idx_alerts_active", "resolved", "acknowledged", "created_at"),
+    )
+
+
+class StrategyStateModel(Base):
+    """SQLAlchemy model for strategy state persistence."""
+
+    __tablename__ = "strategy_state"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    strategy_name = Column(String(255), nullable=False)
+    strategy_version = Column(String(50), nullable=False)
+    state_data = Column(JSONB, nullable=False)  # Strategy-specific state data
+    state_version = Column(String(50), nullable=False, default="1.0.0")  # For state schema migration
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Indexes
+    __table_args__ = (
+        UniqueConstraint("strategy_name", "strategy_version", name="uq_strategy_state_name_version"),
+        Index("idx_strategy_state_name", "strategy_name"),
+        Index("idx_strategy_state_updated", "updated_at"),
+    )
+
+
+class AccountModel(Base):
+    """SQLAlchemy model for accounts table."""
+
+    __tablename__ = "accounts"
+
+    account_id = Column(String(255), primary_key=True)
+    equity = Column(Numeric(20, 8), nullable=False, default=0)
+    cash = Column(Numeric(20, 8), nullable=False, default=0)
+    margin_used = Column(Numeric(20, 8), nullable=False, default=0)
+    margin_available = Column(Numeric(20, 8), nullable=False, default=0)
+    unrealized_pnl = Column(Numeric(20, 8), nullable=False, default=0)
+    realized_pnl = Column(Numeric(20, 8), nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    # Indexes
+    __table_args__ = (
+        Index("idx_accounts_updated_at", "updated_at"),
+    )
+
+
+class AccountTransactionModel(Base):
+    """SQLAlchemy model for account transactions table."""
+
+    __tablename__ = "account_transactions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(String(255), nullable=False, index=True)
+    transaction_type = Column(String(50), nullable=False)  # 'TRADE', 'RESOLUTION', 'DEPOSIT', 'WITHDRAWAL', 'EQUITY_UPDATE'
+    amount = Column(Numeric(20, 8), nullable=False)
+    balance_before = Column(Numeric(20, 8), nullable=False)
+    balance_after = Column(Numeric(20, 8), nullable=False)
+    equity_before = Column(Numeric(20, 8), nullable=True)
+    equity_after = Column(Numeric(20, 8), nullable=True)
+    reference_id = Column(String(255), nullable=True, index=True)  # order_id, trade_id, market_id
+    description = Column(Text, nullable=True)
+    transaction_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False, index=True)
+
+    # Indexes
+    __table_args__ = (
+        Index("idx_account_transactions_account_created", "account_id", "created_at"),
+        Index("idx_account_transactions_type", "transaction_type"),
+        Index("idx_account_transactions_reference", "reference_id"),
+    )
+
+
+class RiskControlModel(Base):
+    """SQLAlchemy model for risk_controls table."""
+
+    __tablename__ = "risk_controls"
+
+    control_id = Column(String(255), primary_key=True)
+    position_id = Column(String(255), nullable=False, index=True)
+    market_id = Column(String(255), nullable=False)
+    outcome_id = Column(String(255), nullable=False)
+    control_type = Column(String(50), nullable=False)  # 'stop_loss', 'take_profit', 'trailing_stop', etc.
+    
+    # Trigger conditions
+    trigger_price = Column(Numeric(20, 8), nullable=True)
+    trigger_pnl_pct = Column(Numeric(10, 6), nullable=True)
+    trailing_distance = Column(Numeric(20, 8), nullable=True)
+    trailing_high_water_mark = Column(Numeric(20, 8), nullable=True)
+    time_based_exit_at = Column(DateTime(timezone=True), nullable=True)
+    
+    # Status and lifecycle
+    status = Column(String(50), nullable=False, default="active")  # 'active', 'triggered', 'cancelled', 'expired'
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    triggered_at = Column(DateTime(timezone=True), nullable=True)
+    trigger_reason = Column(Text, nullable=True)
+    exit_order_id = Column(String(255), nullable=True)
+    
+    # Metadata
+    record_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
+    
+    # Indexes
+    __table_args__ = (
+        Index("idx_risk_controls_active", "status", "position_id"),
+        Index("idx_risk_controls_position", "position_id"),
+        Index("idx_risk_controls_market", "market_id", "outcome_id"),
+        Index("idx_risk_controls_type", "control_type"),
+        Index("idx_risk_controls_created", "created_at"),
+        Index("idx_risk_controls_triggered", "triggered_at"),
+    )
+
+
+class MarketMetricsModel(Base):
+    """SQLAlchemy model for market_metrics table.
+    
+    Stores calculated metrics for prediction markets, analogous to fundamental
+    ratios (P/E, ROI, etc.) in stock trading.
+    """
+
+    __tablename__ = "market_metrics"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=False)
+    outcome_id = Column(String(255), ForeignKey("outcomes.id", ondelete="CASCADE"), nullable=True)
+    timestamp = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    timeframe = Column(String(50), nullable=False)
+    
+    # Liquidity Metrics
+    spread_bps = Column(Numeric(10, 4), nullable=True)  # Bid-ask spread in basis points
+    liquidity_score = Column(Numeric(5, 2), nullable=True)  # 0-100 score
+    market_depth = Column(Numeric(20, 8), nullable=True)  # Total size within 5% of mid
+    market_impact_1k = Column(Numeric(10, 6), nullable=True)  # Price impact for $1000 trade
+    
+    # Volatility Metrics
+    atr_14 = Column(Numeric(20, 8), nullable=True)  # 14-period Average True Range
+    volatility_30d = Column(Numeric(10, 6), nullable=True)  # 30-day historical volatility
+    price_velocity = Column(Numeric(10, 6), nullable=True)  # Rate of price change
+    momentum_score = Column(Numeric(6, 2), nullable=True)  # -100 to +100
+    
+    # Value Metrics (like P/E, ROI for prediction markets)
+    implied_probability = Column(Numeric(5, 4), nullable=True)  # Market-implied probability (price)
+    true_probability_estimate = Column(Numeric(5, 4), nullable=True)  # Model-estimated true probability
+    edge = Column(Numeric(5, 4), nullable=True)  # true_prob - implied_prob
+    mispricing_score = Column(Numeric(5, 2), nullable=True)  # Confidence in mispricing (0-100)
+    value_ratio = Column(Numeric(10, 4), nullable=True)  # true_prob / implied_prob (like P/E)
+    
+    # Efficiency Metrics
+    information_ratio = Column(Numeric(10, 4), nullable=True)  # Signal to noise ratio
+    price_discovery_speed = Column(Numeric(10, 6), nullable=True)  # How fast price reflects info
+    arbitrage_opportunity = Column(Numeric(10, 6), nullable=True)  # Cross-market arbitrage potential
+    
+    # Risk Metrics
+    var_95 = Column(Numeric(20, 8), nullable=True)  # Value at Risk (95th percentile)
+    cvar_95 = Column(Numeric(20, 8), nullable=True)  # Conditional VaR
+    sharpe_ratio = Column(Numeric(10, 4), nullable=True)  # Risk-adjusted return
+    sortino_ratio = Column(Numeric(10, 4), nullable=True)  # Downside risk-adjusted return
+    max_drawdown = Column(Numeric(10, 6), nullable=True)  # Maximum observed drawdown
+    kelly_fraction = Column(Numeric(5, 4), nullable=True)  # Optimal bet size per Kelly criterion
+    
+    # Resolution Metrics
+    calibration_accuracy = Column(Numeric(5, 4), nullable=True)  # How accurate past predictions were
+    category_win_rate = Column(Numeric(5, 4), nullable=True)  # Historical win rate for this category
+    resolution_confidence = Column(Numeric(5, 4), nullable=True)  # Confidence in predicted outcome
+    days_to_resolution = Column(Integer, nullable=True)  # Days until market resolves
+    
+    # Metadata
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    
+    # Relationships
+    market = relationship("MarketModel", foreign_keys=[market_id])
+    outcome = relationship("OutcomeModel", foreign_keys=[outcome_id])
+    
+    # Constraints and Indexes
+    __table_args__ = (
+        CheckConstraint(
+            "(liquidity_score IS NULL OR (liquidity_score >= 0 AND liquidity_score <= 100))",
+            name="check_liquidity_score"
+        ),
+        CheckConstraint(
+            "(momentum_score IS NULL OR (momentum_score >= -100 AND momentum_score <= 100))",
+            name="check_momentum_score"
+        ),
+        CheckConstraint(
+            "(mispricing_score IS NULL OR (mispricing_score >= 0 AND mispricing_score <= 100))",
+            name="check_mispricing_score"
+        ),
+        CheckConstraint(
+            "(implied_probability IS NULL OR (implied_probability >= 0 AND implied_probability <= 1)) AND "
+            "(true_probability_estimate IS NULL OR (true_probability_estimate >= 0 AND true_probability_estimate <= 1)) AND "
+            "(calibration_accuracy IS NULL OR (calibration_accuracy >= 0 AND calibration_accuracy <= 1)) AND "
+            "(category_win_rate IS NULL OR (category_win_rate >= 0 AND category_win_rate <= 1)) AND "
+            "(resolution_confidence IS NULL OR (resolution_confidence >= 0 AND resolution_confidence <= 1)) AND "
+            "(kelly_fraction IS NULL OR (kelly_fraction >= 0 AND kelly_fraction <= 1))",
+            name="check_probabilities"
+        ),
+        # Indexes for fast queries
+        Index("idx_market_metrics_market_timestamp", "market_id", "timestamp"),
+        Index("idx_market_metrics_outcome_timeframe_timestamp", "outcome_id", "timeframe", "timestamp"),
+        Index("idx_market_metrics_timestamp", "timestamp"),
+        Index("idx_market_metrics_market_id", "market_id"),
+        Index("idx_market_metrics_outcome_id", "outcome_id"),
+    )
+
+
+class UnifiedSignalModel(Base):
+    """SQLAlchemy model for unified_signals table.
+    
+    Stores unified signals from multi-source signal fusion with rich metadata,
+    composition tracking, and human-readable explanations.
+    """
+    
+    __tablename__ = "unified_signals"
+    
+    signal_id = Column(String(36), primary_key=True)  # UUID
+    market_id = Column(String(255), nullable=False)
+    outcome_id = Column(String(255), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    
+    # Core signal
+    direction = Column(String(10), nullable=False)  # BUY, SELL, NEUTRAL
+    strength = Column(Numeric(4, 3), nullable=False)  # 0.0-1.0
+    confidence = Column(Numeric(4, 3), nullable=False)  # 0.0-1.0
+    
+    # Signal composition
+    contributing_signals = Column(JSONB, nullable=False)  # Map of source_id → score
+    signal_weights = Column(JSONB, nullable=False)  # Map of source_id → weight
+    
+    # Staleness tracking
+    signal_age = Column(Numeric(10, 2), nullable=True)  # Age in seconds
+    is_stale = Column(Boolean, default=False)
+    
+    # Context
+    expected_edge = Column(Numeric(6, 4), nullable=True)  # Expected profit percentage
+    risk_score = Column(Numeric(4, 3), nullable=True)  # 0.0-1.0
+    time_horizon = Column(String(20), nullable=True)  # immediate, short_term, medium_term
+    
+    # Explanation
+    primary_reason = Column(Text, nullable=True)
+    supporting_reasons = Column(JSONB, nullable=True)  # Array of strings
+    contrary_signals = Column(JSONB, nullable=True)  # Array of strings
+    
+    # Metadata
+    signal_quality = Column(String(10), nullable=True)  # high, medium, low
+    recommended_position_size = Column(Numeric(6, 4), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    signal_record_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
+    
+    # Relationships (via back_populates)
+    outcomes = relationship("SignalOutcomeModel", back_populates="signal", cascade="all, delete-orphan")
+    
+    # Constraints and Indexes
+    __table_args__ = (
+        CheckConstraint("direction IN ('BUY', 'SELL', 'NEUTRAL')", name="check_direction"),
+        CheckConstraint("strength >= 0 AND strength <= 1", name="check_strength"),
+        CheckConstraint("confidence >= 0 AND confidence <= 1", name="check_confidence"),
+        CheckConstraint("risk_score IS NULL OR (risk_score >= 0 AND risk_score <= 1)", name="check_risk_score"),
+        CheckConstraint("time_horizon IS NULL OR time_horizon IN ('immediate', 'short_term', 'medium_term')", name="check_time_horizon"),
+        CheckConstraint("signal_quality IS NULL OR signal_quality IN ('high', 'medium', 'low')", name="check_signal_quality"),
+        Index("idx_unified_signals_market_time", "market_id", "created_at"),
+        Index("idx_unified_signals_quality", "signal_quality", "confidence"),
+        Index("idx_unified_signals_expires", "expires_at"),
+        Index("idx_unified_signals_direction", "direction", "created_at"),
+    )
+
+
+class SignalOutcomeModel(Base):
+    """SQLAlchemy model for signal_outcomes table.
+    
+    Tracks actual outcomes of acting on unified signals for performance analysis
+    and validation of signal sources.
+    """
+    
+    __tablename__ = "signal_outcomes"
+    
+    id = Column(String(36), primary_key=True)  # UUID
+    signal_id = Column(String(36), ForeignKey("unified_signals.signal_id", ondelete="CASCADE"), nullable=False)
+    trade_id = Column(String(36), nullable=True)  # Link to trade if executed
+    executed_at = Column(DateTime(timezone=True), nullable=True)
+    closed_at = Column(DateTime(timezone=True), nullable=True)
+    realized_pnl = Column(Numeric(20, 8), nullable=True)
+    actual_edge = Column(Numeric(6, 4), nullable=True)  # Realized edge
+    was_profitable = Column(Boolean, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    
+    # Relationships
+    signal = relationship("UnifiedSignalModel", back_populates="outcomes")
+    
+    # Indexes
+    __table_args__ = (
+        Index("idx_signal_outcomes_signal", "signal_id"),
+        Index("idx_signal_outcomes_executed", "executed_at"),
+        Index("idx_signal_outcomes_profitability", "was_profitable", "closed_at"),
+    )
+
+
+# ============================================
+# ALTERNATIVE DATA MODELS
+# ============================================
+
+class NewsEventModel(Base):
+    """SQLAlchemy model for news_events table."""
+    
+    __tablename__ = "news_events"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    market_id = Column(String, ForeignKey("markets.id"), nullable=True)
+    published_at = Column(DateTime(timezone=True), nullable=False)
+    collected_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    
+    # Content
+    title = Column(String, nullable=False)
+    description = Column(String, nullable=True)
+    source = Column(String, nullable=False)
+    url = Column(String, unique=True, nullable=True)
+    author = Column(String, nullable=True)
+    
+    # Sentiment
+    sentiment_score = Column(Float, nullable=True)
+    sentiment_label = Column(String, nullable=True)
+    confidence = Column(Float, nullable=True)
+    
+    # Metadata
+    entity_tags = Column(ARRAY(String), nullable=True)
+    keywords = Column(ARRAY(String), nullable=True)
+    is_breaking = Column(Boolean, default=False)
+    impact_score = Column(Float, nullable=True)
+    raw_content = Column(JSONB, nullable=True)
+
+
+class SocialSentimentModel(Base):
+    """SQLAlchemy model for social_sentiment table."""
+    
+    __tablename__ = "social_sentiment"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    market_id = Column(String, ForeignKey("markets.id"), nullable=True)
+    
+    # Source info
+    source = Column(String, nullable=False)
+    post_id = Column(String, nullable=False)
+    subreddit = Column(String, nullable=True)
+    thread_id = Column(String, nullable=True)
+    
+    # Timestamps
+    timestamp = Column(DateTime(timezone=True), nullable=False)
+    collected_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    
+    # Content
+    content = Column(String, nullable=True)
+    title = Column(String, nullable=True)
+    url = Column(String, nullable=True)
+    
+    # Sentiment
+    sentiment_score = Column(Float, nullable=True)
+    sentiment_label = Column(String, nullable=True)
+    confidence = Column(Float, nullable=True)
+    
+    # Engagement
+    engagement_score = Column(Float, nullable=True)
+    comment_count = Column(Integer, default=0)
+    share_count = Column(Integer, default=0)
+    
+    # Author
+    author = Column(String, nullable=True)
+    author_karma = Column(Integer, nullable=True)
+    is_influential = Column(Boolean, default=False)
+    
+    # Special features
+    has_rockets = Column(Integer, default=0)
+    mentions_buy = Column(Boolean, default=False)
+    mentions_sell = Column(Boolean, default=False)
+    is_dd = Column(Boolean, default=False)
+    is_yolo = Column(Boolean, default=False)
+    
+    # Metadata
+    sentiment_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
+    
+    __table_args__ = (
+        UniqueConstraint("source", "post_id", name="unique_source_post"),
+    )
+
+
+class CrossPlatformMarketModel(Base):
+    """SQLAlchemy model for cross_platform_markets table."""
+    
+    __tablename__ = "cross_platform_markets"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    polymarket_market_id = Column(String, ForeignKey("markets.id"), nullable=True)
+    platform = Column(String, nullable=False)
+    platform_market_id = Column(String, nullable=False)
+    platform_ticker = Column(String, nullable=True)
+    
+    # Matching info
+    question_similarity = Column(Float, nullable=True)
+    match_method = Column(String, nullable=True)
+    
+    # Timestamps
+    first_matched_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    last_synced_at = Column(DateTime(timezone=True), nullable=True)
+    
+    __table_args__ = (
+        UniqueConstraint("platform", "platform_market_id", name="unique_platform_market"),
+    )
+
+
+class CrossPlatformPriceModel(Base):
+    """SQLAlchemy model for cross_platform_prices table."""
+    
+    __tablename__ = "cross_platform_prices"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    cross_platform_market_id = Column(UUID(as_uuid=True), ForeignKey("cross_platform_markets.id"), nullable=False)
+    timestamp = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    
+    # Price data
+    price = Column(Numeric, nullable=True)
+    volume_24h = Column(Numeric, nullable=True)
+    open_interest = Column(Numeric, nullable=True)
+    liquidity = Column(Numeric, nullable=True)
+    
+    # Arbitrage metrics
+    price_differential = Column(Numeric, nullable=True)
+    
+    # Metadata
+    platform_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB

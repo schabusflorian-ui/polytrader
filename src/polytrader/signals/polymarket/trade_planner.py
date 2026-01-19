@@ -1,0 +1,893 @@
+"""
+Trade planning orchestrator.
+
+Orchestrates the complete trade planning workflow:
+1. Market discovery and filtering
+2. Market condition analysis
+3. Strategy selection (meta-strategy)
+4. Signal generation
+5. Signal aggregation
+6. Risk validation
+7. Order creation
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Optional, TYPE_CHECKING
+
+from polytrader.core.logging import get_logger
+from polytrader.core.models import Order, Signal
+from polytrader.core.models_polymarket import Market
+from polytrader.core.types import OrderSide, OrderType
+from polytrader.data.storage import Database, get_database
+from polytrader.signals.polymarket.market_conditions import MarketConditionAnalyzer
+
+if TYPE_CHECKING:
+    from polytrader.risk.polymarket import PolymarketRiskManager
+    from polytrader.signals.polymarket.signal_to_order import SignalToOrderPipeline
+    from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
+from polytrader.signals.polymarket.market_filter import MarketFilter
+from polytrader.signals.polymarket.signal_aggregator import SignalAggregator
+from polytrader.signals.polymarket.signal_engine import SignalEngine
+from polytrader.signals.polymarket.signal_generator import (
+    PolymarketSignalGenerator,  # Keep for backward compatibility
+)
+from polytrader.signals.polymarket.strategies.strategy_registry import StrategyRegistry
+from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
+from polytrader.signals.polymarket.strategy_selector import StrategySelector
+
+logger = get_logger(__name__)
+
+
+class TradePlanner:
+    """Orchestrates the complete trade planning workflow."""
+
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        use_new_framework: bool = True,
+        enable_factor_analysis: bool = True,
+        enable_hrp: bool = False,
+        hrp_config: Optional[dict] = None,
+        enable_unified_signals: bool = False,
+    ) -> None:
+        """Initialize trade planner.
+
+        Args:
+            database: Database instance (uses global if None).
+            use_new_framework: Whether to use new strategy framework (default: True).
+                Set to False for backward compatibility with old signal generator.
+            enable_factor_analysis: Enable factor analysis enrichment (default: True).
+            enable_hrp: Enable HRP portfolio optimization (default: False).
+            hrp_config: HRP configuration dict (uses defaults if None).
+            enable_unified_signals: Enable unified signal fusion engine (default: False).
+        """
+        self.database = database or get_database()
+        self.market_filter = MarketFilter(database)
+        self.enable_factor_analysis = enable_factor_analysis
+        self.enable_hrp = enable_hrp
+        self.enable_unified_signals = enable_unified_signals
+        
+        # Lazy imports to avoid circular dependencies
+        from polytrader.risk.polymarket import PolymarketRiskManager
+        from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
+        
+        self.risk_manager = PolymarketRiskManager(database)
+        self.execution_service = PolymarketExecutionService(database)
+        
+        # Initialize factor validation (always enabled for IC tracking)
+        self.factor_validator = None
+        try:
+            from polytrader.analytics.factors import FactorOutcomeValidator
+            # Will be initialized with session in async context
+            logger.info("factor_validation_enabled", tracking_ic=True)
+        except Exception as e:
+            logger.warning(
+                "factor_validator_initialization_skipped",
+                error=str(e)
+            )
+        
+        # Initialize factor service if enabled
+        self.factor_service = None
+        if enable_factor_analysis:
+            try:
+                from polytrader.analytics.factor_service import FactorService
+                self.factor_service = FactorService(
+                    database=self.database,
+                    enable_caching=True,
+                    cache_ttl_minutes=60,
+                    include_phase2_factors=True,
+                )
+                logger.info("factor_analysis_enabled", cache_ttl_minutes=60)
+            except Exception as e:
+                logger.warning(
+                    "factor_service_initialization_failed",
+                    error=str(e),
+                    continuing_without_factors=True,
+                )
+                self.factor_service = None
+        
+        # Initialize HRP components if enabled
+        if enable_hrp:
+            try:
+                from polytrader.portfolio.hrp_engine import HRPEngine
+                from polytrader.portfolio.models import PortfolioConstraints
+                from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEstimator
+                from polytrader.risk.polymarket.kelly.config import KellyConfig
+                
+                hrp_settings = hrp_config or {}
+                self.hrp_engine = HRPEngine()
+                self.hrp_constraints = PortfolioConstraints(
+                    min_weight=hrp_settings.get('min_weight', 0.02),
+                    max_weight=hrp_settings.get('max_weight', 0.25),
+                )
+                kelly_config = KellyConfig()
+                self.correlation_estimator = CorrelationEstimator(kelly_config)
+                logger.info(
+                    "hrp_enabled",
+                    min_weight=self.hrp_constraints.min_weight,
+                    max_weight=self.hrp_constraints.max_weight,
+                )
+            except Exception as e:
+                logger.warning(
+                    "hrp_initialization_failed",
+                    error=str(e),
+                    continuing_without_hrp=True,
+                )
+                self.enable_hrp = False
+        
+        # New strategy framework components
+        self.use_new_framework = use_new_framework
+        if use_new_framework:
+            self.strategy_registry = StrategyRegistry()
+            
+            # Register available strategies
+            try:
+                from polytrader.signals.polymarket.strategies.register_orderflow_strategy import (
+                    register_orderflow_strategy,
+                )
+                register_orderflow_strategy(self.strategy_registry)
+            except Exception as e:
+                logger.warning("failed_to_register_orderflow_strategy", error=str(e))
+            
+            self.market_condition_analyzer = MarketConditionAnalyzer()
+            self.strategy_selector = StrategySelector(self.strategy_registry)
+            self.signal_engine = SignalEngine(
+                database=self.database,
+                persist_results=True,  # Enable result persistence
+                factor_service=self.factor_service,  # Pass factor service for context enrichment
+            )
+            self.signal_aggregator = SignalAggregator()
+            
+            # Initialize performance and health trackers with persistence FIRST
+            # (needed by other components)
+            from polytrader.signals.polymarket.strategy_performance import StrategyPerformanceTracker
+            from polytrader.signals.polymarket.strategy_health import StrategyHealthMonitor
+            
+            self.performance_tracker = StrategyPerformanceTracker(
+                database=self.database,
+                persist_to_db=True,
+            )
+            self.health_monitor = StrategyHealthMonitor(
+                database=self.database,
+                persist_to_db=True,
+            )
+            
+            # Load historical data on startup
+            self.performance_tracker.load_from_database()
+            self.health_monitor.load_from_database()
+            
+            # Initialize integrated strategy evaluator (world-class features)
+            # Uses existing Kelly engine if available, otherwise falls back to simple calculations
+            from polytrader.risk.polymarket import EdgeCalculator
+            from polytrader.signals.polymarket.integrated_strategy_evaluator import (
+                IntegratedStrategyEvaluator,
+            )
+            
+            # Try to initialize Kelly engine if available
+            kelly_engine = None
+            try:
+                from polytrader.risk.polymarket.kelly.engine import KellyBetSizingEngine
+                from polytrader.risk.polymarket.kelly.config import KellyConfig
+                
+                kelly_config = KellyConfig()  # Use default config
+                kelly_engine = KellyBetSizingEngine(
+                    config=kelly_config,
+                    risk_manager=self.risk_manager,
+                    performance_tracker=self.performance_tracker,
+                )
+                logger.info("kelly_engine_initialized", using_portfolio_optimization=True)
+            except Exception as e:
+                logger.debug(
+                    "kelly_engine_not_available",
+                    error=str(e),
+                    using_simple_evaluation=True,
+                )
+            
+            integrated_evaluator = IntegratedStrategyEvaluator(
+                edge_calculator=EdgeCalculator(min_edge_threshold=0.05),
+                kelly_engine=kelly_engine,  # Use existing Kelly engine instead of duplicating
+                performance_tracker=self.performance_tracker,
+                min_edge_threshold=0.05,
+                min_confidence_score=0.6,
+            )
+            
+            # Lazy import to avoid circular dependency
+            from polytrader.signals.polymarket.signal_to_order import SignalToOrderPipeline
+            
+            self.signal_to_order = SignalToOrderPipeline(
+                bet_sizing_engine=kelly_engine,  # Pass Kelly engine to pipeline too
+                risk_manager=self.risk_manager,
+                integrated_evaluator=integrated_evaluator,
+                use_integrated_evaluation=True,  # Enable integrated evaluation
+            )
+        else:
+            # Backward compatibility: use old signal generator
+            self.signal_generator = PolymarketSignalGenerator(database)
+        
+        # Initialize unified signals components if enabled
+        if enable_unified_signals:
+            try:
+                from polytrader.signals.polymarket.signal_collector import SignalCollector
+                from polytrader.signals.polymarket.signal_fusion_engine import SignalFusionEngine
+                from polytrader.signals.polymarket.signal_registry import SignalRegistry
+                from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
+                from polytrader.data.intelligence.analyzer import IntelligenceAnalyzer
+                
+                self.signal_registry = SignalRegistry()
+                self.orderbook_analyzer = OrderbookAnalyzer(database=self.database)
+                self.intelligence_analyzer = IntelligenceAnalyzer(database=self.database)
+                
+                self.signal_collector = SignalCollector(
+                    database=self.database,
+                    orderbook_analyzer=self.orderbook_analyzer,
+                    intelligence_analyzer=self.intelligence_analyzer,
+                )
+                self.signal_fusion_engine = SignalFusionEngine(
+                    registry=self.signal_registry,
+                    collector=self.signal_collector,
+                    database=self.database,
+                    event_bus=None,  # Will use global event bus if available
+                )
+                logger.info(
+                    "unified_signals_enabled",
+                    min_sources=2,
+                    staleness_threshold_seconds=300,
+                )
+            except Exception as e:
+                logger.warning(
+                    "unified_signals_initialization_failed",
+                    error=str(e),
+                    continuing_without_unified_signals=True,
+                )
+                self.enable_unified_signals = False
+        else:
+            self.signal_fusion_engine = None
+            self.signal_collector = None
+
+    def _filter_markets_for_strategy(
+        self,
+        markets: list[Market],
+        strategy_metadata: "StrategyMetadata",
+    ) -> list[Market]:
+        """Filter markets based on strategy preferences.
+        
+        Reduces computational waste by only analyzing markets that match
+        the strategy's preferences (category, type, volume, liquidity, etc.).
+        
+        Args:
+            markets: List of all markets.
+            strategy_metadata: Strategy metadata with preferences.
+        
+        Returns:
+            Filtered list of markets matching strategy preferences.
+        """
+        from datetime import datetime, timedelta
+        
+        # If no preferences set, return all markets
+        if not strategy_metadata:
+            return markets
+        
+        filtered = []
+        
+        for market in markets:
+            # Category filters
+            if strategy_metadata.categories_preferred:
+                if market.category not in strategy_metadata.categories_preferred:
+                    continue
+            
+            if strategy_metadata.categories_excluded:
+                if market.category in strategy_metadata.categories_excluded:
+                    continue
+            
+            # Market type filter
+            if strategy_metadata.market_types_preferred:
+                if market.market_type not in strategy_metadata.market_types_preferred:
+                    continue
+            
+            # Volume filter
+            if strategy_metadata.min_volume_24h:
+                if market.volume_24h < strategy_metadata.min_volume_24h:
+                    continue
+            
+            # Liquidity filter
+            if strategy_metadata.min_liquidity:
+                if market.liquidity < strategy_metadata.min_liquidity:
+                    continue
+            
+            # Time to close filters
+            if market.end_date:
+                now = datetime.utcnow()
+                time_to_close = (market.end_date - now).total_seconds() / 3600  # hours
+                
+                if strategy_metadata.max_time_to_close_hours:
+                    if time_to_close > strategy_metadata.max_time_to_close_hours:
+                        continue
+                
+                if strategy_metadata.min_time_to_close_hours:
+                    if time_to_close < strategy_metadata.min_time_to_close_hours:
+                        continue
+            
+            # Market passed all filters
+            filtered.append(market)
+        
+        logger.debug(
+            "markets_filtered_for_strategy",
+            strategy_name=strategy_metadata.name,
+            input_count=len(markets),
+            output_count=len(filtered),
+            filter_rate=1.0 - (len(filtered) / len(markets)) if markets else 0.0,
+        )
+        
+        return filtered
+
+    def plan_trades(
+        self,
+        account_equity: Decimal,
+        max_trades: int = 10,
+        min_signal_strength: float = 0.6,
+    ) -> list[Order]:
+        """Plan trades based on market analysis and signals.
+
+        Workflow (new framework):
+        1. Discover and filter markets
+        2. Analyze market conditions
+        3. Select optimal strategies (meta-strategy)
+        4. Generate signals using selected strategies
+        5. Aggregate signals from multiple strategies
+        6. Convert signals to orders with risk validation
+
+        Workflow (legacy):
+        1. Discover and filter markets
+        2. Generate signals using old signal generator
+        3. Validate risk and create orders
+
+        Args:
+            account_equity: Current account equity.
+            max_trades: Maximum number of trades to plan.
+            min_signal_strength: Minimum signal strength to consider.
+
+        Returns:
+            List of planned orders (not yet executed).
+        """
+        logger.info(
+            "trade_planning_started",
+            max_trades=max_trades,
+            min_signal_strength=min_signal_strength,
+            use_new_framework=self.use_new_framework,
+        )
+
+        # Step 1: Discover and filter markets
+        markets = self.market_filter.filter_markets(
+            min_volume_24h=Decimal("1000"),
+            min_liquidity=Decimal("5000"),
+            max_time_to_close_hours=168,  # 1 week
+            min_time_to_close_hours=1,  # At least 1 hour
+            limit=50,
+        )
+
+        logger.info("markets_filtered", count=len(markets))
+
+        if self.use_new_framework:
+            return self._plan_trades_new_framework(
+                markets=markets,
+                account_equity=account_equity,
+                max_trades=max_trades,
+                min_signal_strength=min_signal_strength,
+            )
+        else:
+            return self._plan_trades_legacy(
+                markets=markets,
+                account_equity=account_equity,
+                max_trades=max_trades,
+                min_signal_strength=min_signal_strength,
+            )
+
+    def _plan_trades_new_framework(
+        self,
+        markets: list[Market],
+        account_equity: Decimal,
+        max_trades: int,
+        min_signal_strength: float,
+    ) -> list[Order]:
+        """Plan trades using new strategy framework with strategy-specific market filtering."""
+        from polytrader.signals.polymarket.strategies.strategy_context import RiskLimits
+        from polytrader.data.storage import PositionRepository
+
+        # Get current positions
+        current_positions = {}
+        with self.database.session() as session:
+            position_repo = PositionRepository(session)
+            # Get all active positions
+            positions = position_repo.get_all_active_positions()
+            for pos in positions:
+                if pos.market_id:
+                    current_positions[pos.market_id] = pos
+
+        # Create strategy context
+        context = StrategyContext(
+            account_equity=account_equity,
+            current_positions=current_positions,
+            risk_limits=RiskLimits(
+                max_position_size=account_equity * Decimal("0.1"),  # 10% max per position
+                max_category_exposure=account_equity * Decimal("0.5"),  # 50% max exposure per category
+                risk_per_trade=Decimal("0.02"),  # 2% risk per trade
+                max_drawdown=Decimal("0.20"),  # 20% max drawdown
+            ),
+            market_conditions=None,  # Will be set per market
+            available_capital=account_equity,
+        )
+
+        planned_orders = []
+        
+        # Track which markets we've already processed to avoid duplicates
+        processed_markets = set()
+
+        # Process each market
+        for market in markets[:max_trades * 2]:  # Check more markets than needed
+            if len(planned_orders) >= max_trades:
+                break
+            
+            if market.id in processed_markets:
+                continue
+            
+            processed_markets.add(market.id)
+
+            try:
+                # Step 2: Analyze market conditions
+                conditions = self.market_condition_analyzer.analyze(market)
+                context.market_conditions = conditions
+
+                # Step 3: Select optimal strategies
+                strategy_selections = self.strategy_selector.select_strategies(
+                    market=market,
+                    market_conditions=conditions,
+                )
+
+                if not strategy_selections:
+                    logger.debug("no_strategies_selected", market_id=market.id)
+                    continue
+
+                # Step 4: Filter markets per strategy and generate signals
+                # For each selected strategy, check if market matches preferences
+                selected_strategies = []
+                for selection in strategy_selections[:3]:  # Top 3 strategies
+                    metadata = self.strategy_registry.get_metadata(selection.strategy_name)
+                    if metadata:
+                        # Filter this single market through strategy preferences
+                        filtered = self._filter_markets_for_strategy([market], metadata)
+                        if filtered:  # If market passes strategy filters
+                            strategy_instance = self.strategy_registry.create_instance(selection.strategy_name)
+                            selected_strategies.append(strategy_instance)
+                    else:
+                        # No metadata, use strategy anyway (backward compatibility)
+                        strategy_instance = self.strategy_registry.create_instance(selection.strategy_name)
+                        selected_strategies.append(strategy_instance)
+                
+                if not selected_strategies:
+                    logger.debug(
+                        "no_strategies_match_market_preferences",
+                        market_id=market.id,
+                    )
+                    continue
+
+                results = self.signal_engine.generate_signals_sync(
+                    markets=[market],
+                    strategies=selected_strategies,
+                    context=context,
+                )
+
+                if not results:
+                    continue
+
+                # Step 5: Aggregate signals (with optional unified signals)
+                if self.enable_unified_signals and self.signal_fusion_engine:
+                    # Generate unified signals for this market
+                    unified_signals_list = []
+                    for outcome in market.outcomes:
+                        try:
+                            import asyncio
+                            unified_signal = asyncio.run(
+                                self.signal_fusion_engine.generate_unified_signal(
+                                    market_id=market.id,
+                                    outcome_id=outcome.id,
+                                    timeout_ms=750,
+                                )
+                            )
+                            if unified_signal and unified_signal.is_actionable():
+                                unified_signals_list.append(unified_signal)
+                        except Exception as e:
+                            logger.warning(
+                                "unified_signal_generation_failed",
+                                market_id=market.id,
+                                outcome_id=outcome.id,
+                                error=str(e),
+                            )
+                    
+                    # Convert unified signals to aggregated format
+                    if unified_signals_list:
+                        aggregated_signals = [us.to_aggregated_signal() for us in unified_signals_list]
+                        logger.debug(
+                            "using_unified_signals",
+                            market_id=market.id,
+                            count=len(aggregated_signals),
+                        )
+                    else:
+                        # Fallback to strategy aggregation if no unified signals
+                        aggregated_signals = self.signal_aggregator.aggregate(results)
+                else:
+                    # Standard aggregation
+                    aggregated_signals = self.signal_aggregator.aggregate(results)
+
+                # Step 6: Convert signals to orders
+                for aggregated_signal in aggregated_signals:
+                    if aggregated_signal.strength < min_signal_strength:
+                        continue
+
+                    # Get outcome price for entry price
+                    with self.database.session() as session:
+                        from polytrader.data.storage import OutcomeRepository
+
+                        outcome_repo = OutcomeRepository(session)
+                        outcome = outcome_repo.get(aggregated_signal.outcome_id)
+                        entry_price = float(outcome.price) if outcome and outcome.price else 0.5
+
+                    order = self.signal_to_order.process_signal(
+                        signal=aggregated_signal,
+                        account_equity=float(context.account_equity),
+                        current_positions=context.current_positions,
+                        market=market,
+                        entry_price=entry_price,
+                    )
+
+                    if order:
+                        planned_orders.append(order)
+                        logger.info(
+                            "trade_planned",
+                            market_id=market.id,
+                            outcome_id=aggregated_signal.outcome_id,
+                            signal_strength=aggregated_signal.strength,
+                            confidence=aggregated_signal.confidence,
+                        )
+
+                        if len(planned_orders) >= max_trades:
+                            break
+
+            except Exception as e:
+                logger.warning(
+                    "market_processing_failed",
+                    market_id=market.id,
+                    error=str(e),
+                )
+                continue
+        
+        # Step 7: Apply HRP portfolio optimization if enabled
+        if self.enable_hrp and len(planned_orders) > 1:
+            planned_orders = self._apply_hrp_reweighting(
+                orders=planned_orders,
+                account_equity=account_equity,
+                current_positions=current_positions,
+            )
+
+        logger.info("trade_planning_completed", planned_count=len(planned_orders))
+        return planned_orders
+
+    def _plan_trades_legacy(
+        self,
+        markets: list[Market],
+        account_equity: Decimal,
+        max_trades: int,
+        min_signal_strength: float,
+    ) -> list[Order]:
+        """Plan trades using legacy signal generator (backward compatibility)."""
+        # Step 2: Generate signals
+        signals = []
+        for market in markets:
+            # Get outcomes for market
+            with self.database.session() as session:
+                from polytrader.data.storage import OutcomeRepository
+
+                outcome_repo = OutcomeRepository(session)
+                outcomes = outcome_repo.get_by_market(market.id)
+
+                for outcome in outcomes:
+                    # Generate trend signal
+                    signal = self.signal_generator.generate_trend_signal(
+                        market.id,
+                        outcome.id,
+                        min_strength=min_signal_strength,
+                    )
+
+                    if signal and signal.is_actionable():
+                        signals.append((market, outcome, signal))
+
+                    # Also check for arbitrage
+                    arb_signal = self.signal_generator.generate_arbitrage_signal(market)
+                    if arb_signal and arb_signal.is_actionable():
+                        signals.append((market, outcome, arb_signal))
+
+        logger.info("signals_generated", count=len(signals))
+
+        # Step 3: Validate risk and create orders
+        planned_orders = []
+
+        for market, outcome, signal in signals[:max_trades]:
+            try:
+                # Calculate position size
+                entry_price = outcome.price or Decimal("0.5")
+                position_size = self.risk_manager.calculate_position_size(
+                    signal_strength=signal.strength,
+                    account_equity=account_equity,
+                    market=market,
+                    outcome_id=outcome.id,
+                    entry_price=entry_price,
+                )
+
+                # Create order
+                order = Order(
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                    side=OrderSide.BUY if signal.direction == 1 else OrderSide.SELL,
+                    order_type=OrderType.LIMIT,
+                    quantity=position_size,
+                    price=entry_price,
+                    status=None,  # Will be set when executed
+                )
+
+                # Validate risk
+                self.risk_manager.validate_order(order, market)
+
+                planned_orders.append(order)
+
+                logger.info(
+                    "trade_planned",
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                    position_size=str(position_size),
+                    signal_strength=signal.strength,
+                )
+
+            except Exception as e:
+                logger.warning(
+                    "trade_planning_failed",
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                    error=str(e),
+                )
+                continue
+
+        logger.info("trade_planning_completed", planned_count=len(planned_orders))
+        return planned_orders
+
+    def execute_planned_trades(self, orders: list[Order], markets: dict[str, Market]) -> list[Order]:
+        """Execute a list of planned orders.
+
+        Args:
+            orders: List of orders to execute.
+            markets: Dictionary of market_id -> Market for lookup.
+
+        Returns:
+            List of executed orders.
+        """
+        executed_orders = []
+
+        for order in orders:
+            market = markets.get(order.market_id or "")
+            if not market:
+                logger.warning("market_not_found_for_order", order_id=order.id, market_id=order.market_id)
+                continue
+
+            try:
+                executed_order = self.execution_service.execute_order(order, market)
+                executed_orders.append(executed_order)
+            except Exception as e:
+                logger.error("order_execution_failed", order_id=order.id, error=str(e))
+                continue
+
+        return executed_orders
+    
+    def _apply_hrp_reweighting(
+        self,
+        orders: list[Order],
+        account_equity: Decimal,
+        current_positions: dict[str, "Position"],
+    ) -> list[Order]:
+        """Apply HRP portfolio optimization to reweight orders.
+        
+        Args:
+            orders: List of planned orders.
+            account_equity: Account equity.
+            current_positions: Current positions.
+        
+        Returns:
+            Reweighted orders with HRP-optimized sizes.
+        """
+        if not self.enable_hrp or len(orders) <= 1:
+            return orders
+        
+        try:
+            import numpy as np
+            from polytrader.portfolio.models import ActiveBet
+            
+            logger.info("applying_hrp_reweighting", order_count=len(orders))
+            
+            # Build active bets list (existing positions + new orders)
+            active_bets = []
+            bet_ids = []
+            
+            # Add existing positions as bets
+            for market_id, position in current_positions.items():
+                if position.quantity > 0:
+                    bet_id = f"existing_{market_id}"
+                    bet_ids.append(bet_id)
+                    active_bets.append(ActiveBet(
+                        bet_id=bet_id,
+                        market_id=market_id,
+                        outcome_id=position.outcome_id or "",
+                        estimated_probability=float(position.entry_price or 0.5),
+                        market_price=float(position.current_price or position.entry_price or 0.5),
+                        position_size=float(position.quantity),
+                    ))
+            
+            # Add new orders as bets
+            for i, order in enumerate(orders):
+                bet_id = f"new_{order.market_id}_{i}"
+                bet_ids.append(bet_id)
+                active_bets.append(ActiveBet(
+                    bet_id=bet_id,
+                    market_id=order.market_id or "",
+                    outcome_id=order.outcome_id or "",
+                    estimated_probability=float(order.price or 0.5),
+                    market_price=float(order.price or 0.5),
+                    position_size=float(order.quantity or 0),
+                ))
+            
+            # Estimate correlations
+            correlation_matrix = self.correlation_estimator.estimate_correlation_matrix(active_bets)
+            
+            # Calculate covariance matrix
+            # For simplicity, assume equal variances (can be enhanced later)
+            variances = np.ones(len(active_bets)) * 0.25  # Binary outcome variance = p*(1-p), max at p=0.5
+            covariance_matrix = np.outer(np.sqrt(variances), np.sqrt(variances)) * correlation_matrix.matrix
+            
+            # Calculate HRP weights
+            expected_returns = np.ones(len(active_bets)) * 0.05  # Placeholder returns
+            hrp_weights = self.hrp_engine.calculate_weights(
+                expected_returns=expected_returns,
+                covariance_matrix=covariance_matrix,
+                constraints=self.hrp_constraints,
+            )
+            
+            # Apply HRP weights to new orders only
+            total_new_capital = sum(float(order.quantity or 0) * float(order.price or 0.5) for order in orders)
+            new_bet_start_idx = len(current_positions)
+            
+            reweighted_orders = []
+            for i, order in enumerate(orders):
+                hrp_weight = hrp_weights[new_bet_start_idx + i]
+                
+                # Calculate new position size based on HRP weight
+                target_capital = hrp_weight * float(account_equity)
+                entry_price = float(order.price or 0.5)
+                new_quantity = Decimal(str(target_capital / entry_price)) if entry_price > 0 else Decimal("0")
+                
+                # Create updated order
+                updated_order = Order(
+                    market_id=order.market_id,
+                    outcome_id=order.outcome_id,
+                    side=order.side,
+                    order_type=order.order_type,
+                    quantity=new_quantity,
+                    price=order.price,
+                    status=order.status,
+                    metadata=order.metadata or {},
+                )
+                updated_order.metadata["hrp_weight"] = hrp_weight
+                updated_order.metadata["original_quantity"] = float(order.quantity or 0)
+                
+                reweighted_orders.append(updated_order)
+                
+                logger.debug(
+                    "hrp_reweighting_applied",
+                    market_id=order.market_id,
+                    original_quantity=float(order.quantity or 0),
+                    hrp_quantity=float(new_quantity),
+                    hrp_weight=hrp_weight,
+                )
+            
+            logger.info(
+                "hrp_reweighting_completed",
+                order_count=len(reweighted_orders),
+                total_weight=sum(hrp_weights[new_bet_start_idx:]),
+            )
+            
+            return reweighted_orders
+        
+        except Exception as e:
+            logger.error(
+                "hrp_reweighting_failed",
+                error=str(e),
+                returning_original_orders=True,
+            )
+            return orders
+    
+    def _record_factor_prediction(
+        self,
+        market_id: str,
+        outcome_id: str,
+        factors: "MarketFactors",
+        signal_side: int,
+        confidence: float
+    ) -> None:
+        """
+        Record factor prediction for validation.
+        
+        This enables IC calculation to validate factor effectiveness.
+        
+        Args:
+            market_id: Market ID
+            outcome_id: Outcome ID
+            factors: Factor values from factor calculator
+            signal_side: Signal direction (1=BUY, -1=SELL)
+            confidence: Signal confidence (0-1)
+        """
+        try:
+            from polytrader.analytics.factors import FactorOutcomeValidator
+            
+            # Use async context for database session
+            async def _record():
+                async with self.database.async_session() as session:
+                    validator = FactorOutcomeValidator(session)
+                    
+                    predicted_outcome = "YES" if signal_side > 0 else "NO"
+                    
+                    await validator.record_factor_prediction(
+                        market_id=market_id,
+                        outcome_id=outcome_id,
+                        factors=factors,
+                        predicted_outcome=predicted_outcome,
+                        confidence=confidence
+                    )
+                    
+                    await session.commit()
+            
+            # Run async recording in background (don't block trading)
+            import asyncio
+            try:
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    asyncio.create_task(_record())
+                else:
+                    asyncio.run(_record())
+            except RuntimeError:
+                # No event loop, skip recording
+                logger.debug("factor_prediction_recording_skipped", reason="no_event_loop")
+                
+        except Exception as e:
+            # Never fail trading due to validation recording issues
+            logger.debug(
+                "factor_prediction_recording_failed",
+                error=str(e),
+                market_id=market_id
+            )

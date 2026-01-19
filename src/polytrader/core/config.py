@@ -7,13 +7,20 @@ with validation and sensible defaults for development.
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, Optional
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from polytrader.core.exceptions import ConfigurationError
+
+# Lazy import to avoid circular dependency with logging
+def _get_logger():
+    """Get logger instance (lazy import to avoid circular dependency)."""
+    from polytrader.core.logging import get_logger
+    return get_logger(__name__)
 
 
 class Settings(BaseSettings):
@@ -32,11 +39,45 @@ class Settings(BaseSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=".env",  # Load from .env file if it exists
         env_file_encoding="utf-8",
+        env_ignore_empty=True,  # Ignore empty env vars
         case_sensitive=False,
         extra="ignore",  # Ignore extra env vars
     )
+
+    def __init__(self, **kwargs):
+        """Initialize settings with graceful .env file handling.
+        
+        If .env file cannot be accessed (e.g., in sandboxed environments),
+        settings will fall back to environment variables and defaults.
+        """
+        try:
+            super().__init__(**kwargs)
+        except (PermissionError, OSError) as e:
+            # If .env file access fails, create settings without it
+            if ".env" in str(e) or "Operation not permitted" in str(e) or "Permission denied" in str(e):
+                # Create a fallback settings instance without .env file
+                fallback = _create_settings_without_env_file()
+                # Update with any kwargs passed
+                if kwargs:
+                    # Create a new instance with kwargs but without .env
+                    config_dict = dict(Settings.model_config)
+                    config_dict.pop("env_file", None)
+                    config_dict["env_file"] = None
+                    
+                    class SettingsWithoutEnvFile(Settings):
+                        model_config = SettingsConfigDict(**config_dict)
+                    
+                    fallback = SettingsWithoutEnvFile(**kwargs)
+                
+                # Copy all attributes from fallback to self
+                for key in self.model_fields.keys():
+                    if hasattr(fallback, key):
+                        object.__setattr__(self, key, getattr(fallback, key))
+            else:
+                # Re-raise if it's a different error
+                raise
 
     # Database Configuration
     database_url: str = Field(
@@ -53,9 +94,79 @@ class Settings(BaseSettings):
         default="",
         description="Broker API secret",
     )
+    broker_api_passphrase: str = Field(
+        default="",
+        description="Broker API passphrase (if required by broker)",
+    )
+    
+    # Alternative Data Configuration
+    enable_news_feeds: bool = Field(
+        default=False,
+        description="Enable news feed collection",
+    )
+    news_api_key: Optional[str] = Field(
+        default=None,
+        description="NewsAPI.org API key",
+    )
+    news_update_interval_minutes: int = Field(
+        default=30,
+        description="News collection interval in minutes",
+    )
+    
+    enable_social_sentiment: bool = Field(
+        default=False,
+        description="Enable social sentiment collection",
+    )
+    reddit_client_id: Optional[str] = Field(
+        default=None,
+        description="Reddit API client ID",
+    )
+    reddit_client_secret: Optional[str] = Field(
+        default=None,
+        description="Reddit API client secret",
+    )
+    reddit_subreddits: list[str] = Field(
+        default=["polymarket", "politics"],
+        description="Subreddits to monitor",
+    )
+    sentiment_update_interval_minutes: int = Field(
+        default=60,
+        description="Sentiment collection interval in minutes",
+    )
+    
+    enable_cross_platform: bool = Field(
+        default=False,
+        description="Enable cross-platform market data",
+    )
+    kalshi_api_key: Optional[str] = Field(
+        default=None,
+        description="Kalshi API key",
+    )
+    cross_platform_update_interval_minutes: int = Field(
+        default=5,
+        description="Cross-platform update interval in minutes",
+    )
+    arbitrage_alert_threshold: float = Field(
+        default=0.05,
+        description="Minimum arbitrage opportunity size (5%)",
+    )
+    
+    # Sentiment Engine Configuration
+    sentiment_model: str = Field(
+        default="distilbert-base-uncased-finetuned-sst-2-english",
+        description="HuggingFace sentiment model name",
+    )
+    sentiment_min_confidence: float = Field(
+        default=0.5,
+        description="Minimum sentiment confidence threshold",
+    )
     broker_api_url: str = Field(
         default="",
         description="Broker API base URL",
+    )
+    polymarket_username: str = Field(
+        default="",
+        description="Polymarket username (for Data API)",
     )
 
     # Data Provider Configuration
@@ -96,6 +207,64 @@ class Settings(BaseSettings):
         description="Maximum drawdown threshold (0.20 = 20%)",
     )
 
+    # Kelly Bet Sizing Settings
+    kelly_base_fraction: float = Field(
+        default=0.5,
+        description="Base fractional Kelly (0.5 = half Kelly)",
+    )
+    kelly_max_bet_fraction: float = Field(
+        default=0.07,
+        description="Maximum fraction of bankroll per bet (7%)",
+    )
+    kelly_max_total_exposure: float = Field(
+        default=0.20,
+        description="Maximum total exposure across all active bets (20%)",
+    )
+    kelly_min_edge_threshold: float = Field(
+        default=0.01,
+        description="Minimum edge required to place a bet (1%)",
+    )
+    kelly_rebalance_interval_seconds: int = Field(
+        default=300,
+        description="Time-based rebalancing interval in seconds (5 minutes)",
+    )
+    kelly_bankroll_change_threshold: float = Field(
+        default=0.05,
+        description="Bankroll change threshold to trigger rebalance (5%)",
+    )
+    kelly_correlation_decay_rate: float = Field(
+        default=0.95,
+        description="Correlation decay rate per hour",
+    )
+    kelly_calibration_alpha: float = Field(
+        default=0.7,
+        description="Weight for strategy probability in calibration",
+    )
+    kelly_uncertainty_shrinkage_factor: float = Field(
+        default=1.0,
+        description="Factor to adjust uncertainty-based shrinkage",
+    )
+    kelly_drawdown_adjustment_enabled: bool = Field(
+        default=True,
+        description="Whether to adjust bet sizes based on current drawdown",
+    )
+    kelly_max_drawdown_threshold: float = Field(
+        default=0.20,
+        description="Maximum drawdown threshold for Kelly adjustments (20%)",
+    )
+    kelly_transaction_cost_rate: float = Field(
+        default=0.02,
+        description="Transaction cost rate for Kelly calculations (2% default for Polymarket)",
+    )
+    kelly_min_bet_size: Decimal = Field(
+        default=Decimal("1.0"),
+        description="Minimum bet size for Kelly calculations",
+    )
+    kelly_round_lot_size: Decimal = Field(
+        default=Decimal("0.01"),
+        description="Round lot size for Kelly position sizing",
+    )
+
     # Trading Settings
     default_timeframe: str = Field(
         default="1h",
@@ -110,14 +279,48 @@ class Settings(BaseSettings):
         description="Use paper trading mode (simulated execution)",
     )
 
-    # Performance Settings
+    # Cache Configuration
+    cache_enabled: bool = Field(
+        default=True,
+        description="Enable caching",
+    )
+    cache_type: Literal["memory", "redis"] = Field(
+        default="memory",
+        description="Cache type: 'memory' for in-memory, 'redis' for Redis",
+    )
+    cache_maxsize: int = Field(
+        default=1000,
+        description="Maximum cache size (for in-memory cache)",
+    )
+    cache_default_ttl: int = Field(
+        default=60,
+        description="Default cache TTL in seconds",
+    )
+    # Redis Configuration (only used if cache_type="redis")
+    redis_host: str = Field(
+        default="",
+        description="Redis host (required if cache_type=redis)",
+    )
+    redis_port: int = Field(
+        default=6379,
+        description="Redis port",
+    )
+    redis_db: int = Field(
+        default=0,
+        description="Redis database number",
+    )
+    redis_password: str = Field(
+        default="",
+        description="Redis password (if required)",
+    )
+    # Legacy cache settings (for backward compatibility)
     data_cache_enabled: bool = Field(
         default=True,
-        description="Enable data caching",
+        description="Enable data caching (deprecated, use cache_enabled)",
     )
     cache_ttl_seconds: int = Field(
         default=300,
-        description="Cache TTL in seconds",
+        description="Cache TTL in seconds (deprecated, use cache_default_ttl)",
     )
 
     # API Settings
@@ -132,6 +335,238 @@ class Settings(BaseSettings):
     api_reload: bool = Field(
         default=True,
         description="Enable auto-reload in development",
+    )
+
+    # Orchestration Settings
+    trading_loop_interval_seconds: int = Field(
+        default=10,
+        description="Main trading loop interval in seconds",
+    )
+    market_discovery_interval_minutes: int = Field(
+        default=5,
+        description="Market discovery task interval in minutes",
+    )
+    signal_generation_interval_minutes: int = Field(
+        default=1,
+        description="Signal generation task interval in minutes",
+    )
+    resolution_monitoring_interval_minutes: int = Field(
+        default=10,
+        description="Resolution monitoring task interval in minutes",
+    )
+    health_check_interval_seconds: int = Field(
+        default=60,
+        description="Health check interval in seconds",
+    )
+
+    # Intelligence Service Configuration
+    intelligence_enabled: bool = Field(
+        default=True,
+        description="Enable intelligence service",
+    )
+    intelligence_discovery_interval_minutes: int = Field(
+        default=15,
+        description="Market discovery interval for intelligence (minutes)",
+    )
+    intelligence_collection_interval_minutes: int = Field(
+        default=5,
+        description="Data collection interval for intelligence (minutes)",
+    )
+    intelligence_analysis_interval_minutes: int = Field(
+        default=60,
+        description="Analysis interval for intelligence (minutes)",
+    )
+    high_value_market_threshold: float = Field(
+        default=100000.0,
+        description="Liquidity threshold for high-value markets ($)",
+    )
+    medium_value_market_threshold: float = Field(
+        default=10000.0,
+        description="Liquidity threshold for medium-value markets ($)",
+    )
+    high_value_collection_interval_seconds: int = Field(
+        default=300,
+        description="Collection interval for high-value markets (seconds)",
+    )
+    medium_value_collection_interval_seconds: int = Field(
+        default=900,
+        description="Collection interval for medium-value markets (seconds)",
+    )
+    low_value_collection_interval_seconds: int = Field(
+        default=3600,
+        description="Collection interval for low-value markets (seconds)",
+    )
+    min_market_quality_score: float = Field(
+        default=0.3,
+        description="Minimum market quality score for analysis",
+    )
+    min_liquidity_for_analysis: float = Field(
+        default=1000.0,
+        description="Minimum liquidity for market analysis ($)",
+    )
+    intelligence_cache_ttl_seconds: int = Field(
+        default=300,
+        description="TTL for intelligence cache entries (seconds)",
+    )
+    max_cached_markets: int = Field(
+        default=5000,
+        description="Maximum number of markets to cache intelligence for",
+    )
+    
+    # Whale Tracking Configuration
+    whale_tracking_enabled: bool = Field(
+        default=True,
+        description="Enable whale tracking and monitoring",
+    )
+    whale_monitoring_interval_minutes: int = Field(
+        default=15,
+        description="Whale position monitoring interval (minutes)",
+    )
+    whale_alert_threshold_usd: float = Field(
+        default=10000.0,
+        description="Minimum position change to generate whale alert ($)",
+    )
+    
+    # Insider Detection Configuration
+    insider_detection_enabled: bool = Field(
+        default=True,
+        description="Enable insider trading detection",
+    )
+    insider_detection_interval_hours: int = Field(
+        default=24,
+        description="Insider detection analysis interval (hours)",
+    )
+    insider_score_threshold: float = Field(
+        default=0.7,
+        description="Insider score threshold for flagging (0-1)",
+    )
+    
+    # Unified Signals Configuration (HYBRID - Feature Flagged)
+    use_unified_signals: bool = Field(
+        default=False,
+        description="Enable unified signal fusion engine (default: OFF for safety)",
+    )
+    unified_signals_training_mode: bool = Field(
+        default=True,
+        description="Training mode: reduce position sizes by 50% for first 30 days",
+    )
+    unified_signals_timeout_ms: int = Field(
+        default=750,
+        ge=100,
+        le=5000,
+        description="Timeout for unified signal generation in milliseconds",
+    )
+    unified_signals_min_sources: int = Field(
+        default=2,
+        ge=1,
+        le=10,
+        description="Minimum number of signal sources required to generate unified signal",
+    )
+    unified_signals_staleness_threshold_seconds: int = Field(
+        default=300,
+        ge=60,
+        le=3600,
+        description="Signal staleness threshold in seconds (5 minutes default)",
+    )
+
+    circuit_breaker_failure_threshold: int = Field(
+        default=5,
+        description="Number of failures before circuit breaker opens",
+    )
+    circuit_breaker_timeout_seconds: int = Field(
+        default=60,
+        description="Circuit breaker timeout in seconds",
+    )
+    max_concurrent_tasks: int = Field(
+        default=10,
+        description="Maximum concurrent async tasks",
+    )
+
+    # Orderbook Streaming Configuration
+    orderbook_streaming_enabled: bool = Field(
+        default=True,
+        description="Enable real-time orderbook streaming via WebSocket",
+    )
+    orderbook_max_snapshot_history: int = Field(
+        default=1000,
+        ge=10,
+        description="Maximum number of orderbook snapshots to keep in memory per market",
+    )
+    orderbook_update_latency_ms: int = Field(
+        default=100,
+        ge=10,
+        le=1000,
+        description="Target orderbook update latency in milliseconds",
+    )
+    orderbook_large_order_threshold_usd: Decimal = Field(
+        default=Decimal("1000"),
+        ge=Decimal("100"),
+        description="Dollar threshold for detecting large orders (whale watching)",
+    )
+    orderbook_min_imbalance_ratio: float = Field(
+        default=2.0,
+        ge=1.0,
+        description="Minimum bid/ask imbalance ratio for orderflow signals",
+    )
+    orderbook_min_informed_score: float = Field(
+        default=0.6,
+        ge=0.0,
+        le=1.0,
+        description="Minimum informed trading score for orderflow signals",
+    )
+
+    # Risk Management & Automation Configuration
+    risk_monitoring_enabled: bool = Field(
+        default=True,
+        description="Enable automated risk monitoring (stop-loss, take-profit)",
+    )
+    risk_monitoring_interval_seconds: int = Field(
+        default=60,
+        ge=10,
+        le=300,
+        description="Position monitoring interval in seconds",
+    )
+    stop_loss_default_pct: float = Field(
+        default=0.10,
+        ge=0.01,
+        le=0.50,
+        description="Default stop-loss percentage (10% = 0.10)",
+    )
+    take_profit_default_pct: float = Field(
+        default=0.20,
+        ge=0.01,
+        le=2.0,
+        description="Default take-profit percentage (20% = 0.20)",
+    )
+    trailing_stop_default_pct: float = Field(
+        default=0.05,
+        ge=0.01,
+        le=0.30,
+        description="Default trailing stop distance percentage (5% = 0.05)",
+    )
+    max_slippage_on_exit: float = Field(
+        default=0.02,
+        ge=0.0,
+        le=0.10,
+        description="Maximum acceptable slippage on exit orders (2% = 0.02)",
+    )
+    enable_portfolio_stops: bool = Field(
+        default=True,
+        description="Enable portfolio-level stop-loss",
+    )
+    portfolio_max_drawdown_pct: float = Field(
+        default=0.15,
+        ge=0.05,
+        le=0.50,
+        description="Maximum portfolio drawdown before stopping (15% = 0.15)",
+    )
+    auto_create_stop_loss: bool = Field(
+        default=False,
+        description="Automatically create stop-loss on every position entry",
+    )
+    auto_create_take_profit: bool = Field(
+        default=False,
+        description="Automatically create take-profit on every position entry",
     )
 
     @field_validator("risk_per_trade", "max_drawdown")
@@ -207,6 +642,50 @@ class Settings(BaseSettings):
         """
         return v
 
+    @field_validator("cache_type")
+    @classmethod
+    def validate_cache_type(cls, v: str) -> str:
+        """Validate cache type is valid.
+
+        Args:
+            v: Cache type.
+
+        Returns:
+            Validated cache type.
+
+        Raises:
+            ConfigurationError: If cache type is invalid.
+        """
+        if v not in ("memory", "redis"):
+            raise ConfigurationError(
+                f"cache_type must be 'memory' or 'redis', got {v}",
+                context={"field": "cache_type", "value": v},
+            )
+        return v
+
+    @field_validator("cache_maxsize", "cache_default_ttl")
+    @classmethod
+    def validate_cache_settings(cls, v: int, info) -> int:
+        """Validate cache settings are positive.
+
+        Args:
+            v: Cache setting value.
+            info: Field info.
+
+        Returns:
+            Validated value.
+
+        Raises:
+            ConfigurationError: If value <= 0.
+        """
+        if v <= 0:
+            field_name = info.field_name if hasattr(info, "field_name") else "cache_setting"
+            raise ConfigurationError(
+                f"{field_name} must be > 0, got {v}",
+                context={"field": field_name, "value": v},
+            )
+        return v
+
     @model_validator(mode="after")
     def validate_settings(self) -> "Settings":
         """Validate settings after initialization."""
@@ -220,10 +699,30 @@ class Settings(BaseSettings):
                 raise ConfigurationError(
                     "broker_api_secret is required when enable_live_trading=True and paper_trading=False",
                 )
+            # Note: passphrase may be optional depending on broker
             if not self.broker_api_url:
                 raise ConfigurationError(
                     "broker_api_url is required when enable_live_trading=True and paper_trading=False",
                 )
+        
+        # Validate Redis configuration if cache_type is redis
+        if self.cache_type == "redis" and not self.redis_host:
+            raise ConfigurationError(
+                "redis_host is required when cache_type='redis'",
+            )
+        
+        # Validate cache TTL is reasonable (not too short, not too long)
+        if self.cache_default_ttl < 1:
+            raise ConfigurationError(
+                f"cache_default_ttl must be >= 1 second, got {self.cache_default_ttl}",
+            )
+        if self.cache_default_ttl > 86400:  # 24 hours
+            logger = _get_logger()
+            logger.warning(
+                "cache_ttl_very_long",
+                ttl=self.cache_default_ttl,
+                message="Cache TTL is very long (>24 hours), consider shorter TTL for better data freshness",
+            )
 
         return self
 
@@ -268,15 +767,66 @@ class Settings(BaseSettings):
                     return masked
         return self.database_url
 
+    def get_kelly_config(self) -> "KellyConfig":
+        """Create KellyConfig from Settings.
+
+        Returns:
+            KellyConfig instance with values from Settings.
+        """
+        from polytrader.risk.polymarket.kelly.config import KellyConfig
+
+        return KellyConfig(
+            base_fraction=self.kelly_base_fraction,
+            max_bet_fraction=self.kelly_max_bet_fraction,
+            max_total_exposure=self.kelly_max_total_exposure,
+            min_edge_threshold=self.kelly_min_edge_threshold,
+            rebalance_interval_seconds=self.kelly_rebalance_interval_seconds,
+            bankroll_change_threshold=self.kelly_bankroll_change_threshold,
+            correlation_decay_rate=self.kelly_correlation_decay_rate,
+            calibration_alpha=self.kelly_calibration_alpha,
+            uncertainty_shrinkage_factor=self.kelly_uncertainty_shrinkage_factor,
+            drawdown_adjustment_enabled=self.kelly_drawdown_adjustment_enabled,
+            max_drawdown_threshold=self.kelly_max_drawdown_threshold,
+            transaction_cost_rate=self.kelly_transaction_cost_rate,
+            min_bet_size=self.kelly_min_bet_size,
+            round_lot_size=self.kelly_round_lot_size,
+        )
+
 
 # Global settings instance (lazy-loaded)
 _settings: Settings | None = None
+
+
+def _create_settings_without_env_file() -> Settings:
+    """Create Settings instance without .env file (for sandboxed environments).
+    
+    Returns:
+        Settings instance that only uses environment variables and defaults.
+    """
+    # Create a config without env_file - copy all settings except env_file
+    original_config = Settings.model_config
+    config_dict = {
+        "env_file_encoding": original_config.get("env_file_encoding", "utf-8"),
+        "env_ignore_empty": original_config.get("env_ignore_empty", True),
+        "case_sensitive": original_config.get("case_sensitive", False),
+        "extra": original_config.get("extra", "ignore"),
+        # Explicitly set env_file to None to skip .env file loading
+        "env_file": None,
+    }
+    
+    # Create a new class that inherits from Settings but with modified config
+    class SettingsWithoutEnvFile(Settings):
+        model_config = SettingsConfigDict(**config_dict)
+    
+    # Return instance of the new class
+    return SettingsWithoutEnvFile()
 
 
 def get_settings() -> Settings:
     """Get or create the global settings instance.
 
     Settings are loaded once and cached. Subsequent calls return the same instance.
+    If .env file cannot be accessed, falls back to environment variables only.
 
     Returns:
         Settings instance.
@@ -292,16 +842,155 @@ def get_settings() -> Settings:
     """
     global _settings
     if _settings is None:
-        _settings = Settings()
+        try:
+            _settings = Settings()
+        except (PermissionError, OSError) as e:
+            # If .env file access fails, create settings without it
+            if ".env" in str(e) or "Operation not permitted" in str(e) or "Permission denied" in str(e):
+                _settings = _create_settings_without_env_file()
+            else:
+                raise
     return _settings
 
 
 def reload_settings() -> Settings:
     """Reload settings from environment (useful for testing).
 
+    If .env file cannot be accessed, falls back to environment variables only.
+
     Returns:
         New Settings instance.
     """
     global _settings
-    _settings = Settings()
+    try:
+        _settings = Settings()
+    except (PermissionError, OSError) as e:
+        # If .env file access fails, create settings without it
+        if ".env" in str(e) or "Operation not permitted" in str(e) or "Permission denied" in str(e):
+            _settings = _create_settings_without_env_file()
+        else:
+            raise
     return _settings
+
+
+class ConfigManager:
+    """Enhanced configuration manager with hot-reloading support.
+    
+    Provides:
+    - Hot-reloading of configuration
+    - Environment-specific configs
+    - Config change notifications
+    - Validation on reload
+    """
+    
+    def __init__(self):
+        """Initialize config manager."""
+        self._settings = Settings()
+        self._listeners: list[callable] = []
+        self._last_reload_time = None
+    
+    def get_settings(self) -> Settings:
+        """Get current settings.
+        
+        Returns:
+            Current Settings instance.
+        """
+        return self._settings
+    
+    def reload(self, validate: bool = True) -> Settings:
+        """Reload configuration with optional validation.
+        
+        Args:
+            validate: Whether to validate config after reload.
+        
+        Returns:
+            New Settings instance.
+        
+        Raises:
+            ConfigurationError: If validation fails.
+        """
+        old_settings = self._settings
+        new_settings = Settings()
+        
+        # Validate if requested
+        if validate:
+            # Basic validation - check critical settings
+            if not new_settings.database_url:
+                raise ConfigurationError("database_url is required")
+        
+        # Update settings
+        self._settings = new_settings
+        self._last_reload_time = datetime.utcnow()
+        
+        # Notify listeners
+        self._notify_listeners(old_settings, new_settings)
+        
+        _get_logger().info("configuration_reloaded", validation=validate)
+        
+        return new_settings
+    
+    def register_listener(self, callback: callable) -> None:
+        """Register a callback for config change notifications.
+        
+        Args:
+            callback: Callback function that receives (old_settings, new_settings).
+        """
+        self._listeners.append(callback)
+    
+    def _notify_listeners(self, old_settings: Settings, new_settings: Settings) -> None:
+        """Notify all listeners of config changes.
+        
+        Args:
+            old_settings: Previous settings.
+            new_settings: New settings.
+        """
+        for listener in self._listeners:
+            try:
+                listener(old_settings, new_settings)
+            except Exception as e:
+                _get_logger().error("config_listener_error", error=str(e), listener=str(listener))
+    
+    def get_environment_config(self, environment: str) -> Settings:
+        """Get environment-specific configuration.
+        
+        Args:
+            environment: Environment name (development, staging, production).
+        
+        Returns:
+            Settings instance for environment.
+        """
+        # Load base settings
+        settings = Settings()
+        
+        # Apply environment-specific overrides
+        # In practice, would load from environment-specific config files
+        if environment == "production":
+            # Production defaults
+            settings.log_level = "INFO"
+            settings.paper_trading = False
+        elif environment == "staging":
+            # Staging defaults
+            settings.log_level = "DEBUG"
+            settings.paper_trading = True
+        else:  # development
+            # Development defaults
+            settings.log_level = "DEBUG"
+            settings.paper_trading = True
+        
+        return settings
+
+
+# Global config manager instance
+_global_config_manager: Optional["ConfigManager"] = None
+
+
+def get_config_manager() -> "ConfigManager":
+    """Get global config manager instance.
+    
+    Returns:
+        Global ConfigManager instance.
+    """
+    global _global_config_manager
+    if _global_config_manager is None:
+        _global_config_manager = ConfigManager()
+    return _global_config_manager

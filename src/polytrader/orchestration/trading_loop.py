@@ -1,0 +1,1073 @@
+"""
+Main trading loop orchestrator.
+
+Coordinates all trading system components in a continuous loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Optional, TYPE_CHECKING
+
+from polytrader.core.account_service import AccountService
+from polytrader.core.config import get_settings
+from polytrader.core.logging import get_logger
+from polytrader.data.ingestion.market_discovery import MarketDiscoveryService
+from polytrader.data.ingestion.orderbook_streaming import OrderbookStreamingService
+from polytrader.data.storage import Database, MarketRepository, get_database
+from polytrader.execution.polymarket.resolution_monitor import ResolutionMonitor
+from polytrader.orchestration.events import EventBus, EventType
+from polytrader.orchestration.lifecycle import LifecycleManager
+from polytrader.orchestration.scheduler import TaskScheduler
+from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
+from polytrader.signals.polymarket.trade_planner import TradePlanner
+
+# PHASE 1: Autonomous optimization system (monitoring only)
+from polytrader.orchestration.autonomous_system import (
+    AutonomousSystem,
+    AutonomousSystemConfig,
+)
+from polytrader.orchestration.live_performance_monitor import AlertThresholds
+
+# Risk monitoring system
+from polytrader.execution.risk_monitoring import PositionMonitoringService
+
+if TYPE_CHECKING:
+    from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
+    from polytrader.data.intelligence import IntelligenceOrchestrator
+
+logger = get_logger(__name__)
+
+
+class TradingOrchestrator:
+    """Main orchestrator for the trading system.
+
+    Coordinates market discovery, signal generation, trade planning,
+    execution, and resolution monitoring in a continuous loop.
+    """
+
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        event_bus: Optional[EventBus] = None,
+        lifecycle_manager: Optional[LifecycleManager] = None,
+        scheduler: Optional[TaskScheduler] = None,
+    ) -> None:
+        """Initialize trading orchestrator.
+
+        Args:
+            database: Database instance (uses global if None).
+            event_bus: Event bus instance (creates new if None).
+            lifecycle_manager: Lifecycle manager (creates new if None).
+            scheduler: Task scheduler (creates new if None).
+        """
+        self.database = database or get_database()
+        self.settings = get_settings()
+        self.event_bus = event_bus or EventBus()
+        self.lifecycle = lifecycle_manager or LifecycleManager(database=self.database)
+        self.scheduler = scheduler or TaskScheduler()
+        self.account_service = AccountService(database=self.database)
+
+        # Initialize services
+        self.market_discovery = MarketDiscoveryService(database=self.database)
+        
+        # Initialize TradePlanner with unified signals if enabled
+        self.trade_planner = TradePlanner(
+            database=self.database,
+            enable_unified_signals=self.settings.use_unified_signals,
+        )
+        
+        # Lazy import to avoid circular dependency
+        from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
+        self.execution_service = PolymarketExecutionService(database=self.database)
+        self.resolution_monitor = ResolutionMonitor(database=self.database)
+
+        # Initialize orderbook streaming (if enabled)
+        self.orderbook_streaming = None
+        self.orderbook_analyzer = None
+        if self.settings.orderbook_streaming_enabled:
+            self.orderbook_streaming = OrderbookStreamingService(
+                database=self.database,
+                max_snapshot_history=self.settings.orderbook_max_snapshot_history,
+            )
+            self.orderbook_analyzer = OrderbookAnalyzer(
+                database=self.database,
+                streaming_service=self.orderbook_streaming,
+            )
+            logger.info("orderbook_streaming_initialized")
+
+        # Initialize intelligence orchestrator (lazy import to avoid circular dependency)
+        self.intelligence = None
+        if self.settings.intelligence_enabled:
+            from polytrader.data.intelligence.orchestrator import IntelligenceOrchestrator
+            
+            self.intelligence = IntelligenceOrchestrator(
+                database=self.database,
+                event_bus=self.event_bus,
+            )
+
+        # Initialize risk dashboard (lazy-load)
+        self.risk_dashboard: Optional[any] = None  # type: ignore[type-arg]
+
+        # PHASE 1: Initialize autonomous optimization system (monitoring only)
+        self.autonomous_system = self._initialize_autonomous_system()
+
+        # Initialize risk monitoring service
+        self.risk_monitoring = None
+        if self.settings.risk_monitoring_enabled:
+            self.risk_monitoring = PositionMonitoringService(
+                database=self.database,
+                execution_service=self.execution_service,
+            )
+            logger.info("risk_monitoring_initialized")
+
+        # State tracking
+        self.running = False
+        self.loop_interval = self.settings.trading_loop_interval_seconds
+        self.last_market_discovery: Optional[datetime] = None
+        self.last_signal_generation: Optional[datetime] = None
+        self.last_resolution_check: Optional[datetime] = None
+
+        # Task intervals
+        self.market_discovery_interval = timedelta(
+            minutes=self.settings.market_discovery_interval_minutes
+        )
+        self.signal_generation_interval = timedelta(
+            minutes=self.settings.signal_generation_interval_minutes
+        )
+        self.resolution_check_interval = timedelta(
+            minutes=self.settings.resolution_monitoring_interval_minutes
+        )
+
+        # Register lifecycle callbacks
+        self.lifecycle.register_startup_callback(self._on_startup)
+        self.lifecycle.register_shutdown_callback(self._on_shutdown)
+
+    def _initialize_autonomous_system(self) -> AutonomousSystem:
+        """Initialize autonomous optimization system for Phase 1.
+        
+        Phase 1 enables monitoring only - no automated actions.
+        """
+        # Get list of active strategies from trade planner
+        strategy_names = []
+        try:
+            # Extract strategy names from registered strategies
+            if hasattr(self.trade_planner, 'signal_engine') and self.trade_planner.signal_engine:
+                strategy_names = [
+                    strategy.name 
+                    for strategy in self.trade_planner.signal_engine.strategies
+                ]
+            
+            if not strategy_names:
+                # Fallback: Use common strategy names
+                strategy_names = ["mean_reversion", "trend_following", "learning_strategy"]
+                logger.info(
+                    "using_default_strategy_names",
+                    strategies=strategy_names,
+                )
+        except Exception as e:
+            logger.warning(
+                "failed_to_get_strategy_names",
+                error=str(e),
+                using_defaults=True,
+            )
+            strategy_names = ["mean_reversion", "trend_following", "learning_strategy"]
+        
+        # Phase 1 configuration: Monitoring only
+        config = AutonomousSystemConfig(
+            # Enable monitoring
+            live_monitoring_enabled=True,
+            
+            # Disable all automation for Phase 1
+            ranking_loop_enabled=False,
+            ab_testing_enabled=False,
+            online_learning_enabled=False,
+            regime_detection_enabled=False,
+            bandit_allocation_enabled=False,
+            feedback_control_enabled=False,
+            
+            # Conservative alert thresholds (will log but not act)
+            alert_thresholds=AlertThresholds(
+                min_sharpe=0.3,
+                max_drawdown=0.40,
+                min_win_rate=0.35,
+                max_loss_streak=10,
+                min_trades_for_alert=20,
+            ),
+        )
+        
+        system = AutonomousSystem(
+            strategies=strategy_names,
+            database=self.database,
+            config=config,
+        )
+        
+        logger.info(
+            "autonomous_system_initialized_phase1",
+            monitoring_only=True,
+            strategies=strategy_names,
+        )
+        
+        return system
+
+    async def _on_startup(self) -> None:
+        """Startup callback."""
+        # Initialize account if it doesn't exist
+        try:
+            self.account_service.initialize_account(account_id="default", initial_cash=Decimal("10000"))
+        except Exception as e:
+            logger.warning("account_initialization_failed", error=str(e))
+
+        # Start risk dashboard
+        try:
+            from polytrader.risk.polymarket.risk_dashboard import RiskDashboard
+
+            self.risk_dashboard = RiskDashboard(
+                database=self.database,
+                event_bus=self.event_bus,
+                update_interval=30.0,  # Update every 30 seconds
+            )
+            await self.risk_dashboard.start()
+            logger.info("risk_dashboard_started")
+        except Exception as e:
+            logger.warning("risk_dashboard_startup_failed", error=str(e))
+
+        # PHASE 1: Start autonomous monitoring system
+        try:
+            await self.autonomous_system.start()
+            logger.info("autonomous_monitoring_started_phase1")
+        except Exception as e:
+            logger.warning("autonomous_system_startup_failed", error=str(e))
+
+        # Start risk monitoring service
+        if self.risk_monitoring:
+            try:
+                await self.risk_monitoring.start()
+                logger.info("risk_monitoring_started")
+            except Exception as e:
+                logger.warning("risk_monitoring_startup_failed", error=str(e))
+
+        await self.scheduler.start()
+        await self._setup_scheduled_tasks()
+
+    async def _on_shutdown(self) -> None:
+        """Shutdown callback."""
+        # Stop risk dashboard
+        if self.risk_dashboard:
+            try:
+                await self.risk_dashboard.stop()
+                logger.info("risk_dashboard_stopped")
+            except Exception as e:
+                logger.warning("risk_dashboard_shutdown_failed", error=str(e))
+
+        # PHASE 1: Stop autonomous monitoring system
+        if self.autonomous_system:
+            try:
+                await self.autonomous_system.stop()
+                logger.info("autonomous_monitoring_stopped_phase1")
+            except Exception as e:
+                logger.warning("autonomous_system_shutdown_failed", error=str(e))
+
+        # Stop risk monitoring service
+        if self.risk_monitoring:
+            try:
+                await self.risk_monitoring.stop()
+                logger.info("risk_monitoring_stopped")
+            except Exception as e:
+                logger.warning("risk_monitoring_shutdown_failed", error=str(e))
+
+        await self.scheduler.stop(wait=True)
+
+    async def _setup_scheduled_tasks(self) -> None:
+        """Setup scheduled tasks."""
+        # Market discovery task
+        self.scheduler.add_periodic_task(
+            task_id="market_discovery",
+            func=self._discover_markets_task,
+            interval_seconds=self.settings.market_discovery_interval_minutes * 60,
+        )
+
+        # Signal generation task
+        self.scheduler.add_periodic_task(
+            task_id="signal_generation",
+            func=self._generate_signals_task,
+            interval_seconds=self.settings.signal_generation_interval_minutes * 60,
+        )
+
+        # Resolution monitoring task
+        self.scheduler.add_periodic_task(
+            task_id="resolution_monitoring",
+            func=self._monitor_resolutions_task,
+            interval_seconds=self.settings.resolution_monitoring_interval_minutes * 60,
+        )
+
+        # Health check task
+        self.scheduler.add_periodic_task(
+            task_id="health_check",
+            func=self._health_check_task,
+            interval_seconds=self.settings.health_check_interval_seconds,
+        )
+
+        # Position price updates (every 30 seconds)
+        self.scheduler.add_periodic_task(
+            task_id="position_price_updates",
+            func=self._update_position_prices_task,
+            interval_seconds=30,
+        )
+
+        # Order reconciliation (every 60 seconds)
+        self.scheduler.add_periodic_task(
+            task_id="order_reconciliation",
+            func=self._reconcile_orders_task,
+            interval_seconds=60,
+        )
+
+        # Equity refresh (every 5 minutes)
+        self.scheduler.add_periodic_task(
+            task_id="equity_refresh",
+            func=self._refresh_equity_task,
+            interval_seconds=300,
+        )
+
+        # Position synchronization (every 5 minutes)
+        self.scheduler.add_periodic_task(
+            task_id="position_sync",
+            func=self._sync_positions_task,
+            interval_seconds=300,
+        )
+
+        # Account reconciliation (daily)
+        self.scheduler.add_periodic_task(
+            task_id="account_reconciliation",
+            func=self._reconcile_account_task,
+            interval_seconds=86400,  # 24 hours
+        )
+
+        # Drawdown protection monitoring (every 30 seconds)
+        self.scheduler.add_periodic_task(
+            task_id="drawdown_protection",
+            func=self._check_drawdown_protection_task,
+            interval_seconds=30,
+        )
+        
+        # Whale monitoring (every 15 minutes, if enabled)
+        if self.settings.whale_tracking_enabled:
+            self.scheduler.add_periodic_task(
+                task_id="whale_position_monitoring",
+                func=self._monitor_whale_positions,
+                interval_seconds=self.settings.whale_monitoring_interval_minutes * 60,
+            )
+            
+            # Daily: Update trader profiles and rankings
+            self.scheduler.add_periodic_task(
+                task_id="trader_profile_updates",
+                func=self._update_trader_profiles,
+                interval_seconds=86400,  # 24 hours
+            )
+            
+            # NEW: Historical whale snapshot collection (every 6 hours)
+            self.scheduler.add_periodic_task(
+                task_id="whale_snapshot_collection",
+                func=self._collect_whale_snapshots,
+                interval_seconds=21600,  # 6 hours
+            )
+            
+            # NEW: Trader performance history (daily at 2 AM UTC)
+            # Note: This uses daily interval, actual time alignment happens in the task
+            self.scheduler.add_periodic_task(
+                task_id="trader_performance_history",
+                func=self._save_trader_performance_history,
+                interval_seconds=86400,  # 24 hours
+            )
+            
+            logger.info("whale_monitoring_tasks_scheduled", 
+                       includes_historical_tracking=True)
+
+        logger.info("scheduled_tasks_setup_completed")
+
+    async def run(self) -> None:
+        """Run the main trading loop."""
+        logger.info("trading_orchestrator_starting")
+
+        try:
+            # Startup
+            await self.lifecycle.startup()
+
+            # Start orderbook streaming if enabled
+            if self.orderbook_streaming:
+                try:
+                    await self.orderbook_streaming.start()
+                    logger.info("orderbook_streaming_started")
+                except Exception as e:
+                    logger.error("orderbook_streaming_start_failed", error=str(e), exc_info=True)
+                    # Continue without orderbook streaming
+
+            self.running = True
+            await self.event_bus.publish(
+                EventType.SYSTEM_STARTED,
+                {"timestamp": datetime.utcnow().isoformat()},
+                source="orchestrator",
+            )
+
+            logger.info("trading_orchestrator_started")
+
+            # Main loop
+            while self.running:
+                loop_start = datetime.utcnow()
+
+                try:
+                    # Run trading cycle
+                    await self._trading_cycle()
+
+                    # Calculate loop duration
+                    loop_duration = (datetime.utcnow() - loop_start).total_seconds()
+
+                    # Log loop completion
+                    logger.debug(
+                        "trading_loop_iteration_completed",
+                        duration_seconds=loop_duration,
+                    )
+
+                    # Wait before next iteration
+                    await asyncio.sleep(self.loop_interval)
+
+                except asyncio.CancelledError:
+                    logger.info("trading_loop_cancelled")
+                    break
+                except Exception as e:
+                    logger.error(
+                        "trading_loop_error",
+                        error=str(e),
+                        exc_info=True,
+                    )
+                    await self.event_bus.publish(
+                        EventType.ERROR,
+                        {"error": str(e), "source": "trading_loop"},
+                        source="orchestrator",
+                    )
+                    # Continue running despite errors
+                    await asyncio.sleep(self.loop_interval)
+
+        finally:
+            # Shutdown
+            self.running = False
+            await self.lifecycle.shutdown()
+            await self.event_bus.publish(
+                EventType.SYSTEM_STOPPED,
+                {"timestamp": datetime.utcnow().isoformat()},
+                source="orchestrator",
+            )
+            logger.info("trading_orchestrator_stopped")
+
+    async def _trading_cycle(self) -> None:
+        """Execute one trading cycle."""
+        # Note: Scheduled tasks run independently, but we can also
+        # trigger them here if needed for immediate execution
+
+        # Check if we should run market discovery
+        if self._should_discover_markets():
+            await self._discover_markets()
+
+        # Check if we should generate signals
+        if self._should_generate_signals():
+            await self._generate_signals_and_execute()
+
+        # Check if we should monitor resolutions
+        if self._should_check_resolutions():
+            await self._monitor_resolutions()
+
+    def _should_discover_markets(self) -> bool:
+        """Check if market discovery should run."""
+        if not self.last_market_discovery:
+            return True
+        return datetime.utcnow() - self.last_market_discovery >= self.market_discovery_interval
+
+    def _should_generate_signals(self) -> bool:
+        """Check if signal generation should run."""
+        if not self.last_signal_generation:
+            return True
+        return datetime.utcnow() - self.last_signal_generation >= self.signal_generation_interval
+
+    def _should_check_resolutions(self) -> bool:
+        """Check if resolution monitoring should run."""
+        if not self.last_resolution_check:
+            return True
+        return datetime.utcnow() - self.last_resolution_check >= self.resolution_check_interval
+
+    async def _discover_markets(self) -> None:
+        """Discover new markets."""
+        logger.info("market_discovery_started")
+        try:
+            # Run in thread since it's sync
+            count = await asyncio.to_thread(
+                self.market_discovery.discover_markets,
+                status="open",
+                limit=100,
+                incremental=True,
+            )
+
+            self.last_market_discovery = datetime.utcnow()
+
+            # Subscribe to orderbook updates for discovered markets
+            if self.orderbook_streaming and count > 0:
+                await self._subscribe_to_active_markets()
+
+            await self.event_bus.publish(
+                EventType.MARKET_DISCOVERED,
+                {"count": count, "timestamp": self.last_market_discovery.isoformat()},
+                source="orchestrator",
+            )
+
+            logger.info("market_discovery_completed", count=count)
+
+        except Exception as e:
+            logger.error("market_discovery_failed", error=str(e), exc_info=True)
+            await self.event_bus.publish(
+                EventType.ERROR,
+                {"error": str(e), "source": "market_discovery"},
+                source="orchestrator",
+            )
+
+    async def _subscribe_to_active_markets(self) -> None:
+        """Subscribe to orderbook updates for active markets."""
+        if not self.orderbook_streaming:
+            return
+
+        try:
+            # Get active markets from database
+            with self.database.session() as session:
+                market_repo = MarketRepository(session)
+                # Get open markets (limit to avoid overwhelming the system)
+                from polytrader.data.storage.models import MarketModel
+                active_markets = session.query(MarketModel).filter(
+                    MarketModel.status == "open"
+                ).limit(50).all()
+
+                subscribed_count = 0
+                for market in active_markets:
+                    # Get outcomes for this market
+                    from polytrader.data.storage.repositories import OutcomeRepository
+                    outcome_repo = OutcomeRepository(session)
+                    outcomes = outcome_repo.get_by_market(market.id)
+
+                    # Subscribe to each outcome's orderbook
+                    for outcome in outcomes:
+                        key = (market.id, outcome.id)
+                        if key not in self.orderbook_streaming.subscribed_markets:
+                            self.orderbook_streaming.subscribe_orderbook(market.id, outcome.id)
+                            subscribed_count += 1
+
+                logger.info("orderbook_markets_subscribed", count=subscribed_count)
+
+        except Exception as e:
+            logger.error("orderbook_subscription_failed", error=str(e), exc_info=True)
+
+    async def _discover_markets_task(self) -> None:
+        """Scheduled task for market discovery."""
+        await self._discover_markets()
+
+    async def _generate_signals_and_execute(self) -> None:
+        """Generate signals and execute trades."""
+        logger.info("signal_generation_started")
+
+        try:
+            # Get account equity from account service
+            try:
+                account = self.account_service.get_account("default")
+                account_equity = account.equity
+            except Exception as e:
+                logger.warning("failed_to_get_account_equity", error=str(e), using_default=True)
+                # Fallback to default if account not found
+                account_equity = Decimal("10000")
+
+            # Plan trades (runs in thread since it's sync)
+            orders = await asyncio.to_thread(
+                self.trade_planner.plan_trades,
+                account_equity=account_equity,
+                max_trades=10,
+                min_signal_strength=0.6,
+            )
+
+            self.last_signal_generation = datetime.utcnow()
+
+            if orders:
+                logger.info("orders_planned", count=len(orders))
+
+                # Get markets for execution
+                markets = {}
+                with self.database.session() as session:
+                    market_repo = MarketRepository(session)
+                    for order in orders:
+                        if order.market_id:
+                            db_market = market_repo.get(order.market_id)
+                            if db_market:
+                                # Convert to Market model
+                                from polytrader.core.models_polymarket import Market, MarketStatus, MarketType
+                                market = Market(
+                                    id=db_market.id,
+                                    slug=db_market.slug,
+                                    question=db_market.question,
+                                    description=db_market.description,
+                                    category=db_market.category,
+                                    status=MarketStatus(db_market.status),
+                                    market_type=MarketType(db_market.market_type) if db_market.market_type else None,
+                                    start_date=db_market.start_date,
+                                    end_date=db_market.end_date,
+                                    resolution_date=db_market.resolution_date,
+                                    resolved_outcome_id=db_market.resolved_outcome_id,
+                                    volume_total=db_market.volume_total,
+                                    volume_24h=db_market.volume_24h,
+                                    liquidity=db_market.liquidity,
+                                )
+                                markets[order.market_id] = market
+
+                # Execute orders
+                executed_orders = await asyncio.to_thread(
+                    self.trade_planner.execute_planned_trades,
+                    orders=orders,
+                    markets=markets,
+                )
+
+                logger.info("orders_executed", count=len(executed_orders))
+
+                # PHASE 1: Track trade outcomes with autonomous monitoring
+                await self._track_trade_outcomes(executed_orders)
+
+                # Publish events
+                for order in executed_orders:
+                    await self.event_bus.publish(
+                        EventType.ORDER_SUBMITTED,
+                        {
+                            "order_id": str(order.id) if order.id else None,
+                            "market_id": order.market_id,
+                            "outcome_id": order.outcome_id,
+                        },
+                        source="orchestrator",
+                    )
+
+            await self.event_bus.publish(
+                EventType.SIGNAL_GENERATED,
+                {"count": len(orders), "timestamp": self.last_signal_generation.isoformat()},
+                source="orchestrator",
+            )
+
+            logger.info("signal_generation_completed", orders_planned=len(orders))
+
+        except Exception as e:
+            logger.error("signal_generation_failed", error=str(e), exc_info=True)
+            await self.event_bus.publish(
+                EventType.ERROR,
+                {"error": str(e), "source": "signal_generation"},
+                source="orchestrator",
+            )
+
+    async def _generate_signals_task(self) -> None:
+        """Scheduled task for signal generation."""
+        await self._generate_signals_and_execute()
+
+    async def _monitor_resolutions(self) -> None:
+        """Monitor market resolutions."""
+        logger.info("resolution_monitoring_started")
+
+        try:
+            # Get markets that are pending resolution
+            pending_market_ids = await asyncio.to_thread(
+                self.resolution_monitor.get_pending_resolutions
+            )
+
+            # Also check some open markets (in case status changed)
+            with self.database.session() as session:
+                market_repo = MarketRepository(session)
+                open_markets = market_repo.list_open(limit=50)
+                open_market_ids = [m.id for m in open_markets]
+
+            # Combine and deduplicate
+            market_ids = list(set(pending_market_ids + open_market_ids))
+
+            if market_ids:
+                # Run in thread since it's sync
+                resolved_count = await asyncio.to_thread(
+                    self.resolution_monitor.monitor_resolutions,
+                    market_ids=market_ids,
+                )
+
+                self.last_resolution_check = datetime.utcnow()
+
+                if resolved_count > 0:
+                    logger.info("markets_resolved", count=resolved_count)
+                    await self.event_bus.publish(
+                        EventType.MARKET_RESOLVED,
+                        {"count": resolved_count, "timestamp": self.last_resolution_check.isoformat()},
+                        source="orchestrator",
+                    )
+
+            logger.info("resolution_monitoring_completed", checked=len(market_ids))
+
+        except Exception as e:
+            logger.error("resolution_monitoring_failed", error=str(e), exc_info=True)
+            await self.event_bus.publish(
+                EventType.ERROR,
+                {"error": str(e), "source": "resolution_monitoring"},
+                source="orchestrator",
+            )
+
+    async def _monitor_resolutions_task(self) -> None:
+        """Scheduled task for resolution monitoring."""
+        await self._monitor_resolutions()
+
+    async def _health_check_task(self) -> None:
+        """Scheduled task for health checks."""
+        health = await self.lifecycle.check_health()
+        await self.event_bus.publish(
+            EventType.HEALTH_CHECK,
+            health,
+            source="orchestrator",
+        )
+
+    async def _update_position_prices_task(self) -> None:
+        """Scheduled task for updating position prices."""
+        try:
+            from polytrader.execution.polymarket.position_price_update import PositionPriceUpdateService
+
+            service = PositionPriceUpdateService(database=self.database)
+            updated = await asyncio.to_thread(service.update_all_positions)
+
+            if updated > 0:
+                # Trigger equity recalculation after price updates
+                await self._refresh_equity_task()
+
+            logger.debug("position_prices_updated", count=updated)
+
+        except Exception as e:
+            logger.error("position_price_update_failed", error=str(e), exc_info=True)
+
+    async def _reconcile_orders_task(self) -> None:
+        """Scheduled task for order reconciliation."""
+        try:
+            from polytrader.execution.polymarket.order_reconciliation import OrderReconciliationService
+
+            service = OrderReconciliationService(database=self.database)
+            reconciled = await asyncio.to_thread(service.reconcile_pending_orders)
+
+            if reconciled > 0:
+                logger.info("orders_reconciled", count=reconciled)
+
+        except Exception as e:
+            logger.error("order_reconciliation_failed", error=str(e), exc_info=True)
+
+    async def _refresh_equity_task(self) -> None:
+        """Scheduled task for refreshing account equity."""
+        try:
+            equity = await asyncio.to_thread(self.account_service.calculate_equity, "default")
+
+            # Update account equity
+            await asyncio.to_thread(
+                self.account_service.update_equity,
+                "default",
+                equity,
+                reason="Periodic equity refresh",
+            )
+
+            logger.debug("equity_refreshed", equity=str(equity))
+
+        except Exception as e:
+            logger.error("equity_refresh_failed", error=str(e), exc_info=True)
+
+    async def _sync_positions_task(self) -> None:
+        """Scheduled task for position synchronization with broker."""
+        try:
+            from polytrader.execution.polymarket.position_sync import PositionSyncService
+
+            service = PositionSyncService(database=self.database)
+            stats = await asyncio.to_thread(service.sync_positions_from_broker)
+
+            if stats.get("synced", 0) > 0:
+                logger.info("positions_synced", **stats)
+                # Refresh equity after sync
+                await self._refresh_equity_task()
+
+        except Exception as e:
+            logger.error("position_sync_failed", error=str(e), exc_info=True)
+
+    async def _reconcile_account_task(self) -> None:
+        """Scheduled task for account reconciliation."""
+        try:
+            from polytrader.core.account_reconciliation import AccountReconciliationService
+
+            service = AccountReconciliationService(database=self.database)
+            report = await asyncio.to_thread(service.reconcile, "default")
+
+            if not report.is_balanced:
+                logger.warning(
+                    "account_reconciliation_discrepancy",
+                    account_id=report.account_id,
+                    balance_discrepancy=str(report.balance_discrepancy),
+                    equity_discrepancy=str(report.equity_discrepancy),
+                )
+            else:
+                logger.info("account_reconciliation_passed", account_id=report.account_id)
+
+        except Exception as e:
+            logger.error("account_reconciliation_failed", error=str(e), exc_info=True)
+
+    async def _check_drawdown_protection_task(self) -> None:
+        """Scheduled task for drawdown protection monitoring."""
+        try:
+            from polytrader.risk.polymarket.max_drawdown_protector import MaximumDrawdownProtector
+
+            drawdown_protector = MaximumDrawdownProtector(
+                account_service=self.account_service,
+                execution_service=self.execution_service,
+                database=self.database,
+                account_id="default",
+            )
+
+            # Check and protect
+            drawdown_state = await asyncio.to_thread(drawdown_protector.check_and_protect)
+
+            # Log if in warning or breach state
+            if drawdown_state.status.value in ["warning", "breached", "cooldown"]:
+                logger.warning(
+                    "drawdown_protection_active",
+                    status=drawdown_state.status.value,
+                    current_drawdown=drawdown_state.current_drawdown,
+                    threshold=drawdown_state.max_drawdown_threshold,
+                )
+
+                # Emit event
+                await self.event_bus.publish(
+                    EventType.ERROR,
+                    {
+                        "type": "drawdown_protection",
+                        "status": drawdown_state.status.value,
+                        "current_drawdown": drawdown_state.current_drawdown,
+                        "threshold": drawdown_state.max_drawdown_threshold,
+                    },
+                    source="drawdown_protector",
+                )
+
+        except Exception as e:
+            logger.error("drawdown_protection_check_failed", error=str(e), exc_info=True)
+
+    async def _track_trade_outcomes(self, executed_orders: list) -> None:
+        """Track trade outcomes with autonomous monitoring system.
+        
+        Converts executed orders to TradeOutcome format and tracks them
+        with the autonomous monitoring system for performance analysis.
+        
+        Args:
+            executed_orders: List of executed Order objects.
+        """
+        if not executed_orders or not self.autonomous_system:
+            return
+        
+        try:
+            # Import TradeOutcome
+            from polytrader.signals.polymarket.strategies.base_strategy import TradeOutcome
+            from polytrader.core.models import Signal
+            from polytrader.core.types import SignalDirection, OrderStatus
+            
+            # Process each executed order
+            for order in executed_orders:
+                # Only track filled or partially filled orders
+                if order.status not in [OrderStatus.FILLED, OrderStatus.PARTIALLY_FILLED]:
+                    continue
+                
+                # Get strategy name from signal or metadata
+                strategy_name = "unknown"
+                signal = None
+                
+                # Try to extract strategy from order metadata or signal
+                if hasattr(order, 'metadata') and order.metadata:
+                    strategy_name = order.metadata.get('strategy', 'unknown')
+                
+                # Try to get signal from order
+                if hasattr(order, 'signal') and order.signal:
+                    signal = order.signal
+                    if hasattr(signal, 'source'):
+                        strategy_name = signal.source or strategy_name
+                else:
+                    # Create a dummy signal for tracking
+                    signal = Signal(
+                        market_id=order.market_id or "unknown",
+                        outcome_id=order.outcome_id or "unknown",
+                        direction=SignalDirection.LONG if order.side.name == "BUY" else SignalDirection.SHORT,
+                        strength=0.7,  # Default strength
+                        source=strategy_name,
+                    )
+                
+                # Calculate PnL (will be updated later when position closes)
+                # For now, use filled quantity * price as a proxy
+                filled_qty = order.filled_quantity or order.quantity
+                pnl = 0.0  # Will be calculated when position is closed
+                
+                # Create TradeOutcome
+                outcome = TradeOutcome(
+                    market_id=order.market_id or "unknown",
+                    outcome_id=order.outcome_id or "unknown",
+                    signal=signal,
+                    entry_price=float(order.price or 0.5),
+                    exit_price=float(order.price or 0.5),  # Same for now
+                    pnl=pnl,
+                    was_profitable=True,  # Assume profitable for now (will update later)
+                )
+                
+                # Track with autonomous system
+                self.autonomous_system.on_trade_completed(strategy_name, outcome)
+                
+                logger.debug(
+                    "trade_outcome_tracked",
+                    strategy=strategy_name,
+                    order_id=order.id,
+                    market_id=order.market_id,
+                )
+        
+        except Exception as e:
+            logger.warning(
+                "trade_outcome_tracking_failed",
+                error=str(e),
+                exc_info=True,
+            )
+    
+    async def _monitor_whale_positions(self) -> None:
+        """Monitor whale position changes (scheduled task)."""
+        try:
+            from decimal import Decimal
+            from polytrader.analytics.factors.whale_position_monitor import WhalePositionMonitor
+            
+            logger.info("whale_monitoring_starting")
+            
+            async with self.database.session() as session:
+                monitor = WhalePositionMonitor(session)
+                changes = await monitor.monitor_all_whales(
+                    alert_threshold=Decimal(str(self.settings.whale_alert_threshold_usd))
+                )
+                
+                # Publish events for significant changes
+                for whale_addr, whale_changes in changes.items():
+                    for change in whale_changes:
+                        if change.significance in ['high', 'critical']:
+                            if self.event_bus:
+                                await self.event_bus.publish(
+                                    EventType.ANOMALY_DETECTED,
+                                    data={
+                                        'type': 'whale_position_change',
+                                        'market_id': change.market_id,
+                                        'whale': whale_addr[:10],
+                                        'change': change.change_type,
+                                        'value': float(change.value_delta),
+                                        'significance': change.significance,
+                                    },
+                                    source="whale_monitor",
+                                )
+                
+                logger.info(
+                    "whale_monitoring_completed",
+                    whales_with_changes=len(changes),
+                    total_changes=sum(len(c) for c in changes.values())
+                )
+                
+        except Exception as e:
+            logger.error("whale_monitoring_failed", error=str(e), exc_info=True)
+    
+    async def _update_trader_profiles(self) -> None:
+        """Update trader profiles and rankings (scheduled task)."""
+        try:
+            from polytrader.analytics.factors.trader_profiler import TraderProfiler
+            
+            logger.info("trader_profile_update_starting")
+            
+            async with self.database.session() as session:
+                profiler = TraderProfiler(session)
+                updated_count = await profiler.update_all_trader_profiles(lookback_days=90)
+                
+                logger.info(
+                    "trader_profile_update_completed",
+                    profiles_updated=updated_count
+                )
+                
+        except Exception as e:
+            logger.error("trader_profile_update_failed", error=str(e), exc_info=True)
+    
+    async def _collect_whale_snapshots(self) -> None:
+        """Collect whale position snapshots for historical tracking (scheduled task - every 6 hours)."""
+        try:
+            from polytrader.analytics.factors.whale_position_monitor import WhalePositionMonitor
+            from polytrader.data.polymarket.data_client import DataClient
+            
+            logger.info("whale_snapshot_collection_starting")
+            
+            async with self.database.session() as session:
+                data_client = DataClient()
+                monitor = WhalePositionMonitor(session, data_client)
+                
+                # Collect snapshots for all tracked whales
+                stats = await monitor.save_historical_snapshots(
+                    whale_addresses=None,  # Uses all discovered whales
+                    limit_per_whale=100
+                )
+                
+                logger.info(
+                    "whale_snapshot_collection_completed",
+                    whales_processed=stats.get("whales_processed", 0),
+                    positions_saved=stats.get("total_positions_saved", 0),
+                    errors=stats.get("errors", 0)
+                )
+                
+        except Exception as e:
+            logger.error("whale_snapshot_collection_failed", error=str(e), exc_info=True)
+    
+    async def _save_trader_performance_history(self) -> None:
+        """Save daily trader performance history snapshot (scheduled task - daily)."""
+        try:
+            from polytrader.analytics.factors.performance_ranker import PerformanceRanker
+            
+            logger.info("trader_performance_history_starting")
+            
+            async with self.database.session() as session:
+                ranker = PerformanceRanker(session)
+                
+                # Calculate rankings and save history
+                rankings = await ranker.calculate_all_rankings(save_history=True)
+                
+                logger.info(
+                    "trader_performance_history_completed",
+                    rankings_calculated=rankings,
+                    history_saved=rankings.get("history_saved", 0)
+                )
+                
+        except Exception as e:
+            logger.error("trader_performance_history_failed", error=str(e), exc_info=True)
+
+    async def stop(self) -> None:
+        """Stop the orchestrator."""
+        logger.info("trading_orchestrator_stopping")
+        self.running = False
+
+        # Stop orderbook streaming if enabled
+        if self.orderbook_streaming:
+            try:
+                await self.orderbook_streaming.stop()
+                logger.info("orderbook_streaming_stopped")
+            except Exception as e:
+                logger.error("orderbook_streaming_stop_failed", error=str(e))
+
+    def get_state(self) -> dict[str, any]:  # type: ignore[type-arg]
+        """Get orchestrator state.
+
+        Returns:
+            Dictionary with orchestrator state.
+        """
+        return {
+            "running": self.running,
+            "loop_interval": self.loop_interval,
+            "last_market_discovery": self.last_market_discovery.isoformat() if self.last_market_discovery else None,
+            "last_signal_generation": self.last_signal_generation.isoformat() if self.last_signal_generation else None,
+            "last_resolution_check": self.last_resolution_check.isoformat() if self.last_resolution_check else None,
+            "scheduled_tasks": self.scheduler.get_task_count(),
+            "event_count": self.event_bus.get_event_count(),
+            "lifecycle_state": self.lifecycle.get_state().value,
+            "uptime_seconds": self.lifecycle.get_uptime(),
+        }
