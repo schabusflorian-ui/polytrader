@@ -63,9 +63,9 @@ if [ "$RUN_INTEGRATION" = true ]; then
     echo ""
     
     if [ "$VERBOSE" = true ]; then
-        python scripts/test_microstructure_integration.py
+        pytest tests/integration/test_microstructure_integration.py -v
     else
-        python scripts/test_microstructure_integration.py 2>&1 | grep -E "(PASS|FAIL|TEST SUMMARY|Total Tests|🎉|⚠️|❌)"
+        pytest tests/integration/test_microstructure_integration.py -v 2>&1 | grep -E "(PASS|FAIL|passed|failed|error|ERROR)"
     fi
     
     INTEGRATION_EXIT_CODE=$?

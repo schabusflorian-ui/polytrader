@@ -73,12 +73,6 @@ class TradingOrchestrator:
         # Initialize services
         self.market_discovery = MarketDiscoveryService(database=self.database)
         
-        # Initialize TradePlanner with unified signals if enabled
-        self.trade_planner = TradePlanner(
-            database=self.database,
-            enable_unified_signals=self.settings.use_unified_signals,
-        )
-        
         # Lazy import to avoid circular dependency
         from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
         self.execution_service = PolymarketExecutionService(database=self.database)
@@ -97,6 +91,16 @@ class TradingOrchestrator:
                 streaming_service=self.orderbook_streaming,
             )
             logger.info("orderbook_streaming_initialized")
+        
+        # Initialize TradePlanner with unified signals and orderbook analyzer
+        self.trade_planner = TradePlanner(
+            database=self.database,
+            enable_unified_signals=self.settings.use_unified_signals,
+            orderbook_analyzer=self.orderbook_analyzer,
+        )
+        
+        if self.orderbook_analyzer:
+            logger.info("trade_planner_initialized_with_orderbook_analyzer")
 
         # Initialize intelligence orchestrator (lazy import to avoid circular dependency)
         self.intelligence = None
@@ -122,6 +126,18 @@ class TradingOrchestrator:
                 execution_service=self.execution_service,
             )
             logger.info("risk_monitoring_initialized")
+
+        # Initialize strategy health monitoring
+        from polytrader.signals.polymarket.strategy_health import StrategyHealthMonitor
+        self.strategy_health_monitor = StrategyHealthMonitor(
+            database=self.database,
+            persist_to_db=True,
+            error_threshold=5,
+            error_window_seconds=60,
+            latency_threshold_ms=1000.0,
+            circuit_breaker_timeout_seconds=300,
+        )
+        logger.info("strategy_health_monitor_initialized")
 
         # State tracking
         self.running = False
