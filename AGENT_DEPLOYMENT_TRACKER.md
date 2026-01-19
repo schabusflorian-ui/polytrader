@@ -1,0 +1,450 @@
+# Agent Deployment Tracker
+
+**Purpose**: Central tracking document for all agent features, their deployment status, and rollout requirements.
+
+**Last Updated**: 2026-01-19
+
+---
+
+## How to Use This Document
+
+### For Agent Developers
+
+**Add your feature using this one sentence**:
+
+> "Add your agent feature to `AGENT_DEPLOYMENT_TRACKER.md` under the template section with: Agent name, deployment status, feature flags, what's deployed, what's pending, and rollout steps."
+
+**Template** (copy this):
+
+```markdown
+### Agent XX: [Feature Name]
+
+**Status**: [Deployed/Partially Deployed/Not Deployed]  
+**Feature Flag**: `[FLAG_NAME]` (default: [ON/OFF])  
+**Risk Level**: [MINIMAL/LOW/MEDIUM/HIGH]
+
+**What's Deployed**:
+- Component 1
+- Component 2
+
+**What's Pending**:
+- [ ] Task 1
+- [ ] Task 2
+
+**To Enable**:
+```bash
+export [FLAG_NAME]=true
+systemctl restart polytrader-api
+```
+
+**Monitoring**:
+```bash
+# Check command here
+```
+
+**Rollback**:
+```bash
+export [FLAG_NAME]=false
+systemctl restart polytrader-api
+```
+```
+
+---
+
+## Deployed Agents
+
+### Agent 17: Unified Signals (Multi-Source Fusion Engine)
+
+**Status**: ✅ Deployed to GitHub (Branch: `readme-setup`)  
+**Feature Flag**: `USE_UNIFIED_SIGNALS` (default: OFF)  
+**Risk Level**: MINIMAL (backward compatible, flag-controlled)
+
+**What's Deployed**:
+- ✅ 9 core signal processing components
+- ✅ 4 integration files (TradePlanner, TradingOrchestrator, API)
+- ✅ 2 database tables (`unified_signals`, `signal_outcomes`)
+- ✅ 5 REST API endpoints
+- ✅ 3 test suites (25+ test cases)
+- ✅ 10 documentation guides
+- ✅ Database migration executed
+
+**What's Pending**:
+- [ ] Pull Request created and merged
+- [ ] Week 1 shadow mode validation
+- [ ] Week 2 enable with training mode
+- [ ] Week 3-4 full deployment
+- [ ] After 30 days: Enable adaptive weighting
+
+**To Enable** (Week 2+):
+```bash
+export USE_UNIFIED_SIGNALS=true
+export UNIFIED_SIGNALS_TRAINING_MODE=true  # 50% position sizes
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+```
+
+**Monitoring**:
+```bash
+# Check signal generation
+psql -d polytrader -c "SELECT COUNT(*), signal_quality FROM unified_signals WHERE created_at > NOW() - INTERVAL '1h' GROUP BY signal_quality;"
+
+# Monitor latency
+tail -f logs/polytrader.log | grep "unified_signal_generated"
+
+# Check performance
+curl http://localhost:8000/api/unified-signals/performance/summary | jq
+```
+
+**Rollback**:
+```bash
+export USE_UNIFIED_SIGNALS=false
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+```
+
+**Documentation**: `AGENT_17_FINAL_SUMMARY.md`, `DEPLOYMENT_READINESS_REPORT.md`
+
+---
+
+### Agent Backtest: Production-Ready Backtest Engine with CLI
+
+**Status**: ✅ Deployed to GitHub  
+**Feature Flag**: N/A (CLI tool, not runtime feature)  
+**Risk Level**: MINIMAL (standalone tool, no production impact)
+
+**What's Deployed**:
+- ✅ CLI tool with 6 commands (run, list-strategies, view, export, compare, batch)
+- ✅ Market resolution integration with P&L calculation
+- ✅ Strategy comparison with rankings and visualizations
+- ✅ Complete visualizations (rolling metrics, Monte Carlo fan, heatmaps, benchmark)
+- ✅ Batch backtest runner with parallel execution
+- ✅ Result persistence and HTML report generation
+- ✅ Resolution metrics tracking (`resolutions_processed`, `resolution_pnl`)
+- ✅ 19 backtest module files
+
+**What's Pending**:
+- [ ] Strategy registration by strategy agent (required for CLI discovery)
+- [ ] Historical data availability by data agent (required for accurate backtests)
+- [ ] API endpoints by API agent (optional, for frontend integration)
+- [ ] Integration testing with real market data
+- [ ] Example backtest configurations
+
+**To Use CLI**:
+```bash
+# List available strategies
+python scripts/backtest_cli.py backtest list-strategies
+
+# Run a backtest
+python scripts/backtest_cli.py backtest run \
+  --strategy <strategy_name> \
+  --start 2024-01-01 \
+  --end 2024-12-31 \
+  --capital 10000
+
+# View results
+python scripts/backtest_cli.py backtest view <result_id>
+
+# Compare strategies
+python scripts/backtest_cli.py backtest compare --results id1,id2,id3
+
+# Batch execution
+python scripts/backtest_cli.py backtest batch \
+  --strategies Strategy1,Strategy2 \
+  --start 2024-01-01 \
+  --end 2024-12-31
+```
+
+**Monitoring**:
+```bash
+# Check backtest results
+ls ~/.polytrader/backtest_results/
+
+# View generated reports
+ls ~/.polytrader/backtest_reports/
+
+# Test CLI
+python scripts/backtest_cli.py backtest list-strategies
+```
+
+**Dependencies**:
+- **Strategy Agent**: Must register strategies in StrategyRegistry for CLI discovery
+- **Data Agent**: Must provide historical OHLCV bars and market resolution dates
+- **API Agent**: (Optional) Build REST endpoints for frontend integration
+
+**Documentation**: 
+- `docs/BACKTEST_CLI_USAGE.md`
+- `docs/BACKTEST_PRODUCTION_READY.md`
+- `docs/AGENT_PROMPTS.md`
+
+---
+
+## Template for New Agents
+
+### Agent XX: [Feature Name]
+
+**Status**: [Deployed/Partially Deployed/Not Deployed]  
+**Feature Flag**: `[FLAG_NAME]` (default: [ON/OFF])  
+**Risk Level**: [MINIMAL/LOW/MEDIUM/HIGH]
+
+**What's Deployed**:
+- Component 1
+- Component 2
+- Component 3
+
+**What's Pending**:
+- [ ] Pending task 1
+- [ ] Pending task 2
+- [ ] Pending task 3
+
+**To Enable**:
+```bash
+export [FLAG_NAME]=true
+systemctl restart [service-name]
+```
+
+**Monitoring**:
+```bash
+# Monitoring commands
+tail -f logs/polytrader.log | grep "[feature_name]"
+```
+
+**Rollback**:
+```bash
+export [FLAG_NAME]=false
+systemctl restart [service-name]
+```
+
+**Documentation**: `[DOC_FILE_NAME].md`
+
+---
+
+## Deployment Status Legend
+
+| Symbol | Meaning |
+|--------|---------|
+| ✅ | Fully deployed and working |
+| 🟡 | Partially deployed |
+| ⏳ | Pending deployment |
+| 🔴 | Blocked or needs attention |
+| 🧪 | In testing/validation |
+
+---
+
+## Global Deployment Checklist
+
+### Pre-Deployment
+- [ ] Code implemented and tested
+- [ ] Documentation created
+- [ ] Database migrations ready (if needed)
+- [ ] Feature flag added to config
+- [ ] Default state set to OFF
+- [ ] Rollback procedure documented
+- [ ] Code committed to git
+- [ ] Changes pushed to GitHub
+
+### Deployment
+- [ ] Pull Request created
+- [ ] Code reviewed by team
+- [ ] PR merged to main branch
+- [ ] Deployed to production
+
+### Post-Deployment
+- [ ] Shadow mode validation (Week 1)
+- [ ] Feature enabled for testing (Week 2)
+- [ ] Performance monitoring
+- [ ] Full rollout (Week 3-4)
+- [ ] Optimization (ongoing)
+
+---
+
+## Feature Flag Registry
+
+Centralized list of all feature flags:
+
+| Flag Name | Default | Agent | Purpose | Risk |
+|-----------|---------|-------|---------|------|
+| `USE_UNIFIED_SIGNALS` | OFF | Agent 17 | Multi-source signal fusion | MINIMAL |
+| `UNIFIED_SIGNALS_TRAINING_MODE` | ON | Agent 17 | 50% position sizing for testing | MINIMAL |
+| N/A | N/A | Backtest | CLI tool (no runtime flag) | MINIMAL |
+| | | | | |
+| _Add your flag here_ | | | | |
+
+---
+
+## Rollout Timeline Template
+
+### Week 1: Shadow Mode
+- Deploy with feature flag OFF
+- System runs normally
+- Monitor for any issues
+- Validate stability
+
+### Week 2: Initial Enable
+- Enable feature flag
+- Start with reduced size/scope
+- Monitor closely
+- Collect performance data
+
+### Week 3-4: Scale Up
+- Increase to full capacity
+- Compare performance metrics
+- Validate improvements
+- Address any issues
+
+### After 30 Days: Optimize
+- Analyze collected data
+- Tune parameters
+- Enable advanced features
+- Performance optimization
+
+---
+
+## Common Monitoring Commands
+
+### System Health
+```bash
+# Check overall system health
+curl http://localhost:8000/health
+
+# Check for errors
+tail -f logs/polytrader.log | grep -i error
+
+# Check API status
+curl http://localhost:8000/api/metrics
+```
+
+### Database Queries
+```bash
+# Check recent activity
+psql -d polytrader -c "SELECT table_name, pg_size_pretty(pg_total_relation_size(schemaname||'.'||tablename)) AS size FROM pg_tables WHERE schemaname = 'public' ORDER BY pg_total_relation_size(schemaname||'.'||tablename) DESC LIMIT 10;"
+
+# Check table row counts
+psql -d polytrader -c "SELECT schemaname,relname,n_live_tup FROM pg_stat_user_tables ORDER BY n_live_tup DESC;"
+```
+
+### Service Management
+```bash
+# Restart services
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+
+# Check service status
+systemctl status polytrader-api
+systemctl status polytrader-trading-loop
+
+# View service logs
+journalctl -u polytrader-api -f
+journalctl -u polytrader-trading-loop -f
+```
+
+---
+
+## Risk Assessment Guidelines
+
+### MINIMAL Risk
+- Feature flag controlled
+- Backward compatible
+- No breaking changes
+- Instant rollback available
+- Default state: OFF
+
+### LOW Risk
+- Feature flag controlled
+- Mostly backward compatible
+- Minor breaking changes possible
+- Rollback available
+- Default state: OFF
+
+### MEDIUM Risk
+- Limited feature flag control
+- Some breaking changes
+- Rollback requires effort
+- Testing required
+- Default state: OFF
+
+### HIGH Risk
+- No feature flag
+- Breaking changes
+- Difficult rollback
+- Extensive testing required
+- Coordinate with team
+
+---
+
+## Quick Reference
+
+### Add Your Agent Feature
+
+**One sentence to add your feature**:
+
+> "Add your agent feature to `AGENT_DEPLOYMENT_TRACKER.md` under the template section with: Agent name, deployment status, feature flags, what's deployed, what's pending, and rollout steps."
+
+**Steps**:
+1. Copy the template from "Template for New Agents" section
+2. Fill in your agent's details
+3. Add to "Deployed Agents" section (if deployed) or create new section
+4. Update "Feature Flag Registry" table
+5. Commit and push changes
+
+### Enable a Feature
+
+```bash
+# 1. Set feature flag
+export FEATURE_FLAG_NAME=true
+
+# 2. Restart services
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+
+# 3. Monitor
+tail -f logs/polytrader.log | grep "feature_name"
+
+# 4. Check performance
+curl http://localhost:8000/api/metrics | jq
+```
+
+### Rollback a Feature
+
+```bash
+# 1. Disable feature flag
+export FEATURE_FLAG_NAME=false
+
+# 2. Restart services
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+
+# 3. Verify rollback
+tail -f logs/polytrader.log | grep -i error
+```
+
+---
+
+## Notes
+
+- **Always deploy with feature flags OFF by default**
+- **Test in shadow mode before enabling**
+- **Monitor closely for first 24-48 hours after enabling**
+- **Document rollback procedures before deployment**
+- **Coordinate with team on high-risk deployments**
+- **Update this document when deploying new features**
+
+---
+
+## Contact & Support
+
+**Questions?**
+- Check agent's documentation in project root
+- Review deployment readiness reports
+- Consult with team lead
+
+**Emergency Rollback?**
+- Disable feature flag immediately
+- Restart services
+- Check logs for errors
+- Notify team
+
+---
+
+**Last Updated**: 2026-01-19  
+**Maintained By**: All Agent Developers  
+**Location**: `/AGENT_DEPLOYMENT_TRACKER.md`
