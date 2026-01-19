@@ -363,7 +363,8 @@ class StrategyComparisonEngine:
             # Aggregate market data for regime detection
             with self.database.session() as session:
                 # Get price changes and volumes
-                query = """
+                from sqlalchemy import text
+                query = text("""
                     SELECT
                         timestamp,
                         ABS(close_price - open_price) / open_price as price_change,
@@ -371,7 +372,7 @@ class StrategyComparisonEngine:
                     FROM ohlcv
                     WHERE timestamp >= :cutoff_date
                     ORDER BY timestamp ASC
-                """
+                """)
                 
                 result = session.execute(query, {"cutoff_date": cutoff_date})
                 data = result.fetchall()

@@ -59,7 +59,7 @@ async def get_bet_performance_summary(
     strategy_name: Optional[str] = Query(None, description="Filter by strategy"),
     category: Optional[str] = Query(None, description="Filter by category"),
     days_back: int = Query(30, ge=1, le=365, description="Days to analyze"),
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     Get bet performance summary.
@@ -185,7 +185,7 @@ async def get_recent_bets(
     limit: int = Query(100, ge=1, le=500, description="Maximum results"),
     strategy_name: Optional[str] = Query(None, description="Filter by strategy"),
     winning_only: bool = Query(False, description="Show only winning bets"),
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     Get recent bet results.
@@ -234,7 +234,7 @@ async def get_bet_performance_history(
     strategy_name: Optional[str] = Query(None, description="Filter by strategy"),
     days_back: int = Query(30, ge=1, le=365, description="Days to analyze"),
     interval: str = Query("day", description="Aggregation interval (day/week)"),
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     Get bet performance history over time.

@@ -284,26 +284,26 @@ class AlternativeDataSignalGenerator:
             direction = "SELL"
             outcome_idx = 1
         
-        signal = Signal(
-            id=f"arbitrage_{market.id}_{datetime.utcnow().timestamp()}",
-            market_id=market.id,
-            outcome_id=market.outcomes[outcome_idx].id if market.outcomes else None,
-            direction=direction,
-            strength=min(1.0, abs(differential) * 10),  # Scale by differential
-            confidence=0.9,  # Very high confidence for arbitrage
-            source="alternative_data_arbitrage",
-            reasoning=f"Arbitrage opportunity on {market_opp['platform']}: "
-                     f"{abs(differential):.1%} differential. "
-                     f"Polymarket appears {'undervalued' if differential > 0 else 'overvalued'}.",
-            metadata={
+        signal = {
+            "id": f"arbitrage_{market.id}_{datetime.utcnow().timestamp()}",
+            "market_id": market.id,
+            "outcome_id": market.outcomes[outcome_idx].id if market.outcomes else None,
+            "direction": direction,
+            "strength": min(1.0, abs(differential) * 10),  # Scale by differential
+            "confidence": 0.9,  # Very high confidence for arbitrage
+            "source": "alternative_data_arbitrage",
+            "reasoning": f"Arbitrage opportunity on {market_opp['platform']}: "
+                        f"{abs(differential):.1%} differential. "
+                        f"Polymarket appears {'undervalued' if differential > 0 else 'overvalued'}.",
+            "metadata": {
                 "platform": market_opp["platform"],
                 "platform_ticker": market_opp["platform_ticker"],
                 "platform_price": market_opp["platform_price"],
                 "price_differential": differential,
                 "arbitrage_size": market_opp["arbitrage_size"],
             },
-            created_at=datetime.utcnow(),
-        )
+            "created_at": datetime.utcnow().isoformat(),
+        }
         
         logger.info("arbitrage_signal_generated",
                    market_id=market.id[:16],
@@ -319,7 +319,7 @@ class AlternativeDataSignalGenerator:
         include_breaking_news: bool = True,
         include_trending: bool = True,
         include_arbitrage: bool = True,
-    ) -> list[Signal]:
+    ) -> list[dict]:
         """
         Generate all applicable signals for a market.
         

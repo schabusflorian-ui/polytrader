@@ -63,7 +63,7 @@ class PositionCorrelation(BaseModel):
 async def get_active_positions(
     strategy_name: Optional[str] = Query(None, description="Filter by strategy"),
     category: Optional[str] = Query(None, description="Filter by category"),
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     Get all active positions.
@@ -108,7 +108,7 @@ async def get_active_positions(
 
 @router.get("/summary", response_model=PortfolioSummary)
 async def get_portfolio_summary(
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     Get portfolio summary with key metrics.
@@ -215,7 +215,7 @@ async def get_position_correlations(
     min_correlation: float = Query(0.5, ge=-1.0, le=1.0, description="Minimum correlation"),
     significant_only: bool = Query(False, description="Show only significant correlations"),
     limit: int = Query(100, ge=1, le=500, description="Maximum results"),
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     Get position correlations.
