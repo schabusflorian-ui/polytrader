@@ -786,6 +786,177 @@ kelly_integration:
 
 ---
 
+### Agent 18: UMA Resolution Intelligence
+
+**Status**: ✅ Deployed to GitHub  
+**Feature Flag**: `USE_UMA_RESOLUTION_INTELLIGENCE` (default: OFF)  
+**Risk Level**: LOW (external data source, flag-controlled, read-only)
+
+**What's Deployed**:
+- ✅ 6 core UMA intelligence components (1,800+ lines)
+  - `data_provider.py` - UMA contract & Snapshot data fetching (Web3.py, GraphQL)
+  - `dispute_monitor.py` - Dispute tracking and vote activity monitoring
+  - `resolution_risk_detector.py` - Ambiguity detection and dispute probability assessment
+  - `dispute_predictor.py` - Outcome prediction based on vote tallies and voter patterns
+  - `voter_analyzer.py` - Voter profiling, whale detection, coordination analysis
+  - `signal_generator.py` - Trading signal generation from UMA intelligence
+- ✅ 5 data models (UMADispute, UMAVoter, ResolutionRiskAssessment, etc.)
+- ✅ 5 REST API endpoints under `/api/uma/`
+- ✅ Database schema (4 tables: uma_disputes, uma_votes, uma_voters, resolution_risk_assessments)
+- ✅ Database migration (028_add_uma_intelligence_tables.sql)
+- ✅ Frontend components (UMARiskIndicator, UMAIntelligence page)
+- ✅ Integration with IntelligenceAnalyzer for resolution risk
+- ✅ Configuration file (`config/uma_settings.yaml`)
+- ✅ Test scripts and validation tools
+- ✅ Comprehensive documentation (6+ files)
+
+**What's Pending**:
+- [ ] Production RPC endpoints configured (currently using public endpoints)
+- [ ] Historical data collection (fetch past 6 months of disputes)
+- [ ] Week 1 shadow mode monitoring (track resolution predictions vs actual outcomes)
+- [ ] Week 2 enable with conservative position sizing (50% reduction on high-risk markets)
+- [ ] Snapshot API rate limiting configuration
+- [ ] Frontend route integration in navigation menu
+- [ ] Pull Request created and merged
+- [ ] Production validation with live disputes
+
+**To Enable**:
+```bash
+# Enable UMA resolution intelligence
+export USE_UMA_RESOLUTION_INTELLIGENCE=true
+
+# Configure RPC endpoints (required)
+export UMA_POLYGON_RPC_URL="https://polygon-mainnet.your-provider.io"
+export UMA_ETHEREUM_RPC_URL="https://mainnet.your-provider.io"
+
+# Optional: Configure cache and update intervals
+export UMA_CACHE_TTL=300                    # 5 minutes cache
+export UMA_UPDATE_INTERVAL=600              # 10 minutes update
+export UMA_SNAPSHOT_RATE_LIMIT=10           # 10 requests per minute
+
+# Restart services
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+```
+
+**Monitoring**:
+```bash
+# Check UMA data provider connections
+tail -f logs/polytrader.log | grep "uma_provider"
+
+# Monitor dispute detection
+tail -f logs/polytrader.log | grep "dispute_detected"
+
+# Check resolution risk assessments
+tail -f logs/polytrader.log | grep "resolution_risk_assessed"
+
+# View voter analysis
+tail -f logs/polytrader.log | grep "uma_voter_analyzed"
+
+# Monitor signal generation
+tail -f logs/polytrader.log | grep "uma_signal_generated"
+
+# Check database activity
+psql -d polytrader -c "SELECT COUNT(*), status FROM uma_disputes GROUP BY status;"
+psql -d polytrader -c "SELECT COUNT(*), risk_level FROM resolution_risk_assessments WHERE created_at > NOW() - INTERVAL '24h' GROUP BY risk_level;"
+
+# Test UMA provider
+python3 scripts/test_uma_provider.py
+
+# Fetch historical data
+python3 scripts/fetch_uma_historical_data.py
+```
+
+**Rollback**:
+```bash
+export USE_UMA_RESOLUTION_INTELLIGENCE=false
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+```
+
+**Key Features**:
+1. **Dispute Prediction**: Predicts UMA dispute outcomes using vote tallies and voter patterns
+2. **Resolution Risk Detection**: Identifies markets with ambiguous criteria or high dispute probability
+3. **Voter Intelligence**: Profiles UMA voters, tracks whales, detects coordination
+4. **Real-time Monitoring**: Tracks active disputes, vote activity, and unrevealed votes
+5. **Trading Signals**: Generates signals for pre-dispute entry and dispute outcome bets
+6. **Web3 Integration**: Direct contract interaction via Web3.py (Polygon + Ethereum)
+7. **Snapshot Integration**: Fetches governance proposals and vote data via GraphQL
+8. **Caching**: Intelligent caching to reduce RPC calls and improve performance
+
+**Expected Impact**:
+- **Edge Detection**: Early warning on markets likely to be disputed (2-48 hours advance notice)
+- **Risk Avoidance**: Prevents exposure to ambiguous markets that may resolve unexpectedly
+- **Dispute Alpha**: Opportunity to bet on dispute outcomes with informed predictions
+- **Resolution Quality**: Identifies markets with strong vs weak resolution mechanisms
+- **Unique Intelligence**: Polymarket-specific competitive advantage (not available elsewhere)
+
+**Configuration**:
+```yaml
+# config/uma_settings.yaml
+uma:
+  # RPC Endpoints (REQUIRED - configure before enabling)
+  polygon_rpc_url: "https://polygon-rpc.com"
+  ethereum_rpc_url: "https://eth.llamarpc.com"
+  
+  # UMA Contract Addresses
+  optimistic_oracle_v3: "0xfb55F43fB9F48F63f9269DB7Dde3BbBe1ebDC0dE"  # Polygon
+  uma_token: "0x04Fa0d235C4abf4BcF4787aF4CF447DE572eF828"           # Ethereum
+  
+  # Snapshot API
+  snapshot_api_url: "https://hub.snapshot.org/graphql"
+  snapshot_space: "uma.eth"
+  
+  # Caching & Performance
+  cache_ttl_seconds: 300                  # 5 minutes
+  update_interval_seconds: 600            # 10 minutes
+  max_retries: 3
+  timeout_seconds: 30
+  
+  # Risk Thresholds
+  high_risk_ambiguity_score: 0.70        # >70% ambiguity = high risk
+  medium_risk_ambiguity_score: 0.40      # 40-70% = medium risk
+  dispute_probability_threshold: 0.30     # >30% chance = likely dispute
+```
+
+**API Endpoints**:
+- `GET /api/uma/disputes/active` - List active UMA disputes
+- `GET /api/uma/disputes/{assertion_id}` - Get dispute details
+- `GET /api/uma/risk/{market_id}` - Get resolution risk assessment
+- `GET /api/uma/voters/influential` - List influential UMA voters
+- `POST /api/uma/predict/{assertion_id}` - Predict dispute outcome
+
+**Dependencies**:
+- **Web3.py**: Ethereum blockchain interaction (v6.0.0+)
+- **GraphQL Client**: Snapshot API queries
+- **RPC Providers**: Polygon and Ethereum RPC endpoints (Alchemy, Infura, QuickNode, etc.)
+- **Database**: PostgreSQL with uma_* tables
+
+**Documentation**: 
+- `AGENT_18_UMA_IMPLEMENTATION_SUMMARY.md` - Complete implementation guide
+- `AGENT_18_QUICKSTART.md` - Quick start guide
+- `UMA_DATA_PROVIDER_README.md` - Data provider documentation
+- `AGENT_18_FINAL_STATUS.md` - Final status report
+- `UMA_TEST_VERIFICATION.md` - Testing and verification results
+- `UMA_FINAL_SUMMARY.md` - Comprehensive project summary
+- `PROMPTS/AGENTS/AGENT_18_UMA_RESOLUTION_INTELLIGENCE.md` - Original prompt
+
+**Files Created**:
+- Core: 6 UMA modules (1,800+ lines)
+- Models: `models.py` (200 lines)
+- Database: Migration SQL (100 lines)
+- API: `routes/uma.py` (300 lines)
+- Frontend: 2 React components (400 lines)
+- Config: `uma_settings.yaml`
+- Scripts: 3 test/utility scripts (400 lines)
+- Docs: 6 markdown files
+
+**Total Delivered**: 3,200+ lines of code + 6 documentation files
+
+**Python Version**: Compatible with Python 3.9+ (note: StrEnum compatibility issue exists, workaround available)
+
+---
+
 ## Template for New Agents
 
 ### Agent XX: [Feature Name]
@@ -887,6 +1058,9 @@ Centralized list of all feature flags:
 | `HRP_MAX_WEIGHT` | 0.25 | Agent 13 | Maximum position weight (25%) | LOW |
 | `HRP_CATEGORY_LIMIT` | 0.40 | Agent 13 | Maximum category exposure (40%) | LOW |
 | `HRP_REBALANCE_INTERVAL` | 7 | Agent 13 | Rebalancing interval in days | LOW |
+| `USE_UMA_RESOLUTION_INTELLIGENCE` | OFF | Agent 18 | UMA dispute prediction & resolution risk | LOW |
+| `UMA_CACHE_TTL` | 300 | Agent 18 | UMA data cache TTL in seconds | LOW |
+| `UMA_UPDATE_INTERVAL` | 600 | Agent 18 | UMA data update interval in seconds | LOW |
 | | | | | |
 | _Add your flag here_ | | | | |
 
