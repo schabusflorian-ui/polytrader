@@ -1,0 +1,144 @@
+.uma-risk-indicator {
+  background: linear-gradient(135deg, #2a2a2a 0%, #1a1a1a 100%);
+  border-radius: 8px;
+  padding: 16px;
+  margin: 12px 0;
+  border-left: 4px solid #ffa500;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.uma-risk-indicator.risk-high {
+  border-left-color: #ff4444;
+  background: linear-gradient(135deg, #3a1a1a 0%, #2a1010 100%);
+}
+
+.uma-risk-indicator.risk-medium {
+  border-left-color: #ffa500;
+  background: linear-gradient(135deg, #3a2a1a 0%, #2a1a10 100%);
+}
+
+.uma-risk-indicator.risk-low {
+  border-left-color: #44ff44;
+  background: linear-gradient(135deg, #1a3a1a 0%, #102a10 100%);
+}
+
+.uma-risk-indicator.loading {
+  opacity: 0.6;
+  text-align: center;
+  color: #888;
+}
+
+.risk-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.risk-icon {
+  font-size: 20px;
+}
+
+.risk-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: #fff;
+  flex: 1;
+}
+
+.risk-badge {
+  padding: 4px 12px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.risk-badge.risk-high {
+  background: #ff4444;
+  color: #fff;
+}
+
+.risk-badge.risk-medium {
+  background: #ffa500;
+  color: #000;
+}
+
+.risk-badge.risk-low {
+  background: #44ff44;
+  color: #000;
+}
+
+.risk-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.risk-metric {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 4px;
+}
+
+.metric-label {
+  font-size: 12px;
+  color: #aaa;
+}
+
+.metric-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.risk-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ccc;
+  margin-bottom: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.risk-factors,
+.protective-actions {
+  margin-top: 12px;
+}
+
+.risk-factors ul,
+.protective-actions ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.risk-factors li,
+.protective-actions li {
+  padding: 6px 8px;
+  margin: 4px 0;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 4px;
+  font-size: 12px;
+  color: #ddd;
+  text-transform: capitalize;
+}
+
+.risk-factors li::before {
+  content: "• ";
+  color: #ff4444;
+  font-weight: bold;
+  margin-right: 6px;
+}
+
+.protective-actions li::before {
+  content: "→ ";
+  color: #44ff44;
+  font-weight: bold;
+  margin-right: 6px;
+}

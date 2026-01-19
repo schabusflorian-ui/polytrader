@@ -1,0 +1,223 @@
+"""
+Real-time ingestion service.
+
+Ingests real-time updates from WebSocket into database.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Callable, Optional
+
+from polytrader.core.logging import get_logger
+from polytrader.data.polymarket import WebSocketClient
+from polytrader.data.storage import Database, OrderbookSnapshotRepository, OutcomeRepository, get_database
+
+logger = get_logger(__name__)
+
+
+class RealtimeIngestionService:
+    """Service for ingesting real-time WebSocket updates."""
+
+    def __init__(self, database: Optional[Database] = None) -> None:
+        """Initialize real-time ingestion service.
+
+        Args:
+            database: Database instance (uses global if None).
+        """
+        self.database = database or get_database()
+        self.websocket_client: Optional[WebSocketClient] = None
+        self.running = False
+
+    async def start(
+        self,
+        market_outcomes: list[tuple[str, str]],
+        on_price_update: Optional[Callable] = None,
+        on_orderbook_update: Optional[Callable] = None,
+        on_order_update: Optional[Callable] = None,
+    ) -> None:
+        """Start real-time ingestion service.
+
+        Args:
+            market_outcomes: List of (market_id, outcome_id) tuples to subscribe to.
+            on_price_update: Optional callback for price updates.
+            on_orderbook_update: Optional callback for orderbook updates.
+            on_order_update: Optional callback for order status updates.
+        """
+        self.websocket_client = WebSocketClient()
+        await self.websocket_client.connect(channel="user")  # User channel for order updates
+
+        # Set generic order update handler
+        if on_order_update:
+            self.websocket_client.order_update_handler = on_order_update
+        else:
+            self.websocket_client.order_update_handler = self._handle_order_update
+
+        # Subscribe to price updates
+        for market_id, outcome_id in market_outcomes:
+            await self.websocket_client.subscribe_price(
+                market_id,
+                outcome_id,
+                self._handle_price_update,
+            )
+
+        # Subscribe to orderbook updates
+        for market_id, outcome_id in market_outcomes:
+            await self.websocket_client.subscribe_orderbook(
+                market_id,
+                outcome_id,
+                self._handle_orderbook_update,
+            )
+
+        self.running = True
+        logger.info("realtime_ingestion_started", subscriptions=len(market_outcomes))
+
+        # Start listening in background
+        asyncio.create_task(self.websocket_client.listen())
+
+    async def _handle_price_update(self, data: dict) -> None:
+        """Handle price update from WebSocket.
+
+        Args:
+            data: Price update data.
+        """
+        market_id = data.get("market")
+        outcome_id = data.get("asset")
+        price = data.get("price")
+
+        if not all([market_id, outcome_id, price]):
+            return
+
+        try:
+            from decimal import Decimal
+
+            price_decimal = Decimal(str(price))
+
+            # Update outcome price in database
+            with self.database.session() as session:
+                repo = OutcomeRepository(session)
+                repo.update_price(outcome_id, price_decimal)
+
+                # Also update positions with this outcome
+                from polytrader.data.storage.repositories import PositionRepository
+                from polytrader.execution.polymarket.position_price_update import PositionPriceUpdateService
+
+                position_repo = PositionRepository(session)
+                positions = position_repo.get_all_active_positions()
+
+                for position in positions:
+                    if position.outcome_id == outcome_id:
+                        if position.current_price != price_decimal:
+                            position.current_price = price_decimal
+                            logger.debug(
+                                "position_price_updated_from_websocket",
+                                position_id=position.id,
+                                outcome_id=outcome_id,
+                                new_price=str(price_decimal),
+                            )
+
+            logger.debug("price_updated", market_id=market_id, outcome_id=outcome_id, price=price)
+
+        except Exception as e:
+            logger.error(
+                "price_update_failed",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                error=str(e),
+            )
+
+    async def _handle_orderbook_update(self, data: dict) -> None:
+        """Handle orderbook update from WebSocket.
+
+        Args:
+            data: Orderbook update data.
+        """
+        market_id = data.get("market")
+        outcome_id = data.get("asset")
+
+        if not all([market_id, outcome_id]):
+            return
+
+        try:
+            # Ingest orderbook snapshot
+            from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
+
+            ingestion_service = OrderbookIngestionService(self.database)
+            ingestion_service.ingest_snapshot(market_id, outcome_id)
+
+            logger.debug("orderbook_updated", market_id=market_id, outcome_id=outcome_id)
+
+        except Exception as e:
+            logger.error(
+                "orderbook_update_failed",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                error=str(e),
+            )
+
+    async def _handle_order_update(self, data: dict) -> None:
+        """Handle order status update from WebSocket.
+
+        Args:
+            data: Order update data.
+        """
+        order_id = data.get("orderId") or data.get("order_id")
+        status = data.get("status")
+
+        if not order_id or not status:
+            return
+
+        try:
+            from polytrader.core.types import OrderStatus
+            from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
+
+            execution_service = PolymarketExecutionService(database=self.database)
+
+            # Map broker status to OrderStatus enum
+            status_map = {
+                "OPEN": OrderStatus.PENDING,
+                "FILLED": OrderStatus.FILLED,
+                "PARTIALLY_FILLED": OrderStatus.PARTIALLY_FILLED,
+                "CANCELLED": OrderStatus.CANCELLED,
+                "REJECTED": OrderStatus.REJECTED,
+            }
+
+            broker_status = status.upper()
+            new_status = status_map.get(broker_status)
+
+            if new_status:
+                # Find order by broker_order_id
+                with self.database.session() as session:
+                    from polytrader.data.storage.repositories import OrderRepository
+
+                    order_repo = OrderRepository(session)
+                    order = order_repo.get_by_broker_order_id(order_id)
+
+                    if order:
+                        execution_service.update_order_status(order.id, new_status)
+                        logger.info(
+                            "order_status_updated_from_websocket",
+                            order_id=order.id,
+                            broker_order_id=order_id,
+                            new_status=new_status.value,
+                        )
+                    else:
+                        logger.warning(
+                            "order_not_found_for_websocket_update",
+                            broker_order_id=order_id,
+                            status=status,
+                        )
+
+        except Exception as e:
+            logger.error(
+                "order_update_failed",
+                order_id=order_id,
+                error=str(e),
+            )
+
+    async def stop(self) -> None:
+        """Stop real-time ingestion service."""
+        self.running = False
+        if self.websocket_client:
+            await self.websocket_client.disconnect()
+        logger.info("realtime_ingestion_stopped")

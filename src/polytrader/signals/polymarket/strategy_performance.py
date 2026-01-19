@@ -62,13 +62,23 @@ class StrategyPerformanceTracker:
     
     This tracker records signals and trade outcomes to help the meta-strategy
     select the best strategies based on historical performance.
+    
+    Supports both in-memory and database persistence for scalability.
     """
 
-    def __init__(self):
-        """Initialize tracker."""
+    def __init__(self, database=None, persist_to_db: bool = True):
+        """Initialize tracker.
+        
+        Args:
+            database: Optional database instance for persistence.
+            persist_to_db: Whether to persist to database (default: True).
+        """
+        self.database = database
+        self.persist_to_db = persist_to_db and database is not None
         self._performances: dict[str, StrategyPerformance] = {}
         self._signals: list[tuple[str, Signal, datetime]] = []
         self._outcomes: list[tuple[str, TradeOutcome, datetime]] = []
+        self._pending_updates: list[dict] = []  # Batch updates for scaling
 
     def record_signal(
         self,
@@ -90,6 +100,18 @@ class StrategyPerformanceTracker:
         perf = self._get_or_create_performance(strategy_name)
         perf.total_signals += 1
         perf.last_signal_time = timestamp
+        
+        # Persist to database (batch updates for scaling)
+        if self.persist_to_db:
+            self._pending_updates.append({
+                "type": "signal",
+                "strategy_name": strategy_name,
+                "total_signals": perf.total_signals,
+                "last_signal_time": timestamp,
+            })
+            # Batch persist every 10 updates or every 5 seconds
+            if len(self._pending_updates) >= 10:
+                self._flush_updates()
         
         logger.debug(
             "signal_recorded",
@@ -144,6 +166,23 @@ class StrategyPerformanceTracker:
             if outcome.was_profitable:
                 cond_perf["profitable"] += 1
             cond_perf["pnl"] += float(outcome.pnl)
+        
+        # Persist to database (batch updates for scaling)
+        if self.persist_to_db:
+            self._pending_updates.append({
+                "type": "trade",
+                "strategy_name": strategy_name,
+                "total_trades": perf.total_trades,
+                "profitable_trades": perf.profitable_trades,
+                "total_pnl": perf.total_pnl,
+                "win_rate": perf.win_rate,
+                "average_pnl": perf.average_pnl,
+                "last_trade_time": timestamp,
+                "performance_by_condition": perf.performance_by_condition,
+            })
+            # Batch persist every 10 updates or every 5 seconds
+            if len(self._pending_updates) >= 10:
+                self._flush_updates()
         
         logger.debug(
             "trade_outcome_recorded",
@@ -213,6 +252,224 @@ class StrategyPerformanceTracker:
                 strategy_name=strategy_name
             )
         return self._performances[strategy_name]
+
+    def get_performance_by_regime(
+        self,
+        strategy_name: str,
+        regime_filter: Optional[dict] = None,
+    ) -> Optional[StrategyPerformance]:
+        """Get performance filtered by regime conditions.
+        
+        Examples of regime_filter:
+        - {"market_regime": "inefficient"} - Only inefficient markets
+        - {"liquidity_tier": "HIGH"} - Only high liquidity markets
+        - {"category": "crypto"} - Only crypto category
+        
+        Args:
+            strategy_name: Strategy name.
+            regime_filter: Dictionary of conditions to filter by.
+        
+        Returns:
+            Performance metrics for this regime, or None if no data.
+        """
+        perf = self._performances.get(strategy_name)
+        if not perf or not regime_filter:
+            return perf
+        
+        # Filter performance by condition
+        filtered_perf = StrategyPerformance(strategy_name=strategy_name)
+        
+        for condition_key, condition_data in perf.performance_by_condition.items():
+            # Check if condition matches filter
+            # condition_key is typically the regime value
+            matches = any(
+                condition_key == str(v) for v in regime_filter.values()
+            )
+            
+            if matches:
+                # Aggregate this condition's data
+                filtered_perf.total_trades += condition_data.get("trades", 0)
+                filtered_perf.profitable_trades += condition_data.get("profitable", 0)
+                filtered_perf.total_pnl += Decimal(str(condition_data.get("pnl", 0.0)))
+        
+        # Recalculate derived metrics
+        if filtered_perf.total_trades > 0:
+            filtered_perf.win_rate = filtered_perf.profitable_trades / filtered_perf.total_trades
+            filtered_perf.average_pnl = filtered_perf.total_pnl / Decimal(str(filtered_perf.total_trades))
+        
+        return filtered_perf if filtered_perf.total_trades > 0 else None
+    
+    def get_edge_decay_rate(
+        self,
+        strategy_name: str,
+        recent_window_days: int = 30,
+        baseline_window_days: int = 90,
+    ) -> Optional[float]:
+        """Calculate how fast edge is decaying.
+        
+        Compare recent performance (last 30 days) vs longer-term (last 90 days).
+        
+        Args:
+            strategy_name: Strategy name.
+            recent_window_days: Recent window for comparison.
+            baseline_window_days: Baseline window for comparison.
+        
+        Returns:
+            Decay rate (negative = improving, positive = degrading).
+            Returns None if insufficient data.
+        """
+        # This is a simplified implementation
+        # In production, would filter by timestamp
+        perf = self._performances.get(strategy_name)
+        if not perf or perf.total_trades < 20:
+            return None
+        
+        # For now, return 0.0 (no decay detected)
+        # TODO: Implement proper time-windowed analysis
+        logger.debug(
+            "edge_decay_check",
+            strategy=strategy_name,
+            note="time_windowed_analysis_not_yet_implemented",
+        )
+        return 0.0
+    
+    def calculate_confidence_intervals(
+        self,
+        strategy_name: str,
+        metric: str = "win_rate",
+        confidence_level: float = 0.95,
+    ) -> Optional[tuple[float, float, float]]:
+        """Calculate confidence intervals for key metrics.
+        
+        Uses Wilson score interval for win rate, bootstrap for others.
+        
+        Args:
+            strategy_name: Strategy name.
+            metric: Metric to calculate CI for ("win_rate", "average_pnl").
+            confidence_level: Confidence level (e.g., 0.95 for 95%).
+        
+        Returns:
+            Tuple of (lower_bound, median, upper_bound) or None.
+        """
+        perf = self._performances.get(strategy_name)
+        if not perf or perf.total_trades == 0:
+            return None
+        
+        import math
+        
+        if metric == "win_rate":
+            # Wilson score interval for binomial proportion
+            n = perf.total_trades
+            p = perf.win_rate
+            
+            if n == 0:
+                return None
+            
+            # Z-score for confidence level
+            z = 1.96 if confidence_level == 0.95 else 2.576  # 95% or 99%
+            
+            denominator = 1 + z**2 / n
+            center = (p + z**2 / (2*n)) / denominator
+            margin = z * math.sqrt((p * (1-p) / n + z**2 / (4*n**2))) / denominator
+            
+            lower = max(0.0, center - margin)
+            upper = min(1.0, center + margin)
+            
+            return (lower, p, upper)
+        
+        elif metric == "average_pnl":
+            # Simple normal approximation
+            # In production, would use bootstrap
+            avg = float(perf.average_pnl)
+            n = perf.total_trades
+            
+            if n < 2:
+                return (avg, avg, avg)
+            
+            # Rough estimate of std dev (conservative)
+            # Assume std dev = 2 * avg (conservative for prediction markets)
+            std = abs(avg) * 2
+            se = std / math.sqrt(n)
+            
+            z = 1.96 if confidence_level == 0.95 else 2.576
+            margin = z * se
+            
+            return (avg - margin, avg, avg + margin)
+        
+        return None
+
+    def _flush_updates(self) -> None:
+        """Flush pending updates to database (batch operation for scaling)."""
+        if not self.persist_to_db or not self._pending_updates:
+            return
+        
+        try:
+            from polytrader.data.storage import StrategyPerformanceRepository
+            
+            with self.database.session() as session:
+                repo = StrategyPerformanceRepository(session)
+                
+                for update in self._pending_updates:
+                    strategy_name = update["strategy_name"]
+                    perf = self._performances.get(strategy_name)
+                    
+                    if perf:
+                        # Update using repository method
+                        repo.update(
+                            strategy_name=strategy_name,
+                            total_signals=perf.total_signals,
+                            total_trades=perf.total_trades,
+                            profitable_trades=perf.profitable_trades,
+                            total_pnl=perf.total_pnl,
+                            win_rate=perf.win_rate,
+                            average_pnl=perf.average_pnl,
+                            last_signal_time=perf.last_signal_time,
+                            last_trade_time=perf.last_trade_time,
+                            performance_by_condition=perf.performance_by_condition,
+                        )
+                
+                session.commit()
+                self._pending_updates.clear()
+                
+        except Exception as e:
+            logger.warning("failed_to_flush_performance_updates", error=str(e))
+
+    def load_from_database(self) -> None:
+        """Load performance data from database on startup."""
+        if not self.persist_to_db or not self.database:
+            return
+        
+        try:
+            from polytrader.data.storage import StrategyPerformanceRepository
+            
+            with self.database.session() as session:
+                repo = StrategyPerformanceRepository(session)
+                
+                # Load all performance records
+                all_perfs = repo.get_all()
+                
+                for db_perf in all_perfs:
+                    perf = StrategyPerformance(
+                        strategy_name=db_perf.strategy_name,
+                        total_signals=db_perf.total_signals or 0,
+                        total_trades=db_perf.total_trades or 0,
+                        profitable_trades=db_perf.profitable_trades or 0,
+                        total_pnl=db_perf.total_pnl or Decimal("0"),
+                        win_rate=db_perf.win_rate or 0.0,
+                        average_pnl=db_perf.average_pnl or Decimal("0"),
+                        last_signal_time=db_perf.last_signal_time,
+                        last_trade_time=db_perf.last_trade_time,
+                        performance_by_condition=db_perf.performance_by_condition or {},
+                    )
+                    self._performances[db_perf.strategy_name] = perf
+                
+                logger.info(
+                    "performance_data_loaded",
+                    strategies_loaded=len(self._performances),
+                )
+                
+        except Exception as e:
+            logger.warning("failed_to_load_performance_data", error=str(e))
 
     def reset(self, strategy_name: Optional[str] = None) -> None:
         """Reset performance tracking.

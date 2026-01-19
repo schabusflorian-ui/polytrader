@@ -1,0 +1,117 @@
+# UMA Resolution Intelligence Configuration
+
+# Feature flags
+uma_risk_detection_enabled: true
+uma_enabled: true
+
+uma:
+  # General settings
+  enabled: true
+  min_confidence: 0.6
+  high_risk_threshold: 0.7
+  whale_threshold: 0.05  # 5% voting power
+
+  # RPC endpoints (using free public RPCs - upgrade to Alchemy/Infura for production)
+  # Free public endpoints (rate limited but sufficient for testing):
+  polygon_rpc_url: "https://polygon-rpc.com"
+  ethereum_rpc_url: "https://eth.llamarpc.com"
+  
+  # Alternative free endpoints:
+  # polygon_rpc_url: "https://polygon-bor-rpc.publicnode.com"
+  # ethereum_rpc_url: "https://ethereum-rpc.publicnode.com"
+  
+  # For production, use paid services (uncomment and add your keys):
+  # polygon_rpc_url: "https://polygon-mainnet.g.alchemy.com/v2/YOUR_ALCHEMY_KEY"
+  # ethereum_rpc_url: "https://mainnet.infura.io/v3/YOUR_INFURA_KEY"
+
+  # Contract addresses
+  # Optimistic Oracle V3 on Polygon
+  uma_optimistic_oracle_address: "0xa6147867264374F324524E30C02C331cF28aa879"
+  # UMA token on Ethereum
+  uma_token_address: "0x3e5d9D8a63CC8a88748f229999CF59487e90721e"
+
+  # Snapshot settings
+  snapshot_space: "uma.eth"
+  snapshot_api_url: "https://hub.snapshot.org/graphql"
+
+  # Signal generation
+  signal:
+    min_edge: 0.10  # 10% edge required
+    min_confidence: 0.6
+    max_unrevealed_power: 0.5  # Don't trade if >50% unrevealed
+
+  # Risk scoring weights
+  risk_weights:
+    ambiguity: 0.4
+    dispute_incentive: 0.3
+    precedent: 0.3
+
+  # Cache settings
+  cache_ttl_minutes: 5
+  refresh_interval_seconds: 60
+
+  # Data fetching
+  fetch:
+    lookback_days: 30  # Fetch disputes from last N days
+    blocks_per_day_polygon: 43200  # ~2s blocks
+    max_proposals_snapshot: 50
+
+  # Monitoring
+  monitoring:
+    alert_on_new_dispute: true
+    alert_on_high_risk: true
+    log_voter_activity: false
+
+# Risk detection settings
+resolution_risk:
+  # Keywords for objective criteria
+  objective_keywords:
+    - "officially announced"
+    - "officially declared"
+    - "according to"
+    - "as reported by"
+    - "certified by"
+    - "confirmed by"
+    - "published by"
+    - "recorded by"
+
+  # Keywords for subjective criteria
+  subjective_keywords:
+    - "generally considered"
+    - "widely believed"
+    - "consensus"
+    - "reasonable interpretation"
+    - "in the opinion"
+    - "deemed"
+    - "perceived"
+
+  # Reliable data sources
+  reliable_sources:
+    - "FEC"
+    - "Associated Press"
+    - "Reuters"
+    - "Bloomberg"
+    - "Wall Street Journal"
+    - "Financial Times"
+    - "CNN"
+    - "BBC"
+    - "New York Times"
+    - "Washington Post"
+    - "official website"
+    - "government"
+    - "SEC"
+    - "USGS"
+
+# Voter analysis
+voter_analysis:
+  whale_threshold: 0.05  # 5%
+  delegate_min_votes: 10
+  delegate_min_alignment: 0.8
+  coordination_time_window_minutes: 1
+  coordination_min_voters: 3
+
+# Development/Testing
+development:
+  use_testnet: false
+  mock_data: false
+  dry_run_signals: false

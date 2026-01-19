@@ -1,0 +1,33 @@
+
+# Recommended configuration based on threshold tuning
+# Generated: 2026-01-18 11:52:48
+
+systemic_risk:
+  enabled: true
+  correlation_threshold: 0.66  # 70th percentile of correlations
+  importance_threshold: 0.023  # Top 15% of markets
+  contagion_threshold: 0.98  # 75th percentile
+  position_multiplier: 0.7  # Reduce by 30% for high risk
+
+correlation_arbitrage:
+  enabled: true
+  mispricing_threshold: 0.05  # 5% mispricing minimum
+  min_correlation: 0.3  # Minimum correlation to consider
+  max_opportunities_per_scan: 10
+
+portfolio:
+  max_portfolio_variance: 0.0625  # Quarter Kelly squared
+  correlation_lookback_hours: 168  # 1 week
+  correlation_min_observations: 20
+
+nonlinear_correlation:
+  enabled: true
+  use_mutual_information: true
+  mi_threshold: 0.3
+  n_neighbors: 3
+
+tail_dependency:
+  enabled: true
+  crisis_quantile: 0.05  # Bottom 5%
+  calm_quantile: 0.95  # Top 5%
+  min_crisis_observations: 10

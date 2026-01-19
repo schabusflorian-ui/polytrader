@@ -8,10 +8,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
 from polytrader.core.models import Position
 from polytrader.signals.polymarket.market_conditions import MarketConditions
+
+if TYPE_CHECKING:
+    from polytrader.analytics.factors.factor_calculator import MarketFactors
+    from polytrader.analytics.ic_calculator import ICAnalysis
 
 
 @dataclass
@@ -71,6 +75,37 @@ class StrategyContext:
     """Available capital for new positions.
     
     Calculated as: account_equity - margin_used
+    """
+    
+    # Factor analysis enrichment (optional)
+    factor_scores: Optional["MarketFactors"] = None
+    """Factor scores for the current market (smart money, whale activity, quality, etc.).
+    
+    Available when factor analysis is enabled in TradePlanner.
+    Provides access to 17+ factors including:
+    - Smart money factor (whale/profitable trader presence)
+    - Whale activity factor (large trader interest)
+    - Quality factor (resolution quality)
+    - Flow imbalance (buy/sell pressure)
+    - Orderbook pressure (bid/ask depth imbalance)
+    - Correlation factor (correlation to related markets)
+    """
+    
+    correlation_to_portfolio: Optional[float] = None
+    """Correlation between this market and existing portfolio.
+    
+    Available when correlation analysis is enabled.
+    Range: -1.0 to 1.0
+    """
+    
+    ic_metrics: Optional["ICAnalysis"] = None
+    """IC metrics for the strategy being used (if available).
+    
+    Provides information about the strategy's predictive power:
+    - IC (Information Coefficient)
+    - Statistical significance
+    - Win rate
+    - Sharpe ratio
     """
     
     def get_position(self, market_id: str) -> Optional[Position]:

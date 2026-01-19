@@ -1,0 +1,32 @@
+# Prometheus configuration for Polytrader
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    monitor: 'polytrader'
+
+# Alertmanager configuration
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+          # In-app alerts, no external alertmanager needed
+
+# Load alert rules
+rule_files:
+  - 'prometheus_alerts.yml'
+
+# Scrape configurations
+scrape_configs:
+  - job_name: 'polytrader'
+    scrape_interval: 15s
+    metrics_path: '/api/metrics'
+    static_configs:
+      - targets: ['host.docker.internal:8000']
+        labels:
+          service: 'polytrader-api'
+          environment: 'local'
+
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']

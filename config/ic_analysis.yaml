@@ -1,0 +1,133 @@
+# IC Analysis Configuration
+# Agent 12: Signal Validation & Strategy Selection
+
+# IC Calculator Settings
+ic_calculator:
+  # Minimum number of signals/trades needed for reliable IC calculation
+  min_samples: 80  # Increased from 50 for daily trading
+  
+  # IC thresholds for classification
+  strong_ic_threshold: 0.08  # Lowered from 0.10 (more achievable for daily)
+  weak_ic_threshold: 0.03    # Lowered from 0.05 (prediction markets)
+  
+  # NEW: Enhanced analysis
+  use_mutual_info: true      # Calculate non-linear dependencies
+  use_decay_weighting: true  # Recent performance matters more
+  decay_half_life_days: 30   # 30-day half-life for exponential decay
+
+# Rolling IC Tracker Settings
+rolling_ic:
+  # Time windows for rolling IC calculation (in days)
+  windows:
+    - 30   # Short-term (1 month)
+    - 90   # Medium-term (3 months)
+    - 180  # Long-term (6 months)
+  
+  # Regime change detection
+  regime_change_threshold: 0.10  # Flag if IC changes by >0.10 between windows
+
+# Strategy Selection Settings
+strategy_selection:
+  # Minimum criteria for ACTIVE status
+  min_ic: 0.03              # Lowered from 0.05 (achievable for prediction markets)
+  min_icir: 0.40            # NEW: IC stability requirement
+  min_sharpe: 0.5           # Minimum Sharpe ratio
+  min_win_rate: 0.48        # Minimum win rate (48%)
+  min_sample_size: 80       # Increased from 50
+  
+  # NEW: Multiple testing correction
+  use_multiple_testing_correction: true
+  fdr_alpha: 0.05           # Benjamini-Hochberg FDR threshold
+  
+  # NEW: Combined scoring (IC + MI)
+  use_combined_score: true  # Use combined IC + MI score
+  min_combined_score: 0.04  # Minimum combined score
+  combined_score_weights:
+    ic_weight: 0.6          # Weight for IC in combined score
+    mi_weight: 0.4          # Weight for MI in combined score
+  
+  # Probation period for new strategies
+  probation_days: 30        # Days to wait before enabling new strategies
+  
+  # NEW: Category-specific thresholds
+  use_category_specific: false  # Enable when category configs are ready
+
+# Capital Allocation Settings
+weight_allocation:
+  # Weight calculation
+  formula: "ic_times_sharpe"  # Options: "ic_only", "ic_times_sharpe", "equal"
+  
+  # Constraints
+  min_allocation: 0.03      # Lowered from 0.05 (more granular)
+  max_allocation: 0.30      # Lowered from 0.50 (reduce concentration risk)
+  
+  # Risk management
+  use_sharpe: true          # Include Sharpe in weight calculation
+  normalize: true           # Normalize weights to sum to 1.0
+  
+  # NEW: Advanced weighting
+  use_icir_weighting: true  # Weight by IC stability, not just IC
+  use_decay_weighting: true # Recent IC matters more
+
+# Monitoring Settings
+monitoring:
+  # Update frequency
+  update_interval_hours: 24  # How often to recalculate IC (daily)
+  
+  # Alerts
+  alert_on_regime_change: true
+  alert_on_ic_decay: true
+  alert_on_negative_ic: true
+  
+  # Reporting
+  generate_daily_report: true
+  report_format: "text"  # Options: "text", "json", "html"
+
+# Backtest Integration Settings
+backtest:
+  # IC analysis in backtests
+  enable_ic_analysis: true
+  
+  # Recommendations
+  min_ic_for_recommendation: 0.05
+  min_sharpe_for_recommendation: 0.5
+  
+  # Reporting
+  include_ic_report: true
+
+# Data Storage Settings
+data_storage:
+  # Where to store IC history
+  storage_backend: "database"  # Options: "memory", "database", "file"
+  
+  # Retention
+  retain_signals_days: 180
+  retain_outcomes_days: 180
+  
+  # Performance
+  cache_ic_results: true
+  cache_ttl_seconds: 3600  # 1 hour
+
+# Logging Settings
+logging:
+  log_ic_calculations: true
+  log_strategy_changes: true
+  log_weight_allocations: true
+  log_regime_changes: true
+  
+  # Verbosity
+  log_level: "INFO"  # Options: "DEBUG", "INFO", "WARNING", "ERROR"
+
+# Advanced Settings
+advanced:
+  # Statistical settings
+  pvalue_threshold: 0.05    # Significance threshold
+  confidence_level: 0.95    # For confidence intervals
+  
+  # Outlier handling
+  remove_outliers: false
+  outlier_threshold_std: 3.0
+  
+  # Bootstrapping (for confidence intervals)
+  bootstrap_samples: 1000
+  bootstrap_confidence: 0.95

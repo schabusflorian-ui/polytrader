@@ -1,0 +1,104 @@
+{
+  "dashboard": {
+    "title": "Slippage Monitoring",
+    "tags": ["slippage", "execution"],
+    "timezone": "browser",
+    "schemaVersion": 38,
+    "version": 1,
+    "refresh": "30s",
+    "panels": [
+      {
+        "id": 1,
+        "title": "Average Slippage (bps)",
+        "type": "timeseries",
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+        "targets": [
+          {
+            "expr": "polytrader_slippage_bps{quantile=\"avg\"}",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short"
+          }
+        }
+      },
+      {
+        "id": 2,
+        "title": "Slippage Distribution",
+        "type": "timeseries",
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+        "targets": [
+          {
+            "expr": "polytrader_slippage_bps{quantile=\"p50\"}",
+            "refId": "A",
+            "legendFormat": "P50"
+          },
+          {
+            "expr": "polytrader_slippage_bps{quantile=\"p95\"}",
+            "refId": "B",
+            "legendFormat": "P95"
+          },
+          {
+            "expr": "polytrader_slippage_bps{quantile=\"p99\"}",
+            "refId": "C",
+            "legendFormat": "P99"
+          },
+          {
+            "expr": "polytrader_slippage_bps{quantile=\"max\"}",
+            "refId": "D",
+            "legendFormat": "Max"
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "title": "Total Trades",
+        "type": "stat",
+        "gridPos": {"h": 8, "w": 6, "x": 0, "y": 8},
+        "targets": [
+          {
+            "expr": "polytrader_slippage_trades_total",
+            "refId": "A"
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "title": "Positive vs Negative Slippage",
+        "type": "piechart",
+        "gridPos": {"h": 8, "w": 9, "x": 6, "y": 8},
+        "targets": [
+          {
+            "expr": "polytrader_slippage_trades_positive",
+            "refId": "A",
+            "legendFormat": "Positive"
+          },
+          {
+            "expr": "polytrader_slippage_trades_negative",
+            "refId": "B",
+            "legendFormat": "Negative"
+          }
+        ]
+      },
+      {
+        "id": 5,
+        "title": "Slippage by Market",
+        "type": "bargauge",
+        "gridPos": {"h": 8, "w": 9, "x": 15, "y": 8},
+        "targets": [
+          {
+            "expr": "polytrader_slippage_bps_by_market",
+            "refId": "A",
+            "legendFormat": "{{market_id}}"
+          }
+        ]
+      }
+    ],
+    "time": {
+      "from": "now-24h",
+      "to": "now"
+    }
+  }
+}

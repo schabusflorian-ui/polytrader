@@ -1,0 +1,51 @@
+======================================================================
+DATA API ENDPOINT EXPLORATION REPORT
+======================================================================
+Base URL: https://data-api.polymarket.com
+Total Endpoints Tested: 21
+Accessible: 1
+Not Found: 18
+Authentication Required: 0
+Bad Request: 2
+
+======================================================================
+ACCESSIBLE ENDPOINTS
+======================================================================
+
+Endpoint: /trades
+Status: 200
+Type: json
+Keys: proxyWallet, side, asset, conditionId, size, price, timestamp, title, slug, icon
+Sample Response:
+[
+  {
+    "proxyWallet": "0xbf35fbbf997c9307b8b3bbb0089ecef2fdf58c96",
+    "side": "BUY",
+    "asset": "9166491366383230440232802059129139163638034143380186959699972149176987855360",
+    "conditionId": "0x99e1c58ebdd14da444867ce78b5bb13cf6fe2bd4ba25ee00e57d7db99b28748e",
+    "size": 1708,
+    "price": 0.257,
+    "timestamp": 1768679196,
+    "title": "Will Indiana win the 2026 College Football National Championship?",
+    "slug": "will-indiana-win-the-2026-college-football-national-championship",
+    "icon": "https://polymarket-upload.s3.us-east-2.amazonaws.com/college-football-champion-2026-XaGKSmKa8sQM.jpg",
+    "eventSlug": "college-football-champion-2026-684",
+    "outcome": "No",
+    "outcomeIndex": 1,
+    "name": "ellington270noel",
+    "pseudonym": "Sore-Try",
+    "bio": "",
+    "profileImage": "",
+    "profileImageOptimized": "",
+    "transactionHash": "0x925aceff6693557421be4191d27ef529689dcc3f93e606890264db00128bc33d"
+  },
+  {
+    "proxyWallet": "0xad1972ef00580dd337561751f6da
+
+======================================================================
+BAD REQUEST (May need parameters)
+======================================================================
+  /activity: Bad request: {"error":"required query param 'user' not provided"}
+  /positions: Bad request: {"error":"required query param 'user' not provided"}
+
+======================================================================

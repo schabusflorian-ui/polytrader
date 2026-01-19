@@ -47,11 +47,13 @@ Record every significant architectural decision. Format:
 
 ### [DECISION-001] Primary Database Selection
 
-**Date:** [DATE]
-**Status:** Proposed
+**Date:** 2024-01-16
+**Status:** Accepted
 
 **Context:** 
 Need to store market data (OHLCV), trade history, positions, and system state.
+High-frequency writes expected (1000s of orderbook snapshots per second).
+Millions of rows in time-series tables.
 
 **Options Considered:**
 1. PostgreSQL — Battle-tested, excellent ecosystem, JSONB for flexibility
@@ -60,45 +62,66 @@ Need to store market data (OHLCV), trade history, positions, and system state.
 4. SQLite — Simple, no server, good for development
 
 **Decision:** 
-[TO BE DECIDED]
+PostgreSQL with TimescaleDB extension (optional but recommended).
 
 **Rationale:**
-[TO BE FILLED]
+- PostgreSQL provides solid foundation with JSONB, excellent tooling, and reliability
+- TimescaleDB adds automatic partitioning, compression, and continuous aggregates
+- Can run without TimescaleDB (standard PostgreSQL) for development
+- Migration scripts support both (003 for standard PostgreSQL, 004 for TimescaleDB)
+- BRIN indexes and composite indexes optimize for high-frequency writes
+- Compression reduces storage by ~90% for historical data
 
 **Consequences:**
-[TO BE FILLED]
+- Schema optimized with BRIN indexes for time-series data
+- Composite indexes for common query patterns (market_id + outcome_id + timestamp)
+- TimescaleDB optional but recommended for production
+- Continuous aggregates available for hourly/daily rollups
+- Compression policy automatically compresses data older than 7 days
 
 ---
 
 ### [DECISION-002] Async vs Sync Architecture
 
-**Date:** [DATE]
-**Status:** Proposed
+**Date:** 2024-01-20
+**Status:** Accepted
 
 **Context:**
-Trading systems need to handle multiple concurrent data streams (market data, order updates, signals).
+Trading systems need to handle multiple concurrent data streams (market data, order updates, signals). The orchestration layer must coordinate I/O-bound operations (API calls, database queries) efficiently while maintaining responsiveness.
 
 **Options Considered:**
-1. Sync + Threading — Simple mental model, GIL limitations
-2. AsyncIO — Single-threaded concurrency, good for I/O bound
-3. Multiprocessing — True parallelism, complex IPC
-4. Hybrid — Async for I/O, multiprocessing for CPU-bound
+1. **Sync + Threading** — Simple mental model, but Python GIL limits true parallelism for CPU-bound tasks
+2. **AsyncIO** — Single-threaded concurrency, excellent for I/O-bound operations, simpler than multiprocessing
+3. **Multiprocessing** — True parallelism, but complex IPC and overhead for I/O-bound tasks
+4. **Hybrid** — AsyncIO for I/O, multiprocessing for CPU-bound (adds complexity)
 
 **Decision:**
-[TO BE DECIDED]
+Use **AsyncIO (Option B)** as the primary concurrency model for the orchestration layer and I/O-bound operations.
 
 **Rationale:**
-[TO BE FILLED]
+- Most operations are I/O-bound: API calls (Polymarket Gamma/CLOB), database queries, WebSocket connections
+- AsyncIO provides excellent concurrency for I/O without the complexity of multiprocessing
+- Single-threaded event loop simplifies debugging and state management
+- Can easily wrap sync operations with `asyncio.to_thread()` or `run_in_executor()` when needed
+- Existing components (httpx, websockets) have excellent async support
+- SQLAlchemy 2.0 supports async operations
+- Can add multiprocessing later for CPU-intensive signal generation if needed (Option D)
 
 **Consequences:**
-[TO BE FILLED]
+- Orchestration layer uses `async/await` throughout
+- Database operations use async SQLAlchemy sessions
+- API clients use async HTTP clients (httpx.AsyncClient)
+- Task scheduling uses APScheduler with async support
+- Sync components wrapped with `asyncio.to_thread()` when needed
+- Main entry point uses `asyncio.run()` to start event loop
+- Future: CPU-intensive signal generation can run in separate processes via `ProcessPoolExecutor`
 
 ---
 
 ### [DECISION-003] Backtest Engine Design
 
-**Date:** [DATE]
-**Status:** Proposed
+**Date:** 2025-01-16
+**Status:** Accepted
 
 **Context:**
 Need to simulate trading strategies on historical data accurately.
@@ -115,13 +138,172 @@ Need to simulate trading strategies on historical data accurately.
 3. Hybrid — Vectorized signals, event-driven execution
 
 **Decision:**
-[TO BE DECIDED]
+**Hybrid Architecture**: AsyncIO for I/O-bound operations, sync with ThreadPoolExecutor for CPU-bound operations.
 
 **Rationale:**
-[TO BE FILLED]
+- **Most operations are I/O-bound**: API calls (Gamma, CLOB, Data APIs), database queries, WebSocket streams
+- **AsyncIO excels at I/O**: Can handle thousands of concurrent connections efficiently
+- **Existing async code**: WebSocket client and real-time ingestion already use async
+- **CPU-bound operations**: Signal generation and risk calculations can benefit from parallelization
+- **Pragmatic approach**: Leverage existing async infrastructure, add threading where needed
+- **SQLAlchemy compatibility**: Can use sync SQLAlchemy with async via `run_in_executor` or migrate to async SQLAlchemy later
+- **FastAPI support**: FastAPI is async-native, fits well with async architecture
+
+**Implementation Strategy:**
+- **I/O Operations** (AsyncIO): API clients, WebSocket streams, database queries (via `run_in_executor`), network operations
+- **CPU Operations** (ThreadPoolExecutor): Signal generation (already uses ThreadPoolExecutor), risk calculations, data processing
+- **Orchestration** (AsyncIO): Main trading loop, task scheduling (APScheduler with async support), event handling
 
 **Consequences:**
-[TO BE FILLED]
+- **Positive**: Efficient concurrent I/O, better resource utilization, scalable to many markets, compatible with FastAPI
+- **Considerations**: Need connection pooling, some components need async wrappers, ThreadPoolExecutor for CPU-bound (GIL limits parallelism but acceptable for current scale)
+- **Migration Path**: Keep existing sync code, gradually migrate I/O to async, use `asyncio.to_thread()` for sync code in async context, consider async SQLAlchemy (`asyncpg`) for future
+
+---
+
+### [DECISION-004] Caching Strategy
+
+**Date:** 2025-01-16
+**Status:** Accepted
+
+**Context:**
+The system needs to cache frequently accessed data to improve performance and reduce load on external APIs and database. Current implementation uses in-memory caching in `SignalEngine` for market data. As the system scales horizontally (Phase 3 of scalability roadmap), shared caching becomes necessary.
+
+**Options Considered:**
+1. **In-Memory Caching** (current approach)
+   - Simple, no external dependencies, fast access
+   - Limited to single instance, lost on restart, memory constraints
+   - Use cases: Single instance, development, small scale
+
+2. **Redis Caching**
+   - Shared across instances, persistent (optional), high performance, distributed
+   - Additional infrastructure, network latency, operational complexity
+   - Use cases: Multi-instance, production, horizontal scaling
+
+3. **Hybrid Approach**
+   - In-memory for single instance, Redis for multi-instance
+   - More complex, need to manage two caches
+   - Use cases: Transition period, different cache needs
+
+**Decision:**
+**Phased Approach**: Start with in-memory caching, migrate to Redis when scaling horizontally (Phase 3).
+
+**Rationale:**
+- **Current Scale**: Single instance setup (Phase 1) doesn't require Redis yet
+- **Scalability Roadmap**: Horizontal scaling planned for Phase 3 (12-18 months)
+- **Operational Simplicity**: Avoid unnecessary infrastructure complexity until needed
+- **Migration Path**: Design caching abstraction layer to enable easy migration
+- **Performance**: In-memory caching is sufficient for current needs and faster than Redis for single instance
+- **Cost**: No additional infrastructure costs until needed
+
+**Implementation Strategy:**
+- **Phase 1 (Current)**: In-memory caching using `TTLCache` or similar
+  - `SignalEngine` already uses in-memory cache for market data
+  - API clients can use in-memory caching for responses
+  - Database query results cached in-memory
+
+- **Phase 2 (Future)**: Create caching abstraction layer
+  - Abstract cache interface (`Cache` protocol/ABC)
+  - Implementations: `InMemoryCache`, `RedisCache`
+  - Components use abstraction, not concrete implementation
+
+- **Phase 3 (When Scaling)**: Migrate to Redis
+  - Add Redis dependency when horizontal scaling begins
+  - Switch cache implementation to Redis
+  - Maintain in-memory as fallback for development
+
+**Consequences:**
+- **Positive**:
+  - Simple initial implementation
+  - No additional infrastructure needed now
+  - Easy migration path when needed
+  - Abstraction layer enables flexibility
+
+- **Considerations**:
+  - Need to design cache abstraction early
+  - Migration required when scaling horizontally
+  - Redis adds operational complexity (monitoring, backup, etc.)
+  - Network latency for Redis (minimal but present)
+
+- **Dependencies**:
+  - Current: None (in-memory only)
+  - Future: `redis>=5.0.0` (when migrating to Phase 3)
+
+- **Migration Path**:
+  1. Create cache abstraction layer (`src/polytrader/core/cache.py`)
+  2. Implement `InMemoryCache` (current behavior)
+  3. Update components to use abstraction
+  4. When scaling horizontally, implement `RedisCache`
+  5. Switch configuration to use Redis
+
+---
+
+### [DECISION-005] Message Queue
+
+**Date:** 2025-01-16
+**Status:** Deferred
+
+**Context:**
+The Orchestration agent may choose to implement an event-driven architecture for component communication. A message queue could enable decoupled, asynchronous communication between components, event replay, and better scalability.
+
+**Options Considered:**
+1. **No Message Queue** (current approach)
+   - Simple, no additional infrastructure, direct component calls
+   - Tight coupling, harder to scale, no event replay
+   - Use cases: Single instance, simple workflows, synchronous communication
+
+2. **Redis Pub/Sub**
+   - Simple, lightweight, already available if Redis chosen for caching
+   - No message persistence, no guaranteed delivery, no event replay
+   - Use cases: Simple event notifications, real-time updates, ephemeral events
+
+3. **RabbitMQ**
+   - Mature, reliable, supports complex routing, message persistence, guaranteed delivery
+   - Additional infrastructure, operational complexity, learning curve
+   - Use cases: Complex event routing, guaranteed delivery, durable messages
+
+4. **Apache Kafka**
+   - High throughput, event replay, distributed, scalable, event sourcing support
+   - Complex, overkill for current needs, significant operational overhead
+   - Use cases: High-volume event streams, event sourcing, event replay requirements
+
+**Decision:**
+**Defer Decision**: Wait for Orchestration agent to complete and determine if event-driven architecture is needed.
+
+**Rationale:**
+- **Orchestration Dependency**: Message queue need depends on orchestration design choice
+- **Current State**: No event-driven architecture implemented yet
+- **Uncertainty**: May not need message queue if orchestration uses direct calls or simple event bus
+- **Avoid Premature Optimization**: Don't add infrastructure until requirements are clear
+- **Flexibility**: Can add message queue later if needed without major refactoring
+
+**Future Decision Criteria:**
+When Orchestration agent completes, evaluate:
+- Does orchestration use event-driven architecture?
+- What is the event volume and throughput?
+- Is message persistence required?
+- Is event replay needed?
+- What is the operational complexity tolerance?
+
+**If Message Queue Needed:**
+- **Recommendation**: Start with Redis Pub/Sub if Redis already chosen for caching
+- **Alternative**: RabbitMQ if guaranteed delivery and persistence required
+- **Avoid**: Kafka (too complex for current needs)
+
+**Consequences:**
+- **Positive**:
+  - No premature infrastructure decisions
+  - Can make informed decision after orchestration design
+  - Avoid unnecessary complexity
+
+- **Considerations**:
+  - May need to refactor if message queue added later
+  - Event-driven architecture design should consider future message queue integration
+  - Orchestration agent should design with message queue possibility in mind
+
+- **Dependencies**:
+  - Current: None
+  - Future: Depends on decision (Redis pub/sub, RabbitMQ, or none)
 
 ---
 
@@ -230,4 +412,4 @@ Things we've explicitly deferred but should revisit:
 
 ---
 
-*Last updated: [DATE]*
+*Last updated: 2025-01-16*

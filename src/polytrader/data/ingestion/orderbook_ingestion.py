@@ -1,0 +1,109 @@
+"""
+Orderbook ingestion service.
+
+Ingests orderbook snapshots from CLOB API to database.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional
+
+from polytrader.core.logging import get_logger
+from polytrader.data.polymarket import CLOBClient
+from polytrader.data.storage import Database, OrderbookSnapshotRepository, get_database
+
+logger = get_logger(__name__)
+
+
+class OrderbookIngestionService:
+    """Service for ingesting orderbook snapshots."""
+
+    def __init__(self, database: Optional[Database] = None, clob_client: Optional[CLOBClient] = None) -> None:
+        """Initialize orderbook ingestion service.
+
+        Args:
+            database: Database instance (uses global if None).
+            clob_client: CLOB API client (creates new if None).
+        """
+        self.database = database or get_database()
+        self.clob_client = clob_client or CLOBClient()
+
+    def ingest_snapshot(self, market_id: str, outcome_id: str) -> bool:
+        """Ingest a single orderbook snapshot.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID (CLOB token ID).
+
+        Returns:
+            True if snapshot was ingested successfully.
+        """
+        try:
+            # Fetch orderbook from CLOB API
+            snapshot = self.clob_client.get_orderbook(market_id, outcome_id)
+
+            # Store in database
+            with self.database.session() as session:
+                repo = OrderbookSnapshotRepository(session)
+                repo.create(snapshot)
+
+            logger.debug(
+                "orderbook_snapshot_ingested",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                midpoint=snapshot.midpoint,
+            )
+            return True
+
+        except Exception as e:
+            logger.error(
+                "orderbook_ingestion_failed",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                error=str(e),
+                exc_info=True,
+            )
+            return False
+
+    def ingest_snapshots_bulk(self, market_outcomes: list[tuple[str, str]]) -> int:
+        """Bulk ingest orderbook snapshots for multiple market/outcome pairs.
+
+        Args:
+            market_outcomes: List of (market_id, outcome_id) tuples.
+
+        Returns:
+            Number of snapshots successfully ingested.
+        """
+        snapshots = []
+        timestamp = datetime.utcnow()
+
+        for market_id, outcome_id in market_outcomes:
+            try:
+                snapshot = self.clob_client.get_orderbook(market_id, outcome_id)
+                # Update timestamp to current time
+                snapshot.timestamp = timestamp
+                snapshots.append(snapshot)
+            except Exception as e:
+                logger.warning(
+                    "orderbook_fetch_failed",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    error=str(e),
+                )
+                continue
+
+        if not snapshots:
+            return 0
+
+        # Bulk insert
+        with self.database.session() as session:
+            repo = OrderbookSnapshotRepository(session)
+            repo.bulk_create(snapshots)
+
+        logger.info("orderbook_snapshots_ingested", count=len(snapshots))
+        return len(snapshots)
+
+    def close(self) -> None:
+        """Close API client connections."""
+        self.clob_client.close()

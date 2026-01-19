@@ -14,7 +14,7 @@ from typing import Any
 import structlog
 from structlog.types import EventDict, Processor
 
-from polytrader.core.config import get_settings
+# Import get_settings lazily to avoid circular import
 
 
 def add_timestamp(logger: logging.Logger, method_name: str, event_dict: EventDict) -> EventDict:
@@ -77,6 +77,7 @@ def setup_logging(log_level: str | None = None) -> None:
         logger.info("application_started", version="0.1.0")
         ```
     """
+    from polytrader.core.config import get_settings
     settings = get_settings()
     level = log_level or settings.log_level
 
@@ -109,7 +110,7 @@ def setup_logging(log_level: str | None = None) -> None:
     # Configure structlog
     structlog.configure(
         processors=processors,
-        wrapper_class=structlog.stdlib.AsyncBoundLogger,
+        wrapper_class=structlog.stdlib.BoundLogger,  # Use BoundLogger for sync code
         context_class=dict,
         logger_factory=structlog.stdlib.LoggerFactory(),
         cache_logger_on_first_use=True,

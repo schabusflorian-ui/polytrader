@@ -1,0 +1,290 @@
+"""
+Position price update service.
+
+Updates position current_price from latest market data to enable real-time P&L calculation.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Optional
+
+from polytrader.core.exceptions import DataError, DatabaseError
+from polytrader.core.logging import get_logger
+from polytrader.data.storage import Database, get_database
+from polytrader.data.storage.repositories import OutcomeRepository, PositionRepository
+from polytrader.observability.metrics import get_counter, get_gauge, get_histogram
+
+logger = get_logger(__name__)
+
+# Metrics
+_metrics_initialized = False
+_position_price_updates_total = None
+_position_price_updates_success = None
+_position_price_updates_errors = None
+_position_price_updates_duration = None
+_position_price_updates_skipped = None
+_positions_updated_gauge = None
+
+
+def _init_metrics() -> None:
+    """Initialize metrics (lazy initialization)."""
+    global _metrics_initialized
+    global _position_price_updates_total
+    global _position_price_updates_success
+    global _position_price_updates_errors
+    global _position_price_updates_duration
+    global _position_price_updates_skipped
+    global _positions_updated_gauge
+
+    if _metrics_initialized:
+        return
+
+    _position_price_updates_total = get_counter(
+        "polytrader_position_price_updates_total",
+        "Total position price update attempts",
+    )
+    _position_price_updates_success = get_counter(
+        "polytrader_position_price_updates_success",
+        "Successful position price updates",
+    )
+    _position_price_updates_errors = get_counter(
+        "polytrader_position_price_updates_errors",
+        "Failed position price updates",
+    )
+    _position_price_updates_duration = get_histogram(
+        "polytrader_position_price_updates_duration_seconds",
+        "Position price update duration in seconds",
+    )
+    _position_price_updates_skipped = get_counter(
+        "polytrader_position_price_updates_skipped",
+        "Skipped position price updates (no change)",
+    )
+    _positions_updated_gauge = get_gauge(
+        "polytrader_positions_updated",
+        "Current number of positions with updated prices",
+    )
+
+    _metrics_initialized = True
+
+
+class PositionPriceUpdateService:
+    """Service for updating position prices from market data."""
+
+    def __init__(self, database: Optional[Database] = None) -> None:
+        """Initialize position price update service.
+
+        Args:
+            database: Database instance (uses global if None).
+        """
+        self.database = database or get_database()
+
+    def update_all_positions(self) -> int:
+        """Update all position prices from latest market data.
+
+        Returns:
+            Number of positions updated.
+
+        Raises:
+            DatabaseError: If database operation fails.
+        """
+        import time
+
+        _init_metrics()
+        start_time = time.time()
+
+        updated_count = 0
+        error_count = 0
+        skipped_count = 0
+
+        try:
+            with self.database.session() as session:
+                position_repo = PositionRepository(session)
+                outcome_repo = OutcomeRepository(session)
+
+                # Get all active positions
+                positions = position_repo.get_all_active_positions()
+                total_positions = len(positions)
+
+                for position in positions:
+                    if not position.market_id or not position.outcome_id:
+                        skipped_count += 1
+                        _position_price_updates_skipped.inc()
+                        logger.debug(
+                            "position_skipped",
+                            position_id=position.id,
+                            reason="missing_market_or_outcome_id",
+                        )
+                        continue
+
+                    try:
+                        # Get latest price from outcome
+                        outcome = outcome_repo.get(position.outcome_id)
+                        if not outcome:
+                            skipped_count += 1
+                            _position_price_updates_skipped.inc()
+                            logger.debug(
+                                "position_skipped",
+                                position_id=position.id,
+                                outcome_id=position.outcome_id,
+                                reason="outcome_not_found",
+                            )
+                            continue
+
+                        if not outcome.price:
+                            skipped_count += 1
+                            _position_price_updates_skipped.inc()
+                            logger.debug(
+                                "position_skipped",
+                                position_id=position.id,
+                                outcome_id=position.outcome_id,
+                                reason="outcome_price_not_available",
+                            )
+                            continue
+
+                        # Only update if price changed (avoid unnecessary writes)
+                        if position.current_price != outcome.price:
+                            position.current_price = outcome.price
+                            updated_count += 1
+                            _position_price_updates_success.inc()
+                            logger.debug(
+                                "position_price_updated",
+                                position_id=position.id,
+                                market_id=position.market_id,
+                                outcome_id=position.outcome_id,
+                                old_price=str(position.current_price) if position.current_price else None,
+                                new_price=str(outcome.price),
+                            )
+                        else:
+                            skipped_count += 1
+                            _position_price_updates_skipped.inc()
+                    except DatabaseError as e:
+                        error_count += 1
+                        _position_price_updates_errors.inc()
+                        logger.error(
+                            "position_price_update_database_error",
+                            position_id=position.id,
+                            market_id=position.market_id,
+                            outcome_id=position.outcome_id,
+                            error=str(e),
+                            exc_info=True,
+                        )
+                    except Exception as e:
+                        error_count += 1
+                        _position_price_updates_errors.inc()
+                        logger.warning(
+                            "position_price_update_failed",
+                            position_id=position.id,
+                            market_id=position.market_id,
+                            outcome_id=position.outcome_id,
+                            error=str(e),
+                            exc_info=True,
+                        )
+
+                session.commit()
+
+            # Record metrics
+            duration = time.time() - start_time
+            _position_price_updates_total.inc()
+            _position_price_updates_duration.observe(duration)
+            _positions_updated_gauge.set(updated_count)
+
+            logger.info(
+                "position_prices_update_completed",
+                updated=updated_count,
+                errors=error_count,
+                skipped=skipped_count,
+                total=total_positions,
+            )
+            return updated_count
+
+        except Exception as e:
+            duration = time.time() - start_time
+            _position_price_updates_total.inc()
+            _position_price_updates_duration.observe(duration)
+            _position_price_updates_errors.inc()
+            logger.error(
+                "position_price_update_service_failed",
+                error=str(e),
+                exc_info=True,
+            )
+            raise DatabaseError(f"Failed to update position prices: {e}") from e
+
+    def update_position(self, market_id: str, outcome_id: str) -> bool:
+        """Update price for a specific position.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+
+        Returns:
+            True if position was updated, False otherwise.
+
+        Raises:
+            DatabaseError: If database operation fails.
+        """
+        try:
+            with self.database.session() as session:
+                position_repo = PositionRepository(session)
+                outcome_repo = OutcomeRepository(session)
+
+                # Get position
+                position = position_repo.get(market_id=market_id, outcome_id=outcome_id)
+                if not position:
+                    logger.debug(
+                        "position_not_found",
+                        market_id=market_id,
+                        outcome_id=outcome_id,
+                    )
+                    return False
+
+                # Get latest price from outcome
+                outcome = outcome_repo.get(outcome_id)
+                if not outcome:
+                    logger.debug(
+                        "outcome_not_found",
+                        outcome_id=outcome_id,
+                    )
+                    return False
+
+                if not outcome.price:
+                    logger.debug(
+                        "outcome_price_not_available",
+                        outcome_id=outcome_id,
+                    )
+                    return False
+
+                # Update if price changed
+                if position.current_price != outcome.price:
+                    position.current_price = outcome.price
+                    session.commit()
+                    logger.debug(
+                        "position_price_updated",
+                        position_id=position.id,
+                        market_id=market_id,
+                        outcome_id=outcome_id,
+                        old_price=str(position.current_price) if position.current_price else None,
+                        new_price=str(outcome.price),
+                    )
+                    return True
+
+                return False
+
+        except DatabaseError as e:
+            logger.error(
+                "position_update_database_error",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                error=str(e),
+                exc_info=True,
+            )
+            raise
+        except Exception as e:
+            logger.error(
+                "position_update_failed",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                error=str(e),
+                exc_info=True,
+            )
+            raise DatabaseError(f"Failed to update position: {e}") from e

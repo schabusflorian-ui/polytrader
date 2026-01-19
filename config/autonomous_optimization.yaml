@@ -1,0 +1,185 @@
+# Autonomous Optimization Configuration
+# Configuration for autonomous A/B testing and dynamic strategy adjustment
+
+autonomous_optimization:
+  enabled: true
+  
+  # Live Performance Monitoring
+  live_monitoring:
+    enabled: true
+    update_frequency: "on_trade"  # "on_trade", "1m", "5m", etc.
+    rolling_windows: [3600, 86400, 604800, 2592000]  # 1h, 1d, 7d, 30d (in seconds)
+    persist_to_database: true
+    
+    # Alert thresholds
+    alert_thresholds:
+      min_sharpe: 0.5
+      max_drawdown: 0.25
+      min_win_rate: 0.40
+      max_loss_streak: 5
+      min_trades_for_alert: 10
+  
+  # Automated Ranking Loop
+  ranking_loop:
+    enabled: true
+    frequency: "daily"  # "hourly", "daily", "weekly" or seconds
+    frequency_seconds: 86400  # 24 hours
+    performance_window_days: 30
+    min_trades: 30
+    rebalance_threshold: 0.05  # 5% minimum change to rebalance
+    require_approval: false  # Set to true for manual approval
+  
+  # A/B Testing
+  ab_testing:
+    enabled: true
+    max_concurrent_tests: 3
+    test_allocation: 0.2  # 20% of traffic to variants
+    min_samples: 100
+    significance_level: 0.05
+    
+    # Auto-promote winners
+    auto_promote_winners: true
+    promotion_confidence_threshold: 0.95
+  
+  # Online Learning
+  online_learning:
+    enabled: true
+    learning_rate: 0.01
+    decay: 0.999
+    update_frequency: "batch"  # "per_trade" or "batch"
+    batch_size: 10
+    min_trades_before_update: 20
+    adaptive_learning_rate: true
+    momentum: 0.9
+    
+    # Learnable parameters (can be customized per strategy)
+    learnable_params:
+      - lookback_period
+      - threshold
+      - confidence_threshold
+      - base_confidence
+      - std_multiplier
+  
+  # Regime Detection
+  regime_detection:
+    enabled: true
+    update_frequency: 3600  # 1 hour (in seconds)
+    lookback_hours: 24
+    persist_to_database: true
+    
+    # Regime-based allocation
+    regime_aware_allocation: true
+  
+  # Multi-Armed Bandit
+  bandit:
+    enabled: true
+    algorithm: "thompson_sampling"  # "thompson_sampling" or "ucb"
+    exploration_rate: 0.1  # For UCB algorithm
+    load_state_from_db: true
+    persist_state: true
+  
+  # Feedback Control
+  feedback_control:
+    enabled: true
+    check_interval_seconds: 60  # Check every minute
+    
+    # Action thresholds
+    thresholds:
+      # Pause strategy
+      pause_sharpe_threshold: 0.3
+      pause_drawdown_threshold: 0.30
+      pause_loss_streak: 5
+      
+      # Increase allocation
+      increase_sharpe_threshold: 1.5
+      increase_win_rate_threshold: 0.65
+      
+      # Reduce allocation
+      reduce_drawdown_threshold: 0.25
+    
+    # Action parameters
+    actions:
+      pause_on_low_sharpe: true
+      pause_on_high_drawdown: true
+      reduce_on_drawdown: true
+      reduce_allocation_factor: 0.5  # Reduce to 50%
+      increase_on_high_performance: true
+      increase_allocation_factor: 1.2  # Increase by 20%
+      trigger_reranking_on_poor_performance: true
+    
+    # Cooldown periods (in seconds)
+    cooldowns:
+      pause_cooldown: 7200  # 2 hours
+      reduce_cooldown: 3600  # 1 hour
+      increase_cooldown: 3600  # 1 hour
+      reranking_cooldown: 86400  # 1 day
+  
+  # Capital Allocation
+  capital_allocation:
+    total_capital: 10000
+    min_allocation_per_strategy: 100
+    max_allocation_per_strategy: 5000
+    
+    # Tier-based allocation (from competition system)
+    tier1_pct: 0.30  # Top 3
+    tier2_pct: 0.20  # Rank 4-6
+    tier3_pct: 0.10  # Rank 7-9
+    tier4_pct: 0.05  # Bottom 1
+
+# Rollout Strategy Configuration
+rollout_strategy:
+  phase: "full_autonomy"  # "monitoring_only", "manual_review", "limited_automation", "full_autonomy"
+  
+  # Phase 1: Monitoring Only
+  monitoring_only:
+    duration_days: 7
+    collect_baseline_data: true
+    no_automated_actions: true
+  
+  # Phase 2: Manual Review
+  manual_review:
+    duration_days: 7
+    require_approval_for_changes: true
+    generate_recommendations: true
+  
+  # Phase 3: Limited Automation
+  limited_automation:
+    duration_days: 14
+    enable_feedback_control: true
+    conservative_thresholds: true
+    ab_test_allocation: 0.05  # Start with 5%
+    max_concurrent_ab_tests: 1
+  
+  # Phase 4: Full Autonomy
+  full_autonomy:
+    enable_all_features: true
+    ab_test_allocation: 0.20  # Full 20%
+    max_concurrent_ab_tests: 3
+
+# Logging and Monitoring
+logging:
+  level: INFO
+  log_all_decisions: true
+  log_performance_updates: true
+  log_allocation_changes: true
+  
+  # Alerts
+  alert_channels:
+    - type: log
+      level: WARNING
+    # Future: email, slack, etc.
+    # - type: email
+    #   recipients: ["admin@example.com"]
+    # - type: slack
+    #   webhook_url: "https://..."
+
+# Safety Limits
+safety_limits:
+  max_total_drawdown: 0.40  # 40% system-wide
+  max_daily_trades_per_strategy: 100
+  max_concurrent_positions: 50
+  emergency_stop_drawdown: 0.50  # Emergency stop at 50%
+  
+  # Rate limiting
+  max_parameter_changes_per_day: 10
+  max_allocation_changes_per_day: 20

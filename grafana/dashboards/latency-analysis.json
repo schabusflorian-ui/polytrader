@@ -1,0 +1,80 @@
+{
+  "dashboard": {
+    "title": "Latency Analysis",
+    "tags": ["latency", "performance"],
+    "timezone": "browser",
+    "schemaVersion": 38,
+    "version": 1,
+    "refresh": "30s",
+    "panels": [
+      {
+        "id": 1,
+        "title": "Operation Latency (P50, P95, P99)",
+        "type": "timeseries",
+        "gridPos": {"h": 8, "w": 24, "x": 0, "y": 0},
+        "targets": [
+          {
+            "expr": "polytrader_latency_seconds{quantile=\"0.5\"}",
+            "refId": "A",
+            "legendFormat": "{{operation}} P50"
+          },
+          {
+            "expr": "polytrader_latency_seconds{quantile=\"0.95\"}",
+            "refId": "B",
+            "legendFormat": "{{operation}} P95"
+          },
+          {
+            "expr": "polytrader_latency_seconds{quantile=\"0.99\"}",
+            "refId": "C",
+            "legendFormat": "{{operation}} P99"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "s"
+          }
+        }
+      },
+      {
+        "id": 2,
+        "title": "Component Latency Breakdown",
+        "type": "timeseries",
+        "gridPos": {"h": 8, "w": 24, "x": 0, "y": 8},
+        "targets": [
+          {
+            "expr": "polytrader_component_latency_seconds",
+            "refId": "A",
+            "legendFormat": "{{operation}} - {{component}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "s"
+          }
+        }
+      },
+      {
+        "id": 3,
+        "title": "Strategy Execution Latency",
+        "type": "timeseries",
+        "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16},
+        "targets": [
+          {
+            "expr": "polytrader_strategy_avg_latency_ms / 1000",
+            "refId": "A",
+            "legendFormat": "{{strategy}}"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "s"
+          }
+        }
+      }
+    ],
+    "time": {
+      "from": "now-1h",
+      "to": "now"
+    }
+  }
+}

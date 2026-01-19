@@ -1,0 +1,15 @@
+# UMA Resolution Intelligence Dependencies
+
+# Web3 integration
+web3>=6.0.0
+eth-abi>=4.0.0
+eth-account>=0.10.0
+eth-utils>=2.3.0
+
+# HTTP client for Snapshot API
+aiohttp>=3.9.0
+
+# Already in main requirements.txt but listed for clarity:
+# - pydantic (for data models)
+# - sqlalchemy (for database)
+# - fastapi (for API)

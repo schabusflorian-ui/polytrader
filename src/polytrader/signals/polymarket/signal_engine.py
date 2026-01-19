@@ -13,10 +13,11 @@ from datetime import datetime
 from typing import Optional
 
 from polytrader.core.logging import get_logger
-from polytrader.core.models_polymarket import Market
+from polytrader.core.latency_tracker import get_latency_tracker
+from polytrader.core.models_polymarket import Market, Outcome, OrderbookSnapshot
 from polytrader.data.storage import Database, get_database
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
-from polytrader.signals.polymarket.strategies.market_data import MarketData
+from polytrader.signals.polymarket.strategies.market_data import MarketData, OHLCVConfig
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
 
@@ -43,6 +44,11 @@ class SignalEngine:
         max_workers: int = 10,
         enable_caching: bool = True,
         cache_ttl_seconds: int = 60,
+        persist_results: bool = True,
+        ohlcv_config: Optional[OHLCVConfig] = None,
+        load_all_outcomes: bool = True,
+        orderbook_history_limit: int = 10,
+        factor_service: Optional["FactorService"] = None,
     ):
         """Initialize signal engine.
         
@@ -51,13 +57,30 @@ class SignalEngine:
             max_workers: Maximum number of parallel workers.
             enable_caching: Enable market data caching.
             cache_ttl_seconds: Cache TTL in seconds.
+            persist_results: Whether to persist strategy results to database.
+            ohlcv_config: Configuration for OHLCV data loading.
+            load_all_outcomes: Whether to load all outcomes (enables cross-outcome analysis).
+            orderbook_history_limit: Number of historical orderbook snapshots to load.
+            factor_service: Optional FactorService for enriching context with factor scores.
         """
         self.database = database or get_database()
         self.max_workers = max_workers
         self.enable_caching = enable_caching
         self.cache_ttl_seconds = cache_ttl_seconds
+        self.persist_results = persist_results
+        self.ohlcv_config = ohlcv_config or OHLCVConfig()
+        self.load_all_outcomes = load_all_outcomes
+        self.orderbook_history_limit = orderbook_history_limit
+        self.factor_service = factor_service
         self._executor = ThreadPoolExecutor(max_workers=max_workers)
-        self._cache: dict[str, tuple[MarketData, datetime]] = {}
+        # Use cache abstraction layer
+        if enable_caching:
+            from polytrader.core.cache import get_cache
+            self._cache = get_cache()
+        else:
+            self._cache = None
+        self._pending_results: list[StrategyResult] = []  # Batch results for scaling
+        self.latency_tracker = get_latency_tracker()  # Latency tracking
 
     async def generate_signals(
         self,
@@ -75,11 +98,13 @@ class SignalEngine:
         Returns:
             List of strategy results.
         """
-        logger.info(
-            "signal_generation_started",
-            market_count=len(markets),
-            strategy_count=len(strategies),
-        )
+        # Track latency
+        with self.latency_tracker.measure("signal_generation"):
+            logger.info(
+                "signal_generation_started",
+                market_count=len(markets),
+                strategy_count=len(strategies),
+            )
         
         # Create tasks for parallel execution
         tasks = []
@@ -127,34 +152,42 @@ class SignalEngine:
         Returns:
             List of strategy results.
         """
-        logger.info(
-            "signal_generation_sync_started",
-            market_count=len(markets),
-            strategy_count=len(strategies),
-        )
+        # Track latency
+        with self.latency_tracker.measure("signal_generation_sync"):
+            logger.info(
+                "signal_generation_sync_started",
+                market_count=len(markets),
+                strategy_count=len(strategies),
+            )
+            
+            results = []
+            
+            for market in markets:
+                with self.latency_tracker.measure_component("market_analysis", metadata={"market_id": market.id}):
+                    for strategy in strategies:
+                        try:
+                            with self.latency_tracker.measure_component("strategy_analysis", metadata={"strategy": strategy.name}):
+                                result = self._generate_signal_sync(market, strategy, context)
+                                if result:
+                                    results.append(result)
+                        except Exception as e:
+                            logger.error(
+                                "signal_generation_failed",
+                                market_id=market.id,
+                                strategy_name=strategy.name,
+                                error=str(e),
+                            )
         
-        results = []
-        
-        for market in markets:
-            for strategy in strategies:
-                try:
-                    result = self._generate_signal_sync(market, strategy, context)
-                    if result:
-                        results.append(result)
-                except Exception as e:
-                    logger.error(
-                        "signal_generation_failed",
-                        market_id=market.id,
-                        strategy_name=strategy.name,
-                        error=str(e),
-                    )
-        
-        logger.info(
-            "signal_generation_sync_completed",
-            total_results=len(results),
-        )
-        
-        return results
+            logger.info(
+                "signal_generation_sync_completed",
+                total_results=len(results),
+            )
+            
+            # Persist results to database (batch operation for scaling)
+            if self.persist_results and results:
+                self._persist_results(results)
+            
+            return results
 
     async def _generate_signal_async(
         self,
@@ -202,11 +235,14 @@ class SignalEngine:
         start_time = time.time()
         
         try:
-            # Get or load market data
+            # Get or load market data (latency tracked by caller)
             market_data = self._get_market_data(market)
             
-            # Generate signal
-            result = strategy.analyze(market, market_data, context)
+            # Enrich context with factor scores if available
+            enriched_context = self._enrich_context(market, market_data, context)
+            
+            # Generate signal (latency tracked by caller)
+            result = strategy.analyze(market, market_data, enriched_context)
             
             # Calculate latency
             latency_ms = (time.time() - start_time) * 1000
@@ -219,6 +255,7 @@ class SignalEngine:
                 signal_count=len(result.signals),
                 confidence=result.confidence,
                 latency_ms=latency_ms,
+                has_factor_scores=enriched_context.factor_scores is not None,
             )
             
             return result
@@ -231,6 +268,64 @@ class SignalEngine:
                 error=str(e),
             )
             return None
+    
+    def _enrich_context(
+        self,
+        market: Market,
+        market_data: MarketData,
+        context: StrategyContext,
+    ) -> StrategyContext:
+        """Enrich strategy context with factor scores.
+        
+        Args:
+            market: Market being analyzed.
+            market_data: Market data.
+            context: Base strategy context.
+        
+        Returns:
+            Enriched context (or original if factor service not available).
+        """
+        if not self.factor_service:
+            return context
+        
+        try:
+            # Get primary outcome ID
+            outcome_id = None
+            if market.outcomes and len(market.outcomes) > 0:
+                outcome_id = market.outcomes[0].id
+            
+            if not outcome_id:
+                return context
+            
+            # Get factor scores (sync version)
+            factor_scores = self.factor_service.get_factors_sync(
+                market=market,
+                outcome_id=outcome_id,
+            )
+            
+            if factor_scores:
+                # Create new context with factor scores
+                from dataclasses import replace
+                enriched_context = replace(context, factor_scores=factor_scores)
+                
+                logger.debug(
+                    "context_enriched_with_factors",
+                    market_id=market.id,
+                    smart_money=factor_scores.smart_money_factor,
+                    whale_activity=factor_scores.whale_activity_factor,
+                    quality=factor_scores.quality_factor,
+                )
+                
+                return enriched_context
+        
+        except Exception as e:
+            logger.warning(
+                "context_enrichment_failed",
+                market_id=market.id,
+                error=str(e),
+            )
+        
+        return context
 
     def _get_market_data(self, market: Market) -> MarketData:
         """Get or load market data.
@@ -241,36 +336,347 @@ class SignalEngine:
         Returns:
             Market data.
         """
-        # Check cache
-        if self.enable_caching:
-            cache_key = market.id
-            if cache_key in self._cache:
-                cached_data, cached_time = self._cache[cache_key]
-                age = (datetime.utcnow() - cached_time).total_seconds()
-                if age < self.cache_ttl_seconds:
-                    return cached_data
+        # Check cache using abstraction layer
+        if self.enable_caching and self._cache:
+            cache_key = f"market_data:{market.id}"
+            cached_data = self._cache.get(cache_key)
+            if cached_data is not None:
+                logger.debug("market_data_cache_hit", market_id=market.id)
+                return cached_data
         
         # Load data from database
         market_data = self._load_market_data(market)
         
-        # Update cache
-        if self.enable_caching:
-            self._cache[market.id] = (market_data, datetime.utcnow())
+        # Update cache using abstraction layer
+        if self.enable_caching and self._cache:
+            cache_key = f"market_data:{market.id}"
+            self._cache.set(cache_key, market_data, ttl=self.cache_ttl_seconds)
+            logger.debug("market_data_cached", market_id=market.id, ttl=self.cache_ttl_seconds)
         
         return market_data
 
     def _load_market_data(self, market: Market) -> MarketData:
         """Load market data from database.
         
+        Enhanced to support:
+        - All outcomes for cross-outcome analysis
+        - Multiple timeframes for OHLCV
+        - Orderbook history
+        - Extended indicator library
+        
         Args:
             market: Market to load data for.
         
         Returns:
-            Market data.
+            Market data with OHLCV, orderbook, indicators, and all outcomes.
         """
-        # For now, return minimal market data
-        # In production, this would load OHLCV, orderbook, etc. from database
-        return MarketData(market=market)
+        from polytrader.core.types import Timeframe
+        from polytrader.data.storage import (
+            OHLCVBarRepository,
+            OrderbookSnapshotRepository,
+            OutcomeRepository,
+        )
+        from polytrader.signals.polymarket.indicators import (
+            calculate_bollinger_bands,
+            calculate_macd,
+            calculate_rsi,
+            calculate_stochastic,
+        )
+
+        import pandas as pd
+
+        ohlcv_data = None
+        ohlcv_by_outcome = {}
+        ohlcv_by_timeframe = {}
+        all_outcomes_list = []
+        orderbook = None
+        orderbook_by_outcome = {}
+        orderbook_history = []
+        indicators = {}
+
+        with self.database.session() as session:
+            # Load all outcomes for this market
+            outcome_repo = OutcomeRepository(session)
+            db_outcomes = outcome_repo.get_by_market(market.id)
+
+            if not db_outcomes:
+                # No outcomes - return minimal data
+                return MarketData(market=market)
+
+            # Convert to Outcome models
+            for db_outcome in db_outcomes:
+                outcome = Outcome(
+                    id=db_outcome.id,
+                    market_id=db_outcome.market_id,
+                    name=db_outcome.name,
+                    clob_token_id=db_outcome.clob_token_id,
+                    price=db_outcome.price,
+                    resolved_price=db_outcome.resolved_price,
+                    is_winning=db_outcome.is_winning,
+                )
+                all_outcomes_list.append(outcome)
+
+            # Determine primary outcome (first one, or use config)
+            primary_outcome = all_outcomes_list[0]
+            if self.ohlcv_config.outcome_id:
+                primary_outcome = next(
+                    (o for o in all_outcomes_list if o.id == self.ohlcv_config.outcome_id),
+                    primary_outcome,
+                )
+
+            # Load OHLCV data for primary outcome
+            bar_repo = OHLCVBarRepository(session)
+            timeframe_map = {
+                "1m": Timeframe.MINUTE_1,
+                "5m": Timeframe.MINUTE_5,
+                "15m": Timeframe.MINUTE_15,
+                "1h": Timeframe.HOUR_1,
+                "1d": Timeframe.DAY_1,
+            }
+            timeframe = timeframe_map.get(self.ohlcv_config.timeframe, Timeframe.MINUTE_1)
+
+            bars = bar_repo.get_recent(
+                market_id=market.id,
+                outcome_id=primary_outcome.id,
+                timeframe=timeframe,
+                limit=self.ohlcv_config.limit,
+            )
+
+            if bars:
+                data = []
+                for bar in bars:
+                    data.append(
+                        {
+                            "timestamp": bar.timestamp,
+                            "open": float(bar.open),
+                            "high": float(bar.high),
+                            "low": float(bar.low),
+                            "close": float(bar.close),
+                            "volume": float(bar.volume),
+                        }
+                    )
+
+                if data:
+                    ohlcv_data = pd.DataFrame(data)
+                    ohlcv_data = ohlcv_data.sort_values("timestamp")
+                    ohlcv_data = ohlcv_data.set_index("timestamp")
+
+                    # Pre-compute indicators using extended library
+                    if len(ohlcv_data) >= 20:
+                        # Simple Moving Average
+                        ohlcv_data["sma_20"] = ohlcv_data["close"].rolling(window=20).mean()
+                        indicators["sma_20"] = float(ohlcv_data["sma_20"].iloc[-1]) if not ohlcv_data["sma_20"].isna().iloc[-1] else None
+
+                        # RSI
+                        if len(ohlcv_data) >= 14:
+                            rsi_series = calculate_rsi(ohlcv_data["close"], period=14)
+                            if not rsi_series.empty:
+                                ohlcv_data["rsi"] = rsi_series
+                                indicators["rsi"] = float(rsi_series.iloc[-1]) if not rsi_series.isna().iloc[-1] else None
+
+                        # Bollinger Bands
+                        bb = calculate_bollinger_bands(ohlcv_data["close"], period=20, num_std=2.0)
+                        if not bb["upper"].empty:
+                            ohlcv_data["bb_upper"] = bb["upper"]
+                            ohlcv_data["bb_lower"] = bb["lower"]
+                            indicators["bb_upper"] = float(bb["upper"].iloc[-1]) if not bb["upper"].isna().iloc[-1] else None
+                            indicators["bb_lower"] = float(bb["lower"].iloc[-1]) if not bb["lower"].isna().iloc[-1] else None
+
+                        # MACD
+                        if len(ohlcv_data) >= 26:
+                            macd_result = calculate_macd(ohlcv_data["close"], fast_period=12, slow_period=26, signal_period=9)
+                            if not macd_result["macd"].empty:
+                                ohlcv_data["macd"] = macd_result["macd"]
+                                ohlcv_data["macd_signal"] = macd_result["signal"]
+                                ohlcv_data["macd_histogram"] = macd_result["histogram"]
+                                indicators["macd"] = float(macd_result["macd"].iloc[-1]) if not macd_result["macd"].isna().iloc[-1] else None
+
+                        # Stochastic
+                        if len(ohlcv_data) >= 14:
+                            stoch_result = calculate_stochastic(
+                                ohlcv_data["high"],
+                                ohlcv_data["low"],
+                                ohlcv_data["close"],
+                                k_period=14,
+                                d_period=3,
+                            )
+                            if not stoch_result["k"].empty:
+                                ohlcv_data["stoch_k"] = stoch_result["k"]
+                                ohlcv_data["stoch_d"] = stoch_result["d"]
+                                indicators["stoch_k"] = float(stoch_result["k"].iloc[-1]) if not stoch_result["k"].isna().iloc[-1] else None
+                                indicators["stoch_d"] = float(stoch_result["d"].iloc[-1]) if not stoch_result["d"].isna().iloc[-1] else None
+
+            # Load OHLCV for all outcomes if enabled
+            if self.load_all_outcomes:
+                for outcome in all_outcomes_list:
+                    if outcome.id == primary_outcome.id:
+                        continue  # Already loaded
+                    
+                    bars = bar_repo.get_recent(
+                        market_id=market.id,
+                        outcome_id=outcome.id,
+                        timeframe=timeframe,
+                        limit=self.ohlcv_config.limit,
+                    )
+                    
+                    if bars:
+                        data = []
+                        for bar in bars:
+                            data.append(
+                                {
+                                    "timestamp": bar.timestamp,
+                                    "open": float(bar.open),
+                                    "high": float(bar.high),
+                                    "low": float(bar.low),
+                                    "close": float(bar.close),
+                                    "volume": float(bar.volume),
+                                }
+                            )
+                        
+                        if data:
+                            df = pd.DataFrame(data)
+                            df = df.sort_values("timestamp")
+                            df = df.set_index("timestamp")
+                            ohlcv_by_outcome[outcome.id] = df
+
+            # Load latest orderbook snapshot for primary outcome
+            orderbook_repo = OrderbookSnapshotRepository(session)
+            recent_snapshots = orderbook_repo.get_recent(
+                market_id=market.id,
+                outcome_id=primary_outcome.id,
+                limit=1,
+            )
+            snapshot = recent_snapshots[0] if recent_snapshots else None
+
+            if snapshot:
+                orderbook = OrderbookSnapshot(
+                    id=snapshot.id,
+                    market_id=snapshot.market_id,
+                    outcome_id=snapshot.outcome_id,
+                    timestamp=snapshot.timestamp,
+                    best_bid_price=snapshot.best_bid_price,
+                    best_bid_size=snapshot.best_bid_size,
+                    best_ask_price=snapshot.best_ask_price,
+                    best_ask_size=snapshot.best_ask_size,
+                    midpoint=snapshot.midpoint,
+                    spread=snapshot.spread,
+                    bids=snapshot.bids,
+                    asks=snapshot.asks,
+                )
+
+            # Load orderbook history
+            if self.orderbook_history_limit > 0:
+                history_snapshots = orderbook_repo.get_recent(
+                    market_id=market.id,
+                    outcome_id=primary_outcome.id,
+                    limit=self.orderbook_history_limit,
+                )
+                
+                for snapshot in history_snapshots:
+                    orderbook_history.append(
+                        OrderbookSnapshot(
+                            id=snapshot.id,
+                            market_id=snapshot.market_id,
+                            outcome_id=snapshot.outcome_id,
+                            timestamp=snapshot.timestamp,
+                            best_bid_price=snapshot.best_bid_price,
+                            best_bid_size=snapshot.best_bid_size,
+                            best_ask_price=snapshot.best_ask_price,
+                            best_ask_size=snapshot.best_ask_size,
+                            midpoint=snapshot.midpoint,
+                            spread=snapshot.spread,
+                            bids=snapshot.bids,
+                            asks=snapshot.asks,
+                        )
+                    )
+
+            # Load orderbooks for all outcomes if enabled
+            if self.load_all_outcomes:
+                for outcome in all_outcomes_list:
+                    if outcome.id == primary_outcome.id:
+                        continue  # Already loaded
+                    
+                    snapshots = orderbook_repo.get_recent(
+                        market_id=market.id,
+                        outcome_id=outcome.id,
+                        limit=1,
+                    )
+                    
+                    if snapshots:
+                        snapshot = snapshots[0]
+                        orderbook_by_outcome[outcome.id] = OrderbookSnapshot(
+                            id=snapshot.id,
+                            market_id=snapshot.market_id,
+                            outcome_id=snapshot.outcome_id,
+                            timestamp=snapshot.timestamp,
+                            best_bid_price=snapshot.best_bid_price,
+                            best_bid_size=snapshot.best_bid_size,
+                            best_ask_price=snapshot.best_ask_price,
+                            best_ask_size=snapshot.best_ask_size,
+                            midpoint=snapshot.midpoint,
+                            spread=snapshot.spread,
+                            bids=snapshot.bids,
+                            asks=snapshot.asks,
+                        )
+
+        return MarketData(
+            market=market,
+            ohlcv=ohlcv_data,
+            ohlcv_by_outcome=ohlcv_by_outcome if ohlcv_by_outcome else None,
+            ohlcv_by_timeframe=ohlcv_by_timeframe if ohlcv_by_timeframe else None,
+            all_outcomes=all_outcomes_list if self.load_all_outcomes else None,
+            orderbook=orderbook,
+            orderbook_by_outcome=orderbook_by_outcome if orderbook_by_outcome else None,
+            orderbook_history=orderbook_history if orderbook_history else None,
+            indicators=indicators if indicators else None,
+        )
+
+    def _persist_results(self, results: list[StrategyResult]) -> None:
+        """Persist strategy results to database (batch operation for scaling).
+        
+        Args:
+            results: List of strategy results to persist.
+        """
+        if not results:
+            return
+
+        try:
+            # Batch persist every 50 results or immediately if critical
+            self._pending_results.extend(results)
+            
+            if len(self._pending_results) >= 50:
+                with self.database.session() as session:
+                    from polytrader.data.storage import StrategyResultRepository
+
+                    repo = StrategyResultRepository(session)
+                    repo.bulk_create(self._pending_results)
+                    session.commit()
+                    self._pending_results.clear()
+                    logger.debug("strategy_results_persisted", count=50)
+        except Exception as e:
+            logger.error(
+                "strategy_results_persistence_failed",
+                error=str(e),
+                results_count=len(results),
+            )
+
+    def flush_results(self) -> None:
+        """Manually flush pending results to database."""
+        if not self._pending_results:
+            return
+
+        try:
+            with self.database.session() as session:
+                from polytrader.data.storage import StrategyResultRepository
+
+                repo = StrategyResultRepository(session)
+                repo.bulk_create(self._pending_results)
+                session.commit()
+                count = len(self._pending_results)
+                self._pending_results.clear()
+                logger.debug("strategy_results_flushed", count=count)
+        except Exception as e:
+            logger.error("strategy_results_flush_failed", error=str(e))
 
     def clear_cache(self) -> None:
         """Clear the market data cache."""

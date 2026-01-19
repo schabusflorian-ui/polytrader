@@ -1,0 +1,54 @@
+# Factor Analysis Configuration
+
+# PCA Settings
+pca:
+  n_components: 5  # Number of principal components to extract
+  min_explained_variance: 0.50  # Minimum cumulative explained variance (50%)
+  
+# Regression Settings
+regression:
+  lookback_days: 90  # Default lookback period for factor regression
+  min_observations: 30  # Minimum data points required for regression
+  
+# Strategy Selection Settings
+strategy_selection:
+  min_alpha: 0.02  # Minimum annualized alpha (2%)
+  max_factor_exposure: 1.5  # Maximum absolute beta for any single factor
+  min_r_squared: 0.0  # Minimum R² (0 = no minimum)
+  
+# Factor Calculation Settings
+factor_calculation:
+  min_liquidity: 100.0  # Minimum liquidity to include market ($)
+  momentum_days: 7  # Lookback period for momentum calculation
+  volatility_days: 7  # Lookback period for volatility calculation
+  
+# Monitoring Settings
+monitoring:
+  update_interval_days: 7  # How often to recalculate factors (weekly)
+  auto_update: false  # Whether to automatically update factors
+  
+# Risk Thresholds
+risk:
+  high_concentration_threshold: 1.0  # Factor exposure > 1.0 = high concentration
+  moderate_concentration_threshold: 0.5  # Factor exposure > 0.5 = moderate
+  
+# Category Definitions
+categories:
+  politics:
+    - "politics"
+    - "election"
+    - "government"
+  crypto:
+    - "crypto"
+    - "bitcoin"
+    - "ethereum"
+    - "btc"
+    - "eth"
+  sports:
+    - "sports"
+    - "nfl"
+    - "nba"
+    - "nhl"
+    - "mlb"
+    - "soccer"
+    - "football"

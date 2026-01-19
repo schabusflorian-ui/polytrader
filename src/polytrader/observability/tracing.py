@@ -1,0 +1,125 @@
+"""
+OpenTelemetry distributed tracing setup.
+"""
+
+import os
+from typing import Optional
+
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+from polytrader.core.config import get_settings
+from polytrader.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+_tracer_provider: Optional[TracerProvider] = None
+
+
+def setup_tracing() -> None:
+    """Setup OpenTelemetry tracing.
+    
+    Configures tracing with OTLP exporter to send traces to OTEL Collector.
+    Instruments FastAPI, SQLAlchemy, and HTTPX automatically.
+    """
+    global _tracer_provider
+
+    if _tracer_provider is not None:
+        logger.debug("tracing_already_setup")
+        return
+
+    settings = get_settings()
+
+    # Get configuration from environment
+    otel_endpoint = os.getenv(
+        "OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317"
+    )
+    service_name = os.getenv("OTEL_SERVICE_NAME", "polytrader")
+    sampler = os.getenv("OTEL_TRACES_SAMPLER", "always_on")
+
+    # Create resource
+    resource = Resource.create(
+        {
+            "service.name": service_name,
+            "service.version": "0.1.0",
+            "deployment.environment": settings.environment,
+        }
+    )
+
+    # Create tracer provider
+    _tracer_provider = TracerProvider(resource=resource)
+
+    # Configure sampler
+    if sampler == "always_on":
+        from opentelemetry.sdk.trace.sampling import ALWAYS_ON
+
+        _tracer_provider.sampler = ALWAYS_ON
+    elif sampler == "traceidratio":
+        from opentelemetry.sdk.trace.sampling import TraceIdRatioBased
+
+        ratio = float(os.getenv("OTEL_TRACES_SAMPLER_ARG", "1.0"))
+        _tracer_provider.sampler = TraceIdRatioBased(ratio)
+    else:
+        from opentelemetry.sdk.trace.sampling import ALWAYS_ON
+
+        _tracer_provider.sampler = ALWAYS_ON
+
+    # Create OTLP exporter
+    otlp_exporter = OTLPSpanExporter(
+        endpoint=otel_endpoint,
+        insecure=True,  # For local development
+    )
+
+    # Add span processor
+    span_processor = BatchSpanProcessor(otlp_exporter)
+    _tracer_provider.add_span_processor(span_processor)
+
+    # Set global tracer provider
+    trace.set_tracer_provider(_tracer_provider)
+
+    logger.info(
+        "tracing_setup",
+        endpoint=otel_endpoint,
+        service_name=service_name,
+        sampler=sampler,
+    )
+
+
+def get_tracer(name: str):
+    """Get a tracer instance.
+    
+    Args:
+        name: Tracer name (usually module name).
+    
+    Returns:
+        Tracer instance.
+    """
+    return trace.get_tracer(name)
+
+
+def instrument_fastapi(app) -> None:
+    """Instrument FastAPI application with OpenTelemetry.
+    
+    Args:
+        app: FastAPI application instance.
+    """
+    FastAPIInstrumentor.instrument_app(app)
+    logger.debug("fastapi_instrumented")
+
+
+def instrument_sqlalchemy() -> None:
+    """Instrument SQLAlchemy with OpenTelemetry."""
+    SQLAlchemyInstrumentor().instrument()
+    logger.debug("sqlalchemy_instrumented")
+
+
+def instrument_httpx() -> None:
+    """Instrument HTTPX with OpenTelemetry."""
+    HTTPXClientInstrumentor().instrument()
+    logger.debug("httpx_instrumented")

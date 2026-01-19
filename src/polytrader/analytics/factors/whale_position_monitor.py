@@ -1,0 +1,664 @@
+"""
+Whale Position Monitor.
+
+Monitors whale position changes in real-time by:
+1. Periodically fetching positions for all known whales
+2. Detecting significant position changes
+3. Generating alerts for large moves
+4. Tracking position history for analysis
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Dict, List, Optional, Set
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from polytrader.core.logging import get_logger
+from polytrader.data.polymarket.data_client import DataClient
+from polytrader.analytics.factors.curated_whales import get_all_whale_addresses
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class PositionChange:
+    """Detected change in a whale's position."""
+    
+    whale_address: str
+    market_id: str
+    outcome_id: str
+    market_title: str
+    outcome_name: str
+    
+    # Position changes
+    previous_size: Decimal
+    current_size: Decimal
+    size_delta: Decimal
+    percent_change: float
+    
+    # Value changes
+    previous_value: Decimal
+    current_value: Decimal
+    value_delta: Decimal
+    
+    # P&L changes
+    previous_pnl: Decimal
+    current_pnl: Decimal
+    pnl_delta: Decimal
+    
+    # Metadata
+    timestamp: datetime
+    change_type: str  # 'increase', 'decrease', 'new', 'closed'
+    significance: str  # 'low', 'medium', 'high', 'critical'
+
+
+@dataclass
+class WhaleSnapshot:
+    """Snapshot of a whale's positions at a point in time."""
+    
+    whale_address: str
+    timestamp: datetime
+    positions: List[dict]
+    total_value: Decimal
+    total_pnl: Decimal
+    position_count: int
+
+
+class WhalePositionMonitor:
+    """
+    Service for monitoring whale position changes in real-time.
+    
+    This service:
+    1. Periodically fetches positions for all known whales
+    2. Compares with previous snapshots to detect changes
+    3. Generates alerts for significant changes
+    4. Stores position history for analysis
+    
+    Typical usage:
+    - Run every 15 minutes via scheduled task
+    - Generate alerts for position changes > $10k
+    - Track whale activity for factor analysis
+    """
+    
+    def __init__(
+        self,
+        session: AsyncSession,
+        data_client: Optional[DataClient] = None
+    ):
+        """
+        Initialize the whale position monitor.
+        
+        Args:
+            session: Database session
+            data_client: Polymarket Data API client
+        """
+        self.session = session
+        self.data_client = data_client or DataClient()
+        self.logger = logger
+        
+        # Cache of previous snapshots (in-memory for quick comparison)
+        self._snapshot_cache: Dict[str, WhaleSnapshot] = {}
+    
+    async def monitor_whale(
+        self,
+        whale_address: str,
+        alert_threshold: Decimal = Decimal("10000")
+    ) -> List[PositionChange]:
+        """
+        Monitor a single whale for position changes.
+        
+        Args:
+            whale_address: Wallet address to monitor
+            alert_threshold: Minimum value change to generate alert (default: $10k)
+            
+        Returns:
+            List of detected position changes
+        """
+        try:
+            # Fetch current positions from API
+            current_positions = self.data_client.get_user_positions(
+                user=whale_address,
+                limit=500,
+                sort_by="CASHPNL",
+                sort_direction="DESC"
+            )
+            
+            if not current_positions:
+                self.logger.debug(
+                    "no_positions_for_whale",
+                    address=whale_address[:10]
+                )
+                return []
+            
+            # Create current snapshot
+            current_snapshot = WhaleSnapshot(
+                whale_address=whale_address,
+                timestamp=datetime.utcnow(),
+                positions=current_positions,
+                total_value=sum(Decimal(str(p.get('currentValue', 0))) for p in current_positions),
+                total_pnl=sum(Decimal(str(p.get('cashPnl', 0))) for p in current_positions),
+                position_count=len(current_positions)
+            )
+            
+            # Get previous snapshot
+            previous_snapshot = await self._get_previous_snapshot(whale_address)
+            
+            if not previous_snapshot:
+                # First time monitoring this whale - store snapshot and return
+                await self._save_snapshot(current_snapshot)
+                self._snapshot_cache[whale_address] = current_snapshot
+                self.logger.info(
+                    "whale_monitoring_started",
+                    address=whale_address[:10],
+                    positions=current_snapshot.position_count
+                )
+                return []
+            
+            # Detect changes
+            changes = self._detect_changes(
+                previous_snapshot,
+                current_snapshot,
+                alert_threshold
+            )
+            
+            # Save current snapshot
+            await self._save_snapshot(current_snapshot)
+            self._snapshot_cache[whale_address] = current_snapshot
+            
+            # Generate alerts for significant changes
+            for change in changes:
+                if change.significance in ['high', 'critical']:
+                    await self._create_whale_alert(change)
+            
+            if changes:
+                self.logger.info(
+                    "whale_changes_detected",
+                    address=whale_address[:10],
+                    changes=len(changes),
+                    significant=len([c for c in changes if c.significance in ['high', 'critical']])
+                )
+            
+            return changes
+            
+        except Exception as e:
+            self.logger.error(
+                "whale_monitoring_failed",
+                address=whale_address[:10],
+                error=str(e)
+            )
+            return []
+    
+    async def monitor_all_whales(
+        self,
+        alert_threshold: Decimal = Decimal("10000")
+    ) -> Dict[str, List[PositionChange]]:
+        """
+        Monitor all known whales for position changes.
+        
+        Args:
+            alert_threshold: Minimum value change to generate alert
+            
+        Returns:
+            Dictionary mapping whale addresses to their position changes
+        """
+        whale_addresses = get_all_whale_addresses()
+        
+        if not whale_addresses:
+            self.logger.warning("no_whales_to_monitor")
+            return {}
+        
+        results = {}
+        
+        for address in whale_addresses:
+            changes = await self.monitor_whale(address, alert_threshold)
+            if changes:
+                results[address] = changes
+        
+        self.logger.info(
+            "whale_monitoring_complete",
+            whales_monitored=len(whale_addresses),
+            whales_with_changes=len(results),
+            total_changes=sum(len(changes) for changes in results.values())
+        )
+        
+        return results
+    
+    async def save_historical_snapshots(
+        self,
+        whale_addresses: Optional[List[str]] = None,
+        limit_per_whale: int = 100
+    ) -> Dict[str, int]:
+        """
+        Save historical position snapshots for whales (scheduled task).
+        
+        This method should be called every 6 hours to build historical data.
+        It fetches current positions and stores them as snapshots without
+        comparing to previous states.
+        
+        Args:
+            whale_addresses: List of whale addresses to snapshot (uses all if None)
+            limit_per_whale: Maximum positions to fetch per whale
+            
+        Returns:
+            Dictionary with statistics: whales processed, positions saved, errors
+        """
+        if whale_addresses is None:
+            whale_addresses = get_all_whale_addresses()
+        
+        stats = {
+            "whales_processed": 0,
+            "total_positions_saved": 0,
+            "errors": 0
+        }
+        
+        self.logger.info(
+            "starting_historical_snapshot_collection",
+            whale_count=len(whale_addresses)
+        )
+        
+        for address in whale_addresses:
+            try:
+                # Fetch current positions from API
+                current_positions = self.data_client.get_user_positions(
+                    user=address,
+                    limit=limit_per_whale,
+                    sort_by="CASHPNL",
+                    sort_direction="DESC"
+                )
+                
+                if not current_positions:
+                    self.logger.debug(
+                        "no_positions_for_whale_snapshot",
+                        address=address[:10]
+                    )
+                    stats["whales_processed"] += 1
+                    continue
+                
+                # Create snapshot
+                snapshot = WhaleSnapshot(
+                    whale_address=address,
+                    timestamp=datetime.utcnow(),
+                    positions=current_positions,
+                    total_value=sum(Decimal(str(p.get('currentValue', 0))) for p in current_positions),
+                    total_pnl=sum(Decimal(str(p.get('cashPnl', 0))) for p in current_positions),
+                    position_count=len(current_positions)
+                )
+                
+                # Save to database
+                await self._save_snapshot(snapshot)
+                
+                stats["whales_processed"] += 1
+                stats["total_positions_saved"] += len(current_positions)
+                
+                self.logger.debug(
+                    "whale_snapshot_saved",
+                    address=address[:10],
+                    positions=len(current_positions),
+                    total_value=float(snapshot.total_value)
+                )
+                
+            except Exception as e:
+                stats["errors"] += 1
+                self.logger.error(
+                    "whale_snapshot_failed",
+                    address=address[:10],
+                    error=str(e)
+                )
+        
+        self.logger.info(
+            "historical_snapshot_collection_complete",
+            **stats
+        )
+        
+        return stats
+    
+    def _detect_changes(
+        self,
+        previous: WhaleSnapshot,
+        current: WhaleSnapshot,
+        threshold: Decimal
+    ) -> List[PositionChange]:
+        """
+        Detect position changes between two snapshots.
+        
+        Args:
+            previous: Previous snapshot
+            current: Current snapshot
+            threshold: Minimum value change to report
+            
+        Returns:
+            List of detected changes
+        """
+        changes = []
+        
+        # Build position maps for comparison
+        prev_positions = {
+            p.get('conditionId'): p for p in previous.positions
+        }
+        curr_positions = {
+            p.get('conditionId'): p for p in current.positions
+        }
+        
+        # Check for new positions
+        for condition_id, curr_pos in curr_positions.items():
+            if condition_id not in prev_positions:
+                # New position
+                current_value = Decimal(str(curr_pos.get('currentValue', 0)))
+                
+                if current_value >= threshold:
+                    changes.append(PositionChange(
+                        whale_address=current.whale_address,
+                        market_id=curr_pos.get('slug', 'unknown'),
+                        outcome_id=condition_id,
+                        market_title=curr_pos.get('title', 'Unknown'),
+                        outcome_name=curr_pos.get('outcome', 'Unknown'),
+                        previous_size=Decimal("0"),
+                        current_size=Decimal(str(curr_pos.get('size', 0))),
+                        size_delta=Decimal(str(curr_pos.get('size', 0))),
+                        percent_change=float('inf'),
+                        previous_value=Decimal("0"),
+                        current_value=current_value,
+                        value_delta=current_value,
+                        previous_pnl=Decimal("0"),
+                        current_pnl=Decimal(str(curr_pos.get('cashPnl', 0))),
+                        pnl_delta=Decimal(str(curr_pos.get('cashPnl', 0))),
+                        timestamp=current.timestamp,
+                        change_type='new',
+                        significance=self._calculate_significance(current_value, threshold)
+                    ))
+        
+        # Check for closed positions
+        for condition_id, prev_pos in prev_positions.items():
+            if condition_id not in curr_positions:
+                # Position closed
+                previous_value = Decimal(str(prev_pos.get('currentValue', 0)))
+                
+                if previous_value >= threshold:
+                    changes.append(PositionChange(
+                        whale_address=current.whale_address,
+                        market_id=prev_pos.get('slug', 'unknown'),
+                        outcome_id=condition_id,
+                        market_title=prev_pos.get('title', 'Unknown'),
+                        outcome_name=prev_pos.get('outcome', 'Unknown'),
+                        previous_size=Decimal(str(prev_pos.get('size', 0))),
+                        current_size=Decimal("0"),
+                        size_delta=-Decimal(str(prev_pos.get('size', 0))),
+                        percent_change=-100.0,
+                        previous_value=previous_value,
+                        current_value=Decimal("0"),
+                        value_delta=-previous_value,
+                        previous_pnl=Decimal(str(prev_pos.get('cashPnl', 0))),
+                        current_pnl=Decimal("0"),
+                        pnl_delta=-Decimal(str(prev_pos.get('cashPnl', 0))),
+                        timestamp=current.timestamp,
+                        change_type='closed',
+                        significance=self._calculate_significance(previous_value, threshold)
+                    ))
+        
+        # Check for size changes in existing positions
+        for condition_id in set(prev_positions.keys()) & set(curr_positions.keys()):
+            prev_pos = prev_positions[condition_id]
+            curr_pos = curr_positions[condition_id]
+            
+            prev_size = Decimal(str(prev_pos.get('size', 0)))
+            curr_size = Decimal(str(curr_pos.get('size', 0)))
+            size_delta = curr_size - prev_size
+            
+            prev_value = Decimal(str(prev_pos.get('currentValue', 0)))
+            curr_value = Decimal(str(curr_pos.get('currentValue', 0)))
+            value_delta = curr_value - prev_value
+            
+            # Only report if change exceeds threshold
+            if abs(value_delta) >= threshold:
+                percent_change = float(size_delta / prev_size * 100) if prev_size > 0 else 0
+                
+                changes.append(PositionChange(
+                    whale_address=current.whale_address,
+                    market_id=curr_pos.get('slug', 'unknown'),
+                    outcome_id=condition_id,
+                    market_title=curr_pos.get('title', 'Unknown'),
+                    outcome_name=curr_pos.get('outcome', 'Unknown'),
+                    previous_size=prev_size,
+                    current_size=curr_size,
+                    size_delta=size_delta,
+                    percent_change=percent_change,
+                    previous_value=prev_value,
+                    current_value=curr_value,
+                    value_delta=value_delta,
+                    previous_pnl=Decimal(str(prev_pos.get('cashPnl', 0))),
+                    current_pnl=Decimal(str(curr_pos.get('cashPnl', 0))),
+                    pnl_delta=Decimal(str(curr_pos.get('cashPnl', 0))) - Decimal(str(prev_pos.get('cashPnl', 0))),
+                    timestamp=current.timestamp,
+                    change_type='increase' if size_delta > 0 else 'decrease',
+                    significance=self._calculate_significance(abs(value_delta), threshold)
+                ))
+        
+        return changes
+    
+    def _calculate_significance(self, value_change: Decimal, threshold: Decimal) -> str:
+        """Calculate significance level of a position change.
+        
+        Args:
+            value_change: Absolute value of the change
+            threshold: Base threshold for alerts
+            
+        Returns:
+            Significance level: 'low', 'medium', 'high', or 'critical'
+        """
+        if value_change >= threshold * 10:  # >$100k
+            return 'critical'
+        elif value_change >= threshold * 5:  # >$50k
+            return 'high'
+        elif value_change >= threshold * 2:  # >$20k
+            return 'medium'
+        else:
+            return 'low'
+    
+    async def _get_previous_snapshot(self, whale_address: str) -> Optional[WhaleSnapshot]:
+        """Get the most recent snapshot for a whale.
+        
+        Args:
+            whale_address: Wallet address
+            
+        Returns:
+            Previous snapshot if found, None otherwise
+        """
+        # Check in-memory cache first
+        if whale_address in self._snapshot_cache:
+            return self._snapshot_cache[whale_address]
+        
+        # Query from database (JSONB schema)
+        try:
+            import json
+            
+            query = text("""
+                SELECT 
+                    whale_address,
+                    snapshot_timestamp,
+                    positions,
+                    total_value,
+                    total_pnl,
+                    position_count
+                FROM whale_position_snapshots
+                WHERE whale_address = :whale_address
+                ORDER BY snapshot_timestamp DESC
+                LIMIT 1
+            """)
+            
+            result = await self.session.execute(query, {"whale_address": whale_address})
+            row = result.fetchone()
+            
+            if not row:
+                return None
+            
+            # Parse JSONB positions
+            positions = json.loads(row.positions) if isinstance(row.positions, str) else row.positions
+            
+            snapshot = WhaleSnapshot(
+                whale_address=row.whale_address,
+                timestamp=row.snapshot_timestamp,
+                positions=positions,
+                total_value=Decimal(str(row.total_value)) if row.total_value else Decimal("0"),
+                total_pnl=Decimal(str(row.total_pnl)) if row.total_pnl else Decimal("0"),
+                position_count=row.position_count or 0
+            )
+            
+            # Cache for next comparison
+            self._snapshot_cache[whale_address] = snapshot
+            
+            return snapshot
+            
+        except Exception as e:
+            self.logger.warning(
+                "previous_snapshot_query_failed",
+                address=whale_address[:10],
+                error=str(e)
+            )
+            return None
+    
+    async def _save_snapshot(self, snapshot: WhaleSnapshot) -> None:
+        """Save a whale position snapshot to database.
+        
+        Args:
+            snapshot: Snapshot to save
+        """
+        try:
+            import json
+            
+            # Round timestamp to nearest 6-hour interval for consistent snapshots
+            # This groups snapshots into 00:00, 06:00, 12:00, 18:00 UTC
+            rounded_hour = (snapshot.timestamp.hour // 6) * 6
+            snapshot_timestamp = snapshot.timestamp.replace(
+                hour=rounded_hour,
+                minute=0,
+                second=0,
+                microsecond=0
+            )
+            
+            # Insert snapshot with JSONB positions (matches existing schema)
+            insert_query = text("""
+                INSERT INTO whale_position_snapshots (
+                    whale_address,
+                    snapshot_timestamp,
+                    positions,
+                    total_value,
+                    total_pnl,
+                    position_count
+                ) VALUES (
+                    :whale_address,
+                    :snapshot_timestamp,
+                    :positions,
+                    :total_value,
+                    :total_pnl,
+                    :position_count
+                )
+                ON CONFLICT DO NOTHING
+            """)
+            
+            await self.session.execute(insert_query, {
+                "whale_address": snapshot.whale_address,
+                "snapshot_timestamp": snapshot_timestamp,
+                "positions": json.dumps(snapshot.positions),
+                "total_value": float(snapshot.total_value),
+                "total_pnl": float(snapshot.total_pnl),
+                "position_count": snapshot.position_count
+            })
+            
+            await self.session.commit()
+            
+            # Cache in memory
+            self._snapshot_cache[snapshot.whale_address] = snapshot
+            
+            self.logger.debug(
+                "snapshot_saved",
+                address=snapshot.whale_address[:10],
+                positions=snapshot.position_count,
+                total_value=float(snapshot.total_value),
+                snapshot_time=snapshot_timestamp.isoformat()
+            )
+            
+        except Exception as e:
+            self.logger.error(
+                "snapshot_save_failed",
+                address=snapshot.whale_address[:10],
+                error=str(e)
+            )
+            await self.session.rollback()
+    
+    async def _create_whale_alert(self, change: PositionChange) -> None:
+        """Create an alert for a significant position change.
+        
+        Args:
+            change: Position change to alert on
+        """
+        try:
+            # Get trader info for the alert
+            query = text("""
+                SELECT win_rate, trader_tier
+                FROM trader_profiles
+                WHERE trader_id = :trader_id
+            """)
+            
+            result = await self.session.execute(query, {"trader_id": change.whale_address})
+            row = result.fetchone()
+            
+            win_rate = row.win_rate if row else None
+            trader_tier = row.trader_tier if row else "unknown"
+            
+            # Insert whale alert
+            alert_query = text("""
+                INSERT INTO whale_alerts (
+                    trader_id,
+                    market_id,
+                    outcome_id,
+                    alert_type,
+                    trade_size,
+                    position_change,
+                    trader_win_rate,
+                    timestamp
+                ) VALUES (
+                    :trader_id,
+                    :market_id,
+                    :outcome_id,
+                    :alert_type,
+                    :trade_size,
+                    :position_change,
+                    :trader_win_rate,
+                    :timestamp
+                )
+            """)
+            
+            await self.session.execute(alert_query, {
+                "trader_id": change.whale_address,
+                "market_id": change.market_id,
+                "outcome_id": change.outcome_id,
+                "alert_type": f"{change.change_type}_{change.significance}",
+                "trade_size": float(abs(change.value_delta)),
+                "position_change": float(change.size_delta),
+                "trader_win_rate": win_rate,
+                "timestamp": change.timestamp
+            })
+            
+            await self.session.commit()
+            
+            self.logger.info(
+                "whale_alert_created",
+                address=change.whale_address[:10],
+                market=change.market_title[:50],
+                change_type=change.change_type,
+                significance=change.significance,
+                value_delta=float(change.value_delta)
+            )
+            
+        except Exception as e:
+            self.logger.error(
+                "whale_alert_creation_failed",
+                address=change.whale_address[:10],
+                error=str(e)
+            )
+            await self.session.rollback()

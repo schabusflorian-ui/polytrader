@@ -1,0 +1,12 @@
+{
+  "timestamp": "2026-01-17T20:50:05.828015",
+  "markets": {
+    "total": 0
+  },
+  "ohlcv": {},
+  "resolutions": {},
+  "recommendations": [
+    "\u26a0\ufe0f  NO MARKETS FOUND - Database needs to be populated",
+    "   Run: python scripts/discover_and_backfill_current.py"
+  ]
+}

@@ -1,0 +1,394 @@
+"""
+Gamma API client for Polymarket market discovery.
+
+The Gamma API provides market metadata, categories, outcomes, and resolution information.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Optional
+
+import httpx
+
+from polytrader.core.config import get_settings
+from polytrader.core.exceptions import BrokerConnectionError, DataError, DataNotFoundError
+from polytrader.core.logging import get_logger, log_external_api_call
+from polytrader.core.models_polymarket import Market, MarketStatus, MarketType, Outcome
+from polytrader.core.retry import retry_api_call
+
+logger = get_logger(__name__)
+
+
+class GammaClient:
+    """Client for Polymarket Gamma API (market discovery)."""
+
+    BASE_URL = "https://gamma-api.polymarket.com"
+
+    def __init__(self, base_url: Optional[str] = None, timeout: int = 30) -> None:
+        """Initialize Gamma API client.
+
+        Args:
+            base_url: Override base URL (defaults to production).
+            timeout: Request timeout in seconds.
+        """
+        self.base_url = base_url or self.BASE_URL
+        self.timeout = timeout
+        self.client = httpx.Client(timeout=timeout)
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def get_markets(
+        self,
+        status: Optional[str] = None,
+        category: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        """Fetch list of markets/events.
+
+        Args:
+            status: Filter by status ('open', 'closed', 'resolved').
+            category: Filter by category slug.
+            limit: Maximum number of results.
+            offset: Pagination offset.
+
+        Returns:
+            List of market dictionaries.
+
+        Raises:
+            DataError: If API request fails.
+        """
+        params: dict[str, Any] = {
+            "limit": limit,
+            "offset": offset,
+        }
+
+        if status:
+            params["status"] = status
+        if category:
+            params["category"] = category
+
+        try:
+            response = self.client.get(f"{self.base_url}/events", params=params)
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}/events",
+                status_code=response.status_code,
+                **params,
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                events = data if isinstance(data, list) else data.get("data", [])
+                # Extract markets from events - events contain a 'markets' array
+                markets = []
+                for event in events:
+                    event_markets = event.get("markets", [])
+                    if event_markets:
+                        markets.extend(event_markets)
+                    else:
+                        # If event has no markets array, treat the event itself as a market
+                        markets.append(event)
+                return markets
+            elif response.status_code == 404:
+                raise DataNotFoundError(f"Markets not found with filters: {params}")
+            else:
+                raise DataError(f"Failed to fetch markets: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint="/events", error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to Gamma API: {e}") from e
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def get_market(self, market_id: str) -> dict[str, Any]:
+        """Fetch market details by ID.
+
+        Args:
+            market_id: Polymarket market ID.
+
+        Returns:
+            Market dictionary with full details.
+
+        Raises:
+            DataNotFoundError: If market not found.
+            DataError: If API request fails.
+        """
+        try:
+            response = self.client.get(f"{self.base_url}/markets/{market_id}")
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}/markets/{market_id}",
+                status_code=response.status_code,
+            )
+
+            if response.status_code == 200:
+                return response.json()
+            elif response.status_code == 404:
+                raise DataNotFoundError(f"Market not found: {market_id}")
+            else:
+                raise DataError(f"Failed to fetch market: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint=f"/markets/{market_id}", error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to Gamma API: {e}") from e
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def get_market_outcomes(self, market_id: str) -> list[dict[str, Any]]:
+        """Fetch outcomes for a market.
+
+        Outcomes are embedded in the market data, so we fetch the market and extract outcomes.
+
+        Args:
+            market_id: Polymarket market ID.
+
+        Returns:
+            List of outcome dictionaries.
+
+        Raises:
+            DataNotFoundError: If market not found.
+            DataError: If API request fails.
+        """
+        try:
+            # Get market details (outcomes are embedded)
+            response = self.client.get(f"{self.base_url}/markets/{market_id}")
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}/markets/{market_id}",
+                status_code=response.status_code,
+            )
+
+            if response.status_code == 200:
+                market_data = response.json()
+                # Outcomes are embedded in the market data
+                outcomes_raw = market_data.get("outcomes", [])
+                clob_token_ids_raw = market_data.get("clobTokenIds", [])
+                outcome_prices = market_data.get("outcomePrices", [])
+                
+                # Parse outcomes if it's a JSON string
+                import json
+                if isinstance(outcomes_raw, str):
+                    try:
+                        outcomes = json.loads(outcomes_raw)
+                    except json.JSONDecodeError:
+                        logger.warning("failed_to_parse_outcomes", market_id=market_id)
+                        outcomes = []
+                elif isinstance(outcomes_raw, list):
+                    outcomes = outcomes_raw
+                else:
+                    outcomes = []
+                
+                # Ensure outcomes is a list
+                if not isinstance(outcomes, list):
+                    outcomes = []
+                
+                # Parse clobTokenIds if it's a JSON string
+                if isinstance(clob_token_ids_raw, str):
+                    try:
+                        clob_token_ids = json.loads(clob_token_ids_raw)
+                    except json.JSONDecodeError:
+                        logger.warning("failed_to_parse_clob_token_ids", market_id=market_id)
+                        clob_token_ids = []
+                else:
+                    clob_token_ids = clob_token_ids_raw if isinstance(clob_token_ids_raw, list) else []
+                
+                # Parse outcome_prices if it's a JSON string
+                if isinstance(outcome_prices, str):
+                    try:
+                        outcome_prices = json.loads(outcome_prices)
+                    except json.JSONDecodeError:
+                        logger.warning("failed_to_parse_outcome_prices", market_id=market_id)
+                        outcome_prices = []
+                
+                # Ensure outcome_prices is a list
+                if not isinstance(outcome_prices, list):
+                    outcome_prices = []
+                
+                # Combine outcomes with clobTokenIds and prices
+                result = []
+                for i, outcome_name in enumerate(outcomes):
+                    # Skip if outcome_name is not a valid string (e.g., single character from parsing error)
+                    if not isinstance(outcome_name, str) or len(outcome_name.strip()) == 0:
+                        continue
+                    # Safely parse price
+                    price = 0.0
+                    if i < len(outcome_prices):
+                        try:
+                            price_val = outcome_prices[i]
+                            # Handle if it's a string representation of a number or list
+                            if isinstance(price_val, str):
+                                # Remove brackets and parse
+                                price_val = price_val.strip('[]').strip()
+                                price = float(price_val) if price_val else 0.0
+                            elif isinstance(price_val, (int, float)):
+                                price = float(price_val)
+                            elif isinstance(price_val, list) and len(price_val) > 0:
+                                # If it's a list, take first element
+                                price = float(price_val[0])
+                        except (ValueError, TypeError, IndexError) as e:
+                            logger.debug("price_parse_error", index=i, value=price_val, error=str(e))
+                            price = 0.0
+                    
+                    outcome_dict = {
+                        "id": f"{market_id}-{i}",  # Generate outcome ID
+                        "name": outcome_name,
+                        "clobTokenId": clob_token_ids[i] if i < len(clob_token_ids) else None,
+                        "price": price,
+                    }
+                    result.append(outcome_dict)
+                
+                return result
+            elif response.status_code == 404:
+                raise DataNotFoundError(f"Market not found: {market_id}")
+            else:
+                raise DataError(f"Failed to fetch outcomes: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint=f"/markets/{market_id}", error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to Gamma API: {e}") from e
+
+    def get_categories(self) -> list[dict[str, Any]]:
+        """Fetch list of market categories.
+
+        Returns:
+            List of category dictionaries.
+
+        Raises:
+            DataError: If API request fails.
+        """
+        try:
+            response = self.client.get(f"{self.base_url}/categories")
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}/categories",
+                status_code=response.status_code,
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                return data if isinstance(data, list) else data.get("data", [])
+            else:
+                raise DataError(f"Failed to fetch categories: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint="/categories", error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to Gamma API: {e}") from e
+
+    def parse_market(self, data: dict[str, Any]) -> Market:
+        """Parse market data from API response into Market model.
+
+        Args:
+            data: Market data dictionary from API (can be event or market).
+
+        Returns:
+            Market model instance.
+        """
+        # Handle both event and market structures
+        market_id = data.get("id") or data.get("event_id") or data.get("market_id")
+        if not market_id:
+            raise ValueError("Market data missing ID field")
+        
+        # Handle market type - API may return "normal" which maps to "binary"
+        market_type_str = data.get("marketType") or data.get("market_type", "binary")
+        if market_type_str == "normal":
+            market_type_str = "binary"
+        
+        # Try to parse market type, default to binary if invalid
+        try:
+            market_type = MarketType(market_type_str)
+        except ValueError:
+            logger.warning(
+                "invalid_market_type",
+                market_id=market_id,
+                market_type=market_type_str,
+            )
+            market_type = MarketType.BINARY
+        
+        return Market(
+            id=market_id,
+            slug=data.get("slug"),
+            question=data.get("question") or data.get("title") or data.get("name", ""),
+            description=data.get("description"),
+            category=data.get("category"),
+            status=MarketStatus(data.get("status", "open")),
+            market_type=market_type,
+            start_date=self._parse_timestamp(data.get("startDate") or data.get("start_date")),
+            end_date=self._parse_timestamp(data.get("endDate") or data.get("end_date")),
+            resolution_date=self._parse_timestamp(data.get("resolutionDate") or data.get("resolution_date")),
+            resolved_outcome_id=data.get("resolvedOutcomeId") or data.get("resolved_outcome_id"),
+            volume_total=self._parse_decimal(data.get("volume", 0) or data.get("volume_total", 0)),
+            volume_24h=self._parse_decimal(data.get("volume24h", 0) or data.get("volume_24h", 0)),
+            liquidity=self._parse_decimal(data.get("liquidity", 0)),
+        )
+
+    def parse_outcome(self, data: dict[str, Any], market_id: str) -> Outcome:
+        """Parse outcome data from API response into Outcome model.
+
+        Args:
+            data: Outcome data dictionary from API.
+            market_id: Parent market ID.
+
+        Returns:
+            Outcome model instance.
+        """
+        return Outcome(
+            id=data["id"],
+            market_id=market_id,
+            name=data.get("name", ""),
+            clob_token_id=data.get("clobTokenId"),
+            price=self._parse_decimal(data.get("price", 0)),
+            resolved_price=self._parse_decimal(data.get("resolvedPrice")),
+            is_winning=data.get("isWinning"),
+        )
+
+    @staticmethod
+    def _parse_timestamp(value: Optional[str]) -> Optional[Any]:
+        """Parse timestamp string to datetime.
+
+        Args:
+            value: Timestamp string or None.
+
+        Returns:
+            Datetime object or None.
+        """
+        if not value:
+            return None
+
+        from datetime import datetime
+
+        try:
+            # Try ISO format
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except (ValueError, AttributeError):
+            return None
+
+    @staticmethod
+    def _parse_decimal(value: Any) -> Any:
+        """Parse value to Decimal.
+
+        Args:
+            value: Numeric value.
+
+        Returns:
+            Decimal instance.
+        """
+        from decimal import Decimal
+
+        if value is None:
+            return Decimal("0")
+        return Decimal(str(value))
+
+    def close(self) -> None:
+        """Close HTTP client connection."""
+        self.client.close()
+
+    def __enter__(self) -> "GammaClient":
+        """Context manager entry."""
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Context manager exit."""
+        self.close()

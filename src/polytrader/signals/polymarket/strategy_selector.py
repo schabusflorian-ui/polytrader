@@ -20,6 +20,12 @@ from polytrader.signals.polymarket.market_conditions import (
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.strategy_registry import StrategyRegistry
 
+# TYPE_CHECKING import to avoid circular dependency
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from polytrader.analytics.ic_calculator import ICCalculator
+    from polytrader.data.storage import Database
+
 logger = get_logger(__name__)
 
 
@@ -54,15 +60,36 @@ class StrategySelector:
         self,
         registry: StrategyRegistry,
         condition_analyzer: Optional[MarketConditionAnalyzer] = None,
+        ic_calculator: Optional["ICCalculator"] = None,
+        database: Optional["Database"] = None,
+        min_ic_threshold: float = 0.05,
+        enable_ic_filtering: bool = True,
     ):
         """Initialize strategy selector.
         
         Args:
             registry: Strategy registry.
             condition_analyzer: Optional market condition analyzer.
+            ic_calculator: Optional IC calculator for strategy performance analysis.
+            database: Optional database for IC calculator initialization.
+            min_ic_threshold: Minimum IC for strategy to be considered (default 0.05).
+            enable_ic_filtering: Whether to filter strategies by IC (default True).
         """
         self.registry = registry
         self.condition_analyzer = condition_analyzer or MarketConditionAnalyzer()
+        self.min_ic_threshold = min_ic_threshold
+        self.enable_ic_filtering = enable_ic_filtering
+        
+        # Initialize IC calculator if enabled and provided
+        self.ic_calculator = None
+        if enable_ic_filtering:
+            if ic_calculator:
+                self.ic_calculator = ic_calculator
+            elif database:
+                # Lazy import to avoid circular dependency
+                from polytrader.analytics.ic_calculator import ICCalculator
+                self.ic_calculator = ICCalculator(database=database)
+                logger.info("ic_calculator_initialized_for_strategy_selection")
 
     def select_strategies(
         self,
@@ -84,6 +111,15 @@ class StrategySelector:
         if available_strategies is None:
             available_strategies = self.registry.list_all()
         
+        # Filter by IC first if enabled
+        if self.enable_ic_filtering and self.ic_calculator:
+            available_strategies = self._filter_by_ic_performance(available_strategies)
+            logger.debug(
+                "strategies_after_ic_filter",
+                count=len(available_strategies),
+                strategies=available_strategies,
+            )
+        
         selections = []
         
         for strategy_name in available_strategies:
@@ -97,6 +133,11 @@ class StrategySelector:
                 fit_score = self.evaluate_strategy_fit(
                     strategy, market_conditions, metadata.tags
                 )
+                
+                # Boost score if strategy has high IC
+                if self.ic_calculator:
+                    ic_boost = self._get_ic_score_boost(strategy_name)
+                    fit_score = min(1.0, fit_score + ic_boost)
                 
                 if fit_score > 0.0:  # Only include strategies with positive fit
                     reason = self._generate_reason(
@@ -224,3 +265,77 @@ class StrategySelector:
             return f"Selected for {' and '.join(reasons)} (fit: {fit_score:.2f})"
         else:
             return f"General fit: {fit_score:.2f}"
+    
+    def _filter_by_ic_performance(self, strategy_names: list[str]) -> list[str]:
+        """Filter strategies by Information Coefficient performance.
+        
+        Args:
+            strategy_names: List of strategy names to filter.
+        
+        Returns:
+            Filtered list of strategies with IC >= min_ic_threshold.
+        """
+        if not self.ic_calculator:
+            return strategy_names
+        
+        filtered = []
+        for strategy_name in strategy_names:
+            try:
+                # Get IC metrics for strategy
+                ic_metrics = self.ic_calculator.calculate_ic_for_strategy(strategy_name)
+                
+                if ic_metrics and ic_metrics.get("ic_score", 0.0) >= self.min_ic_threshold:
+                    filtered.append(strategy_name)
+                    logger.debug(
+                        "strategy_passed_ic_filter",
+                        strategy=strategy_name,
+                        ic=ic_metrics.get("ic_score", 0.0),
+                    )
+                else:
+                    logger.info(
+                        "strategy_filtered_by_ic",
+                        strategy=strategy_name,
+                        ic=ic_metrics.get("ic_score", 0.0) if ic_metrics else None,
+                        threshold=self.min_ic_threshold,
+                    )
+            except Exception as e:
+                # If IC calculation fails, include strategy (don't penalize)
+                logger.warning(
+                    "ic_calculation_failed_for_strategy",
+                    strategy=strategy_name,
+                    error=str(e),
+                )
+                filtered.append(strategy_name)
+        
+        return filtered if filtered else strategy_names  # Return all if none passed
+    
+    def _get_ic_score_boost(self, strategy_name: str) -> float:
+        """Get score boost based on strategy IC performance.
+        
+        Args:
+            strategy_name: Strategy name.
+        
+        Returns:
+            Score boost (0.0 to 0.2).
+        """
+        if not self.ic_calculator:
+            return 0.0
+        
+        try:
+            ic_metrics = self.ic_calculator.calculate_ic_for_strategy(strategy_name)
+            if not ic_metrics:
+                return 0.0
+            
+            ic_score = ic_metrics.get("ic_score", 0.0)
+            
+            # Map IC to boost: IC of 0.1 = 0.1 boost, IC of 0.2 = 0.2 boost (capped at 0.2)
+            boost = min(0.2, max(0.0, ic_score))
+            
+            return boost
+        except Exception as e:
+            logger.debug(
+                "failed_to_get_ic_boost",
+                strategy=strategy_name,
+                error=str(e),
+            )
+            return 0.0

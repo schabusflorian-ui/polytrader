@@ -15,6 +15,11 @@ from polytrader.core.models import Signal
 from polytrader.core.types import SignalDirection
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
 
+# TYPE_CHECKING import to avoid circular dependency
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from polytrader.signals.polymarket.orderbook_analyzer import OrderbookSignals
+
 logger = get_logger(__name__)
 
 
@@ -60,24 +65,32 @@ class SignalAggregator:
     using various aggregation methods.
     """
 
-    def __init__(self, method: AggregationMethod = AggregationMethod.WEIGHTED_AVERAGE):
+    def __init__(
+        self, 
+        method: AggregationMethod = AggregationMethod.WEIGHTED_AVERAGE,
+        orderbook_weight: float = 0.15,
+    ):
         """Initialize aggregator.
         
         Args:
             method: Aggregation method to use.
+            orderbook_weight: Weight for orderbook signals in aggregation (default 0.15).
         """
         self.method = method
+        self.orderbook_weight = orderbook_weight
 
     def aggregate(
         self,
         results: list[StrategyResult],
         min_confidence: float = 0.5,
+        orderbook_signals: Optional[dict[tuple[str, str], "OrderbookSignals"]] = None,
     ) -> list[AggregatedSignal]:
         """Combine multiple strategy signals into final signals.
         
         Args:
             results: List of strategy results.
             min_confidence: Minimum confidence threshold for aggregated signal.
+            orderbook_signals: Optional orderbook signals keyed by (market_id, outcome_id).
         
         Returns:
             List of aggregated signals.
@@ -105,6 +118,15 @@ class SignalAggregator:
             aggregated = self._aggregate_group(
                 market_id, outcome_id, signal_group, min_confidence
             )
+            
+            # Enhance with orderbook signals if available
+            if aggregated and orderbook_signals:
+                key = (market_id, outcome_id)
+                if key in orderbook_signals:
+                    aggregated = self._enhance_with_orderbook(
+                        aggregated, orderbook_signals[key]
+                    )
+            
             if aggregated:
                 aggregated_signals.append(aggregated)
         
@@ -113,6 +135,7 @@ class SignalAggregator:
             input_results=len(results),
             output_signals=len(aggregated_signals),
             method=self.method.value,
+            orderbook_enhanced=orderbook_signals is not None,
         )
         
         return aggregated_signals
@@ -346,3 +369,65 @@ class SignalAggregator:
             contributing_strategies=contributing_strategies,
             strategy_weights={},
         )
+    
+    def _enhance_with_orderbook(
+        self,
+        aggregated: AggregatedSignal,
+        orderbook_signals: "OrderbookSignals",
+    ) -> AggregatedSignal:
+        """Enhance aggregated signal with orderbook microstructure insights.
+        
+        Args:
+            aggregated: Aggregated signal from strategies.
+            orderbook_signals: Orderbook microstructure signals.
+        
+        Returns:
+            Enhanced aggregated signal.
+        """
+        # Calculate orderbook adjustment
+        # Positive signal_strength (buy) should boost LONG signals
+        # Negative signal_strength (sell) should boost SHORT signals
+        
+        orderbook_strength = orderbook_signals.signal_strength
+        orderbook_confidence = orderbook_signals.confidence
+        
+        # Determine if orderbook confirms or contradicts the strategy signal
+        strategy_direction_value = 1.0 if aggregated.direction == SignalDirection.LONG else -1.0
+        
+        # Agreement score: 1.0 if fully aligned, 0.0 if neutral, -1.0 if opposed
+        agreement = orderbook_strength * strategy_direction_value
+        
+        # Blend: use orderbook_weight to determine influence
+        confidence_adjustment = agreement * orderbook_confidence * self.orderbook_weight
+        
+        # Adjust aggregated confidence
+        new_confidence = aggregated.confidence * (1.0 + confidence_adjustment)
+        new_confidence = max(0.0, min(1.0, new_confidence))
+        
+        # Potentially flip signal if orderbook strongly disagrees and has high confidence
+        flip_threshold = -0.5  # Strong disagreement
+        if agreement < flip_threshold and orderbook_confidence > 0.8:
+            logger.info(
+                "orderbook_signal_flip",
+                market_id=aggregated.market_id,
+                outcome_id=aggregated.outcome_id,
+                original_direction=aggregated.direction.value,
+                orderbook_strength=orderbook_strength,
+                orderbook_confidence=orderbook_confidence,
+            )
+            # Don't flip, but reduce confidence significantly
+            new_confidence *= 0.5
+        
+        logger.debug(
+            "signal_enhanced_with_orderbook",
+            market_id=aggregated.market_id,
+            outcome_id=aggregated.outcome_id,
+            original_confidence=aggregated.confidence,
+            new_confidence=new_confidence,
+            orderbook_strength=orderbook_strength,
+            agreement=agreement,
+        )
+        
+        # Return enhanced signal (using dataclass replace)
+        from dataclasses import replace
+        return replace(aggregated, confidence=new_confidence)

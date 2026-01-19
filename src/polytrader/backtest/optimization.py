@@ -1,0 +1,505 @@
+"""
+Parameter optimization for strategies.
+
+Finds optimal strategy parameters using grid search or Bayesian optimization.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Any, Callable, Optional
+
+from polytrader.backtest.engine import BacktestEngine, BacktestConfig
+from polytrader.backtest.results import BacktestResult
+from polytrader.core.logging import get_logger
+from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class OptimizationResult:
+    """Result from parameter optimization."""
+
+    best_params: dict[str, Any]
+    best_score: float
+    best_result: BacktestResult
+    all_results: list[tuple[dict[str, Any], BacktestResult, float]] = None
+    """List of (params, result, score) tuples for all trials."""
+
+
+class ParameterOptimizer:
+    """Optimizes strategy parameters using various methods."""
+
+    def __init__(
+        self,
+        engine: Optional[BacktestEngine] = None,
+        config: Optional[BacktestConfig] = None,
+    ) -> None:
+        """Initialize parameter optimizer.
+
+        Args:
+            engine: BacktestEngine instance (creates new if None).
+            config: Backtest configuration (uses defaults if None).
+        """
+        self.engine = engine or BacktestEngine(config=config)
+        self.config = config or BacktestConfig()
+
+    def optimize_parameters(
+        self,
+        strategy_class: type[BaseStrategy],
+        param_space: dict[str, Any],
+        start_date: datetime,
+        end_date: datetime,
+        initial_capital: Decimal = Decimal("10000"),
+        objective: str = "sharpe_ratio",
+        method: str = "grid_search",
+        **kwargs,
+    ) -> OptimizationResult:
+        """Optimize strategy parameters.
+
+        Args:
+            strategy_class: Strategy class to optimize.
+            param_space: Parameter space definition.
+                For grid search: dict of param_name -> list of values
+                For Bayesian: dict of param_name -> (min, max) tuple
+            start_date: Backtest start date.
+            end_date: Backtest end date.
+            initial_capital: Starting capital.
+            objective: Objective metric to optimize ('sharpe_ratio', 'total_return', 'profit_factor').
+            method: Optimization method ('grid_search' or 'bayesian').
+            **kwargs: Additional arguments for optimization methods.
+
+        Returns:
+            OptimizationResult with best parameters and results.
+        """
+        logger.info(
+            "parameter_optimization_started",
+            strategy_class=strategy_class.__name__,
+            objective=objective,
+            method=method,
+        )
+
+        if method == "grid_search":
+            return self.grid_search(
+                strategy_class=strategy_class,
+                param_grid=param_space,
+                start_date=start_date,
+                end_date=end_date,
+                initial_capital=initial_capital,
+                objective=objective,
+                **kwargs,
+            )
+        elif method == "bayesian":
+            return self.bayesian_optimization(
+                strategy_class=strategy_class,
+                param_bounds=param_space,
+                start_date=start_date,
+                end_date=end_date,
+                initial_capital=initial_capital,
+                objective=objective,
+                **kwargs,
+            )
+        else:
+            raise ValueError(f"Unknown optimization method: {method}")
+
+    def grid_search(
+        self,
+        strategy_class: type[BaseStrategy],
+        param_grid: dict[str, list[Any]],
+        start_date: datetime,
+        end_date: datetime,
+        initial_capital: Decimal = Decimal("10000"),
+        objective: str = "sharpe_ratio",
+        max_combinations: Optional[int] = None,
+    ) -> OptimizationResult:
+        """Grid search optimization.
+
+        Args:
+            strategy_class: Strategy class to optimize.
+            param_grid: Dictionary of parameter names to lists of values.
+            start_date: Backtest start date.
+            end_date: Backtest end date.
+            initial_capital: Starting capital.
+            objective: Objective metric to optimize.
+            max_combinations: Maximum number of combinations to test (None = all).
+
+        Returns:
+            OptimizationResult with best parameters.
+        """
+        from itertools import product
+
+        # Generate all parameter combinations
+        param_names = list(param_grid.keys())
+        param_values = list(param_grid.values())
+        combinations = list(product(*param_values))
+
+        if max_combinations and len(combinations) > max_combinations:
+            logger.warning(
+                "too_many_combinations",
+                total=len(combinations),
+                max=max_combinations,
+                message="Limiting to max_combinations",
+            )
+            combinations = combinations[:max_combinations]
+
+        logger.info(
+            "grid_search_started",
+            total_combinations=len(combinations),
+            params=param_names,
+        )
+
+        all_results = []
+        best_score = float("-inf")
+        best_params = None
+        best_result = None
+
+        # Check if we should use parallel execution
+        use_parallel = len(combinations) > 10
+        if use_parallel:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            import os
+
+            max_workers = min(os.cpu_count() or 4, len(combinations))
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                futures = {}
+                for i, combo in enumerate(combinations):
+                    params = dict(zip(param_names, combo))
+                    future = executor.submit(
+                        self._evaluate_combination,
+                        strategy_class,
+                        params,
+                        start_date,
+                        end_date,
+                        initial_capital,
+                        objective,
+                    )
+                    futures[future] = (i, params)
+
+                for future in as_completed(futures):
+                    i, params = futures[future]
+                    try:
+                        result, score = future.result()
+                        all_results.append((params, result, score))
+                        if score > best_score:
+                            best_score = score
+                            best_params = params
+                            best_result = result
+                    except Exception as e:
+                        logger.warning(
+                            "grid_search_combination_failed",
+                            params=params,
+                            error=str(e),
+                        )
+        else:
+            # Sequential execution
+            for i, combo in enumerate(combinations):
+                params = dict(zip(param_names, combo))
+
+                try:
+                    # Create strategy instance with parameters
+                    strategy = self._create_strategy_with_params(strategy_class, params)
+
+                    # Run backtest
+                    result = self.engine.run_backtest(
+                        strategies=[strategy],
+                        start_date=start_date,
+                        end_date=end_date,
+                        initial_capital=initial_capital,
+                    )
+
+                    # Calculate objective score
+                    score = self._calculate_objective(result, objective)
+
+                    all_results.append((params, result, score))
+
+                    if score > best_score:
+                        best_score = score
+                        best_params = params
+                        best_result = result
+
+                    if (i + 1) % 10 == 0:
+                        logger.debug(
+                            "grid_search_progress",
+                            completed=i + 1,
+                            total=len(combinations),
+                            best_score=best_score,
+                        )
+
+                except Exception as e:
+                    logger.warning(
+                        "grid_search_combination_failed",
+                        params=params,
+                        error=str(e),
+                    )
+                    continue
+
+        logger.info(
+            "grid_search_completed",
+            best_score=best_score,
+            best_params=best_params,
+        )
+
+        return OptimizationResult(
+            best_params=best_params or {},
+            best_score=best_score,
+            best_result=best_result or self._create_empty_result(initial_capital, start_date, end_date),
+            all_results=all_results,
+        )
+
+    def _evaluate_combination(
+        self,
+        strategy_class: type[BaseStrategy],
+        params: dict[str, Any],
+        start_date: datetime,
+        end_date: datetime,
+        initial_capital: Decimal,
+        objective: str,
+    ) -> tuple[BacktestResult, float]:
+        """Evaluate a single parameter combination.
+
+        Args:
+            strategy_class: Strategy class.
+            params: Parameter dictionary.
+            start_date: Backtest start date.
+            end_date: Backtest end date.
+            initial_capital: Starting capital.
+            objective: Objective metric.
+
+        Returns:
+            Tuple of (result, score).
+        """
+        strategy = self._create_strategy_with_params(strategy_class, params)
+        result = self.engine.run_backtest(
+            strategies=[strategy],
+            start_date=start_date,
+            end_date=end_date,
+            initial_capital=initial_capital,
+        )
+        score = self._calculate_objective(result, objective)
+        return result, score
+
+    def bayesian_optimization(
+        self,
+        strategy_class: type[BaseStrategy],
+        param_bounds: dict[str, tuple[float, float]],
+        start_date: datetime,
+        end_date: datetime,
+        initial_capital: Decimal = Decimal("10000"),
+        objective: str = "sharpe_ratio",
+        n_iterations: int = 50,
+        random_state: Optional[int] = None,
+    ) -> OptimizationResult:
+        """Bayesian optimization using Gaussian Process.
+
+        Args:
+            strategy_class: Strategy class to optimize.
+            param_bounds: Dictionary of parameter names to (min, max) bounds.
+            start_date: Backtest start date.
+            end_date: Backtest end date.
+            initial_capital: Starting capital.
+            objective: Objective metric to optimize.
+            n_iterations: Number of optimization iterations.
+            random_state: Random seed for reproducibility.
+
+        Returns:
+            OptimizationResult with best parameters.
+        """
+        try:
+            from skopt import gp_minimize
+            from skopt.space import Real
+            from skopt.utils import use_named_args
+        except ImportError:
+            logger.error(
+                "scikit_optimize_not_available",
+                message="Install scikit-optimize for Bayesian optimization: pip install scikit-optimize",
+            )
+            raise ImportError(
+                "scikit-optimize is required for Bayesian optimization. "
+                "Install with: pip install scikit-optimize"
+            )
+
+        # Define search space
+        dimensions = []
+        param_names = list(param_bounds.keys())
+
+        for param_name in param_names:
+            min_val, max_val = param_bounds[param_name]
+            dimensions.append(Real(min_val, max_val, name=param_name))
+
+        # Objective function
+        @use_named_args(dimensions=dimensions)
+        def objective_func(**params):
+            try:
+                # Convert float params to appropriate types
+                typed_params = {}
+                for name, value in params.items():
+                    # Try to infer type from bounds or use int if looks like integer
+                    if isinstance(value, float) and value.is_integer():
+                        typed_params[name] = int(value)
+                    else:
+                        typed_params[name] = value
+
+                strategy = self._create_strategy_with_params(strategy_class, typed_params)
+
+                result = self.engine.run_backtest(
+                    strategies=[strategy],
+                    start_date=start_date,
+                    end_date=end_date,
+                    initial_capital=initial_capital,
+                )
+
+                score = self._calculate_objective(result, objective)
+
+                # Return negative score for minimization
+                return -score
+
+            except Exception as e:
+                logger.warning(
+                    "bayesian_optimization_iteration_failed",
+                    params=params,
+                    error=str(e),
+                )
+                return float("inf")  # Penalty for failed iterations
+
+        # Run optimization
+        logger.info(
+            "bayesian_optimization_started",
+            n_iterations=n_iterations,
+            params=param_names,
+        )
+
+        result_opt = gp_minimize(
+            func=objective_func,
+            dimensions=dimensions,
+            n_calls=n_iterations,
+            random_state=random_state,
+        )
+
+        # Extract best parameters
+        best_params = dict(zip(param_names, result_opt.x))
+        best_score = -result_opt.fun  # Negate back
+
+        # Run final backtest with best parameters
+        best_strategy = self._create_strategy_with_params(strategy_class, best_params)
+        best_result = self.engine.run_backtest(
+            strategies=[best_strategy],
+            start_date=start_date,
+            end_date=end_date,
+            initial_capital=initial_capital,
+        )
+
+        logger.info(
+            "bayesian_optimization_completed",
+            best_score=best_score,
+            best_params=best_params,
+        )
+
+        return OptimizationResult(
+            best_params=best_params,
+            best_score=best_score,
+            best_result=best_result,
+            all_results=[(best_params, best_result, best_score)],
+        )
+
+    def _create_strategy_with_params(
+        self, strategy_class: type[BaseStrategy], params: dict[str, Any]
+    ) -> BaseStrategy:
+        """Create strategy instance with given parameters.
+
+        Args:
+            strategy_class: Strategy class.
+            params: Parameter dictionary.
+
+        Returns:
+            Strategy instance.
+        """
+        # Try to instantiate with parameters
+        try:
+            return strategy_class(**params)
+        except TypeError:
+            # If strategy doesn't accept parameters in __init__,
+            # create instance and set attributes
+            strategy = strategy_class()
+            for key, value in params.items():
+                if hasattr(strategy, key):
+                    setattr(strategy, key, value)
+            return strategy
+
+    def _calculate_objective(
+        self, result: BacktestResult, objective: str
+    ) -> float:
+        """Calculate objective score from backtest result.
+
+        Args:
+            result: BacktestResult.
+            objective: Objective metric name.
+
+        Returns:
+            Objective score.
+        """
+        if objective == "sharpe_ratio":
+            return result.sharpe_ratio
+        elif objective == "total_return":
+            return float(result.total_return)
+        elif objective == "total_return_pct":
+            return result.total_return_pct
+        elif objective == "profit_factor":
+            return result.profit_factor
+        elif objective == "win_rate":
+            return result.win_rate
+        elif objective == "calmar_ratio":
+            # Calmar = Return / Max Drawdown
+            if result.max_drawdown > 0:
+                return float(result.total_return / result.max_drawdown)
+            return 0.0
+        elif objective == "sortino_ratio":
+            return result.sortino_ratio
+        else:
+            logger.warning(
+                "unknown_objective",
+                objective=objective,
+                message="Using sharpe_ratio as default",
+            )
+            return result.sharpe_ratio
+
+    def _create_empty_result(
+        self, initial_capital: Decimal, start_date: datetime, end_date: datetime
+    ) -> BacktestResult:
+        """Create empty backtest result.
+
+        Args:
+            initial_capital: Initial capital.
+            start_date: Start date.
+            end_date: End date.
+
+        Returns:
+            Empty BacktestResult.
+        """
+        from polytrader.backtest.results import BacktestResult
+
+        return BacktestResult(
+            initial_capital=initial_capital,
+            final_equity=initial_capital,
+            total_return=Decimal("0"),
+            total_return_pct=0.0,
+            total_trades=0,
+            winning_trades=0,
+            losing_trades=0,
+            win_rate=0.0,
+            total_pnl=Decimal("0"),
+            realized_pnl=Decimal("0"),
+            unrealized_pnl=Decimal("0"),
+            total_fees=Decimal("0"),
+            sharpe_ratio=0.0,
+            sortino_ratio=0.0,
+            max_drawdown=Decimal("0"),
+            max_drawdown_pct=0.0,
+            profit_factor=0.0,
+            average_win=Decimal("0"),
+            average_loss=Decimal("0"),
+            start_date=start_date,
+            end_date=end_date,
+        )

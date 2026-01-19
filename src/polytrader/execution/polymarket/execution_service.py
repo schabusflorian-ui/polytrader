@@ -1,0 +1,667 @@
+"""
+Execution service for Polymarket.
+
+Handles order execution, position updates, and trade tracking.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Optional
+
+from polytrader.core.account_service import AccountService
+from polytrader.core.config import get_settings
+from polytrader.core.exceptions import RiskLimitExceededError
+from polytrader.core.logging import get_logger, log_trading_decision
+from polytrader.core.models import Order, Position, Trade
+from polytrader.core.models_polymarket import Market, OrderbookSnapshot
+from polytrader.core.types import OrderSide, OrderStatus, OrderType
+from polytrader.data.polymarket import CLOBClient
+from polytrader.data.storage import Database, OrderRepository, PositionRepository, TradeRepository, get_database
+from polytrader.execution.polymarket.paper_execution import PaperExecutionService
+from polytrader.execution.polymarket.slippage_tracker import SlippageTracker, get_slippage_tracker
+from polytrader.execution.polymarket.smart_router import SmartOrderRouter, ExecutionStrategy
+from polytrader.execution.polymarket.execution_quality import ExecutionQualityTracker, get_execution_quality_tracker
+from polytrader.core.latency_tracker import get_latency_tracker
+from polytrader.core.idempotency import get_idempotency_manager, IdempotencyError
+import hashlib
+import json
+
+logger = get_logger(__name__)
+
+
+class PolymarketExecutionService:
+    """Service for executing orders on Polymarket.
+
+    Supports both live trading (via CLOB API) and paper trading (simulated).
+    Automatically uses paper trading if configured or if CLOB API is unavailable.
+    """
+
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        clob_client: Optional[CLOBClient] = None,
+        paper_service: Optional[PaperExecutionService] = None,
+        slippage_tracker: Optional[SlippageTracker] = None,
+        smart_router: Optional[SmartOrderRouter] = None,
+        use_smart_routing: bool = True,
+        risk_manager: Optional["PolymarketRiskManager"] = None,
+    ) -> None:
+        """Initialize execution service.
+
+        Args:
+            database: Database instance (uses global if None).
+            clob_client: CLOB API client (creates new if None, only for live trading).
+            paper_service: Paper trading service (creates new if None, only for paper trading).
+            slippage_tracker: Optional slippage tracker (uses global if None).
+            smart_router: Optional smart order router (creates default if None).
+            use_smart_routing: Whether to use smart routing (default True).
+            risk_manager: Optional existing risk manager (for drawdown checks).
+        """
+        self.database = database or get_database()
+        self.settings = get_settings()
+        self.account_service = AccountService(database=self.database)
+        self.clob_client = clob_client or CLOBClient() if not self.settings.paper_trading else None
+        self.paper_service = paper_service or PaperExecutionService(database=self.database)
+        self.slippage_tracker = slippage_tracker or get_slippage_tracker()
+        self.latency_tracker = get_latency_tracker()
+        self.smart_router = smart_router or SmartOrderRouter()
+        self.use_smart_routing = use_smart_routing
+        self.execution_quality_tracker = get_execution_quality_tracker()
+        self.idempotency_manager = get_idempotency_manager()
+        self.risk_manager = risk_manager
+        
+        # Risk budgeting (optional - for multi-strategy/agent setups)
+        self.risk_budget_manager = None  # Will be set if needed
+
+    def execute_order(
+        self,
+        order: Order,
+        market: Market,
+        orderbook: Optional[OrderbookSnapshot] = None,
+        current_price: Optional[Decimal] = None,
+    ) -> Order:
+        """Execute an order on Polymarket.
+
+        Uses paper trading if configured, otherwise attempts live trading via CLOB API.
+        Falls back to paper trading if CLOB API is unavailable (e.g., geo-restrictions).
+
+        Args:
+            order: Order to execute.
+            market: Market being traded.
+            orderbook: Current orderbook snapshot (optional, for paper trading fill simulation).
+            current_price: Current market price (optional, fallback for paper trading).
+
+        Returns:
+            Updated order with execution details.
+
+        Raises:
+            ExecutionError: If order execution fails (live trading only).
+        """
+        # Track latency
+        with self.latency_tracker.measure("order_execution", metadata={"order_id": order.id}):
+            # Risk validation (enforce critical limits)
+            try:
+                from polytrader.risk.polymarket.risk_enforcer import RiskEnforcer
+                from polytrader.risk.polymarket.risk_events import get_risk_event_handler
+                
+                # Get current equity for risk validation
+                try:
+                    account = self.account_service.get_account("default")
+                    current_equity = account.equity
+                except Exception:
+                    current_equity = None
+                
+                # Create risk enforcer with existing risk manager for drawdown checks
+                risk_enforcer = RiskEnforcer(
+                    database=self.database,
+                    risk_manager=self.risk_manager,
+                )
+                
+                # Check risk budget if strategy is known (optional check)
+                strategy_name = None
+                # Try to get strategy from order metadata if available
+                if hasattr(order, "metadata") and order.metadata and isinstance(order.metadata, dict):
+                    strategy_name = order.metadata.get("strategy_name")
+                if strategy_name and self.risk_budget_manager:
+                    budget_result = self.risk_budget_manager.check_budget_available(
+                        strategy_name=strategy_name,
+                        proposed_order=order,
+                        market=market,
+                    )
+                    if not budget_result.approved:
+                        logger.warning(
+                            "order_blocked_by_risk_budget",
+                            order_id=order.id,
+                            strategy_name=strategy_name,
+                            reason=budget_result.message,
+                        )
+                        raise RiskLimitExceededError(
+                            f"Order blocked by risk budget: {budget_result.message}"
+                        )
+                
+                # Validate order against risk limits
+                validation_result = risk_enforcer.validate_order(
+                    order=order,
+                    market=market,
+                    current_equity=current_equity,
+                    account_id="default",
+                )
+                
+                if not validation_result.approved:
+                    # Critical limit violation - block trade
+                    logger.critical(
+                        "order_blocked_by_risk_enforcer",
+                        order_id=order.id,
+                        reason=validation_result.reason,
+                        severity=validation_result.severity,
+                    )
+                    
+                    # Emit risk event
+                    event_handler = get_risk_event_handler()
+                    event_handler.emit_limit_violation(
+                        limit_name="order_validation",
+                        actual_value=order.quantity,
+                        limit_value=0,  # Would need to get actual limit
+                        account_id="default",
+                        market_id=order.market_id,
+                        severity=validation_result.severity,
+                    )
+                    
+                    raise RiskLimitExceededError(
+                        f"Order blocked by risk enforcer: {validation_result.reason}"
+                    )
+                
+                # Log warnings if any
+                if validation_result.warnings:
+                    logger.warning(
+                        "order_risk_warnings",
+                        order_id=order.id,
+                        warnings=validation_result.warnings,
+                    )
+                    
+                    # Emit exposure warnings
+                    event_handler = get_risk_event_handler()
+                    for warning in validation_result.warnings:
+                        if "exposure" in warning.lower():
+                            event_handler.emit_exposure_warning(
+                                exposure_type="order",
+                                current_exposure=order.quantity,
+                                limit=order.quantity * 2,  # Placeholder
+                                utilization=0.8,  # Placeholder
+                                account_id="default",
+                            )
+                
+                # Apply adjusted quantity if risk enforcer modified it
+                if validation_result.adjusted_quantity is not None:
+                    logger.info(
+                        "order_quantity_adjusted_by_risk",
+                        order_id=order.id,
+                        original_quantity=str(order.quantity),
+                        adjusted_quantity=str(validation_result.adjusted_quantity),
+                    )
+                    order.quantity = validation_result.adjusted_quantity
+                    
+            except RiskLimitExceededError:
+                # Re-raise risk limit exceptions
+                raise
+            except Exception as e:
+                # Log but don't block on risk validation errors (fail open for resilience)
+                logger.warning(
+                    "risk_validation_error",
+                    order_id=order.id,
+                    error=str(e),
+                    message="Proceeding with order execution despite risk validation error",
+                )
+            
+            # Smart routing: route order for optimal execution
+            routed_order = None
+            if self.use_smart_routing:
+                with self.latency_tracker.measure_component("smart_routing"):
+                    routed_order = self.smart_router.route_order(
+                        order=order,
+                        market=market,
+                        orderbook=orderbook,
+                    )
+                    
+                    # Log routing decision
+                    if routed_order.market_impact.recommended_split:
+                        logger.info(
+                            "order_routed_with_split",
+                            order_id=order.id,
+                            strategy=routed_order.execution_strategy.value,
+                            num_chunks=len(routed_order.child_orders),
+                            estimated_impact_bps=routed_order.market_impact.estimated_impact_bps,
+                        )
+            
+            # Check if we should use paper trading
+            use_paper_trading = self.settings.paper_trading
+
+            if use_paper_trading:
+                logger.info("using_paper_trading", order_id=order.id)
+                
+                # Execute child orders if split, otherwise execute original
+                if routed_order and routed_order.child_orders:
+                    # Execute child orders sequentially (for paper trading)
+                    # In live trading, would schedule them
+                    result = order
+                    for child_order in routed_order.child_orders:
+                        child_result = self.paper_service.execute_order(
+                            child_order, market, orderbook, current_price
+                        )
+                        # Aggregate results (simplified - in practice would track all)
+                        if child_result.status == OrderStatus.FILLED:
+                            result.status = OrderStatus.PARTIALLY_FILLED if result.status != OrderStatus.FILLED else OrderStatus.FILLED
+                            result.filled_quantity = (result.filled_quantity or Decimal("0")) + (child_result.filled_quantity or Decimal("0"))
+                else:
+                    result = self.paper_service.execute_order(order, market, orderbook, current_price)
+                
+                # Track slippage for paper trades too
+                if result.status in [OrderStatus.FILLED, OrderStatus.PARTIALLY_FILLED] and orderbook:
+                    self._track_slippage(order, result, orderbook, market)
+                
+                return result
+
+            # Attempt live trading
+            try:
+                # Generate idempotency key if not present
+                if not order.idempotency_key:
+                    request_data = {
+                        "market_id": order.market_id or market.id,
+                        "outcome_id": order.outcome_id,
+                        "side": order.side.name,
+                        "quantity": str(order.quantity),
+                        "price": str(order.price) if order.price else None,
+                    }
+                    order.idempotency_key = self.idempotency_manager.generate_key(
+                        "order", request_data
+                    )
+                
+                # Check for duplicate request
+                request_hash = hashlib.sha256(
+                    json.dumps(request_data, sort_keys=True).encode()
+                ).hexdigest()
+                is_duplicate, cached_result = self.idempotency_manager.check_duplicate(
+                    order.idempotency_key, request_hash
+                )
+                
+                if is_duplicate:
+                    if cached_result:
+                        logger.info("idempotent_order_retry", order_id=order.id, idempotency_key=order.idempotency_key)
+                        # Return cached order (would need to reconstruct from cached result)
+                        # For now, proceed with execution but log the duplicate
+                    else:
+                        raise IdempotencyError(
+                            f"Order with idempotency key '{order.idempotency_key}' is already in progress"
+                        )
+                
+                # Record request
+                self.idempotency_manager.record_request(order.idempotency_key, request_hash)
+                
+                # Record order submission for quality tracking
+                self.execution_quality_tracker.record_order_submission(order)
+                
+                logger.info(
+                    "order_execution_started",
+                    order_id=order.id,
+                    market_id=market.id,
+                    outcome_id=order.outcome_id,
+                    side=order.side.name,
+                    quantity=str(order.quantity),
+                    idempotency_key=order.idempotency_key,
+                )
+
+                if not self.clob_client:
+                    raise Exception("CLOB client not available")
+
+                # Place order via CLOB API
+                response = self.clob_client.place_order(
+                    market_id=order.market_id or market.id,
+                    outcome_id=order.outcome_id or "",
+                    side=order.side,
+                    size=float(order.quantity),
+                    price=float(order.price) if order.price else None,
+                    order_type=order.order_type,
+                )
+
+                # Update order with broker response
+                order.broker_order_id = response.get("orderId")
+                order.status = OrderStatus.SUBMITTED
+
+                # Save to database
+                with self.database.session() as session:
+                    order_repo = OrderRepository(session)
+                    db_order = order_repo.create(order)
+
+                log_trading_decision(
+                    logger,
+                    event="order_executed",
+                    symbol=None,
+                    direction=order.side.name,
+                    quantity=float(order.quantity),
+                    reason=f"Signal: {order.id}",
+                    market_id=market.id,
+                    outcome_id=order.outcome_id,
+                )
+
+                logger.info("order_execution_completed", order_id=order.id, broker_order_id=order.broker_order_id)
+                
+                # Record idempotency result
+                if order.idempotency_key:
+                    self.idempotency_manager.record_result(
+                        order.idempotency_key,
+                        result={"order_id": order.id, "status": order.status.value},
+                        status="completed" if order.status == OrderStatus.FILLED else "pending",
+                    )
+                
+                # Update execution quality tracking
+                self.execution_quality_tracker.record_order_update(order)
+                
+                # Track slippage for live trades
+                if order.status == OrderStatus.FILLED:
+                    self._track_slippage(order, order, orderbook, market)
+                    
+                    # NEW: Track bet for expert metrics (CLV, performance)
+                    self._track_bet_for_expert_metrics(order, market)
+                
+                return order
+
+            except Exception as e:
+                # Fallback to paper trading if CLOB API fails (e.g., geo-restrictions)
+                logger.warning(
+                    "clob_api_failed_fallback_to_paper",
+                    order_id=order.id,
+                    error=str(e),
+                )
+                result = self.paper_service.execute_order(order, market, orderbook, current_price)
+                
+                # Update execution quality tracking
+                self.execution_quality_tracker.record_order_update(result)
+                
+                # Track slippage for paper trades
+                if result.status == OrderStatus.FILLED and orderbook:
+                    self._track_slippage(order, result, orderbook, market)
+                    
+                    # NEW: Track bet for expert metrics (CLV, performance)
+                    self._track_bet_for_expert_metrics(result, market)
+                
+                return result
+
+    def _track_slippage(
+        self,
+        order: Order,
+        executed_order: Order,
+        orderbook: Optional[OrderbookSnapshot],
+        market: Market,
+    ) -> None:
+        """Track slippage for executed order.
+        
+        Args:
+            order: Original order.
+            executed_order: Executed order (may have different fill price).
+            orderbook: Orderbook snapshot.
+            market: Market.
+        """
+        try:
+            # Get expected price (from order or orderbook)
+            expected_price = order.price
+            if expected_price is None and orderbook:
+                if order.side == OrderSide.BUY:
+                    expected_price = orderbook.best_ask_price or orderbook.midpoint
+                else:
+                    expected_price = orderbook.best_bid_price or orderbook.midpoint
+            
+            if expected_price is None:
+                return
+            
+            # Get actual fill price
+            actual_price = executed_order.filled_price or executed_order.price
+            if actual_price is None:
+                return
+            
+            # Create trade for slippage tracking
+            from polytrader.core.models import Trade
+            trade = Trade(
+                order_id=order.id,
+                market_id=order.market_id or market.id,
+                outcome_id=order.outcome_id or "",
+                side=order.side,
+                quantity=executed_order.filled_quantity or order.quantity,
+                price=actual_price,
+            )
+            
+            # Record slippage
+            self.slippage_tracker.record_trade(
+                order=order,
+                trade=trade,
+                expected_price=expected_price,
+                market_liquidity=market.liquidity,
+            )
+        except Exception as e:
+            logger.debug("slippage_tracking_failed", order_id=order.id, error=str(e))
+
+    def update_order_status(self, order_id: str, status: OrderStatus) -> Order:
+        """Update order status (typically from WebSocket updates).
+
+        Args:
+            order_id: Order ID.
+            status: New status.
+
+        Returns:
+            Updated order.
+        """
+        with self.database.session() as session:
+            order_repo = OrderRepository(session)
+            order_repo.update_status(order_id, status.value)
+
+            db_order = order_repo.get(order_id)
+            if not db_order:
+                raise ValueError(f"Order not found: {order_id}")
+
+            # Convert to domain model
+            from polytrader.core.models import Order as OrderModel
+            from polytrader.core.types import OrderSide as OrderSideEnum, OrderType as OrderTypeEnum
+
+            return OrderModel(
+                id=db_order.id,
+                symbol=db_order.symbol,
+                market_id=db_order.market_id,
+                outcome_id=db_order.outcome_id,
+                side=OrderSideEnum[db_order.side],
+                order_type=OrderTypeEnum(db_order.order_type),
+                quantity=db_order.quantity,
+                price=db_order.price,
+                status=OrderStatus(db_order.status),
+                created_at=db_order.created_at,
+                filled_quantity=db_order.filled_quantity,
+                filled_price=db_order.filled_price,
+                broker_order_id=db_order.broker_order_id,
+                error_message=db_order.error_message,
+            )
+
+    def record_trade(self, trade: Trade, order: Optional[Order] = None) -> Trade:
+        """Record a trade execution.
+
+        Args:
+            trade: Trade to record.
+            order: Optional original order (for slippage tracking).
+
+        Returns:
+            Recorded trade.
+        """
+        # Track slippage if order provided
+        if order:
+            try:
+                self.slippage_tracker.record_trade(
+                    order=order,
+                    trade=trade,
+                    expected_price=order.price,
+                )
+            except Exception as e:
+                logger.debug("slippage_tracking_failed", trade_id=trade.id, error=str(e))
+        
+        with self.database.session() as session:
+            trade_repo = TradeRepository(session)
+            trade_repo.create(trade)
+
+            # Update position
+            position_repo = PositionRepository(session)
+            position = position_repo.get(
+                market_id=trade.market_id,
+                outcome_id=trade.outcome_id,
+            )
+
+            if position:
+                # Update existing position
+                if trade.side == OrderSide.BUY:
+                    position.quantity += trade.quantity
+                    position.outcome_token_quantity = (
+                        (position.outcome_token_quantity or Decimal("0")) + trade.quantity
+                    )
+                else:
+                    position.quantity -= trade.quantity
+                    position.outcome_token_quantity = (
+                        (position.outcome_token_quantity or Decimal("0")) - trade.quantity
+                    )
+
+                # Update entry price (weighted average)
+                if position.entry_price:
+                    total_cost = (position.entry_price * (position.quantity - trade.quantity)) + (
+                        trade.price * trade.quantity
+                    )
+                    position.entry_price = total_cost / position.quantity
+                else:
+                    position.entry_price = trade.price
+
+                position.current_price = trade.price
+            else:
+                # Create new position
+                from polytrader.core.models import Position as PositionModel
+
+                new_position = PositionModel(
+                    market_id=trade.market_id,
+                    outcome_id=trade.outcome_id,
+                    quantity=trade.quantity if trade.side == OrderSide.BUY else -trade.quantity,
+                    outcome_token_quantity=trade.quantity if trade.side == OrderSide.BUY else -trade.quantity,
+                    entry_price=trade.price,
+                    current_price=trade.price,
+                )
+                position_repo.create_or_update(new_position)
+
+            logger.info("trade_recorded", trade_id=trade.id, order_id=trade.order_id)
+
+            # Update account cash balance
+            trade_cost = trade.quantity * trade.price + trade.fee
+            if trade.side == OrderSide.BUY:
+                # Debit cash for BUY
+                cash_delta = -trade_cost
+            else:
+                # Credit cash for SELL (minus fee)
+                cash_delta = (trade.quantity * trade.price) - trade.fee
+
+            try:
+                self.account_service.update_cash(
+                    account_id="default",
+                    delta=cash_delta,
+                    reason=f"Trade execution: {trade.id}",
+                    transaction_type="TRADE",
+                    reference_id=trade.id or trade.order_id,
+                    metadata={"order_id": trade.order_id, "trade_id": trade.id, "market_id": trade.market_id},
+                )
+            except Exception as e:
+                logger.error(
+                    "account_cash_update_failed",
+                    trade_id=trade.id,
+                    error=str(e),
+                    exc_info=True,
+                )
+
+        return trade
+
+    def cancel_order(self, order_id: str) -> bool:
+        """Cancel an order.
+
+        Args:
+            order_id: Order ID to cancel.
+
+        Returns:
+            True if order was cancelled successfully.
+        """
+        logger.info("order_cancellation_started", order_id=order_id)
+
+        try:
+            # Get order to find broker_order_id
+            with self.database.session() as session:
+                order_repo = OrderRepository(session)
+                db_order = order_repo.get(order_id)
+
+                if not db_order:
+                    logger.warning("order_not_found", order_id=order_id)
+                    return False
+
+                if not db_order.broker_order_id:
+                    logger.warning("order_no_broker_id", order_id=order_id)
+                    return False
+
+                # Cancel via CLOB API
+                self.clob_client.cancel_order(db_order.broker_order_id)
+
+                # Update status
+                order_repo.update_status(order_id, OrderStatus.CANCELLED.value)
+
+            logger.info("order_cancelled", order_id=order_id)
+            return True
+
+        except Exception as e:
+            logger.error("order_cancellation_failed", order_id=order_id, error=str(e), exc_info=True)
+            return False
+
+    def close(self) -> None:
+        """Close API client connections."""
+        if self.clob_client:
+            self.clob_client.close()
+
+    def _track_bet_for_expert_metrics(self, order: Order, market: Market) -> None:
+        """Track bet in expert metrics system for CLV and performance tracking.
+        
+        Args:
+            order: Filled order to track.
+            market: Market being traded.
+        """
+        try:
+            from polytrader.data.metrics.expert_integration_accessor import get_expert_metrics_integration
+            
+            with self.database.session() as session:
+                integration = get_expert_metrics_integration(session)
+                
+                # Determine strategy name from order metadata or default
+                strategy_name = None
+                if hasattr(order, 'strategy_name'):
+                    strategy_name = order.strategy_name
+                elif hasattr(order, 'metadata') and isinstance(order.metadata, dict):
+                    strategy_name = order.metadata.get('strategy_name')
+                
+                # Track bet placement for CLV calculation
+                integration.on_bet_placed(
+                    bet_id=order.id,
+                    market_id=order.market_id,
+                    outcome_id=order.outcome_id,
+                    bet_price=float(order.average_fill_price or order.price),
+                    bet_size=float(order.filled_quantity or order.quantity),
+                    side='buy' if order.side == OrderSide.BUY else 'sell',
+                    strategy_name=strategy_name,
+                    category=market.category if hasattr(market, 'category') else None,
+                )
+                
+                session.commit()
+                
+                logger.debug(
+                    "bet_tracked_for_expert_metrics",
+                    bet_id=order.id,
+                    market_id=order.market_id[:16],
+                    strategy=strategy_name
+                )
+        except Exception as e:
+            logger.error("bet_tracking_failed", order_id=order.id, error=str(e))
+            # Don't fail order execution if tracking fails
+

@@ -1,0 +1,123 @@
+"""
+Repository for position operations.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import and_
+from sqlalchemy.orm import Session
+
+from polytrader.core.logging import get_logger
+from polytrader.core.models import Position
+from polytrader.data.storage.models import PositionModel
+
+logger = get_logger(__name__)
+
+
+class PositionRepository:
+    """Repository for position operations."""
+
+    def __init__(self, session: Session) -> None:
+        """Initialize repository with session.
+
+        Args:
+            session: Database session.
+        """
+        self.session = session
+
+    def get(
+        self,
+        market_id: Optional[str] = None,
+        outcome_id: Optional[str] = None,
+        symbol: Optional[str] = None,
+    ) -> Optional[PositionModel]:
+        """Get position.
+
+        Args:
+            market_id: Market ID (for Polymarket).
+            outcome_id: Outcome ID (for Polymarket).
+            symbol: Symbol (for traditional trading).
+
+        Returns:
+            Position model or None if not found.
+        """
+        query = self.session.query(PositionModel)
+
+        if market_id and outcome_id:
+            query = query.filter(
+                and_(
+                    PositionModel.market_id == market_id,
+                    PositionModel.outcome_id == outcome_id,
+                )
+            )
+        elif symbol:
+            query = query.filter(PositionModel.symbol == symbol)
+        else:
+            return None
+
+        return query.first()
+
+    def get_by_market(self, market_id: str) -> list[PositionModel]:
+        """Get all positions for a market.
+
+        Args:
+            market_id: Market ID.
+
+        Returns:
+            List of position models for the market.
+        """
+        return (
+            self.session.query(PositionModel)
+            .filter(PositionModel.market_id == market_id)
+            .all()
+        )
+
+    def get_all_active_positions(self) -> list[PositionModel]:
+        """Get all active positions (non-zero quantity).
+
+        Returns:
+            List of active position models.
+        """
+        return (
+            self.session.query(PositionModel)
+            .filter(PositionModel.quantity != 0)
+            .all()
+        )
+
+    def create_or_update(self, position: Position) -> PositionModel:
+        """Create or update position.
+
+        Args:
+            position: Position model.
+
+        Returns:
+            Position model (created or updated).
+        """
+        db_position = self.get(
+            market_id=position.market_id,
+            outcome_id=position.outcome_id,
+            symbol=position.symbol,
+        )
+
+        if db_position:
+            db_position.quantity = position.quantity
+            db_position.outcome_token_quantity = position.outcome_token_quantity
+            db_position.entry_price = position.entry_price
+            db_position.current_price = position.current_price
+            db_position.updated_at = datetime.utcnow()
+            return db_position
+        else:
+            db_position = PositionModel(
+                symbol=position.symbol,
+                market_id=position.market_id,
+                outcome_id=position.outcome_id,
+                quantity=position.quantity,
+                outcome_token_quantity=position.outcome_token_quantity,
+                entry_price=position.entry_price,
+                current_price=position.current_price,
+            )
+            self.session.add(db_position)
+            return db_position
