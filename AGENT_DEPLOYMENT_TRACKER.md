@@ -178,6 +178,84 @@ python scripts/backtest_cli.py backtest list-strategies
 
 ---
 
+### Agent 14: Factor Analysis Framework (Multi-Factor Market Analysis)
+
+**Status**: ✅ Fully Deployed  
+**Feature Flag**: `USE_FACTOR_ANALYSIS` (default: OFF)  
+**Risk Level**: LOW (read-only analysis, flag-controlled, backward compatible)
+
+**What's Deployed**:
+- ✅ Core FactorCalculator with 15+ factors (basic + Phase 2/3)
+- ✅ Async database support (async_session method)
+- ✅ 6 database tables for factor storage
+- ✅ 4 whale tracking services (TraderProfiler, SuccessTracker, FlowTracker, QualityTracker)
+- ✅ 4 professional whale indicators (SentimentDivergence, CrowdingDetector, SmartMoneyMomentum, TierPerformance)
+- ✅ FactorService with caching and batch operations
+- ✅ FactorBasedMarketSelector with 3 strategies (value, momentum, contrarian)
+- ✅ 2 validation/integration scripts
+- ✅ Dependencies: greenlet, asyncpg, aiosqlite
+- ✅ 4 comprehensive documentation guides
+
+**What's Pending**:
+- [ ] API endpoints for factor queries
+- [ ] Frontend dashboard for factor visualization
+- [ ] Scheduled factor calculation job
+- [ ] Factor-based strategy integration with trading loop
+- [ ] Historical IC analysis and factor validation
+- [ ] Factor monitoring and alerting
+
+**To Enable**:
+```bash
+# Install dependencies (one-time)
+./INSTALL_FACTOR_DEPENDENCIES.sh
+
+# Enable factor analysis
+export USE_FACTOR_ANALYSIS=true
+export FACTOR_CACHE_TTL_MINUTES=60  # Cache factors for 60 minutes
+export FACTOR_MIN_LIQUIDITY=100.0   # Minimum liquidity threshold
+
+# Restart services
+systemctl restart polytrader-api
+```
+
+**Monitoring**:
+```bash
+# Check factor calculation
+python scripts/validate_factor_analysis.py
+
+# View factor storage
+psql -d polytrader -c "SELECT market_id, liquidity_factor, momentum_factor, smart_money_factor FROM market_factor_scores ORDER BY created_at DESC LIMIT 10;"
+
+# Monitor factor service performance
+tail -f logs/polytrader.log | grep "factors_calculated"
+
+# Check cache stats
+python -c "from polytrader.analytics.factor_service import FactorService; s = FactorService(); print(s.get_cache_stats())"
+```
+
+**Manual Calculation**:
+```bash
+# Calculate factors for all markets
+python scripts/integrate_factor_analysis.py
+
+# Validate implementation
+python scripts/validate_factor_analysis.py
+```
+
+**Rollback**:
+```bash
+export USE_FACTOR_ANALYSIS=false
+systemctl restart polytrader-api
+```
+
+**Documentation**: 
+- `FACTOR_ANALYSIS_SUCCESS.md` - Complete implementation summary
+- `FACTOR_ANALYSIS_READY.md` - Usage guide and examples
+- `FACTOR_ANALYSIS_FIX_SUMMARY.md` - Technical fix details
+- `docs/FACTOR_ANALYSIS_README.md` - Detailed documentation
+
+---
+
 ### Agent Kelly: Advanced Kelly Bet Sizing Engine
 
 **Status**: ✅ Deployed to GitHub  

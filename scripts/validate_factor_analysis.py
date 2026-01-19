@@ -7,7 +7,7 @@ Tests and validates the factor analysis implementation with real database data.
 
 import asyncio
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from decimal import Decimal
 
@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from sqlalchemy import select, text
 from polytrader.analytics.factors import FactorCalculator, MarketFactors
-from polytrader.data.storage.database import get_session
+from polytrader.data.storage import get_database
 from polytrader.data.storage.models import MarketModel, OutcomeModel, OHLCVBarModel
 from polytrader.core.logging import get_logger
 import numpy as np
@@ -52,7 +52,8 @@ class FactorAnalysisValidator:
         """Validate that all required tables exist."""
         print("\n1️⃣  Validating Database Schema...")
         
-        async with get_session() as session:
+        db = get_database()
+        async with db.async_session() as session:
             tables_to_check = [
                 'market_factor_scores',
                 'daily_factor_returns',
@@ -75,7 +76,8 @@ class FactorAnalysisValidator:
         """Validate factor calculation on real markets."""
         print("\n2️⃣  Validating Factor Calculation...")
         
-        async with get_session() as session:
+        db = get_database()
+        async with db.async_session() as session:
             calculator = FactorCalculator(session)
             
             # Get a sample market with data
@@ -93,8 +95,9 @@ class FactorAnalysisValidator:
                 self.warn("No markets with OHLCV data found for testing")
                 return
             
-            # Get market object
-            query = select(MarketModel).where(MarketModel.id == market_data.id)
+            # Get market object with eagerly loaded outcomes
+            from sqlalchemy.orm import selectinload
+            query = select(MarketModel).where(MarketModel.id == market_data.id).options(selectinload(MarketModel.outcomes))
             result = await session.execute(query)
             market = result.scalar_one()
             
@@ -142,7 +145,8 @@ class FactorAnalysisValidator:
         """Validate percentile ranking calculation."""
         print("\n3️⃣  Validating Percentile Ranking...")
         
-        async with get_session() as session:
+        db = get_database()
+        async with db.async_session() as session:
             calculator = FactorCalculator(session)
             
             # Calculate factors for multiple markets
@@ -196,7 +200,8 @@ class FactorAnalysisValidator:
         """Validate storing factors in database."""
         print("\n4️⃣  Validating Database Storage...")
         
-        async with get_session() as session:
+        db = get_database()
+        async with db.async_session() as session:
             calculator = FactorCalculator(session)
             
             try:
@@ -265,7 +270,8 @@ class FactorAnalysisValidator:
         """Check if we have sufficient data for all factor types."""
         print("\n6️⃣  Validating Data Sufficiency...")
         
-        async with get_session() as session:
+        db = get_database()
+        async with db.async_session() as session:
             query = text("""
                 SELECT 
                     COUNT(DISTINCT market_id) as markets_with_bars,
