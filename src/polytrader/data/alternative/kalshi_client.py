@@ -365,6 +365,122 @@ class KalshiClient:
         except Exception as e:
             logger.error("price_streaming_error", error=str(e))
     
+    async def get_market_history(
+        self,
+        ticker: str,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        limit: int = 500,
+    ) -> list[dict]:
+        """
+        Get historical trade data for a market.
+        
+        Args:
+            ticker: Market ticker
+            start_time: Start of time range (UTC)
+            end_time: End of time range (UTC)
+            limit: Maximum number of trades
+        
+        Returns:
+            List of trade dictionaries with timestamp, price, size
+        """
+        url = f"{self.BASE_URL}/markets/{ticker}/trades"
+        params = {'limit': limit}
+        
+        if start_time:
+            params['min_ts'] = int(start_time.timestamp())
+        if end_time:
+            params['max_ts'] = int(end_time.timestamp())
+        
+        data = await self._request_with_retry('GET', url, params=params)
+        
+        if data:
+            trades = data.get('trades', [])
+            logger.info("kalshi_history_fetched", 
+                       ticker=ticker,
+                       trades=len(trades))
+            return trades
+        
+        return []
+    
+    async def get_market_candlesticks(
+        self,
+        ticker: str,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        period_interval: int = 1,  # minutes
+    ) -> list[dict]:
+        """
+        Get historical OHLCV candlestick data for a market.
+        
+        Args:
+            ticker: Market ticker
+            start_time: Start of time range (UTC)
+            end_time: End of time range (UTC)
+            period_interval: Interval in minutes (1, 5, 15, 60, etc.)
+        
+        Returns:
+            List of candlestick dictionaries with open, high, low, close, volume
+        """
+        url = f"{self.BASE_URL}/markets/candlesticks"
+        params = {
+            'ticker': ticker,
+            'period_interval': period_interval,
+        }
+        
+        if start_time:
+            params['start_ts'] = int(start_time.timestamp())
+        if end_time:
+            params['end_ts'] = int(end_time.timestamp())
+        
+        data = await self._request_with_retry('GET', url, params=params)
+        
+        if data:
+            candlesticks = data.get('candlesticks', [])
+            logger.info("kalshi_candlesticks_fetched",
+                       ticker=ticker,
+                       candles=len(candlesticks),
+                       interval=period_interval)
+            return candlesticks
+        
+        return []
+    
+    async def get_series_history(
+        self,
+        series_ticker: str,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+    ) -> dict[str, list[dict]]:
+        """
+        Get historical data for all markets in a series/event.
+        
+        Args:
+            series_ticker: Series/event ticker
+            start_time: Start of time range (UTC)
+            end_time: End of time range (UTC)
+        
+        Returns:
+            Dictionary mapping market ticker to list of historical data
+        """
+        markets = await self.get_market_by_event_ticker(series_ticker)
+        
+        history = {}
+        for market in markets:
+            ticker = market.get('ticker')
+            if ticker:
+                trades = await self.get_market_history(
+                    ticker,
+                    start_time=start_time,
+                    end_time=end_time,
+                )
+                if trades:
+                    history[ticker] = trades
+        
+        logger.info("kalshi_series_history_fetched",
+                   series=series_ticker,
+                   markets=len(history))
+        return history
+    
     async def close(self):
         """Close HTTP session and WebSocket."""
         if self._session:

@@ -155,6 +155,8 @@ class ICCalculator:
         min_samples: int = 50,
         strong_ic_threshold: float = 0.10,
         weak_ic_threshold: float = 0.05,
+        database=None,
+        cache_ttl_seconds: int = 300,
     ):
         """Initialize IC calculator.
         
@@ -162,10 +164,23 @@ class ICCalculator:
             min_samples: Minimum number of signals needed for reliable IC.
             strong_ic_threshold: Threshold for "strong" IC (default 0.10 = 10%).
             weak_ic_threshold: Threshold for "weak" IC (default 0.05 = 5%).
+            database: Optional database instance for querying stored IC metrics.
+            cache_ttl_seconds: Cache TTL in seconds (default 300 = 5 minutes).
         """
         self.min_samples = min_samples
         self.strong_threshold = strong_ic_threshold
         self.weak_threshold = weak_ic_threshold
+        self.database = database
+        self.cache_ttl_seconds = cache_ttl_seconds
+        
+        # IC metrics cache: {strategy_name: (ic_metrics_dict, timestamp)}
+        self._ic_cache = {}
+        
+        logger.debug(
+            "ic_calculator_initialized",
+            cache_ttl_seconds=cache_ttl_seconds,
+            has_database=database is not None,
+        )
     
     def calculate_ic(
         self,
@@ -649,3 +664,111 @@ class ICCalculator:
             mutual_info=mutual_info,
             combined_score=combined_score,
         )
+    
+    def calculate_ic_for_strategy(
+        self,
+        strategy_name: str,
+        lookback_days: int = 90,
+    ) -> Optional[dict]:
+        """Calculate IC for a strategy by querying stored metrics from database.
+        
+        This method queries the database for precomputed IC metrics and caches
+        the results for improved performance.
+        
+        Args:
+            strategy_name: Name of strategy.
+            lookback_days: Time period to query (default 90 days).
+        
+        Returns:
+            Dictionary with IC metrics or None if not available:
+            {
+                "ic_score": float,
+                "ic_pvalue": float,
+                "is_significant": bool,
+                "num_signals": int,
+                "win_rate": float,
+                "sharpe_ratio": float,
+                "status": str,
+                "timestamp": datetime,
+            }
+        """
+        # Check cache first
+        cache_key = f"{strategy_name}:{lookback_days}"
+        now = datetime.utcnow()
+        
+        if cache_key in self._ic_cache:
+            cached_data, cached_time = self._ic_cache[cache_key]
+            age_seconds = (now - cached_time).total_seconds()
+            
+            if age_seconds < self.cache_ttl_seconds:
+                logger.debug(
+                    "ic_cache_hit",
+                    strategy=strategy_name,
+                    age_seconds=round(age_seconds, 1),
+                )
+                return cached_data
+        
+        # Cache miss - query from database
+        if not self.database:
+            logger.debug(
+                "ic_calculator_no_database",
+                strategy=strategy_name,
+            )
+            return None
+        
+        try:
+            with self.database.session() as session:
+                from polytrader.data.storage import ICRepository
+                
+                ic_repo = ICRepository(session)
+                ic_metrics = ic_repo.get_latest_ic_metrics(
+                    strategy_name=strategy_name,
+                    lookback_days=lookback_days,
+                )
+                
+                if not ic_metrics:
+                    logger.debug(
+                        "no_ic_metrics_found",
+                        strategy=strategy_name,
+                        lookback_days=lookback_days,
+                    )
+                    # Cache the None result to avoid repeated DB queries
+                    self._ic_cache[cache_key] = (None, now)
+                    return None
+                
+                # Convert ORM model to dict
+                result = {
+                    "ic_score": float(ic_metrics.ic),
+                    "ic_pvalue": float(ic_metrics.ic_pvalue),
+                    "is_significant": ic_metrics.is_significant,
+                    "num_signals": ic_metrics.num_signals,
+                    "win_rate": float(ic_metrics.win_rate) if ic_metrics.win_rate else 0.0,
+                    "sharpe_ratio": float(ic_metrics.sharpe_ratio) if ic_metrics.sharpe_ratio else 0.0,
+                    "status": ic_metrics.status,
+                    "timestamp": ic_metrics.analysis_timestamp,
+                }
+                
+                # Cache the result
+                self._ic_cache[cache_key] = (result, now)
+                
+                logger.debug(
+                    "ic_metrics_loaded_from_db",
+                    strategy=strategy_name,
+                    ic=result["ic_score"],
+                    cached=True,
+                )
+                
+                return result
+                
+        except Exception as e:
+            logger.warning(
+                "failed_to_load_ic_metrics",
+                strategy=strategy_name,
+                error=str(e),
+            )
+            return None
+    
+    def clear_cache(self):
+        """Clear the IC metrics cache."""
+        self._ic_cache.clear()
+        logger.info("ic_cache_cleared")

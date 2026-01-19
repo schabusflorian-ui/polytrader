@@ -51,6 +51,7 @@ class TradePlanner:
         enable_hrp: bool = False,
         hrp_config: Optional[dict] = None,
         enable_unified_signals: bool = False,
+        orderbook_analyzer=None,
     ) -> None:
         """Initialize trade planner.
 
@@ -62,12 +63,14 @@ class TradePlanner:
             enable_hrp: Enable HRP portfolio optimization (default: False).
             hrp_config: HRP configuration dict (uses defaults if None).
             enable_unified_signals: Enable unified signal fusion engine (default: False).
+            orderbook_analyzer: Optional OrderbookAnalyzer instance for microstructure signals.
         """
         self.database = database or get_database()
         self.market_filter = MarketFilter(database)
         self.enable_factor_analysis = enable_factor_analysis
         self.enable_hrp = enable_hrp
         self.enable_unified_signals = enable_unified_signals
+        self.orderbook_analyzer = orderbook_analyzer
         
         # Lazy imports to avoid circular dependencies
         from polytrader.risk.polymarket import PolymarketRiskManager
@@ -158,7 +161,9 @@ class TradePlanner:
                 persist_results=True,  # Enable result persistence
                 factor_service=self.factor_service,  # Pass factor service for context enrichment
             )
-            self.signal_aggregator = SignalAggregator()
+            self.signal_aggregator = SignalAggregator(
+                orderbook_weight=0.15,  # 15% weight for orderbook signals
+            )
             
             # Initialize performance and health trackers with persistence FIRST
             # (needed by other components)
@@ -442,10 +447,23 @@ class TradePlanner:
         min_signal_strength: float,
     ) -> list[Order]:
         """Plan trades using new strategy framework with strategy-specific market filtering."""
+        import time
         from polytrader.signals.polymarket.strategies.strategy_context import RiskLimits
         from polytrader.data.storage import PositionRepository
 
+        # ===== PERFORMANCE PROFILING =====
+        timings = {
+            "total": time.time(),
+            "position_loading": 0,
+            "strategy_selection": 0,
+            "signal_generation": 0,
+            "signal_aggregation": 0,
+            "order_creation": 0,
+            "hrp_optimization": 0,
+        }
+        
         # Get current positions
+        t0 = time.time()
         current_positions = {}
         with self.database.session() as session:
             position_repo = PositionRepository(session)
@@ -454,6 +472,7 @@ class TradePlanner:
             for pos in positions:
                 if pos.market_id:
                     current_positions[pos.market_id] = pos
+        timings["position_loading"] = time.time() - t0
 
         # Create strategy context
         context = StrategyContext(
@@ -490,10 +509,12 @@ class TradePlanner:
                 context.market_conditions = conditions
 
                 # Step 3: Select optimal strategies
+                t0 = time.time()
                 strategy_selections = self.strategy_selector.select_strategies(
                     market=market,
                     market_conditions=conditions,
                 )
+                timings["strategy_selection"] += time.time() - t0
 
                 if not strategy_selections:
                     logger.debug("no_strategies_selected", market_id=market.id)
@@ -522,16 +543,45 @@ class TradePlanner:
                     )
                     continue
 
+                t0 = time.time()
                 results = self.signal_engine.generate_signals_sync(
                     markets=[market],
                     strategies=selected_strategies,
                     context=context,
                 )
+                timings["signal_generation"] += time.time() - t0
 
                 if not results:
                     continue
 
                 # Step 5: Aggregate signals (with optional unified signals)
+                t0 = time.time()
+                
+                # Collect orderbook signals if available
+                orderbook_signals = {}
+                if self.orderbook_analyzer:
+                    try:
+                        for outcome in market.outcomes:
+                            ob_signal = self.orderbook_analyzer.analyze(
+                                market_id=market.id,
+                                outcome_id=outcome.id,
+                            )
+                            if ob_signal:
+                                orderbook_signals[(market.id, outcome.id)] = ob_signal
+                        
+                        if orderbook_signals:
+                            logger.debug(
+                                "orderbook_signals_collected",
+                                market_id=market.id,
+                                outcome_count=len(orderbook_signals),
+                            )
+                    except Exception as e:
+                        logger.warning(
+                            "orderbook_signal_collection_failed",
+                            market_id=market.id,
+                            error=str(e),
+                        )
+                
                 if self.enable_unified_signals and self.signal_fusion_engine:
                     # Generate unified signals for this market
                     unified_signals_list = []
@@ -565,12 +615,20 @@ class TradePlanner:
                         )
                     else:
                         # Fallback to strategy aggregation if no unified signals
-                        aggregated_signals = self.signal_aggregator.aggregate(results)
+                        aggregated_signals = self.signal_aggregator.aggregate(
+                            results,
+                            orderbook_signals=orderbook_signals if orderbook_signals else None,
+                        )
                 else:
                     # Standard aggregation
-                    aggregated_signals = self.signal_aggregator.aggregate(results)
+                    aggregated_signals = self.signal_aggregator.aggregate(
+                        results,
+                        orderbook_signals=orderbook_signals if orderbook_signals else None,
+                    )
+                timings["signal_aggregation"] += time.time() - t0
 
                 # Step 6: Convert signals to orders
+                t0 = time.time()
                 for aggregated_signal in aggregated_signals:
                     if aggregated_signal.strength < min_signal_strength:
                         continue
@@ -603,6 +661,8 @@ class TradePlanner:
 
                         if len(planned_orders) >= max_trades:
                             break
+                
+                timings["order_creation"] += time.time() - t0
 
             except Exception as e:
                 logger.warning(
@@ -614,13 +674,29 @@ class TradePlanner:
         
         # Step 7: Apply HRP portfolio optimization if enabled
         if self.enable_hrp and len(planned_orders) > 1:
+            t0 = time.time()
             planned_orders = self._apply_hrp_reweighting(
                 orders=planned_orders,
                 account_equity=account_equity,
                 current_positions=current_positions,
             )
+            timings["hrp_optimization"] = time.time() - t0
 
-        logger.info("trade_planning_completed", planned_count=len(planned_orders))
+        # Calculate total time and log performance metrics
+        timings["total"] = time.time() - timings["total"]
+        
+        logger.info(
+            "trade_planning_completed",
+            planned_count=len(planned_orders),
+            total_time_ms=round(timings["total"] * 1000, 1),
+            position_loading_ms=round(timings["position_loading"] * 1000, 1),
+            strategy_selection_ms=round(timings["strategy_selection"] * 1000, 1),
+            signal_generation_ms=round(timings["signal_generation"] * 1000, 1),
+            signal_aggregation_ms=round(timings["signal_aggregation"] * 1000, 1),
+            order_creation_ms=round(timings["order_creation"] * 1000, 1),
+            hrp_optimization_ms=round(timings["hrp_optimization"] * 1000, 1),
+        )
+        
         return planned_orders
 
     def _plan_trades_legacy(
