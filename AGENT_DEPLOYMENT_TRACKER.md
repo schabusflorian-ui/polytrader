@@ -266,6 +266,104 @@ systemctl restart polytrader-trading-loop
 
 ---
 
+### Agent CRO: Professional Risk Management System
+
+**Status**: ✅ Deployed to GitHub  
+**Feature Flag**: N/A (Always-on core infrastructure)  
+**Risk Level**: LOW (Defensive system, enhances safety)
+
+**What's Deployed**:
+- ✅ 5 professional risk management components
+  - `performance_attribution.py` - P&L decomposition by strategy/market/category
+  - `risk_budgeting.py` - Multi-strategy capital allocation (3 methods)
+  - `dynamic_limits.py` - Regime-aware risk limit adjustment
+  - `liquidity_modeling.py` - Market impact estimation & optimal sizing
+  - `risk_dashboard.py` - Real-time WebSocket risk metrics
+- ✅ Integrated into TradingOrchestrator (auto-start/stop)
+- ✅ 9 new API endpoints under `/api/risk/`
+- ✅ Risk-adjusted metrics (Sharpe, Sortino, Calmar ratios)
+- ✅ Real-time dashboard broadcasting (30s intervals via EventBus)
+- ✅ Market regime detection (Normal/Volatile/Stress/Crisis)
+- ✅ Liquidity-aware position sizing with slippage estimation
+- ✅ Multi-strategy risk budgeting with 3 allocation methods
+- ✅ Comprehensive documentation (3 guides)
+
+**What's Pending**:
+- [ ] Pull Request created and merged
+- [ ] Historical backtesting with new risk metrics
+- [ ] Frontend dashboard for real-time risk visualization
+- [ ] Stress testing & Monte Carlo simulations (optional)
+- [ ] Production validation with live markets
+- [ ] Performance optimization based on real-world usage
+
+**To Use**:
+```bash
+# Start the API (risk dashboard auto-starts)
+python -m polytrader.api.main
+
+# Allocate risk budgets across strategies
+curl -X POST "http://localhost:8000/api/risk/budgets/allocate?method=performance" \
+  -H "Content-Type: application/json" \
+  -d '{"strategy_ids": ["momentum", "mean_reversion"], "total_capital": 10000}'
+
+# Monitor portfolio performance
+curl "http://localhost:8000/api/risk/performance/portfolio"
+
+# Check strategy attribution
+curl "http://localhost:8000/api/risk/performance/strategy/momentum"
+
+# Get market regime and adjusted limits
+curl "http://localhost:8000/api/risk/regime?volatility=0.3"
+
+# View current risk budgets
+curl "http://localhost:8000/api/risk/budgets"
+```
+
+**Monitoring**:
+```bash
+# Monitor risk dashboard updates
+tail -f logs/polytrader.log | grep "dashboard_metrics_published"
+
+# Check risk violations
+curl "http://localhost:8000/api/risk/violations?limit=20"
+
+# View compliance status
+curl "http://localhost:8000/api/risk/compliance"
+
+# Monitor regime changes
+tail -f logs/polytrader.log | grep "limits_adjusted_for_regime"
+
+# Track performance metrics
+curl "http://localhost:8000/api/risk/performance/portfolio" | jq '.sharpe_ratio'
+```
+
+**API Endpoints**:
+- `GET /api/risk/performance/strategy/{id}` - Strategy performance & attribution
+- `GET /api/risk/performance/portfolio` - Portfolio risk-adjusted metrics
+- `GET /api/risk/budgets` - Current budget allocation & utilization
+- `POST /api/risk/budgets/allocate` - Allocate budgets (equal/performance/risk_parity)
+- `GET /api/risk/regime` - Market regime & dynamically adjusted limits
+
+**Key Features**:
+1. **Risk Attribution**: Track P&L by strategy, market, and category
+2. **Multi-Strategy Budgeting**: Allocate capital with 3 methods (equal, performance, risk parity)
+3. **Real-time Dashboard**: WebSocket updates every 30s via EventBus
+4. **Regime Detection**: Auto-adjust limits (100% → 75% → 50% → 25%)
+5. **Liquidity Modeling**: Market impact & slippage estimation
+6. **Performance Metrics**: Sharpe, Sortino, Calmar ratios for all strategies
+
+**Risk Budget Allocation Methods**:
+- **Equal**: Equal capital allocation across all strategies
+- **Performance**: Weighted by Sharpe ratio (past performance)
+- **Risk Parity**: Inverse volatility weighting (equal risk contribution)
+
+**Documentation**: 
+- `docs/PROFESSIONAL_RISK_MANAGEMENT.md` - Complete implementation guide
+- `docs/RISK_API_QUICK_REFERENCE.md` - API endpoint reference
+- `PROFESSIONAL_RISK_COMPLETE.md` - Deployment summary
+
+---
+
 ## Template for New Agents
 
 ### Agent XX: [Feature Name]
@@ -356,6 +454,7 @@ Centralized list of all feature flags:
 | N/A | N/A | Backtest | CLI tool (no runtime flag) | MINIMAL |
 | `USE_KELLY_BET_SIZING` | OFF | Agent Kelly | Advanced Kelly bet sizing | LOW |
 | `KELLY_BASE_FRACTION` | 0.25 | Agent Kelly | Base Kelly fraction multiplier | LOW |
+| N/A | ON | Agent CRO | Professional risk management (always-on) | LOW |
 | | | | | |
 | _Add your flag here_ | | | | |
 
