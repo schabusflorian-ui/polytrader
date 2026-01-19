@@ -7,11 +7,13 @@ for trading strategies, signal generation, and market analysis.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta
 from typing import Optional
 
 from sqlalchemy import text
 
+from polytrader.core.config import get_settings
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import Database, get_database
 
@@ -29,6 +31,12 @@ class AlternativeDataService:
     - Risk management (sentiment-based risk)
     """
     
+    # Quality Thresholds (can be overridden by config)
+    MIN_NEWS_CREDIBILITY = 0.5  # Tier 3+ only
+    MIN_SOCIAL_CREDIBILITY = 0.3  # Reasonable Reddit users
+    MIN_SOCIAL_ENGAGEMENT = 10.0  # At least 10 upvotes+comments
+    MIN_INFLUENTIAL_THRESHOLD = 100.0  # 100+ engagement = influential
+    
     def __init__(self, database: Optional[Database] = None):
         """
         Initialize service.
@@ -37,7 +45,17 @@ class AlternativeDataService:
             database: Database instance (uses global if None)
         """
         self.database = database or get_database()
-        logger.info("alternative_data_service_initialized")
+        self.settings = get_settings()
+        
+        # Override thresholds from config if available
+        self.MIN_NEWS_CREDIBILITY = getattr(self.settings, 'alt_data_min_news_credibility', 0.5)
+        self.MIN_SOCIAL_CREDIBILITY = getattr(self.settings, 'alt_data_min_social_credibility', 0.3)
+        self.MIN_SOCIAL_ENGAGEMENT = getattr(self.settings, 'alt_data_min_engagement', 10.0)
+        
+        logger.info("alternative_data_service_initialized", 
+                   min_news_credibility=self.MIN_NEWS_CREDIBILITY,
+                   min_social_credibility=self.MIN_SOCIAL_CREDIBILITY,
+                   min_engagement=self.MIN_SOCIAL_ENGAGEMENT)
     
     # ============================================
     # NEWS SENTIMENT METHODS
@@ -71,19 +89,28 @@ class AlternativeDataService:
                         COUNT(*) as article_count,
                         SUM(CASE WHEN is_breaking = 1 THEN 1 ELSE 0 END) as breaking_count,
                         AVG(impact_score) as avg_impact,
+                        AVG(credibility_score) as avg_credibility,
+                        AVG(quality_score) as avg_quality,
                         MAX(published_at) as latest_article
                     FROM news_events
                     WHERE market_id = :market_id
                       AND published_at > :cutoff
+                      AND credibility_score >= :min_credibility
                 """)
                 
-                result = session.execute(query, {"market_id": market_id, "cutoff": cutoff}).fetchone()
+                result = session.execute(query, {
+                    "market_id": market_id,
+                    "cutoff": cutoff,
+                    "min_credibility": self.MIN_NEWS_CREDIBILITY
+                }).fetchone()
                 
                 return {
                     "avg_sentiment": float(result.avg_sentiment or 0),
                     "article_count": int(result.article_count or 0),
                     "breaking_count": int(result.breaking_count or 0),
                     "avg_impact": float(result.avg_impact or 0),
+                    "avg_credibility": float(result.avg_credibility or 0),
+                    "avg_quality": float(result.avg_quality or 0),
                     "latest_article": result.latest_article,
                     "hours_since_news": (datetime.utcnow() - result.latest_article).total_seconds() / 3600 if result.latest_article else None,
                 }

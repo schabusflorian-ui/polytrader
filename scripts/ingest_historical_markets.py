@@ -239,10 +239,12 @@ def ingest_historical_markets(
     Ingest historical closed markets from API into database.
     
     Args:
-        limit: Maximum number of markets to process
+        limit: Maximum number of markets to process (total across all categories)
         offset: Starting offset for pagination
         test_mode: If True, rollback at the end (for testing)
         rate_limit_delay: Delay between API calls (seconds)
+        categories: List of categories to target (if None, fetch all)
+        target_per_category: Target number of markets per category (if specified)
         
     Returns:
         Statistics dictionary
@@ -263,10 +265,124 @@ def ingest_historical_markets(
             "ingestion_started",
             limit=limit,
             offset=offset,
-            test_mode=test_mode
+            test_mode=test_mode,
+            categories=categories,
+            target_per_category=target_per_category
         )
         
-        # Fetch markets from API in batches
+        # If categories specified, fetch per category
+        if categories and target_per_category:
+            category_stats = {}
+            
+            for category in categories:
+                logger.info("fetching_category", category=category, target=target_per_category)
+                category_offset = 0
+                category_fetched = 0
+                
+                while category_fetched < target_per_category:
+                    batch_limit = min(100, target_per_category - category_fetched)
+                    
+                    # Fetch batch for this category
+                    markets_data = fetch_closed_markets_from_api(
+                        limit=batch_limit,
+                        offset=category_offset,
+                        category=category
+                    )
+                    
+                    if not markets_data:
+                        logger.info("category_exhausted", category=category, fetched=category_fetched)
+                        break
+                    
+                    category_fetched += len(markets_data)
+                    stats["api_markets_fetched"] += len(markets_data)
+                    
+                    # Process batch
+                    with db.session() as session:
+                        market_repo = MarketRepository(session)
+                        outcome_repo = OutcomeRepository(session)
+                        
+                        for market_data in markets_data:
+                            try:
+                                market = parse_market_from_api(market_data)
+                                if not market:
+                                    stats["api_errors"] += 1
+                                    continue
+                                
+                                # Check for existing market BEFORE creating
+                                existing_market = market_repo.get(market.id)
+                                if existing_market:
+                                    stats["markets_skipped"] += 1
+                                    logger.debug("market_already_exists", market_id=market.id)
+                                    continue
+                                
+                                # Also check by slug (more robust)
+                                if market.slug:
+                                    existing_by_slug = market_repo.get_by_slug(market.slug)
+                                    if existing_by_slug:
+                                        stats["markets_skipped"] += 1
+                                        logger.debug("market_slug_exists", slug=market.slug)
+                                        continue
+                                
+                                try:
+                                    db_market = market_repo.create(market)
+                                    session.flush()
+                                    stats["markets_created"] += 1
+                                    
+                                    outcomes = parse_outcomes_from_api(market_data, market.id)
+                                    for outcome in outcomes:
+                                        outcome_repo.get_or_create(outcome)
+                                        stats["outcomes_created"] += 1
+                                    
+                                    logger.debug(
+                                        "market_ingested",
+                                        market_id=market.id,
+                                        category=category
+                                    )
+                                except Exception as db_error:
+                                    # Handle database errors (like duplicate key violations)
+                                    session.rollback()
+                                    stats["markets_skipped"] += 1
+                                    logger.warning(
+                                        "market_db_error_skipped",
+                                        market_id=market.id,
+                                        error=str(db_error)[:100]
+                                    )
+                                    # Re-open transaction for next iteration
+                                    continue
+                            
+                            except Exception as e:
+                                stats["api_errors"] += 1
+                                logger.error(
+                                    "market_ingestion_failed",
+                                    market_id=market_data.get('id'),
+                                    category=category,
+                                    error=str(e)
+                                )
+                                continue
+                        
+                        if not test_mode:
+                            session.commit()
+                        else:
+                            session.rollback()
+                    
+                    category_offset += batch_limit
+                    time.sleep(rate_limit_delay)
+                    
+                    # Check total limit
+                    if stats["api_markets_fetched"] >= limit:
+                        break
+                
+                category_stats[category] = category_fetched
+                logger.info("category_complete", category=category, fetched=category_fetched)
+                
+                if stats["api_markets_fetched"] >= limit:
+                    break
+            
+            stats["category_breakdown"] = category_stats
+            logger.info("ingestion_completed", **stats)
+            return stats
+        
+        # Otherwise, fetch without category filtering (original logic)
         batch_size = 100
         current_offset = offset
         
@@ -302,32 +418,49 @@ def ingest_historical_markets(
                         
                         # Check if market already exists
                         existing_market = market_repo.get(market.id)
-                        
                         if existing_market:
-                            # Market already exists, skip
                             stats["markets_skipped"] += 1
                             logger.debug("market_already_exists", market_id=market.id)
                             continue
                         
-                        # Create new market
-                        db_market = market_repo.create(market)
-                        stats["markets_created"] += 1
+                        # Also check by slug
+                        if market.slug:
+                            existing_by_slug = market_repo.get_by_slug(market.slug)
+                            if existing_by_slug:
+                                stats["markets_skipped"] += 1
+                                logger.debug("market_slug_exists", slug=market.slug)
+                                continue
                         
-                        # Flush to ensure market is in DB before adding outcomes
-                        session.flush()
-                        
-                        # Parse and create outcomes
-                        outcomes = parse_outcomes_from_api(market_data, market.id)
-                        for outcome in outcomes:
-                            outcome_repo.get_or_create(outcome)
-                            stats["outcomes_created"] += 1
-                        
-                        logger.info(
-                            "market_ingested",
-                            market_id=market.id,
-                            question=market.question[:60],
-                            outcomes_count=len(outcomes)
-                        )
+                        try:
+                            # Create new market
+                            db_market = market_repo.create(market)
+                            stats["markets_created"] += 1
+                            
+                            # Flush to ensure market is in DB before adding outcomes
+                            session.flush()
+                            
+                            # Parse and create outcomes
+                            outcomes = parse_outcomes_from_api(market_data, market.id)
+                            for outcome in outcomes:
+                                outcome_repo.get_or_create(outcome)
+                                stats["outcomes_created"] += 1
+                            
+                            logger.info(
+                                "market_ingested",
+                                market_id=market.id,
+                                question=market.question[:60],
+                                outcomes_count=len(outcomes)
+                            )
+                        except Exception as db_error:
+                            # Handle database errors gracefully
+                            session.rollback()
+                            stats["markets_skipped"] += 1
+                            logger.warning(
+                                "market_db_error_skipped",
+                                market_id=market.id,
+                                error=str(db_error)[:100]
+                            )
+                            continue
                     
                     except Exception as e:
                         stats["api_errors"] += 1
@@ -386,8 +519,46 @@ def main():
         default=0.5,
         help="Delay between API calls in seconds (default: 0.5)"
     )
+    parser.add_argument(
+        "--categories",
+        type=str,
+        help="Comma-separated list of categories to target (e.g., 'politics,crypto,sports')"
+    )
+    parser.add_argument(
+        "--per-category",
+        type=int,
+        help="Target number of markets per category"
+    )
+    parser.add_argument(
+        "--balanced",
+        action="store_true",
+        help="Use balanced category sampling (predefined categories)"
+    )
     
     args = parser.parse_args()
+    
+    # Parse categories
+    categories = None
+    target_per_category = args.per_category
+    
+    if args.balanced:
+        # Predefined balanced category list
+        categories = [
+            "politics",
+            "crypto",
+            "sports",
+            "business",
+            "pop-culture",
+            "science",
+            "US-current-affairs",
+            "world-affairs"
+        ]
+        if not target_per_category:
+            target_per_category = args.limit // len(categories)
+    elif args.categories:
+        categories = [c.strip() for c in args.categories.split(',')]
+        if not target_per_category:
+            target_per_category = args.limit // len(categories)
     
     print("=" * 80)
     print("HISTORICAL MARKET INGESTION")
@@ -396,6 +567,13 @@ def main():
     print(f"Offset: {args.offset}")
     print(f"Test Mode: {args.test}")
     print(f"Rate Limit Delay: {args.rate_limit_delay}s")
+    
+    if categories:
+        print(f"Categories: {', '.join(categories)}")
+        print(f"Target per category: {target_per_category}")
+    else:
+        print("Mode: All categories (no filtering)")
+    
     print()
     
     try:
@@ -403,7 +581,9 @@ def main():
             limit=args.limit,
             offset=args.offset,
             test_mode=args.test,
-            rate_limit_delay=args.rate_limit_delay
+            rate_limit_delay=args.rate_limit_delay,
+            categories=categories,
+            target_per_category=target_per_category
         )
         
         print("\n" + "=" * 80)
@@ -415,6 +595,12 @@ def main():
         print(f"Markets Skipped:     {stats['markets_skipped']}")
         print(f"Outcomes Created:    {stats['outcomes_created']}")
         print(f"API Errors:          {stats['api_errors']}")
+        
+        if 'category_breakdown' in stats:
+            print("\nCategory Breakdown:")
+            for category, count in stats['category_breakdown'].items():
+                print(f"  {category:<25} {count:>5} markets")
+        
         print("=" * 80)
         
         if args.test:

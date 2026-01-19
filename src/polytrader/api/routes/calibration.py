@@ -52,7 +52,7 @@ class PredictionRecord(BaseModel):
 async def list_strategy_calibrations(
     limit: int = Query(50, ge=1, le=200, description="Maximum results"),
     well_calibrated_only: bool = Query(False, description="Show only well-calibrated"),
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     List calibration metrics for all strategies.
@@ -96,7 +96,7 @@ async def list_strategy_calibrations(
 @router.get("/strategy/{strategy_name}", response_model=CalibrationMetrics)
 async def get_strategy_calibration(
     strategy_name: str,
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     Get latest calibration metrics for a specific strategy.
@@ -146,7 +146,7 @@ async def get_recent_predictions(
     strategy_name: Optional[str] = Query(None, description="Filter by strategy"),
     resolved_only: bool = Query(False, description="Show only resolved predictions"),
     limit: int = Query(100, ge=1, le=500, description="Maximum results"),
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     Get recent strategy predictions.
@@ -191,7 +191,7 @@ async def get_recent_predictions(
 @router.get("/comparison", response_model=dict[str, Any])
 async def compare_strategy_calibrations(
     strategy_names: str = Query(..., description="Comma-separated strategy names"),
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     Compare calibration metrics across multiple strategies.

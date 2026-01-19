@@ -176,7 +176,7 @@ app.include_router(risk_dashboard.router, prefix="/api/risk", tags=["risk-dashbo
 app.include_router(unified_signals.router, prefix="/api", tags=["unified-signals"])  # /api/unified-signals/* endpoints
 app.include_router(correlation.router, prefix="/api", tags=["correlation"])  # /api/analytics/correlation/* endpoints
 app.include_router(kelly.router, prefix="/api", tags=["kelly"])  # /api/analytics/kelly/* endpoints
-app.include_router(backtest.router, prefix="/api", tags=["backtest"])  # /api/analytics/backtest/* endpoints
+# app.include_router(backtest.router, prefix="/api", tags=["backtest"])  # TODO: Requires BacktestResultModel
 app.include_router(regime.router, prefix="/api", tags=["regime"])  # /api/analytics/regime/* endpoints
 app.include_router(clv.router, prefix="/api", tags=["clv"])  # /api/analytics/clv/* endpoints
 app.include_router(calibration.router, prefix="/api", tags=["calibration"])  # /api/analytics/calibration/* endpoints

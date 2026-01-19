@@ -56,7 +56,7 @@ class CLVSummary(BaseModel):
 async def get_clv_summary(
     strategy_name: Optional[str] = Query(None, description="Filter by strategy"),
     days_back: int = Query(30, ge=1, le=365, description="Days to analyze"),
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     Get CLV summary statistics.
@@ -164,7 +164,7 @@ async def get_recent_clv(
     limit: int = Query(100, ge=1, le=500, description="Maximum results"),
     strategy_name: Optional[str] = Query(None, description="Filter by strategy"),
     positive_only: bool = Query(False, description="Show only positive CLV"),
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     Get recent CLV tracking records.
@@ -214,7 +214,7 @@ async def get_clv_history(
     strategy_name: Optional[str] = Query(None, description="Filter by strategy"),
     days_back: int = Query(30, ge=1, le=365, description="Days to analyze"),
     interval: str = Query("day", description="Aggregation interval (day/week)"),
-    session: AsyncSession = Depends(get_session),
+    
 ):
     """
     Get CLV history over time.

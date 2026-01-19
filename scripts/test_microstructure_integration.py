@@ -220,7 +220,8 @@ def main():
     
     try:
         strategy = ImbalanceReversionStrategy()
-        assert strategy.name == "microstructure_imbalance_reversion"
+        assert strategy.name == "imbalance_reversion"
+        assert strategy.version == "1.0.0"
         test_result("Create ImbalanceReversionStrategy", True)
         tests_passed += 1
     except Exception as e:
@@ -229,7 +230,8 @@ def main():
     
     try:
         strategy = InformedFlowFollowingStrategy()
-        assert strategy.name == "microstructure_informed_flow"
+        assert strategy.name == "informed_flow_following"
+        assert strategy.version == "1.0.0"
         test_result("Create InformedFlowFollowingStrategy", True)
         tests_passed += 1
     except Exception as e:
