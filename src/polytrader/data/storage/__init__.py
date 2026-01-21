@@ -41,6 +41,9 @@ from polytrader.data.storage.ic_models import (
     StrategyICDecayModel,
     StrategyICMetricModel,
 )
+# OutcomeStore import removed to avoid circular dependency
+# Import directly from outcome_store module where needed:
+# from polytrader.data.storage.outcome_store import OutcomeStore
 from polytrader.data.storage.repositories import (
     AccountRepository,
     AccountTransactionRepository,

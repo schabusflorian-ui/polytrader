@@ -190,7 +190,22 @@ class TradePlanner:
                 logger.warning("failed_to_register_orderflow_strategy", error=str(e))
             
             self.market_condition_analyzer = MarketConditionAnalyzer()
-            self.strategy_selector = StrategySelector(self.strategy_registry)
+            
+            # Initialize IC calculator for Agent 12 integration
+            from polytrader.analytics.ic_calculator import ICCalculator
+            self.ic_calculator = ICCalculator(
+                min_samples=80,
+                strong_ic_threshold=0.08,
+                weak_ic_threshold=0.03,
+            )
+            
+            # Initialize strategy selector with IC calculator
+            self.strategy_selector = StrategySelector(
+                self.strategy_registry,
+                database=self.database,
+                ic_calculator=self.ic_calculator,
+            )
+            
             self.signal_engine = SignalEngine(
                 database=self.database,
                 persist_results=True,  # Enable result persistence
