@@ -33,6 +33,14 @@ from polytrader.data.storage.repositories.strategy_repository import (
 from polytrader.data.storage.repositories.trade_repository import TradeRepository
 from polytrader.data.storage.repositories.risk_control_repository import RiskControlRepository
 
+# Import UMA repositories from repositories.py where they're defined
+import sys
+import importlib
+_repositories_module = importlib.import_module("polytrader.data.storage.repositories.repositories")
+UMADisputeRepository = getattr(_repositories_module, "UMADisputeRepository", None)
+UMAVoterRepository = getattr(_repositories_module, "UMAVoterRepository", None)
+ResolutionRiskRepository = getattr(_repositories_module, "ResolutionRiskRepository", None)
+
 __all__ = [
     # Market/Outcome
     "MarketRepository",
@@ -57,4 +65,8 @@ __all__ = [
     "AccountTransactionRepository",
     # Risk
     "RiskControlRepository",
+    # UMA Resolution
+    "UMADisputeRepository",
+    "UMAVoterRepository",
+    "ResolutionRiskRepository",
 ]

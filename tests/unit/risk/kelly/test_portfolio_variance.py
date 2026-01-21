@@ -31,7 +31,6 @@ class TestPortfolioVariance:
             calibrated_probability=0.5,
             uncertainty=0.1,
             expected_payoff=0.0,
-            current_fraction=0.0,
             current_fraction=0.1,  # 10% of bankroll  # $100 position
             entry_time=datetime.utcnow(),
         )
@@ -72,7 +71,6 @@ class TestPortfolioVariance:
             calibrated_probability=0.5,
             uncertainty=0.1,
             expected_payoff=0.0,
-            current_fraction=0.0,
             current_fraction=0.1,  # 10% of bankroll
             entry_time=datetime.utcnow(),
         )
@@ -85,7 +83,6 @@ class TestPortfolioVariance:
             calibrated_probability=0.5,
             uncertainty=0.1,
             expected_payoff=0.0,
-            current_fraction=0.0,
             current_fraction=0.1,  # 10% of bankroll
             entry_time=datetime.utcnow(),
         )
@@ -127,7 +124,6 @@ class TestPortfolioVariance:
             calibrated_probability=0.5,
             uncertainty=0.1,
             expected_payoff=0.0,
-            current_fraction=0.0,
             current_fraction=0.1,  # 10% of bankroll
             entry_time=datetime.utcnow(),
         )
@@ -140,7 +136,6 @@ class TestPortfolioVariance:
             calibrated_probability=0.5,
             uncertainty=0.1,
             expected_payoff=0.0,
-            current_fraction=0.0,
             current_fraction=0.1,  # 10% of bankroll
             entry_time=datetime.utcnow(),
         )
@@ -251,7 +246,6 @@ class TestHighCorrelationDetection:
                 calibrated_probability=0.5,
                 uncertainty=0.1,
                 expected_payoff=0.0,
-                current_fraction=0.0,
                 current_fraction=0.1,  # 10% of bankroll
                 entry_time=datetime.utcnow(),
             )
@@ -297,7 +291,6 @@ class TestHighCorrelationDetection:
                 calibrated_probability=0.5,
                 uncertainty=0.1,
                 expected_payoff=0.0,
-                current_fraction=0.0,
                 current_fraction=0.1,  # 10% of bankroll
                 entry_time=datetime.utcnow(),
             )
@@ -342,7 +335,6 @@ class TestMarginalVarianceImpact:
                 calibrated_probability=0.5,
                 uncertainty=0.1,
                 expected_payoff=0.0,
-                current_fraction=0.0,
                 current_fraction=0.1,  # 10% of bankroll
                 entry_time=datetime.utcnow(),
             )
@@ -357,7 +349,6 @@ class TestMarginalVarianceImpact:
             calibrated_probability=0.5,
             uncertainty=0.1,
             expected_payoff=0.0,
-            current_fraction=0.0,
             current_fraction=0.1,  # 10% of bankroll
             entry_time=datetime.utcnow(),
         )
@@ -379,6 +370,7 @@ class TestMarginalVarianceImpact:
             new_bet=new_bet,
             correlations=corr_matrix,
             variances=variances,
+            bankroll=1.0,  # Using fractions, so bankroll=1.0
         )
         
         # Marginal impact should be positive but small (diversification benefit)
@@ -400,7 +392,6 @@ class TestMarginalVarianceImpact:
                 calibrated_probability=0.5,
                 uncertainty=0.1,
                 expected_payoff=0.0,
-                current_fraction=0.0,
                 current_fraction=0.1,  # 10% of bankroll
                 entry_time=datetime.utcnow(),
             )
@@ -414,7 +405,6 @@ class TestMarginalVarianceImpact:
             calibrated_probability=0.5,
             uncertainty=0.1,
             expected_payoff=0.0,
-            current_fraction=0.0,
             current_fraction=0.1,  # 10% of bankroll
             entry_time=datetime.utcnow(),
         )

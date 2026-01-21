@@ -119,10 +119,17 @@ class KellyBetSizingEngine(BetSizingEngine):
         
         # Initialize edge estimation integration
         from polytrader.risk.polymarket.edge_integration import EdgeEstimationIntegration
+        from polytrader.risk.polymarket.volatility_calculator import VolatilityCalculator
+        from polytrader.signals.polymarket.bot_activity_detector import BotActivityDetector
+        
         self.edge_integration = EdgeEstimationIntegration(
             performance_tracker=performance_tracker
         )
         self._use_enhanced_edge = getattr(config, 'use_enhanced_edge', True)
+        
+        # Initialize volatility and bot activity detectors
+        self.volatility_calc = VolatilityCalculator(database=database)
+        self.bot_detector = BotActivityDetector()
         
         # Track active bets
         self._active_bets: dict[str, ActiveBet] = {}
@@ -513,6 +520,16 @@ class KellyBetSizingEngine(BetSizingEngine):
             # Enhanced edge estimation (if enabled)
             if self._use_enhanced_edge:
                 try:
+                    # Calculate real-time volatility and bot activity
+                    volatility = self.volatility_calc.calculate_volatility(
+                        market_id=market.id,
+                        lookback_days=30,
+                    )
+                    bot_activity = self.bot_detector.detect_bot_activity(
+                        market_id=market.id,
+                        orderbook=orderbook if 'orderbook' in locals() else None,
+                    )
+                    
                     edge_estimate = self.edge_integration.estimate_edge_for_bet(
                         strategy_name=strategy_name,
                         strategy_probability=calibrated.probability,
@@ -520,8 +537,8 @@ class KellyBetSizingEngine(BetSizingEngine):
                         entry_price=entry_price,
                         order_size=position_size,
                         regime=current_regime if 'current_regime' in locals() else "normal",
-                        recent_bot_activity=0.0,  # TODO: Get from market analysis
-                        volatility=0.0,  # TODO: Calculate from price history
+                        recent_bot_activity=bot_activity,
+                        volatility=volatility,
                     )
                     
                     # Check if edge is reliable enough
@@ -543,6 +560,29 @@ class KellyBetSizingEngine(BetSizingEngine):
                         confidence=f"{edge_estimate.confidence_score:.2f}",
                         sample_size=edge_estimate.sample_size,
                     )
+                    
+                    # CRITICAL FIX: Use edge estimate to adjust Kelly fraction
+                    if self.config.use_conservative_edge and edge_estimate.confidence_score < 0.7:
+                        original_kelly = kelly_fraction
+                        kelly_fraction = self.edge_integration.adjust_kelly_for_edge_uncertainty(
+                            kelly_fraction, edge_estimate
+                        )
+                        
+                        # Recalculate scaled and final fractions with adjusted Kelly
+                        scaled_fraction = kelly_fraction * self.config.kelly_fraction
+                        final_fraction = min(
+                            scaled_fraction,
+                            self.config.max_bet_fraction,
+                        )
+                        
+                        logger.info(
+                            "kelly_reduced_for_edge_uncertainty",
+                            strategy=strategy_name,
+                            original_kelly=f"{original_kelly:.4f}",
+                            adjusted_kelly=f"{kelly_fraction:.4f}",
+                            confidence=f"{edge_estimate.confidence_score:.2f}",
+                            reduction_pct=f"{(1 - kelly_fraction/original_kelly)*100:.1f}%",
+                        )
                     
                 except Exception as e:
                     logger.warning(
