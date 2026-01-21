@@ -98,7 +98,28 @@ class RiskEnforcer:
         Returns:
             RiskValidationResult with approval status and details.
         """
-        policy = self.policy_manager.get_active_policy()
+        # Get base policy
+        base_policy = self.policy_manager.get_active_policy()
+        
+        # Apply dynamic limits if enabled
+        policy = base_policy
+        if self.use_dynamic_limits and self.dynamic_limit_adjuster:
+            # Estimate current volatility (simplified - would use market data)
+            # For now, use default (no volatility data available)
+            try:
+                policy = self.dynamic_limit_adjuster.get_adjusted_limits(
+                    base_policy=base_policy,
+                    volatility=None,  # Auto-detect
+                )
+                if policy.policy_id != base_policy.policy_id:
+                    logger.info(
+                        "risk_limits_adjusted_for_regime",
+                        regime=policy.policy_id.split("_")[-1] if "_" in policy.policy_id else "unknown",
+                    )
+            except Exception as e:
+                logger.warning("failed_to_apply_dynamic_limits", error=str(e))
+                policy = base_policy
+        
         limit_set = create_default_limit_set(policy)
 
         # Get current positions for exposure calculation
