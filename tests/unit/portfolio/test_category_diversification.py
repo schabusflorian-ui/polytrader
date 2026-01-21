@@ -50,7 +50,7 @@ class TestCategoryDiversificationFilter:
                 PositionAllocation(
                     market_id="market1",
                     outcome_id="yes",
-                    size=Decimal("30"),
+                    size=Decimal("30"),  # 30% < 35% politics limit ✓
                     hrp_weight=0.30,
                     kelly_fraction=0.10,
                     category="politics",
@@ -58,7 +58,7 @@ class TestCategoryDiversificationFilter:
                 PositionAllocation(
                     market_id="market2",
                     outcome_id="yes",
-                    size=Decimal("25"),
+                    size=Decimal("25"),  # 25% < 30% crypto limit ✓
                     hrp_weight=0.25,
                     kelly_fraction=0.10,
                     category="crypto",
@@ -66,19 +66,19 @@ class TestCategoryDiversificationFilter:
                 PositionAllocation(
                     market_id="market3",
                     outcome_id="yes",
-                    size=Decimal("45"),
-                    hrp_weight=0.45,
+                    size=Decimal("40"),  # 40% = 40% sports limit (default) ✓
+                    hrp_weight=0.40,
                     kelly_fraction=0.15,
                     category="sports",
                 ),
             ],
-            total_size=Decimal("100"),
-            hrp_weights=np.array([0.30, 0.25, 0.45]),
+            total_size=Decimal("95"),  # Adjusted total
+            hrp_weights=np.array([0.30, 0.25, 0.40]),  # Adjusted weights
         )
         
         filtered = self.filter.apply_category_limits(allocation, self.markets)
         
-        # Should be unchanged
+        # Should be unchanged since all within limits
         assert filtered.total_size == allocation.total_size
         assert len(filtered.allocations) == len(allocation.allocations)
     
