@@ -225,6 +225,21 @@ class FactorCalculator:
                 crowding_risk = await self._calculate_crowding_risk_factor(market.id)
                 smart_money_momentum = await self._calculate_smart_money_momentum_factor(market.id)
                 tier_performance = await self._calculate_tier_performance_factor(market.id, market.category)
+                
+                # NEW: Phase 4 microstructure factors (Agent 15) - Integrate implemented methods
+                try:
+                    price_impact_asym = await self._calculate_price_impact_asymmetry(market.id, outcome_id)
+                    liquidity_score_micro = await self._calculate_liquidity_score_microstructure(market.id, outcome_id)
+                    toxicity_score_micro = await self._calculate_toxicity_score_microstructure(market.id, outcome_id)
+                except Exception as microstructure_error:
+                    self.logger.debug(
+                        "microstructure_factors_unavailable",
+                        market_id=market.id,
+                        error=str(microstructure_error)
+                    )
+                    price_impact_asym = None
+                    liquidity_score_micro = None
+                    toxicity_score_micro = None
                     
             except Exception as e:
                 self.logger.warning(
@@ -232,6 +247,16 @@ class FactorCalculator:
                     market_id=market.id,
                     error=str(e)
                 )
+                # Set microstructure to None if Phase 2 failed
+                price_impact_asym = None
+                liquidity_score_micro = None
+                toxicity_score_micro = None
+        
+        # Initialize microstructure factors as None if Phase 2 disabled
+        else:
+            price_impact_asym = None
+            liquidity_score_micro = None
+            toxicity_score_micro = None
         
         return MarketFactors(
             market_id=market.id,
@@ -258,6 +283,10 @@ class FactorCalculator:
             crowding_risk_factor=crowding_risk,
             smart_money_momentum_factor=smart_money_momentum,
             tier_performance_factor=tier_performance,
+            # NEW: Phase 4 microstructure factors (Agent 15)
+            price_impact_asymmetry=price_impact_asym if 'price_impact_asym' in locals() else None,
+            liquidity_score=liquidity_score_micro if 'liquidity_score_micro' in locals() else None,
+            toxicity_score=toxicity_score_micro if 'toxicity_score_micro' in locals() else None,
         )
 
     async def _get_market_metrics(
