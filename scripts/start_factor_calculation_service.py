@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""
+Start Factor Calculation Service
+
+Runs the factor calculation service as a standalone process with tiered scheduling.
+
+Usage:
+    python scripts/start_factor_calculation_service.py
+
+Configuration (via environment variables):
+    FACTOR_TIER1_INTERVAL: Minutes between tier 1 calculations (default: 15)
+    FACTOR_TIER2_INTERVAL: Minutes between tier 2 calculations (default: 60)
+    FACTOR_TIER1_COUNT: Number of markets in tier 1 (default: 100)
+    FACTOR_MIN_LIQUIDITY: Minimum liquidity for tier 2 (default: 100.0)
+"""
+
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+# Add project root to path
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from polytrader.analytics.factors.factor_calculation_service import FactorCalculationService
+from polytrader.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+async def main():
+    """Start the factor calculation service."""
+    
+    # Configuration from environment
+    tier1_interval = int(os.getenv("FACTOR_TIER1_INTERVAL", "15"))
+    tier2_interval = int(os.getenv("FACTOR_TIER2_INTERVAL", "60"))
+    tier1_count = int(os.getenv("FACTOR_TIER1_COUNT", "100"))
+    
+    logger.info(
+        "starting_factor_calculation_service",
+        tier1_interval=tier1_interval,
+        tier2_interval=tier2_interval,
+        tier1_count=tier1_count
+    )
+    
+    # Create and start service
+    service = FactorCalculationService(
+        tier1_interval_minutes=tier1_interval,
+        tier2_interval_minutes=tier2_interval,
+        tier1_market_count=tier1_count
+    )
+    
+    try:
+        await service.start()
+        
+        logger.info("factor_calculation_service_running")
+        print("=" * 80)
+        print("  Factor Calculation Service Running")
+        print("=" * 80)
+        print(f"  Tier 1: Top {tier1_count} markets every {tier1_interval} minutes")
+        print(f"  Tier 2: All active markets every {tier2_interval} minutes")
+        print(f"  Tier 3: Category aggregates every hour")
+        print("=" * 80)
+        print("\nPress Ctrl+C to stop\n")
+        
+        # Keep running
+        while True:
+            await asyncio.sleep(60)
+            status = service.get_status()
+            logger.debug("service_status", **status)
+            
+    except KeyboardInterrupt:
+        logger.info("shutdown_requested")
+        print("\nShutting down gracefully...")
+    finally:
+        await service.stop()
+        logger.info("service_shutdown_complete")
+        print("Service stopped.")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
