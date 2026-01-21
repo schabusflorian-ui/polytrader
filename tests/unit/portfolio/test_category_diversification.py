@@ -7,7 +7,7 @@ from decimal import Decimal
 import numpy as np
 import pytest
 
-from polytrader.core.models import Market
+from polytrader.core.models_polymarket import Market
 from polytrader.portfolio.category_diversification import CategoryDiversificationFilter
 from polytrader.portfolio.models import PortfolioAllocation, PositionAllocation
 
