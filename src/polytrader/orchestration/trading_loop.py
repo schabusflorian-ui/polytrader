@@ -284,13 +284,13 @@ class TradingOrchestrator:
             )
             
             # Schedule daily IC computation (Agent 12)
-            self.scheduler.add_daily_task(
-                task_id="ic_computation",
-                coro=self.ic_service.compute_all_strategy_ic,
-                hour=2,  # 2 AM UTC
-                minute=0,
+            # Note: Will need to add daily scheduling support to TaskScheduler
+            # For now, IC can be triggered manually or via periodic task
+            logger.info(
+                "ic_computation_service_ready",
+                note="Run manually: await ic_service.compute_all_strategy_ic()",
+                scheduled="TODO: Add to daily scheduler",
             )
-            logger.info("ic_computation_scheduled_daily", time="02:00 UTC")
             
             logger.info("agent_infrastructure_initialized", agents=["Agent 10", "Agent 12"])
             
