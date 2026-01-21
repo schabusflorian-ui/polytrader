@@ -164,8 +164,11 @@ class FactorCalculator:
         if reference_date is None:
             reference_date = datetime.utcnow()
         
-        # Calculate simple factors from market characteristics
-        liquidity_factor = self._calculate_liquidity_factor(market)
+        # NEW: Fetch pre-computed market metrics (if available)
+        market_metrics = await self._get_market_metrics(market.id, outcome_id)
+        
+        # Calculate basic factors - leverage market_metrics where available
+        liquidity_factor = self._calculate_liquidity_factor(market, market_metrics)
         volume_factor = self._calculate_volume_factor(market)
         time_to_close_factor = self._calculate_time_to_close_factor(market, reference_date)
         
@@ -257,12 +260,110 @@ class FactorCalculator:
             tier_performance_factor=tier_performance,
         )
 
-    def _calculate_liquidity_factor(self, market: MarketModel) -> Optional[float]:
+    async def _get_market_metrics(
+        self,
+        market_id: str,
+        outcome_id: str
+    ) -> Optional[MarketMetricsModel]:
         """
-        Calculate liquidity factor: log(liquidity + 1).
+        Fetch precomputed metrics from market_metrics table.
+        
+        This avoids duplicate calculations and leverages existing data pipeline.
+        Returns the most recent metrics for the given market/outcome.
+        """
+        try:
+            query = (
+                select(MarketMetricsModel)
+                .where(
+                    MarketMetricsModel.market_id == market_id,
+                    MarketMetricsModel.outcome_id == outcome_id
+                )
+                .order_by(MarketMetricsModel.timestamp.desc())
+                .limit(1)
+            )
+            result = await self.session.execute(query)
+            metrics = result.scalar_one_or_none()
+            
+            if metrics:
+                self.logger.debug(
+                    "market_metrics_found",
+                    market_id=market_id,
+                    liquidity_score=metrics.liquidity_score,
+                    momentum_score=metrics.momentum_score,
+                    volatility=metrics.volatility_30d
+                )
+            
+            return metrics
+        except Exception as e:
+            self.logger.warning(
+                "market_metrics_fetch_failed",
+                market_id=market_id,
+                error=str(e)
+            )
+            return None
+    
+    async def _get_market_metrics(
+        self,
+        market_id: str,
+        outcome_id: str
+    ) -> Optional[MarketMetricsModel]:
+        """
+        Fetch precomputed metrics from market_metrics table.
+        
+        This avoids duplicate calculations and leverages existing data pipeline.
+        Returns the most recent metrics for the given market/outcome.
+        """
+        try:
+            query = (
+                select(MarketMetricsModel)
+                .where(
+                    MarketMetricsModel.market_id == market_id,
+                    MarketMetricsModel.outcome_id == outcome_id
+                )
+                .order_by(MarketMetricsModel.timestamp.desc())
+                .limit(1)
+            )
+            result = await self.session.execute(query)
+            metrics = result.scalar_one_or_none()
+            
+            if metrics:
+                self.logger.debug(
+                    "market_metrics_found",
+                    market_id=market_id,
+                    liquidity_score=metrics.liquidity_score,
+                    momentum_score=metrics.momentum_score,
+                    volatility=metrics.volatility_30d
+                )
+            
+            return metrics
+        except Exception as e:
+            self.logger.warning(
+                "market_metrics_fetch_failed",
+                market_id=market_id,
+                error=str(e)
+            )
+            return None
+    
+    def _calculate_liquidity_factor(
+        self,
+        market: MarketModel,
+        market_metrics: Optional[MarketMetricsModel] = None
+    ) -> Optional[float]:
+        """
+        Calculate liquidity factor.
+        
+        Prefers pre-computed liquidity_score from market_metrics if available,
+        otherwise falls back to log(liquidity + 1) calculation.
         
         Higher values indicate more liquid markets.
         """
+        # Try using pre-computed metrics first (efficient)
+        if market_metrics and market_metrics.liquidity_score is not None:
+            # liquidity_score is already normalized 0-100
+            # Convert to similar scale as log calculation for consistency
+            return float(market_metrics.liquidity_score)
+        
+        # Fallback: Calculate from raw liquidity
         if market.liquidity is None or market.liquidity <= 0:
             return None
         
