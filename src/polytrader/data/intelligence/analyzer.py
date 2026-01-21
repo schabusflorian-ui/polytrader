@@ -37,6 +37,7 @@ class IntelligenceAnalyzer:
         database: Optional[Database] = None,
         cache: Optional[IntelligenceCache] = None,
         event_bus: Optional[EventBus] = None,
+        uma_monitoring_service: Optional[Any] = None,
     ):
         """Initialize intelligence analyzer.
 
@@ -44,11 +45,13 @@ class IntelligenceAnalyzer:
             database: Database instance (uses global if None).
             cache: Intelligence cache instance.
             event_bus: Event bus for publishing events.
+            uma_monitoring_service: UMA monitoring service for shared dispute monitor.
         """
         self.settings = get_settings()
         self.database = database or get_database()
         self.cache = cache
         self.event_bus = event_bus
+        self.uma_monitoring_service = uma_monitoring_service
 
         # Initialize analyzers
         self.structure_analyzer = MarketStructureAnalyzer(database=self.database)
@@ -536,11 +539,45 @@ class IntelligenceAnalyzer:
             ResolutionRiskAssessment or None if assessment fails.
         """
         try:
-            from polytrader.data.uma.dispute_monitor import DisputeMonitor
             from polytrader.data.uma.resolution_risk_detector import ResolutionRiskDetector
+            from polytrader.data.storage import ResolutionRiskRepository
 
-            # Initialize UMA components (would be better as class members)
-            dispute_monitor = DisputeMonitor()
+            # Use shared dispute monitor from monitoring service if available
+            if self.uma_monitoring_service:
+                dispute_monitor = self.uma_monitoring_service.get_dispute_monitor()
+            else:
+                # Fallback: Load from database
+                from polytrader.data.uma.dispute_monitor import DisputeMonitor
+                from polytrader.data.storage import UMADisputeRepository
+
+                dispute_monitor = DisputeMonitor()
+                # Load disputes for this market from database
+                with self.database.session() as session:
+                    dispute_repo = UMADisputeRepository(session)
+                    db_disputes = dispute_repo.get_by_market(market_id)
+                    for db_dispute in db_disputes:
+                        # Convert to domain model and add to monitor
+                        from polytrader.data.uma.models import UMADispute
+                        dispute = UMADispute(
+                            dispute_id=db_dispute.dispute_id,
+                            market_id=db_dispute.market_id,
+                            disputed_at=db_dispute.disputed_at,
+                            disputer_address=db_dispute.disputer_address or "",
+                            original_outcome=db_dispute.original_outcome or "",
+                            disputed_outcome=db_dispute.disputed_outcome or "",
+                            bond_amount=db_dispute.bond_amount or 0,
+                            status=db_dispute.status,
+                            voting_ends_at=db_dispute.voting_ends_at,
+                            resolved_at=db_dispute.resolved_at,
+                            final_outcome=db_dispute.final_outcome,
+                            total_votes_for=db_dispute.total_votes_for or 0,
+                            total_votes_against=db_dispute.total_votes_against or 0,
+                            votes_revealed=db_dispute.votes_revealed or 0,
+                            votes_unrevealed=db_dispute.votes_unrevealed or 0,
+                            metadata=db_dispute.metadata or {},
+                        )
+                        dispute_monitor.add_dispute(dispute)
+
             risk_detector = ResolutionRiskDetector(dispute_monitor)
 
             # Check for active dispute
@@ -553,6 +590,12 @@ class IntelligenceAnalyzer:
 
             # Assess resolution risk
             assessment = risk_detector.assess_resolution_risk(market, active_dispute)
+
+            # Save assessment to database
+            with self.database.session() as session:
+                risk_repo = ResolutionRiskRepository(session)
+                risk_repo.create(assessment)
+                session.commit()
 
             logger.debug(
                 "resolution_risk_assessed",
