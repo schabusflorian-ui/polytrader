@@ -443,7 +443,7 @@ class Settings(BaseSettings):
     
     # Unified Signals Configuration (HYBRID - Feature Flagged)
     use_unified_signals: bool = Field(
-        default=False,
+        default=True,  # ENABLED: 2026-01-21 - Testing in paper trading
         description="Enable unified signal fusion engine (default: OFF for safety)",
     )
     unified_signals_training_mode: bool = Field(
