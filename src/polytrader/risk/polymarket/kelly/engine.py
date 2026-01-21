@@ -903,3 +903,30 @@ class KellyBetSizingEngine(BetSizingEngine):
         self._correlation_cache_time = now
         
         return correlation_matrix
+    
+    def get_metrics(self):
+        """Get metrics collector for observability.
+        
+        Returns:
+            MetricsCollector instance with recorded Kelly metrics.
+        """
+        return self.metrics_collector
+    
+    def get_bankroll_metrics(self, current_equity: Decimal):
+        """Get current bankroll metrics.
+        
+        Args:
+            current_equity: Current account equity.
+        
+        Returns:
+            BankrollMetrics with current bankroll state.
+        """
+        return self.bankroll_manager.calculate_bankroll_metrics(current_equity)
+    
+    def get_current_regime(self) -> str:
+        """Get current market regime.
+        
+        Returns:
+            Current regime: "calm", "volatile", or "crisis".
+        """
+        return self.regime_detector.get_current_regime()
