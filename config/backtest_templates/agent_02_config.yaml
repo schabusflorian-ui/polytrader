@@ -1,0 +1,58 @@
+# Agent 02: Sentiment Trader - Backtest Configuration
+
+agent_id: 2
+agent_name: "Sentiment Trader"
+
+# Strategies for this agent
+strategies:
+  - ContrararianStrategy
+  - SentimentMeanReversionStrategy
+  - VolatilitySentimentStrategy
+
+# Backtest configuration
+backtest:
+  slippage_bps: 15  # Higher for sentiment-driven markets
+  fee_rate: 0.025
+  gas_fee_per_trade: 0.05
+  risk_free_rate: 0.02
+  enable_slippage: true
+  enable_fees: true
+  enable_gas_fees: true
+
+# Kelly bet sizing configuration
+kelly_config:
+  base_fraction: 0.30  # Moderate for sentiment
+  max_bet_fraction: 0.12
+  max_total_exposure: 0.25
+  min_edge_threshold: 0.015
+
+# Parameter optimization settings
+parameter_optimization:
+  enabled: true
+  method: "grid_search"
+  objective: "sortino_ratio"  # Focus on downside risk
+  max_combinations: 150
+
+# Walk-forward validation settings
+walk_forward:
+  enabled: true
+  train_period_hours: 18
+  test_period_hours: 10
+  step_size_hours: 4
+  overfitting_threshold: 1.5
+
+# Risk assessment settings
+risk_assessment:
+  enabled: true
+  black_swan_tests: true
+  monte_carlo_iterations: 1000
+  tail_risk_analysis: true
+  risk_of_ruin_threshold: 0.05
+  regime_analysis: true  # Test across different sentiment regimes
+
+# Performance targets
+targets:
+  min_sharpe: 1.5
+  min_win_rate: 0.50
+  min_clv: 0.0
+  max_drawdown_pct: 25.0

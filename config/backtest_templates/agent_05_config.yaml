@@ -1,0 +1,57 @@
+# Agent 05: Timing Master - Backtest Configuration
+
+agent_id: 5
+agent_name: "Timing Master"
+
+# Strategies for this agent
+strategies:
+  - TimeDecayStrategy
+  - OptimalTimingStrategy
+  - TemporalPatternStrategy
+
+# Backtest configuration
+backtest:
+  slippage_bps: 10
+  fee_rate: 0.025
+  gas_fee_per_trade: 0.05
+  risk_free_rate: 0.02
+  enable_slippage: true
+  enable_fees: true
+  enable_gas_fees: true
+
+# Kelly bet sizing configuration
+kelly_config:
+  base_fraction: 0.30
+  max_bet_fraction: 0.12
+  max_total_exposure: 0.25
+  min_edge_threshold: 0.015
+
+# Parameter optimization settings
+parameter_optimization:
+  enabled: true
+  method: "grid_search"
+  objective: "calmar_ratio"  # Return/drawdown ratio
+  max_combinations: 150
+
+# Walk-forward validation settings
+walk_forward:
+  enabled: true
+  train_period_hours: 24
+  test_period_hours: 12
+  step_size_hours: 6
+  overfitting_threshold: 1.5
+
+# Risk assessment settings
+risk_assessment:
+  enabled: true
+  black_swan_tests: true
+  monte_carlo_iterations: 1000
+  tail_risk_analysis: true
+  risk_of_ruin_threshold: 0.05
+
+# Performance targets
+targets:
+  min_sharpe: 1.5
+  min_win_rate: 0.55
+  min_clv: 0.01
+  max_drawdown_pct: 25.0
