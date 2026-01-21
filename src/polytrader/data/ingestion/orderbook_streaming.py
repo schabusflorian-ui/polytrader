@@ -312,15 +312,29 @@ class OrderbookStreamingService:
     def _parse_orderbook_data(self, data: dict) -> Optional[OrderbookSnapshot]:
         """Parse orderbook data from WebSocket message.
 
+        Polymarket WebSocket format (verified 2026-01-21):
+        {
+          "event_type": "book",
+          "asset_id": "...",
+          "market": "...",
+          "timestamp": 1234567890,  // milliseconds
+          "hash": "...",
+          "bids": [{"price": "0.5", "size": "100"}, ...],
+          "asks": [{"price": "0.51", "size": "50"}, ...]
+        }
+
         Args:
-            data: Raw WebSocket data.
+            data: Raw WebSocket data from Polymarket.
 
         Returns:
             OrderbookSnapshot or None if parsing failed.
         """
         try:
-            # Extract fields from WebSocket message
-            # Format may vary based on Polymarket WebSocket spec
+            # Verify this is a book event
+            if data.get("event_type") != "book":
+                return None
+
+            # Extract fields from Polymarket WebSocket message
             market_id = data.get("market")
             outcome_id = data.get("asset_id")  # Token ID
 
@@ -329,6 +343,13 @@ class OrderbookStreamingService:
 
             bids = data.get("bids", [])
             asks = data.get("asks", [])
+
+            # Parse timestamp (milliseconds from Polymarket)
+            timestamp_ms = data.get("timestamp")
+            if timestamp_ms:
+                timestamp = datetime.fromtimestamp(timestamp_ms / 1000.0)
+            else:
+                timestamp = datetime.utcnow()
 
             # Parse bids and asks
             parsed_bids = [{"price": Decimal(str(b["price"])), "size": Decimal(str(b["size"]))} for b in bids]
@@ -343,7 +364,7 @@ class OrderbookStreamingService:
             snapshot = OrderbookSnapshot(
                 market_id=market_id,
                 outcome_id=outcome_id,
-                timestamp=datetime.utcnow(),
+                timestamp=timestamp,
                 best_bid_price=best_bid_price,
                 best_bid_size=best_bid_size,
                 best_ask_price=best_ask_price,
@@ -365,19 +386,45 @@ class OrderbookStreamingService:
     def _parse_trade_data(self, data: dict) -> Optional[TradeExecution]:
         """Parse trade execution data from WebSocket message.
 
+        Polymarket WebSocket format (verified 2026-01-21):
+        {
+          "event_type": "last_trade_price",
+          "asset_id": "...",
+          "market": "...",
+          "side": "BUY" or "SELL",
+          "price": "0.5",
+          "size": "100",
+          "timestamp": 1234567890,  // milliseconds
+          "fee_rate_bps": 200
+        }
+
         Args:
-            data: Raw WebSocket data.
+            data: Raw WebSocket data from Polymarket.
 
         Returns:
             TradeExecution or None if parsing failed.
         """
         try:
+            # Verify this is a trade event
+            if data.get("event_type") != "last_trade_price":
+                return None
+
             market_id = data.get("market")
             outcome_id = data.get("asset_id")
             side = data.get("side", "").upper()
             price = Decimal(str(data.get("price", 0)))
             size = Decimal(str(data.get("size", 0)))
-            trade_id = data.get("id")
+            
+            # Parse timestamp (milliseconds from Polymarket)
+            timestamp_ms = data.get("timestamp")
+            if timestamp_ms:
+                timestamp = datetime.fromtimestamp(timestamp_ms / 1000.0)
+            else:
+                timestamp = datetime.utcnow()
+
+            # Note: id field not present in last_trade_price events
+            # Use timestamp as unique identifier
+            trade_id = f"{market_id}_{outcome_id}_{timestamp_ms}"
 
             if not market_id or not outcome_id or not side:
                 return None
@@ -385,7 +432,7 @@ class OrderbookStreamingService:
             return TradeExecution(
                 market_id=market_id,
                 outcome_id=outcome_id,
-                timestamp=datetime.utcnow(),
+                timestamp=timestamp,
                 side=side,
                 price=price,
                 size=size,

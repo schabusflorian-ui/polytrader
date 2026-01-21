@@ -32,7 +32,7 @@ class TestPortfolioVariance:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.0,
-            size=Decimal("100"),  # $100 position
+            current_fraction=0.1,  # 10% of bankroll  # $100 position
             entry_time=datetime.utcnow(),
         )
         
@@ -50,13 +50,12 @@ class TestPortfolioVariance:
             positions=[bet],
             correlations=corr_matrix,
             variances=variances,
-            bankroll=1000.0,
         )
         
         # Portfolio variance = w^2 * σ^2
         # w = 100/1000 = 0.1
         # variance = 0.1^2 * 0.3 = 0.003
-        expected = (100 / 1000) ** 2 * 0.3
+        expected = 0.1 ** 2 * 0.3
         assert abs(variance - expected) < 0.0001
 
     def test_uncorrelated_portfolio_variance(self):
@@ -74,7 +73,7 @@ class TestPortfolioVariance:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.0,
-            size=Decimal("100"),
+            current_fraction=0.1,  # 10% of bankroll
             entry_time=datetime.utcnow(),
         )
         
@@ -87,7 +86,7 @@ class TestPortfolioVariance:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.0,
-            size=Decimal("100"),
+            current_fraction=0.1,  # 10% of bankroll
             entry_time=datetime.utcnow(),
         )
         
@@ -108,12 +107,11 @@ class TestPortfolioVariance:
             positions=[bet1, bet2],
             correlations=corr_matrix,
             variances=variances,
-            bankroll=1000.0,
         )
         
         # Portfolio variance (uncorrelated) = Σ w_i^2 * σ_i^2
         # = 0.1^2 * 0.3 + 0.1^2 * 0.3 = 0.006
-        expected = 2 * (100 / 1000) ** 2 * 0.3
+        expected = 2 * 0.1 ** 2 * 0.3
         assert abs(variance - expected) < 0.0001
 
     def test_perfectly_correlated_portfolio_variance(self):
@@ -130,7 +128,7 @@ class TestPortfolioVariance:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.0,
-            size=Decimal("100"),
+            current_fraction=0.1,  # 10% of bankroll
             entry_time=datetime.utcnow(),
         )
         
@@ -143,7 +141,7 @@ class TestPortfolioVariance:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.0,
-            size=Decimal("100"),
+            current_fraction=0.1,  # 10% of bankroll
             entry_time=datetime.utcnow(),
         )
         
@@ -163,7 +161,6 @@ class TestPortfolioVariance:
             positions=[bet1, bet2],
             correlations=corr_matrix,
             variances=variances,
-            bankroll=1000.0,
         )
         
         # Portfolio variance (perfect correlation) = (Σ w_i * σ_i)^2
@@ -255,7 +252,7 @@ class TestHighCorrelationDetection:
                 uncertainty=0.1,
                 expected_payoff=0.0,
                 current_fraction=0.0,
-                size=Decimal("100"),
+                current_fraction=0.1,  # 10% of bankroll
                 entry_time=datetime.utcnow(),
             )
             for i in range(4)
@@ -301,7 +298,7 @@ class TestHighCorrelationDetection:
                 uncertainty=0.1,
                 expected_payoff=0.0,
                 current_fraction=0.0,
-                size=Decimal("100"),
+                current_fraction=0.1,  # 10% of bankroll
                 entry_time=datetime.utcnow(),
             )
             for i in range(3)
@@ -346,7 +343,7 @@ class TestMarginalVarianceImpact:
                 uncertainty=0.1,
                 expected_payoff=0.0,
                 current_fraction=0.0,
-                size=Decimal("100"),
+                current_fraction=0.1,  # 10% of bankroll
                 entry_time=datetime.utcnow(),
             )
         ]
@@ -361,7 +358,7 @@ class TestMarginalVarianceImpact:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.0,
-            size=Decimal("100"),
+            current_fraction=0.1,  # 10% of bankroll
             entry_time=datetime.utcnow(),
         )
         
@@ -382,7 +379,6 @@ class TestMarginalVarianceImpact:
             new_bet=new_bet,
             correlations=corr_matrix,
             variances=variances,
-            bankroll=1000.0,
         )
         
         # Marginal impact should be positive but small (diversification benefit)
@@ -405,7 +401,7 @@ class TestMarginalVarianceImpact:
                 uncertainty=0.1,
                 expected_payoff=0.0,
                 current_fraction=0.0,
-                size=Decimal("100"),
+                current_fraction=0.1,  # 10% of bankroll
                 entry_time=datetime.utcnow(),
             )
         ]
@@ -419,7 +415,7 @@ class TestMarginalVarianceImpact:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.0,
-            size=Decimal("100"),
+            current_fraction=0.1,  # 10% of bankroll
             entry_time=datetime.utcnow(),
         )
         

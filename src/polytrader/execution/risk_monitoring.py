@@ -163,7 +163,10 @@ class PositionMonitoringService:
                     control = self._db_to_domain(db_control)
 
                     # Get position
-                    db_position = position_repo.get(control.position_id)
+                    db_position = position_repo.get(
+                        market_id=control.market_id,
+                        outcome_id=control.outcome_id
+                    )
                     if not db_position:
                         logger.warning(
                             "position_not_found_for_control",
@@ -172,8 +175,8 @@ class PositionMonitoringService:
                         )
                         continue
 
-                    # Check if position is still open
-                    if db_position.status == "closed":
+                    # Check if position is still open (quantity == 0 means closed)
+                    if db_position.quantity == 0:
                         # Position closed, cancel control
                         risk_repo.cancel(control.control_id)
                         logger.info(
@@ -283,8 +286,8 @@ class PositionMonitoringService:
         outcome_repo = OutcomeRepository(session)
         db_outcome = outcome_repo.get(outcome_id)
 
-        if db_outcome and db_outcome.last_price:
-            return db_outcome.last_price
+        if db_outcome and db_outcome.price:
+            return db_outcome.price
 
         # No price data available
         return None

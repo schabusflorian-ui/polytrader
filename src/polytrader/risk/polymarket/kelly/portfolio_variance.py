@@ -70,12 +70,12 @@ class PortfolioVarianceCalculator:
             )
             return 0.0
         
-        # Calculate position weights
-        total_size = sum(float(bet.size) for bet in positions)
-        if total_size == 0 or bankroll == 0:
-            return 0.0
+        # Calculate position weights from current_fraction
+        # current_fraction is the Kelly fraction [0, 1] for each position
+        weights = np.array([float(bet.current_fraction) for bet in positions])
         
-        weights = np.array([float(bet.size) / bankroll for bet in positions])
+        if np.sum(weights) == 0:
+            return 0.0
         
         # Calculate standard deviations from variances
         std_devs = np.sqrt(variances)
