@@ -48,6 +48,12 @@ from polytrader.backtest.comparison import StrategyComparison, compare_strategie
 from polytrader.backtest.batch import BatchBacktestRunner, BatchBacktestConfig, BatchBacktestResult
 from polytrader.backtest.bias_detection import BiasDetector, BiasDetectionResult
 from polytrader.backtest.filter_tracking import MarketFilterTracker, FilterStats
+from polytrader.backtest.agent_performance_tracker import (
+    AgentPerformanceTracker,
+    AgentPerformanceMetrics,
+    AgentComparison,
+)
+from polytrader.backtest.agent_risk_assessor import AgentRiskAssessor, AgentRiskProfile
 
 __all__ = [
     "BacktestEngine",
@@ -102,4 +108,9 @@ __all__ = [
     "BiasDetectionResult",
     "MarketFilterTracker",
     "FilterStats",
+    "AgentPerformanceTracker",
+    "AgentPerformanceMetrics",
+    "AgentComparison",
+    "AgentRiskAssessor",
+    "AgentRiskProfile",
 ]
