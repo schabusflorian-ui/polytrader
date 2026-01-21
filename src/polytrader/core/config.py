@@ -81,7 +81,7 @@ class Settings(BaseSettings):
 
     # Database Configuration
     database_url: str = Field(
-        default="postgresql://user:password@localhost:5432/polytrader",
+        default="postgresql://polytrader:fuz64AUp64x5rAK0c12FLLz5UiqKPnsu74bJTeXK0B8=@localhost:5432/polytrader",
         description="Database connection URL",
     )
 

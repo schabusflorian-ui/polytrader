@@ -46,6 +46,29 @@ See `docs/STRATEGY_RISK_CONTROL_GUIDE.md` for full implementation examples.
 - **Existing Infrastructure**: We have verified market matches, real-time price feeds, and signal detection
 - **This Agent**: Execution layer that routes, validates, executes, and manages arbitrage positions
 
+## 📊 Historical Data Available
+
+**IMPORTANT: Large backfill completed!**
+
+You now have access to **190,000+ OHLCV bars** covering 11,000+ markets:
+- **Timeframe**: 5-minute bars
+- **Coverage**: January 17-19, 2026 (47+ hours)
+- **Markets**: 11,043 markets with data
+- **Quality**: Sufficient for arbitrage pattern analysis
+
+**How to Access**:
+1. **In Backtests**: Data automatically loaded by `BacktestEngine`
+2. **In Strategies**: Use `market_data.ohlcv_data` (pandas DataFrame)
+3. **Direct Queries**: Use `OHLCVBarRepository` from database
+
+**See**: `docs/HISTORICAL_DATA_ACCESS_GUIDE.md` for complete examples
+
+**Use Cases for Arbitrage**:
+- Analyze historical price differentials between platforms
+- Identify convergence patterns and timing
+- Backtest arbitrage strategies with realistic fills
+- Measure correlation between Polymarket and Kalshi prices
+
 ## Key Files
 - `src/polytrader/data/alternative/kalshi_signal_detector.py` - Opportunity detection (261 lines)
 - `src/polytrader/data/alternative/enhanced_arbitrage_signal_generator.py` - Signal generation (302 lines)

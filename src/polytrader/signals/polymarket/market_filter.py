@@ -14,6 +14,11 @@ from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import Market, MarketStatus
 from polytrader.core.liquidity_tiers import LiquidityTier, get_liquidity_tier
 from polytrader.data.storage import Database, MarketRepository, get_database
+from polytrader.signals.polymarket.market_efficiency_scorer import (
+    MarketEfficiencyScorer,
+    MarketRegime,
+)
+from polytrader.signals.polymarket.anti_arbitrage_filter import AntiArbitrageFilter
 
 logger = get_logger(__name__)
 
@@ -21,13 +26,27 @@ logger = get_logger(__name__)
 class MarketFilter:
     """Service for filtering markets based on trading criteria."""
 
-    def __init__(self, database: Optional[Database] = None) -> None:
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        use_efficiency_filter: bool = True,
+    ) -> None:
         """Initialize market filter.
 
         Args:
             database: Database instance (uses global if None).
+            use_efficiency_filter: Enable market efficiency filtering.
         """
         self.database = database or get_database()
+        self.use_efficiency_filter = use_efficiency_filter
+        
+        # Initialize efficiency components
+        if use_efficiency_filter:
+            self.efficiency_scorer = MarketEfficiencyScorer()
+            self.arbitrage_filter = AntiArbitrageFilter()
+        else:
+            self.efficiency_scorer = None
+            self.arbitrage_filter = None
 
     def filter_markets(
         self,
@@ -41,6 +60,12 @@ class MarketFilter:
         min_liquidity_tier: Optional[LiquidityTier] = None,
         filter_illiquid: bool = True,
         limit: int = 100,
+        # Efficiency filtering parameters
+        max_efficiency_score: Optional[float] = None,
+        max_bot_activity: Optional[float] = None,
+        allowed_regimes: Optional[list[MarketRegime]] = None,
+        min_priority: Optional[float] = None,
+        filter_arbitrage_markets: bool = True,
     ) -> list[Market]:
         """Filter markets based on criteria.
 
@@ -55,6 +80,11 @@ class MarketFilter:
             min_liquidity_tier: Minimum liquidity tier (e.g., LiquidityTier.MEDIUM).
             filter_illiquid: If True, filter out FILTER tier markets (default: True).
             limit: Maximum number of results.
+            max_efficiency_score: Skip markets with efficiency > this (0.7 = efficient).
+            max_bot_activity: Skip markets with bot activity > this (0.6 = bot-dominated).
+            allowed_regimes: Only include markets in these regimes (e.g., [INEFFICIENT, SEMI_EFFICIENT]).
+            min_priority: Minimum priority score for inclusion (0.0-1.0).
+            filter_arbitrage_markets: Auto-skip arbitrage-dominated markets.
 
         Returns:
             List of filtered markets.
@@ -73,12 +103,13 @@ class MarketFilter:
             db_markets = repo.list_open(category=category, limit=limit * 2)  # Fetch more for filtering
 
             filtered_markets = []
+            efficiency_scores = {}  # Track efficiency scores for logging
 
             for db_market in db_markets:
                 # Convert to domain model
                 market = self._db_to_domain(db_market)
 
-                # Apply filters
+                # Apply basic filters first
                 if not self._passes_filters(
                     market,
                     min_volume_24h=min_volume_24h,
@@ -91,10 +122,97 @@ class MarketFilter:
                 ):
                     continue
 
+                # Apply efficiency filters if enabled
+                if self.use_efficiency_filter:
+                    # Quick arbitrage filter first (fast rejection)
+                    if filter_arbitrage_markets and self.arbitrage_filter:
+                        if self.arbitrage_filter.is_arbitrage_dominated(market):
+                            logger.debug(
+                                "market_filtered_arbitrage",
+                                market_id=market.id[:16],
+                                reason="arbitrage_dominated",
+                            )
+                            continue
+
+                    # Full efficiency scoring (if needed)
+                    if (
+                        max_efficiency_score is not None
+                        or max_bot_activity is not None
+                        or allowed_regimes is not None
+                        or min_priority is not None
+                    ):
+                        efficiency_score = self.efficiency_scorer.calculate_efficiency_score(
+                            market
+                        )
+                        efficiency_scores[market.id] = efficiency_score
+
+                        # Check efficiency threshold
+                        if (
+                            max_efficiency_score is not None
+                            and efficiency_score.efficiency_score > max_efficiency_score
+                        ):
+                            logger.debug(
+                                "market_filtered_efficient",
+                                market_id=market.id[:16],
+                                efficiency=efficiency_score.efficiency_score,
+                                threshold=max_efficiency_score,
+                            )
+                            continue
+
+                        # Check bot activity threshold
+                        if (
+                            max_bot_activity is not None
+                            and efficiency_score.bot_activity_score > max_bot_activity
+                        ):
+                            logger.debug(
+                                "market_filtered_bots",
+                                market_id=market.id[:16],
+                                bot_score=efficiency_score.bot_activity_score,
+                                threshold=max_bot_activity,
+                            )
+                            continue
+
+                        # Check regime filter
+                        if allowed_regimes is not None:
+                            if efficiency_score.regime not in allowed_regimes:
+                                logger.debug(
+                                    "market_filtered_regime",
+                                    market_id=market.id[:16],
+                                    regime=efficiency_score.regime.value,
+                                    allowed=[ r.value for r in allowed_regimes],
+                                )
+                                continue
+
+                        # Check priority threshold
+                        if min_priority is not None and efficiency_score.priority < min_priority:
+                            logger.debug(
+                                "market_filtered_priority",
+                                market_id=market.id[:16],
+                                priority=efficiency_score.priority,
+                                threshold=min_priority,
+                            )
+                            continue
+
                 filtered_markets.append(market)
 
                 if len(filtered_markets) >= limit:
                     break
+
+            # Log efficiency statistics if available
+            if efficiency_scores:
+                avg_efficiency = sum(s.efficiency_score for s in efficiency_scores.values()) / len(
+                    efficiency_scores
+                )
+                avg_priority = sum(s.priority for s in efficiency_scores.values()) / len(
+                    efficiency_scores
+                )
+                logger.info(
+                    "efficiency_filtering_stats",
+                    markets_scored=len(efficiency_scores),
+                    markets_passed=len(filtered_markets),
+                    avg_efficiency=round(avg_efficiency, 2),
+                    avg_priority=round(avg_priority, 2),
+                )
 
             logger.info("market_filter_completed", filtered_count=len(filtered_markets))
             return filtered_markets

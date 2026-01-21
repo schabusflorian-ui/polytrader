@@ -307,6 +307,35 @@ class OutcomeRepository:
         """
         return self.session.query(OutcomeModel).filter(OutcomeModel.market_id == market_id).all()
 
+    def get_by_markets_batch(self, market_ids: list[str]) -> dict[str, list[OutcomeModel]]:
+        """Batch load outcomes for multiple markets in one query.
+        
+        LATENCY OPTIMIZATION: Reduces N queries to 1 query.
+        
+        Args:
+            market_ids: List of market IDs.
+            
+        Returns:
+            Dict mapping market_id → list of outcomes.
+        """
+        if not market_ids:
+            return {}
+        
+        # Single query for all markets
+        outcomes = (
+            self.session.query(OutcomeModel)
+            .filter(OutcomeModel.market_id.in_(market_ids))
+            .all()
+        )
+        
+        # Group by market_id
+        result = {mid: [] for mid in market_ids}
+        for outcome in outcomes:
+            if outcome.market_id in result:
+                result[outcome.market_id].append(outcome)
+        
+        return result
+
     def get_or_create(self, outcome: Outcome) -> OutcomeModel:
         """Get existing outcome or create new one.
 
@@ -774,6 +803,32 @@ class PositionRepository:
             .filter(PositionModel.quantity != 0)
             .all()
         )
+
+    def list_paginated(
+        self,
+        page: int = 1,
+        page_size: int = 100,
+        active_only: bool = False
+    ) -> tuple[list[PositionModel], int]:
+        """List positions with pagination.
+
+        Args:
+            page: Page number (1-indexed).
+            page_size: Number of results per page.
+            active_only: If True, only return non-zero positions.
+
+        Returns:
+            Tuple of (positions, total_count).
+        """
+        query = self.session.query(PositionModel)
+        if active_only:
+            query = query.filter(PositionModel.quantity != 0)
+        
+        total_count = query.count()
+        offset = (page - 1) * page_size
+        positions = query.limit(page_size).offset(offset).all()
+        
+        return positions, total_count
 
     def create_or_update(self, position: Position) -> PositionModel:
         """Create or update position.

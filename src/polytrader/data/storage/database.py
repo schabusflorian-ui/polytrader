@@ -131,6 +131,38 @@ class Database:
                     return f"{scheme}://{user}:***@{parts[1]}"
         return self.database_url
 
+    def get_pool_status(self) -> dict:
+        """Get connection pool status and metrics.
+
+        Returns:
+            Dictionary with pool metrics.
+        """
+        pool = self.engine.pool
+        return {
+            "size": pool.size(),
+            "checked_in": pool.checkedin(),
+            "checked_out": pool.checkedout(),
+            "overflow": pool.overflow(),
+            "utilization": pool.checkedout() / max(1, pool.size() + pool.overflow()),
+            "max_overflow": getattr(pool, "_max_overflow", 0),
+        }
+
+    def get_async_pool_status(self) -> dict:
+        """Get async connection pool status and metrics.
+
+        Returns:
+            Dictionary with async pool metrics.
+        """
+        pool = self.async_engine.pool
+        return {
+            "size": pool.size(),
+            "checked_in": pool.checkedin(),
+            "checked_out": pool.checkedout(),
+            "overflow": pool.overflow(),
+            "utilization": pool.checkedout() / max(1, pool.size() + pool.overflow()),
+            "max_overflow": getattr(pool, "_max_overflow", 0),
+        }
+
     @contextmanager
     def session(self) -> Generator[Session, None, None]:
         """Get database session context manager.

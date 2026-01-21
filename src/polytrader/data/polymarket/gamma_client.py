@@ -11,10 +11,13 @@ from typing import Any, Optional
 
 import httpx
 
+from polytrader.core.cache import get_cache
+from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerConfig, CircuitBreakerOpenError
 from polytrader.core.config import get_settings
 from polytrader.core.exceptions import BrokerConnectionError, DataError, DataNotFoundError
 from polytrader.core.logging import get_logger, log_external_api_call
 from polytrader.core.models_polymarket import Market, MarketStatus, MarketType, Outcome
+from polytrader.core.rate_limiter import TokenBucketRateLimiter
 from polytrader.core.retry import retry_api_call
 
 logger = get_logger(__name__)
@@ -35,8 +38,23 @@ class GammaClient:
         self.base_url = base_url or self.BASE_URL
         self.timeout = timeout
         self.client = httpx.Client(timeout=timeout)
+        self.cache = get_cache()
+        self.rate_limiter = TokenBucketRateLimiter(
+            rate=10.0,  # 10 requests per second
+            capacity=20,  # Burst capacity
+            name="gamma_api"
+        )
+        
+        # Initialize circuit breaker for Gamma API
+        self.circuit_breaker = get_circuit_breaker(
+            "gamma_api",
+            config=CircuitBreakerConfig(
+                failure_threshold=10,
+                timeout_seconds=60,
+                expected_exception=(BrokerConnectionError, DataError),
+            ),
+        )
 
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
     def get_markets(
         self,
         status: Optional[str] = None,
@@ -44,7 +62,7 @@ class GammaClient:
         limit: int = 100,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        """Fetch list of markets/events.
+        """Fetch list of markets/events with circuit breaker protection.
 
         Args:
             status: Filter by status ('open', 'closed', 'resolved').
@@ -57,7 +75,28 @@ class GammaClient:
 
         Raises:
             DataError: If API request fails.
+            CircuitBreakerOpenError: If circuit breaker is open.
         """
+        try:
+            return self.circuit_breaker.call(
+                self._get_markets_impl, status, category, limit, offset
+            )
+        except CircuitBreakerOpenError:
+            logger.warning(
+                "gamma_api_circuit_breaker_open",
+                message="Gamma API circuit breaker is open, using cached data if available",
+            )
+            raise
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def _get_markets_impl(
+        self,
+        status: Optional[str] = None,
+        category: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        """Internal implementation of get_markets (with retry logic)."""
         params: dict[str, Any] = {
             "limit": limit,
             "offset": offset,
@@ -100,15 +139,51 @@ class GammaClient:
             logger.error("api_request_failed", endpoint="/events", error=str(e))
             raise BrokerConnectionError(f"Failed to connect to Gamma API: {e}") from e
 
+    def get_market(self, market_id: str, use_cache: bool = True) -> dict[str, Any]:
+        """Fetch market details by ID with caching.
+
+        Args:
+            market_id: Polymarket market ID.
+            use_cache: Whether to use cache (default: True).
+
+        Returns:
+            Market dictionary with full details.
+
+        Raises:
+            DataNotFoundError: If market not found.
+            DataError: If API request fails.
+        """
+        # Check cache first
+        if use_cache:
+            cache_key = f"gamma:market:{market_id}"
+            cached = self.cache.get(cache_key)
+            if cached:
+                logger.debug("cache_hit", cache_key=cache_key)
+                return cached
+        
+        # Rate limit before API call
+        if not self.rate_limiter.acquire(blocking=True):
+            logger.warning("rate_limiter_blocked", endpoint="get_market")
+        
+        # Fetch from API
+        result = self._get_market_from_api(market_id)
+        
+        # Cache the result
+        if use_cache:
+            cache_key = f"gamma:market:{market_id}"
+            self.cache.set(cache_key, result, ttl=60)  # 1 minute TTL
+        
+        return result
+
     @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
-    def get_market(self, market_id: str) -> dict[str, Any]:
-        """Fetch market details by ID.
+    def _get_market_from_api(self, market_id: str) -> dict[str, Any]:
+        """Internal method to fetch market from API (used by get_market).
 
         Args:
             market_id: Polymarket market ID.
 
         Returns:
-            Market dictionary with full details.
+            Market dictionary.
 
         Raises:
             DataNotFoundError: If market not found.

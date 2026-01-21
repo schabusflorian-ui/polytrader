@@ -254,15 +254,59 @@ class TradeCollector:
                     }
 
             saved_bars = 0
+            skipped_markets = 0
+            
+            # Build mapping: condition_id (clob_token_id) -> market_id
+            print(f"Building condition_id → market_id mapping...")
+            condition_to_market = {}
+            
+            # Import the Outcome model
+            from polytrader.data.storage.models import OutcomeModel
+            
+            for condition_id in ohlcv_by_market.keys():
+                # Query outcomes by clob_token_id to find the market
+                outcome = session.query(OutcomeModel).filter_by(
+                    clob_token_id=condition_id
+                ).first()
+                
+                if outcome:
+                    condition_to_market[condition_id] = outcome.market_id
+            
+            print(f"✓ Mapped {len(condition_to_market)} condition_ids to market_ids")
 
             for condition_id, bars in ohlcv_by_market.items():
-                # Try to find market by condition_id (this is a hash, not our market.id)
-                # For now, skip database saving since we'd need to map condition_ids
-                # to our market IDs. Let's just report what we found.
-                pass
-
-            print(f"Note: Database saving requires mapping condition_ids to market_ids")
-            print(f"      This will be implemented in the next iteration")
+                market_id = condition_to_market.get(condition_id)
+                
+                if not market_id:
+                    skipped_markets += 1
+                    continue
+                
+                # Save all bars for this market
+                for bar in bars:
+                    try:
+                        ohlcv_bar = ohlcv_repo.save_bar(
+                            market_id=market_id,
+                            timeframe=timeframe,
+                            timestamp=datetime.fromtimestamp(bar["timestamp"]),
+                            open=Decimal(str(bar["open"])),
+                            high=Decimal(str(bar["high"])),
+                            low=Decimal(str(bar["low"])),
+                            close=Decimal(str(bar["close"])),
+                            volume=Decimal(str(bar["volume"])),
+                        )
+                        saved_bars += 1
+                    except Exception as e:
+                        logger.warning(
+                            "failed_to_save_bar",
+                            market_id=market_id,
+                            error=str(e)
+                        )
+            
+            session.commit()
+            
+            print(f"\n✅ Saved {saved_bars} OHLCV bars to database")
+            print(f"   Markets with data: {len(condition_to_market)}")
+            print(f"   Skipped markets: {skipped_markets} (not in database)")
 
         return saved_bars
 

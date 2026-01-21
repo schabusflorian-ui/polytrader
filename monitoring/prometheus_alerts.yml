@@ -1,0 +1,250 @@
+# Prometheus Alerting Rules for Polytrader
+# Place this file in your Prometheus configuration directory
+# Reference it in prometheus.yml with: rule_files: ["prometheus_alerts.yml"]
+
+groups:
+  - name: polytrader_critical
+    interval: 30s
+    rules:
+      - alert: PolytraderDown
+        expr: up{job="polytrader"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: system
+        annotations:
+          summary: "Polytrader system is down"
+          description: "Polytrader instance {{ $labels.instance }} has been down for more than 1 minute."
+          action: "Check service status: systemctl status polytrader-api polytrader-trading"
+
+      - alert: DatabaseConnectionPoolExhausted
+        expr: polytrader_database_pool_utilization > 0.9
+        for: 5m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "Database connection pool nearly exhausted"
+          description: "Connection pool utilization is {{ $value | humanizePercentage }} for {{ $labels.instance }}"
+          action: "Increase pool size or investigate connection leaks"
+
+      - alert: CircuitBreakerOpen
+        expr: polytrader_api_circuit_breaker_state{state="open"} == 1
+        for: 2m
+        labels:
+          severity: critical
+          component: api
+        annotations:
+          summary: "API circuit breaker is open"
+          description: "Circuit breaker for {{ $labels.api_name }} is open on {{ $labels.instance }}"
+          action: "Check API health: curl http://{{ $labels.instance }}/health/apis"
+
+      - alert: HighErrorRate
+        expr: rate(polytrader_errors_total[5m]) > 10
+        for: 5m
+        labels:
+          severity: critical
+          component: application
+        annotations:
+          summary: "High error rate detected"
+          description: "Error rate is {{ $value | humanize }} errors/sec on {{ $labels.instance }}"
+          action: "Check logs: tail -f logs/polytrader.log | grep ERROR"
+
+      - alert: TradingLoopStuck
+        expr: time() - polytrader_last_trading_cycle_timestamp > 300
+        for: 2m
+        labels:
+          severity: critical
+          component: trading
+        annotations:
+          summary: "Trading loop appears stuck"
+          description: "No trading cycle completed in last 5 minutes on {{ $labels.instance }}"
+          action: "Restart trading loop: systemctl restart polytrader-trading"
+
+  - name: polytrader_warning
+    interval: 60s
+    rules:
+      - alert: HighDatabaseLatency
+        expr: histogram_quantile(0.95, rate(polytrader_database_query_duration_seconds_bucket[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          component: database
+        annotations:
+          summary: "High database query latency"
+          description: "P95 database latency is {{ $value | humanizeDuration }} on {{ $labels.instance }}"
+          action: "Review slow queries and consider indexing"
+
+      - alert: HighSignalGenerationLatency
+        expr: histogram_quantile(0.95, rate(polytrader_signal_generation_duration_seconds_bucket[5m])) > 2.0
+        for: 10m
+        labels:
+          severity: warning
+          component: signals
+        annotations:
+          summary: "High signal generation latency"
+          description: "P95 signal generation latency is {{ $value | humanizeDuration }} on {{ $labels.instance }}"
+          action: "Review strategy performance and consider optimization"
+
+      - alert: LowCacheHitRate
+        expr: rate(polytrader_cache_hits_total[10m]) / (rate(polytrader_cache_hits_total[10m]) + rate(polytrader_cache_misses_total[10m])) < 0.5
+        for: 15m
+        labels:
+          severity: warning
+          component: cache
+        annotations:
+          summary: "Low cache hit rate"
+          description: "Cache hit rate is {{ $value | humanizePercentage }} on {{ $labels.instance }}"
+          action: "Review cache TTL settings and cache warming strategy"
+
+      - alert: HighAPIErrorRate
+        expr: rate(polytrader_api_errors_total[5m]) > 1
+        for: 10m
+        labels:
+          severity: warning
+          component: api
+        annotations:
+          summary: "High API error rate"
+          description: "API error rate is {{ $value | humanize }} errors/sec for {{ $labels.api_name }}"
+          action: "Check API health and circuit breaker status"
+
+      - alert: HighSlippage
+        expr: avg_over_time(polytrader_trade_slippage_average[10m]) > 0.05
+        for: 15m
+        labels:
+          severity: warning
+          component: trading
+        annotations:
+          summary: "High average slippage detected"
+          description: "Average slippage is {{ $value | humanizePercentage }} on {{ $labels.instance }}"
+          action: "Review order sizing and market conditions"
+
+      - alert: NegativeStrategyPerformance
+        expr: polytrader_strategy_pnl_total < 0
+        for: 1h
+        labels:
+          severity: warning
+          component: strategy
+        annotations:
+          summary: "Strategy showing negative PnL"
+          description: "Strategy {{ $labels.strategy_name }} has negative PnL: {{ $value | humanize }}"
+          action: "Review strategy performance and consider disabling"
+
+      - alert: MemoryUsageHigh
+        expr: process_resident_memory_bytes{job="polytrader"} / 1024 / 1024 / 1024 > 3.5
+        for: 10m
+        labels:
+          severity: warning
+          component: system
+        annotations:
+          summary: "High memory usage"
+          description: "Memory usage is {{ $value | humanize }}GB on {{ $labels.instance }}"
+          action: "Run memory profiler: python scripts/profile_memory.py"
+
+      - alert: DiskSpaceLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) < 0.2
+        for: 5m
+        labels:
+          severity: warning
+          component: system
+        annotations:
+          summary: "Low disk space"
+          description: "Disk space is {{ $value | humanizePercentage }} available on {{ $labels.instance }}"
+          action: "Clean up logs or increase disk size"
+
+  - name: polytrader_agent_performance
+    interval: 5m
+    rules:
+      - alert: AgentLowICScore
+        expr: polytrader_agent_ic_score < 0.05
+        for: 24h
+        labels:
+          severity: warning
+          component: agent
+        annotations:
+          summary: "Agent showing low Information Coefficient"
+          description: "Agent {{ $labels.agent_name }} has IC score {{ $value | humanize }} (below threshold)"
+          action: "Review agent strategy and consider retraining or disabling"
+
+      - alert: AgentNegativeReturns
+        expr: rate(polytrader_agent_returns_total[7d]) < 0
+        for: 24h
+        labels:
+          severity: warning
+          component: agent
+        annotations:
+          summary: "Agent showing negative returns"
+          description: "Agent {{ $labels.agent_name }} has negative returns over 7 days"
+          action: "Review agent performance and consider disabling"
+
+      - alert: AgentNotGeneratingSignals
+        expr: rate(polytrader_agent_signals_total[1h]) == 0
+        for: 2h
+        labels:
+          severity: warning
+          component: agent
+        annotations:
+          summary: "Agent not generating signals"
+          description: "Agent {{ $labels.agent_name }} has generated no signals in 2 hours"
+          action: "Check agent health and market conditions"
+
+  - name: polytrader_rate_limits
+    interval: 60s
+    rules:
+      - alert: RateLimitApproaching
+        expr: polytrader_rate_limiter_utilization > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          component: api
+        annotations:
+          summary: "Rate limit utilization high"
+          description: "Rate limiter for {{ $labels.api_name }} is {{ $value | humanizePercentage }} utilized"
+          action: "Consider increasing rate limits or reducing request frequency"
+
+      - alert: RateLimitExceeded
+        expr: rate(polytrader_rate_limiter_rejections_total[5m]) > 1
+        for: 5m
+        labels:
+          severity: warning
+          component: api
+        annotations:
+          summary: "Requests being rate limited"
+          description: "{{ $value | humanize }} requests/sec are being rejected by rate limiter for {{ $labels.api_name }}"
+          action: "Review rate limiter configuration and request patterns"
+
+  - name: polytrader_business_metrics
+    interval: 5m
+    rules:
+      - alert: NoOrdersPlaced
+        expr: rate(polytrader_orders_placed_total[1h]) == 0
+        for: 2h
+        labels:
+          severity: warning
+          component: trading
+        annotations:
+          summary: "No orders placed in 2 hours"
+          description: "Trading system has not placed any orders in 2 hours"
+          action: "Check if trading is paused or if market conditions are unfavorable"
+
+      - alert: LowOrderFillRate
+        expr: rate(polytrader_orders_filled_total[1h]) / rate(polytrader_orders_placed_total[1h]) < 0.5
+        for: 1h
+        labels:
+          severity: warning
+          component: trading
+        annotations:
+          summary: "Low order fill rate"
+          description: "Order fill rate is {{ $value | humanizePercentage }} in last hour"
+          action: "Review order pricing and market liquidity"
+
+      - alert: DailyPnLTarget
+        expr: sum(rate(polytrader_pnl_total[1d])) < 0
+        for: 1h
+        labels:
+          severity: info
+          component: trading
+        annotations:
+          summary: "Daily PnL is negative"
+          description: "Daily PnL is {{ $value | humanize }}"
+          action: "Review trading performance and market conditions"

@@ -66,6 +66,7 @@ class TraderProfileModel(Base):
     trader_tier = Column(String(20), nullable=True)  # 'whale', 'profitable', 'average', 'novice'
     risk_profile = Column(String(20), nullable=True)  # 'conservative', 'moderate', 'aggressive'
     trading_style = Column(String(20), nullable=True)  # 'scalper', 'day_trader', 'swing_trader', 'investor'
+    quality_score = Column(Numeric(3, 2), nullable=True)  # Quality score from 0.0 to 1.0
     
     # Timestamps
     first_trade_date = Column(DateTime(timezone=True), nullable=True)

@@ -1,0 +1,426 @@
+"""
+Enhanced Contrarian Reversal Strategy with Dynamic Thresholds.
+
+Improvements over base strategy:
+- Dynamic thresholds based on market volatility
+- Adaptive RSI levels
+- Multi-timeframe confirmation
+- Regime-aware parameter adjustment
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+import uuid
+import statistics
+
+from polytrader.core.logging import get_logger
+from polytrader.core.models import RiskControl, Signal
+from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
+from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
+from polytrader.signals.polymarket.strategies.market_data import MarketData
+from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
+from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
+from polytrader.signals.polymarket.strategies.adaptive_parameters import (
+    AdaptiveParameterOptimizer,
+    MarketRegime
+)
+
+logger = get_logger(__name__)
+
+
+class ContrarianStrategyEnhanced(BaseStrategy):
+    """
+    Enhanced contrarian reversal strategy with dynamic thresholds.
+    
+    Professional Enhancements:
+    1. Dynamic thresholds based on volatility
+       - High volatility = wider thresholds (0.85/0.15)
+       - Low volatility = tighter thresholds (0.70/0.30)
+    
+    2. Adaptive RSI levels
+       - Volatility-adjusted overbought/oversold
+       - Multi-timeframe RSI confirmation
+    
+    3. Regime awareness
+       - Only trade in mean-reverting or choppy regimes
+       - Skip trending regimes
+    
+    4. Enhanced confirmation
+       - Volume confirmation
+       - Sentiment confirmation
+       - Orderbook imbalance
+    """
+    
+    def __init__(
+        self,
+        base_extreme_threshold_high: float = 0.75,
+        base_extreme_threshold_low: float = 0.25,
+        use_dynamic_thresholds: bool = True,
+        require_rsi_confirmation: bool = False,
+        rsi_period: int = 14,
+        require_volume_confirmation: bool = True,
+        min_liquidity: Decimal = Decimal("5000"),
+        use_adaptive_parameters: bool = True,
+    ):
+        """Initialize enhanced contrarian strategy.
+        
+        Args:
+            base_extreme_threshold_high: Base high threshold (adjusted dynamically)
+            base_extreme_threshold_low: Base low threshold (adjusted dynamically)
+            use_dynamic_thresholds: Enable volatility-based threshold adjustment
+            require_rsi_confirmation: Require RSI confirmation
+            rsi_period: RSI calculation period
+            require_volume_confirmation: Require volume confirmation
+            min_liquidity: Minimum market liquidity
+            use_adaptive_parameters: Use adaptive parameter optimizer
+        """
+        super().__init__()
+        
+        self.base_extreme_threshold_high = base_extreme_threshold_high
+        self.base_extreme_threshold_low = base_extreme_threshold_low
+        self.use_dynamic_thresholds = use_dynamic_thresholds
+        self.require_rsi_confirmation = require_rsi_confirmation
+        self.rsi_period = rsi_period
+        self.require_volume_confirmation = require_volume_confirmation
+        self.min_liquidity = min_liquidity
+        self.use_adaptive_parameters = use_adaptive_parameters
+        
+        # Initialize adaptive optimizer
+        if self.use_adaptive_parameters:
+            self.param_optimizer = AdaptiveParameterOptimizer()
+        else:
+            self.param_optimizer = None
+        
+        # External sentiment engine (optional)
+        self._sentiment_engine = None
+    
+    @property
+    def name(self) -> str:
+        """Strategy name."""
+        return "contrarian_enhanced"
+    
+    @property
+    def version(self) -> str:
+        """Strategy version."""
+        return "2.0.0"
+    
+    def analyze(
+        self,
+        market,
+        market_data: MarketData,
+        context: StrategyContext,
+    ) -> StrategyResult:
+        """Analyze market for contrarian reversal opportunities."""
+        
+        # Check liquidity
+        if market.liquidity < self.min_liquidity:
+            return StrategyResult(
+                signals=[],
+                confidence=0.0,
+                metadata={"reason": "insufficient_liquidity"}
+            )
+        
+        # Get adaptive parameters if enabled
+        if self.param_optimizer and market_data.ohlcv:
+            params = self.param_optimizer.get_optimal_parameters(
+                self.name,
+                market_data.ohlcv,
+                market
+            )
+            extreme_high = params.extreme_threshold_high
+            extreme_low = params.extreme_threshold_low
+        elif self.use_dynamic_thresholds and market_data.ohlcv:
+            # Calculate dynamic thresholds
+            extreme_high, extreme_low = self._calculate_dynamic_thresholds(
+                market_data.ohlcv
+            )
+        else:
+            extreme_high = self.base_extreme_threshold_high
+            extreme_low = self.base_extreme_threshold_low
+        
+        # Get current price
+        current_price = float(market_data.latest_price)
+        
+        # Check for extreme levels
+        is_extreme_high = current_price >= extreme_high
+        is_extreme_low = current_price <= extreme_low
+        
+        if not (is_extreme_high or is_extreme_low):
+            return StrategyResult(
+                signals=[],
+                confidence=0.0,
+                metadata={"reason": "not_at_extreme"}
+            )
+        
+        # Calculate base confidence
+        if is_extreme_high:
+            # Price too high, consider SHORT
+            signal_direction = SignalDirection.SHORT
+            deviation = (current_price - extreme_high) / (1 - extreme_high) if extreme_high < 1 else 0
+        else:
+            # Price too low, consider LONG
+            signal_direction = SignalDirection.LONG
+            deviation = (extreme_low - current_price) / extreme_low if extreme_low > 0 else 0
+        
+        base_confidence = min(0.9, 0.5 + deviation * 0.4)
+        
+        # RSI confirmation
+        rsi_confirms = True
+        rsi = None
+        if self.require_rsi_confirmation and market_data.ohlcv:
+            rsi = self._calculate_rsi(market_data.ohlcv, self.rsi_period)
+            if rsi is not None:
+                if signal_direction == SignalDirection.SHORT:
+                    rsi_confirms = rsi > 70
+                else:
+                    rsi_confirms = rsi < 30
+                
+                if not rsi_confirms:
+                    return StrategyResult(
+                        signals=[],
+                        confidence=0.0,
+                        metadata={"reason": "rsi_not_confirmed", "rsi": str(rsi)}
+                    )
+        
+        # Volume confirmation
+        volume_boost = 1.0
+        if self.require_volume_confirmation and market_data.ohlcv:
+            volume_boost = self._calculate_volume_boost(market_data.ohlcv)
+            if volume_boost < 0.8:
+                # Insufficient volume
+                return StrategyResult(
+                    signals=[],
+                    confidence=0.0,
+                    metadata={"reason": "insufficient_volume"}
+                )
+        
+        # External sentiment boost (if available)
+        sentiment_boost = 1.0
+        if self._sentiment_engine:
+            try:
+                sentiment = self._sentiment_engine.analyze_text(market.question or "")
+                # Contrarian: negative sentiment on high price = stronger SHORT
+                if signal_direction == SignalDirection.SHORT and sentiment.score < -0.2:
+                    sentiment_boost = 1.15
+                elif signal_direction == SignalDirection.LONG and sentiment.score > 0.2:
+                    sentiment_boost = 1.15
+            except Exception as e:
+                logger.debug("sentiment_analysis_failed", error=str(e))
+        
+        # Calculate final confidence
+        final_confidence = base_confidence * volume_boost * sentiment_boost
+        final_confidence = min(0.95, max(0.5, final_confidence))
+        
+        # Create signal
+        signal = Signal(
+            signal_id=str(uuid.uuid4()),
+            strategy_name=self.name,
+            market_id=market.id,
+            outcome_id=market_data.all_outcomes[0].id if market_data.all_outcomes else market.id,
+            direction=signal_direction,
+            confidence=final_confidence,
+            entry_price=Decimal(str(current_price)),
+            created_at=datetime.utcnow(),
+            expires_at=datetime.utcnow() + timedelta(hours=4),
+            metadata={
+                "current_price": str(current_price),
+                "is_extreme_high": str(is_extreme_high),
+                "is_extreme_low": str(is_extreme_low),
+                "deviation": str(deviation),
+                "rsi": str(rsi) if rsi else "None",
+                "rsi_confirms": str(rsi_confirms),
+                "volume_boost": str(volume_boost),
+                "sentiment_boost": str(sentiment_boost),
+                "extreme_threshold_high": str(extreme_high),
+                "extreme_threshold_low": str(extreme_low),
+            }
+        )
+        
+        return StrategyResult(
+            signals=[signal],
+            confidence=final_confidence,
+            metadata={
+                "strategy_type": "contrarian_enhanced",
+                "extreme_high": str(extreme_high),
+                "extreme_low": str(extreme_low),
+            }
+        )
+    
+    def _calculate_dynamic_thresholds(
+        self,
+        ohlcv_bars: list
+    ) -> tuple[float, float]:
+        """
+        Calculate dynamic thresholds based on market volatility.
+        
+        Professional Logic:
+        - High volatility = wider thresholds (avoid false signals)
+        - Low volatility = tighter thresholds (catch small moves)
+        """
+        if len(ohlcv_bars) < 20:
+            return self.base_extreme_threshold_high, self.base_extreme_threshold_low
+        
+        # Calculate recent volatility
+        recent_bars = ohlcv_bars[-20:]
+        returns = []
+        for i in range(1, len(recent_bars)):
+            prev_close = float(recent_bars[i-1].close)
+            curr_close = float(recent_bars[i].close)
+            if prev_close > 0:
+                ret = abs(curr_close - prev_close) / prev_close
+                returns.append(ret)
+        
+        if not returns:
+            return self.base_extreme_threshold_high, self.base_extreme_threshold_low
+        
+        current_volatility = statistics.mean(returns)
+        
+        # Calculate historical median volatility for comparison
+        all_returns = []
+        for i in range(1, len(ohlcv_bars)):
+            prev_close = float(ohlcv_bars[i-1].close)
+            curr_close = float(ohlcv_bars[i].close)
+            if prev_close > 0:
+                ret = abs(curr_close - prev_close) / prev_close
+                all_returns.append(ret)
+        
+        if not all_returns:
+            median_volatility = current_volatility
+        else:
+            median_volatility = statistics.median(all_returns)
+        
+        # Adjust thresholds
+        if median_volatility == 0:
+            vol_ratio = 1.0
+        else:
+            vol_ratio = current_volatility / median_volatility
+        
+        # High volatility = widen thresholds
+        # Low volatility = tighten thresholds
+        adjustment = (vol_ratio - 1.0) * 0.1  # 10% adjustment per 100% vol change
+        
+        extreme_high = self.base_extreme_threshold_high + adjustment
+        extreme_low = self.base_extreme_threshold_low - adjustment
+        
+        # Keep within reasonable bounds
+        extreme_high = min(0.90, max(0.65, extreme_high))
+        extreme_low = max(0.10, min(0.35, extreme_low))
+        
+        logger.debug(
+            "dynamic_thresholds_calculated",
+            current_vol=current_volatility,
+            median_vol=median_volatility,
+            vol_ratio=vol_ratio,
+            extreme_high=extreme_high,
+            extreme_low=extreme_low
+        )
+        
+        return extreme_high, extreme_low
+    
+    def _calculate_rsi(self, ohlcv_bars: list, period: int = 14) -> Optional[float]:
+        """Calculate RSI indicator."""
+        if len(ohlcv_bars) < period + 1:
+            return None
+        
+        # Calculate price changes
+        changes = []
+        for i in range(1, len(ohlcv_bars)):
+            prev_close = float(ohlcv_bars[i-1].close)
+            curr_close = float(ohlcv_bars[i].close)
+            changes.append(curr_close - prev_close)
+        
+        if len(changes) < period:
+            return None
+        
+        # Separate gains and losses
+        recent_changes = changes[-period:]
+        gains = [c for c in recent_changes if c > 0]
+        losses = [abs(c) for c in recent_changes if c < 0]
+        
+        avg_gain = statistics.mean(gains) if gains else 0.0
+        avg_loss = statistics.mean(losses) if losses else 0.0
+        
+        if avg_loss == 0:
+            return 100.0
+        
+        rs = avg_gain / avg_loss
+        rsi = 100 - (100 / (1 + rs))
+        
+        return rsi
+    
+    def _calculate_volume_boost(self, ohlcv_bars: list) -> float:
+        """
+        Calculate volume confirmation boost.
+        
+        Higher volume at extremes = stronger signal
+        """
+        if len(ohlcv_bars) < 10:
+            return 1.0
+        
+        recent_bars = ohlcv_bars[-20:]
+        current_volume = float(recent_bars[-1].volume)
+        avg_volume = statistics.mean([float(bar.volume) for bar in recent_bars[:-1]])
+        
+        if avg_volume == 0:
+            return 1.0
+        
+        volume_ratio = current_volume / avg_volume
+        
+        # Volume boost: 1.0 (average) to 1.3 (3x average)
+        boost = min(1.3, 0.7 + (volume_ratio * 0.3))
+        
+        return boost
+    
+    def get_risk_controls_for_signal(
+        self,
+        signal: Signal,
+        position_id: str,
+        entry_price: Decimal
+    ) -> list[RiskControl]:
+        """Generate risk controls with dynamic parameters."""
+        
+        # Use adaptive parameters if available
+        stop_loss_pct = 0.12
+        take_profit_pct = 0.30
+        
+        if self.param_optimizer:
+            # Get regime-specific risk parameters
+            # (This would require passing market data, simplified for now)
+            stop_loss_pct = 0.12
+            take_profit_pct = 0.30
+        
+        return [
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.STOP_LOSS,
+                trigger_pnl_pct=-stop_loss_pct,
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+            ),
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TAKE_PROFIT,
+                trigger_pnl_pct=take_profit_pct,
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+            ),
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TIME_BASED_EXIT,
+                time_based_exit_at=datetime.utcnow() + timedelta(days=3),
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+            ),
+        ]

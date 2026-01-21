@@ -63,8 +63,8 @@ class PerformanceResponse(BaseModel):
 @router.get("/", response_model=List[UnifiedSignalResponse])
 async def get_unified_signals(
     limit: int = Query(10, ge=1, le=100),
-    quality: Optional[str] = Query(None, regex="^(high|medium|low)$"),
-    direction: Optional[str] = Query(None, regex="^(BUY|SELL|NEUTRAL)$"),
+    quality: Optional[str] = Query(None, pattern="^(high|medium|low)$"),
+    direction: Optional[str] = Query(None, pattern="^(BUY|SELL|NEUTRAL)$"),
     db: Database = Depends(get_database),
 ) -> List[UnifiedSignalResponse]:
     """Get top-ranked unified signals.

@@ -149,6 +149,70 @@ class OHLCVBarRepository:
 
         return query.order_by(desc(OHLCVBarModel.timestamp)).limit(limit).all()
 
+    def get_recent_batch(
+        self,
+        market_outcome_pairs: list[tuple[str, str]],
+        timeframe: Optional[str] = None,
+        limit: int = 100,
+    ) -> dict[tuple[str, str], list[OHLCVBarModel]]:
+        """Batch load recent OHLCV bars for multiple markets.
+        
+        OPTIMIZATION: Load data for N markets in a single query instead of N queries.
+        
+        Args:
+            market_outcome_pairs: List of (market_id, outcome_id) tuples.
+            timeframe: Timeframe filter.
+            limit: Maximum bars per market/outcome pair.
+            
+        Returns:
+            Dict mapping (market_id, outcome_id) → list of bars.
+        """
+        if not market_outcome_pairs:
+            return {}
+        
+        # Build query for all pairs
+        from sqlalchemy import or_
+        
+        conditions = [
+            and_(
+                OHLCVBarModel.market_id == market_id,
+                OHLCVBarModel.outcome_id == outcome_id
+            )
+            for market_id, outcome_id in market_outcome_pairs
+        ]
+        
+        query = self.session.query(OHLCVBarModel).filter(or_(*conditions))
+        
+        if timeframe:
+            timeframe_value = timeframe.value if hasattr(timeframe, "value") else str(timeframe)
+            query = query.filter(OHLCVBarModel.timeframe == timeframe_value)
+        
+        # Fetch all bars
+        all_bars = query.order_by(
+            OHLCVBarModel.market_id,
+            OHLCVBarModel.outcome_id, 
+            desc(OHLCVBarModel.timestamp)
+        ).all()
+        
+        # Group by (market_id, outcome_id) and limit per group
+        result = {}
+        for pair in market_outcome_pairs:
+            result[pair] = []
+        
+        for bar in all_bars:
+            key = (bar.market_id, bar.outcome_id)
+            if key in result and len(result[key]) < limit:
+                result[key].append(bar)
+        
+        logger.debug(
+            "batch_ohlcv_loaded",
+            pairs_requested=len(market_outcome_pairs),
+            total_bars=len(all_bars),
+            pairs_with_data=len([v for v in result.values() if v])
+        )
+        
+        return result
+
     def bulk_create(self, bars: list[OHLCVBar]) -> list[OHLCVBarModel]:
         """Bulk create OHLCV bars.
 

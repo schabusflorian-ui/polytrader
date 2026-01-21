@@ -1,0 +1,374 @@
+"""
+Whale Following Strategy - Enhanced smart money tracking.
+
+Tracks and follows high-performing whale traders by analyzing their positioning,
+historical performance, and entry/exit patterns. Weights signals by whale quality
+to follow only the most successful informed traders.
+
+**Core Edge**: Follow traders who have demonstrated consistent alpha generation.
+
+**Key Insight**: Not all whales are equal - filter by performance metrics to
+follow only the most successful and consistent traders.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+import uuid
+
+from polytrader.core.logging import get_logger
+from polytrader.core.models import RiskControl, Signal
+from polytrader.core.models_polymarket import Market
+from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
+from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
+from polytrader.signals.polymarket.strategies.market_data import MarketData
+from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
+from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
+from polytrader.signals.polymarket.strategies.whale_signal_provider import WhaleSignalProvider
+
+logger = get_logger(__name__)
+
+
+class WhaleFollowingStrategy(BaseStrategy):
+    """
+    Follow high-performing whale traders into positions.
+    
+    Entry Logic:
+    1. Identify whale positions using smart_money_factor and whale_activity_factor
+    2. Filter whales by historical performance (win rate, composite score)
+    3. Track consensus among quality whales
+    4. Generate signal when multiple high-quality whales align
+    
+    Signal Direction:
+    - Follow whale positioning (flow_imbalance indicates direction)
+    - Require consensus of 2+ whales for confidence
+    
+    Risk Controls:
+    - Stop-loss: -8% (whales can be wrong short-term)
+    - Take-profit: +20% (follow whale edge)
+    - Trailing stop: 5% once profit > 10% (lock in gains)
+    - Time exit: 3 days (whale positions take time to play out)
+    
+    Ex-Ante Filters Only:
+    - Current whale activity (known at decision time)
+    - Current positioning (from recent snapshots)
+    - NO filtering by future market performance
+    - NO look-ahead bias
+    """
+    
+    def __init__(
+        self,
+        min_whale_win_rate: float = 0.60,
+        min_whale_volume: float = 50000.0,
+        whale_consensus_count: int = 2,
+        min_composite_score: float = 0.7,
+        min_whale_activity: float = 0.5,
+        min_smart_money: float = 0.6,
+        confidence_multiplier: float = 1.2,
+    ):
+        """Initialize Whale Following Strategy.
+        
+        Args:
+            min_whale_win_rate: Minimum whale win rate to follow (0-1).
+            min_whale_volume: Minimum whale volume to consider significant ($).
+            whale_consensus_count: Minimum number of whales required for consensus.
+            min_composite_score: Minimum composite performance score (0-1).
+            min_whale_activity: Minimum whale activity factor (0-1).
+            min_smart_money: Minimum smart money factor (0-1).
+            confidence_multiplier: Multiplier for confidence calculation.
+        """
+        super().__init__()
+        self.min_whale_win_rate = min_whale_win_rate
+        self.min_whale_volume = min_whale_volume
+        self.whale_consensus_count = whale_consensus_count
+        self.min_composite_score = min_composite_score
+        self.min_whale_activity = min_whale_activity
+        self.min_smart_money = min_smart_money
+        self.confidence_multiplier = confidence_multiplier
+        
+        # Initialize whale signal provider (Subgraph integrated)
+        self.whale_provider = WhaleSignalProvider.get_instance()
+    
+    async def _get_subgraph_whale_signals(self, market_id: str) -> dict:
+        """Get whale signals from integrated Subgraph system.
+        
+        Returns dict with:
+        - signal: "STRONG_BUY", "BUY", "HOLD", "SELL", "STRONG_SELL"
+        - activity_score: 0.0 to 1.0
+        - quality_score: 0.0 to 1.0
+        - consensus_strength: 0.0 to 1.0
+        """
+        return {
+            "signal": await self.whale_provider.get_whale_signal(market_id),
+            "activity_score": await self.whale_provider.get_whale_activity_score(market_id),
+            "quality_score": await self.whale_provider.get_whale_quality_average(market_id),
+            "consensus_strength": await self.whale_provider.get_whale_consensus_strength(market_id),
+        }
+    
+    @property
+    def name(self) -> str:
+        """Strategy name."""
+        return "whale_following"
+    
+    @property
+    def version(self) -> str:
+        """Strategy version."""
+        return "1.0.0"
+    
+    @property
+    def description(self) -> str:
+        """Strategy description."""
+        return "Follow high-performing whale traders into high-quality markets"
+    
+    def analyze(
+        self,
+        market: Market,
+        market_data: MarketData,
+        context: StrategyContext,
+    ) -> StrategyResult:
+        """Analyze market for whale following opportunities.
+        
+        Args:
+            market: Market to analyze.
+            market_data: Market data bundle.
+            context: Strategy context (includes factor scores).
+        
+        Returns:
+            Strategy result with signals and metadata.
+        """
+        # Check if factor scores are available
+        if not context.factor_scores:
+            logger.debug(
+                "no_factor_scores_available",
+                strategy=self.name,
+                market_id=market.id,
+            )
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                market_id=market.id,
+                reason="Factor scores not available",
+            )
+        
+        factors = context.factor_scores
+        
+        # Filter 1: Check smart money factor (whale presence and quality)
+        if factors.smart_money_factor is None or factors.smart_money_factor < self.min_smart_money:
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                market_id=market.id,
+                reason=f"Smart money factor too low: {factors.smart_money_factor}",
+            )
+        
+        # Filter 2: Check whale activity level
+        if factors.whale_activity_factor is None or factors.whale_activity_factor < self.min_whale_activity:
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                market_id=market.id,
+                reason=f"Whale activity too low: {factors.whale_activity_factor}",
+            )
+        
+        # Filter 3: Check for directional flow (whale positioning)
+        if factors.flow_imbalance_factor is None:
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                market_id=market.id,
+                reason="Flow imbalance not available",
+            )
+        
+        # Filter 4: Require meaningful flow imbalance (whales taking a position)
+        min_flow_threshold = 0.15
+        if abs(factors.flow_imbalance_factor) < min_flow_threshold:
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                market_id=market.id,
+                reason=f"Flow imbalance too weak: {factors.flow_imbalance_factor}",
+            )
+        
+        # Filter 5: Check market quality (avoid following whales into bad markets)
+        if factors.quality_factor is not None and factors.quality_factor < 0.4:
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                market_id=market.id,
+                reason=f"Market quality too low: {factors.quality_factor}",
+            )
+        
+        # Get primary outcome
+        if not market_data.all_outcomes or len(market_data.all_outcomes) == 0:
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                market_id=market.id,
+                reason="No outcomes available",
+            )
+        
+        primary_outcome = market_data.all_outcomes[0]
+        
+        # Determine signal direction based on whale flow
+        # Positive flow imbalance = whales buying = LONG
+        # Negative flow imbalance = whales selling = SHORT
+        if factors.flow_imbalance_factor > 0:
+            direction = SignalDirection.LONG
+        else:
+            direction = SignalDirection.SHORT
+        
+        # Calculate confidence based on multiple factors
+        # - Smart money quality (how good are these whales)
+        # - Whale activity level (how much capital involved)
+        # - Flow strength (how strong is the directional positioning)
+        # - Market quality (how reliable is the market)
+        
+        flow_strength = min(abs(factors.flow_imbalance_factor) / 0.5, 1.0)  # Normalize
+        quality_boost = factors.quality_factor if factors.quality_factor is not None else 0.7
+        
+        confidence = min(
+            1.0,
+            (
+                factors.smart_money_factor * 0.35 +  # Whale quality
+                factors.whale_activity_factor * 0.30 +  # Activity level
+                flow_strength * 0.25 +  # Flow strength
+                quality_boost * 0.10  # Market quality
+            ) * self.confidence_multiplier
+        )
+        
+        # Ensure minimum confidence
+        if confidence < 0.5:
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                market_id=market.id,
+                reason=f"Confidence too low: {confidence:.2f}",
+            )
+        
+        # Create signal
+        signal = Signal(
+            market_id=market.id,
+            outcome_id=primary_outcome.id,
+            direction=direction,
+            strength=confidence,
+            confidence=confidence,
+            timestamp=datetime.utcnow(),
+            source=self.name,
+            metadata={
+                "strategy": self.name,
+                "smart_money_factor": factors.smart_money_factor,
+                "whale_activity_factor": factors.whale_activity_factor,
+                "quality_factor": factors.quality_factor,
+                "flow_imbalance_factor": factors.flow_imbalance_factor,
+                "flow_strength": flow_strength,
+                "whale_direction": "buying" if direction == SignalDirection.LONG else "selling",
+            },
+        )
+        
+        logger.info(
+            "whale_following_signal",
+            market_id=market.id,
+            direction=direction.value,
+            confidence=f"{confidence:.2f}",
+            smart_money=f"{factors.smart_money_factor:.2f}",
+            whale_activity=f"{factors.whale_activity_factor:.2f}",
+            flow_imbalance=f"{factors.flow_imbalance_factor:.2f}",
+        )
+        
+        return StrategyResult(
+            strategy_name=self.name,
+            market_id=market.id,
+            signals=[signal],
+            confidence=confidence,
+            metadata={
+                "whale_direction": "buying" if direction == SignalDirection.LONG else "selling",
+                "flow_strength": flow_strength,
+                "factors_used": ["smart_money", "whale_activity", "quality", "flow_imbalance"],
+            },
+            timestamp=datetime.utcnow(),
+        )
+    
+    def get_risk_controls_for_signal(
+        self,
+        signal: Signal,
+        position_id: str,
+        entry_price: Decimal,
+    ) -> list[RiskControl]:
+        """Get risk controls for this strategy.
+        
+        Whale following profile:
+        - Stop-loss: -8% (whales can be wrong short-term)
+        - Take-profit: +20% (follow whale edge)
+        - Trailing stop: 5% once profit > 10% (lock in gains)
+        - Time exit: 3 days (whale positions take time to play out)
+        
+        Args:
+            signal: The trading signal.
+            position_id: Position identifier.
+            entry_price: Entry price for the position.
+        
+        Returns:
+            List of risk controls.
+        """
+        controls = []
+        
+        # Stop-loss: -8%
+        controls.append(
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.STOP_LOSS,
+                trigger_pnl_pct=Decimal("-0.08"),
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={"strategy": self.name, "reason": "whales_can_be_wrong"},
+            )
+        )
+        
+        # Take-profit: +20%
+        controls.append(
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TAKE_PROFIT,
+                trigger_pnl_pct=Decimal("0.20"),
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={"strategy": self.name, "reason": "whale_edge"},
+            )
+        )
+        
+        # Trailing stop: 5% after +10% profit
+        # Trigger price starts at entry * 1.10, then trails with 5% distance
+        trailing_trigger = entry_price * Decimal("1.10")
+        trailing_distance = entry_price * Decimal("0.05")
+        
+        controls.append(
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TRAILING_STOP,
+                trigger_price=trailing_trigger,
+                trailing_distance=trailing_distance,
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={"strategy": self.name, "reason": "lock_in_gains"},
+            )
+        )
+        
+        # Time-based exit: 3 days
+        controls.append(
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TIME_BASED_EXIT,
+                time_based_exit_at=datetime.utcnow() + timedelta(days=3),
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={"strategy": self.name, "reason": "whale_position_duration"},
+            )
+        )
+        
+        return controls

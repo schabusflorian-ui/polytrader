@@ -219,6 +219,35 @@ class OutcomeRepository:
         """
         return self.session.query(OutcomeModel).filter(OutcomeModel.market_id == market_id).all()
 
+    def get_by_markets_batch(self, market_ids: list[str]) -> dict[str, list[OutcomeModel]]:
+        """Batch load outcomes for multiple markets in one query.
+        
+        LATENCY OPTIMIZATION: Reduces N queries to 1 query.
+        
+        Args:
+            market_ids: List of market IDs.
+            
+        Returns:
+            Dict mapping market_id → list of outcomes.
+        """
+        if not market_ids:
+            return {}
+        
+        # Single query for all markets
+        outcomes = (
+            self.session.query(OutcomeModel)
+            .filter(OutcomeModel.market_id.in_(market_ids))
+            .all()
+        )
+        
+        # Group by market_id
+        result = {mid: [] for mid in market_ids}
+        for outcome in outcomes:
+            if outcome.market_id in result:
+                result[outcome.market_id].append(outcome)
+        
+        return result
+
     def get_or_create(self, outcome: Outcome) -> OutcomeModel:
         """Get existing outcome or create new one.
 

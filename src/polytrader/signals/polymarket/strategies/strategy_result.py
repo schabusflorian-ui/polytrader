@@ -8,9 +8,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Optional, TYPE_CHECKING
 
 from polytrader.core.models import Signal
+
+if TYPE_CHECKING:
+    from polytrader.signals.polymarket.strategies.market_data import MarketData
 
 
 @dataclass
@@ -67,4 +70,11 @@ class StrategyResult:
     """Time taken to generate this result in milliseconds.
     
     Used for performance monitoring and optimization.
+    """
+    
+    market_data: Optional["MarketData"] = None
+    """Market data used for analysis (optional).
+    
+    Contains OHLCV bars, orderbook, and other data sources.
+    Used by downstream components (e.g., Kelly engine) for liquidity analysis.
     """

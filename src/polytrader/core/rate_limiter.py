@@ -1,0 +1,234 @@
+"""
+Rate limiting infrastructure for API clients.
+
+Implements token bucket algorithm to prevent API rate limit violations.
+"""
+
+from __future__ import annotations
+
+import time
+from collections import deque
+from threading import Lock
+from typing import Optional
+
+from polytrader.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class TokenBucketRateLimiter:
+    """Token bucket rate limiter for controlling request rates.
+    
+    Thread-safe implementation that allows burst capacity while maintaining
+    a steady average rate.
+    
+    Example:
+        ```python
+        # Allow 10 requests per second with burst capacity of 20
+        limiter = TokenBucketRateLimiter(rate=10, capacity=20)
+        
+        if limiter.acquire():
+            make_api_call()
+        else:
+            # Rate limited
+            wait_time = limiter.time_until_ready()
+            time.sleep(wait_time)
+        ```
+    """
+
+    def __init__(self, rate: float, capacity: int, name: Optional[str] = None):
+        """Initialize rate limiter.
+
+        Args:
+            rate: Token refill rate (tokens per second).
+            capacity: Maximum token capacity (burst size).
+            name: Optional name for logging/debugging.
+        """
+        self.rate = rate
+        self.capacity = capacity
+        self.name = name or "rate_limiter"
+        self.tokens = float(capacity)
+        self.last_update = time.time()
+        self.lock = Lock()
+        
+        logger.info(
+            "rate_limiter_initialized",
+            name=self.name,
+            rate=rate,
+            capacity=capacity,
+        )
+
+    def acquire(self, tokens: int = 1, blocking: bool = False) -> bool:
+        """Attempt to acquire tokens.
+
+        Args:
+            tokens: Number of tokens to acquire.
+            blocking: If True, wait until tokens are available.
+
+        Returns:
+            True if tokens were acquired, False otherwise.
+        """
+        if blocking:
+            while not self._try_acquire(tokens):
+                time.sleep(0.01)  # Short sleep to avoid busy waiting
+            return True
+        return self._try_acquire(tokens)
+
+    def _try_acquire(self, tokens: int) -> bool:
+        """Try to acquire tokens (internal method).
+
+        Args:
+            tokens: Number of tokens to acquire.
+
+        Returns:
+            True if tokens were acquired, False otherwise.
+        """
+        with self.lock:
+            self._refill()
+            if self.tokens >= tokens:
+                self.tokens -= tokens
+                logger.debug(
+                    "rate_limiter_acquired",
+                    name=self.name,
+                    tokens_acquired=tokens,
+                    tokens_remaining=self.tokens,
+                )
+                return True
+            
+            logger.debug(
+                "rate_limiter_rejected",
+                name=self.name,
+                tokens_requested=tokens,
+                tokens_available=self.tokens,
+            )
+            return False
+
+    def _refill(self) -> None:
+        """Refill tokens based on elapsed time."""
+        now = time.time()
+        elapsed = now - self.last_update
+        self.tokens = min(self.capacity, self.tokens + elapsed * self.rate)
+        self.last_update = now
+
+    def time_until_ready(self, tokens: int = 1) -> float:
+        """Calculate time until requested tokens will be available.
+
+        Args:
+            tokens: Number of tokens needed.
+
+        Returns:
+            Time in seconds until tokens will be available.
+        """
+        with self.lock:
+            self._refill()
+            if self.tokens >= tokens:
+                return 0.0
+            
+            tokens_needed = tokens - self.tokens
+            return tokens_needed / self.rate
+
+    def reset(self) -> None:
+        """Reset the rate limiter to full capacity."""
+        with self.lock:
+            self.tokens = float(self.capacity)
+            self.last_update = time.time()
+            logger.info("rate_limiter_reset", name=self.name)
+
+    @property
+    def available_tokens(self) -> float:
+        """Get current number of available tokens."""
+        with self.lock:
+            self._refill()
+            return self.tokens
+
+
+class SlidingWindowRateLimiter:
+    """Sliding window rate limiter for tracking requests over time.
+    
+    Useful for enforcing limits like "100 requests per hour".
+    
+    Example:
+        ```python
+        # Allow 100 requests per hour
+        limiter = SlidingWindowRateLimiter(max_requests=100, window_seconds=3600)
+        
+        if limiter.allow_request():
+            make_api_call()
+        ```
+    """
+
+    def __init__(
+        self,
+        max_requests: int,
+        window_seconds: int,
+        name: Optional[str] = None
+    ):
+        """Initialize sliding window rate limiter.
+
+        Args:
+            max_requests: Maximum requests allowed in window.
+            window_seconds: Time window in seconds.
+            name: Optional name for logging/debugging.
+        """
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self.name = name or "sliding_window"
+        self.requests: deque[float] = deque()
+        self.lock = Lock()
+        
+        logger.info(
+            "sliding_window_initialized",
+            name=self.name,
+            max_requests=max_requests,
+            window_seconds=window_seconds,
+        )
+
+    def allow_request(self) -> bool:
+        """Check if a request is allowed and record it if so.
+
+        Returns:
+            True if request is allowed, False if rate limited.
+        """
+        with self.lock:
+            now = time.time()
+            cutoff = now - self.window_seconds
+            
+            # Remove old requests outside window
+            while self.requests and self.requests[0] < cutoff:
+                self.requests.popleft()
+            
+            if len(self.requests) < self.max_requests:
+                self.requests.append(now)
+                logger.debug(
+                    "request_allowed",
+                    name=self.name,
+                    requests_in_window=len(self.requests),
+                )
+                return True
+            
+            logger.debug(
+                "request_rate_limited",
+                name=self.name,
+                requests_in_window=len(self.requests),
+                max_requests=self.max_requests,
+            )
+            return False
+
+    def reset(self) -> None:
+        """Reset the rate limiter (clear all recorded requests)."""
+        with self.lock:
+            self.requests.clear()
+            logger.info("sliding_window_reset", name=self.name)
+
+    @property
+    def requests_in_window(self) -> int:
+        """Get current number of requests in the window."""
+        with self.lock:
+            now = time.time()
+            cutoff = now - self.window_seconds
+            
+            # Remove old requests
+            while self.requests and self.requests[0] < cutoff:
+                self.requests.popleft()
+            
+            return len(self.requests)

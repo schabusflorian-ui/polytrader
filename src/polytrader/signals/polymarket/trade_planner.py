@@ -13,6 +13,7 @@ Orchestrates the complete trade planning workflow:
 
 from __future__ import annotations
 
+import os
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
 
@@ -190,24 +191,39 @@ class TradePlanner:
                 IntegratedStrategyEvaluator,
             )
             
-            # Try to initialize Kelly engine if available
+            # Initialize Kelly engine if feature flag is enabled
             kelly_engine = None
-            try:
-                from polytrader.risk.polymarket.kelly.engine import KellyBetSizingEngine
-                from polytrader.risk.polymarket.kelly.config import KellyConfig
-                
-                kelly_config = KellyConfig()  # Use default config
-                kelly_engine = KellyBetSizingEngine(
-                    config=kelly_config,
-                    risk_manager=self.risk_manager,
-                    performance_tracker=self.performance_tracker,
-                )
-                logger.info("kelly_engine_initialized", using_portfolio_optimization=True)
-            except Exception as e:
-                logger.debug(
-                    "kelly_engine_not_available",
-                    error=str(e),
-                    using_simple_evaluation=True,
+            use_kelly = os.getenv("USE_KELLY_BET_SIZING", "false").lower() == "true"
+            
+            if use_kelly:
+                try:
+                    from polytrader.risk.polymarket.kelly.engine import KellyBetSizingEngine
+                    from polytrader.risk.polymarket.kelly.config import KellyConfig
+                    
+                    kelly_config = KellyConfig()  # Use default config
+                    kelly_engine = KellyBetSizingEngine(
+                        config=kelly_config,
+                        risk_manager=self.risk_manager,
+                        performance_tracker=self.performance_tracker,
+                    )
+                    logger.info(
+                        "kelly_engine_enabled",
+                        base_fraction=kelly_config.base_fraction,
+                        max_bet_fraction=kelly_config.max_bet_fraction,
+                        using_portfolio_optimization=True,
+                    )
+                except Exception as e:
+                    logger.error(
+                        "kelly_engine_initialization_failed",
+                        error=str(e),
+                        falling_back_to_simple_sizing=True,
+                        exc_info=True,
+                    )
+            else:
+                logger.info(
+                    "kelly_engine_disabled",
+                    feature_flag="USE_KELLY_BET_SIZING",
+                    hint="Set USE_KELLY_BET_SIZING=true to enable",
                 )
             
             integrated_evaluator = IntegratedStrategyEvaluator(

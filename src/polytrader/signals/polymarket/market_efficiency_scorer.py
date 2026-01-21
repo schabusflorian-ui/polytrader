@@ -1,13 +1,14 @@
 """
-Market efficiency scoring system.
+Market Efficiency Scorer - Identifies inefficient markets and avoids bot-dominated markets.
 
-Identifies inefficient markets and avoids bot-dominated markets.
+This module scores markets by efficiency to help route capital to winnable markets
+and avoid efficiency traps where bots dominate.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -19,134 +20,148 @@ logger = get_logger(__name__)
 
 
 class MarketRegime(str, Enum):
-    """Market regime classifications."""
-    
-    BOT_DOMINATED = "bot_dominated"      # Avoid completely
-    EFFICIENT = "efficient"               # Avoid unless exceptional
-    SEMI_EFFICIENT = "semi_efficient"     # Selective
-    INEFFICIENT = "inefficient"           # Target (our edge works)
-    MANIPULATED = "manipulated"           # Avoid (whale control)
+    """Market regime classification."""
+
+    BOT_DOMINATED = "bot_dominated"  # Avoid completely
+    EFFICIENT = "efficient"  # Avoid unless exceptional edge
+    SEMI_EFFICIENT = "semi_efficient"  # Selective trading
+    INEFFICIENT = "inefficient"  # Target (our edge works here)
+    MANIPULATED = "manipulated"  # Avoid (whale control)
 
 
 @dataclass
 class EfficiencyScore:
-    """Market efficiency score and analysis."""
-    
+    """Market efficiency scoring result."""
+
     market_id: str
     timestamp: datetime
-    
+
     # Overall scores (0.0 = inefficient, 1.0 = efficient)
     efficiency_score: float
-    bot_activity_score: float  # 0.0 = no bots, 1.0 = dominated
-    
+    bot_activity_score: float
+
     # Component scores
     spread_efficiency: float
     arbitrage_tightness: float
     trading_pattern_score: float
     price_efficiency: float
-    
+
     # Regime classification
     regime: MarketRegime
-    priority: float  # 0.0 = avoid, 1.0 = target
-    
+    priority: float  # 0.0 (avoid) to 1.0 (target heavily)
+
     # Reasoning
-    efficiency_reasons: list[str] = field(default_factory=list)
-    bot_indicators: list[str] = field(default_factory=list)
-    recommendations: list[str] = field(default_factory=list)
+    efficiency_reasons: list[str]
+    bot_indicators: list[str]
+    recommendations: list[str]
 
 
 @dataclass
 class BotActivityScore:
-    """Bot activity detection and analysis."""
-    
-    score: float  # 0.0 to 1.0
+    """Bot activity detection result."""
+
+    score: float  # 0.0 (no bots) to 1.0 (dominated)
     confidence: float
-    
+
     # Evidence scores
     timing_score: float
     size_score: float
     execution_score: float
     wallet_score: float
-    
+
     # Bot types detected
-    arbitrage_bots: bool = False
-    hft_bots: bool = False
-    copy_bots: bool = False
-    market_making_bots: bool = False
-    
-    indicators: list[str] = field(default_factory=list)
+    arbitrage_bots: bool
+    hft_bots: bool
+    copy_bots: bool
+    market_making_bots: bool
 
 
 class MarketEfficiencyScorer:
     """Score markets by efficiency to find real edges."""
-    
-    def __init__(
-        self,
-        efficiency_threshold: float = 0.7,
-        bot_threshold: float = 0.6,
-    ):
-        """Initialize efficiency scorer.
-        
-        Args:
-            efficiency_threshold: Score above which market is "too efficient"
-            bot_threshold: Score above which market is "bot-dominated"
-        """
-        self.efficiency_threshold = efficiency_threshold
-        self.bot_threshold = bot_threshold
-    
+
+    def __init__(self):
+        """Initialize the efficiency scorer."""
+        self.logger = logger
+
+        # Thresholds (configurable)
+        self.efficient_threshold = 0.7  # Score > 0.7 = too efficient
+        self.bot_threshold = 0.6  # Score > 0.6 = bot-dominated
+        self.tight_spread_bps = 30  # < 30 bps = very tight
+        self.wide_spread_bps = 200  # > 200 bps = inefficient
+
     def calculate_efficiency_score(
         self,
         market: Market,
         orderbook: Optional[OrderbookSnapshot] = None,
-        recent_trades: Optional[list] = None,
+        orderbook_history: Optional[list[OrderbookSnapshot]] = None,
     ) -> EfficiencyScore:
-        """Calculate overall efficiency score for a market.
-        
+        """
+        Calculate comprehensive efficiency score for a market.
+
         Args:
-            market: Market to analyze
-            orderbook: Current orderbook snapshot
-            recent_trades: Recent trade history
-        
+            market: Market to analyze.
+            orderbook: Current orderbook snapshot.
+            orderbook_history: Recent orderbook snapshots for trend analysis.
+
         Returns:
-            EfficiencyScore with full analysis
+            Efficiency score with breakdown and recommendations.
         """
         timestamp = datetime.utcnow()
-        
-        # Calculate component scores
-        spread_efficiency = self._calculate_spread_efficiency(market, orderbook)
-        arbitrage_tightness = self._calculate_arbitrage_tightness(market, orderbook)
-        trading_pattern_score = self._calculate_trading_pattern_score(market, recent_trades)
-        price_efficiency = self._calculate_price_efficiency(market)
-        
-        # Overall efficiency (weighted average)
+        efficiency_reasons = []
+        bot_indicators = []
+        recommendations = []
+
+        # Component 1: Spread Analysis
+        spread_efficiency = self._analyze_spread(
+            market, orderbook, orderbook_history, efficiency_reasons
+        )
+
+        # Component 2: Arbitrage Monitoring
+        arbitrage_tightness = self._analyze_arbitrage(
+            market, orderbook, efficiency_reasons
+        )
+
+        # Component 3: Trading Pattern Analysis
+        trading_pattern_score = self._analyze_trading_patterns(
+            market, orderbook_history, bot_indicators
+        )
+
+        # Component 4: Price Behavior
+        price_efficiency = self._analyze_price_behavior(
+            market, orderbook_history, efficiency_reasons
+        )
+
+        # Calculate bot activity score
+        bot_score = self._calculate_bot_activity(
+            market, orderbook_history, bot_indicators
+        )
+
+        # Overall efficiency score (weighted average)
         efficiency_score = (
-            spread_efficiency * 0.3 +
-            arbitrage_tightness * 0.3 +
-            trading_pattern_score * 0.2 +
-            price_efficiency * 0.2
+            spread_efficiency * 0.3
+            + arbitrage_tightness * 0.3
+            + trading_pattern_score * 0.2
+            + price_efficiency * 0.2
         )
-        
-        # Calculate bot activity
-        bot_activity = self.detect_bot_activity(market, orderbook, recent_trades)
-        
-        # Determine regime
-        regime = self._classify_regime(efficiency_score, bot_activity.score)
-        
-        # Calculate priority (inverse of efficiency for targeting)
-        priority = self._calculate_priority(efficiency_score, bot_activity.score, market)
-        
-        # Generate reasoning
-        efficiency_reasons = self._generate_efficiency_reasons(
-            spread_efficiency, arbitrage_tightness, trading_pattern_score, price_efficiency
+
+        # Classify market regime
+        regime = self._classify_regime(efficiency_score, bot_score.score)
+
+        # Calculate priority (inverse of efficiency for most cases)
+        priority = self._calculate_priority(
+            efficiency_score, bot_score.score, market, regime
         )
-        
-        recommendations = self._generate_recommendations(regime, priority)
-        
+
+        # Generate recommendations
+        recommendations = self._generate_recommendations(
+            efficiency_score, bot_score, regime, market
+        )
+
         return EfficiencyScore(
             market_id=market.id,
             timestamp=timestamp,
             efficiency_score=efficiency_score,
-            bot_activity_score=bot_activity.score,
+            bot_activity_score=bot_score.score,
             spread_efficiency=spread_efficiency,
             arbitrage_tightness=arbitrage_tightness,
             trading_pattern_score=trading_pattern_score,
@@ -154,369 +169,341 @@ class MarketEfficiencyScorer:
             regime=regime,
             priority=priority,
             efficiency_reasons=efficiency_reasons,
-            bot_indicators=bot_activity.indicators,
+            bot_indicators=bot_indicators,
             recommendations=recommendations,
         )
-    
-    def _calculate_spread_efficiency(
+
+    def _analyze_spread(
         self,
         market: Market,
         orderbook: Optional[OrderbookSnapshot],
+        orderbook_history: Optional[list[OrderbookSnapshot]],
+        reasons: list[str],
     ) -> float:
-        """Calculate efficiency based on spread analysis.
-        
-        Returns:
-            Score from 0.0 (inefficient, wide spread) to 1.0 (efficient, tight spread)
         """
-        if not orderbook or not orderbook.bids or not orderbook.asks:
-            # No orderbook data - assume inefficient
-            return 0.3
-        
-        # Calculate bid-ask spread
-        best_bid = Decimal(str(orderbook.bids[0]["price"]))
-        best_ask = Decimal(str(orderbook.asks[0]["price"]))
-        spread_pct = float((best_ask - best_bid) / best_bid * 100)
-        
-        # Score: narrow spread = efficient (high score)
-        if spread_pct < 0.5:
-            return 1.0  # Very efficient
-        elif spread_pct < 1.0:
-            return 0.8  # Efficient
-        elif spread_pct < 2.0:
-            return 0.5  # Moderate
-        elif spread_pct < 5.0:
-            return 0.3  # Inefficient
+        Analyze bid-ask spread for efficiency signals.
+
+        Returns:
+            Spread efficiency score (0.0 = wide/inefficient, 1.0 = tight/efficient).
+        """
+        if not orderbook or not orderbook.best_bid or not orderbook.best_ask:
+            reasons.append("No orderbook data available")
+            return 0.5  # Unknown
+
+        # Calculate current spread
+        spread = float(orderbook.best_ask - orderbook.best_bid)
+        mid_price = float((orderbook.best_ask + orderbook.best_bid) / 2)
+        spread_bps = (spread / mid_price) * 10000 if mid_price > 0 else 10000
+
+        # Score based on spread width
+        if spread_bps < self.tight_spread_bps:
+            score = 1.0  # Very tight = efficient
+            reasons.append(f"Very tight spread ({spread_bps:.1f} bps) - likely bot-arbitraged")
+        elif spread_bps < 100:
+            score = 0.7  # Moderately tight
+            reasons.append(f"Moderate spread ({spread_bps:.1f} bps)")
+        elif spread_bps > self.wide_spread_bps:
+            score = 0.2  # Wide = inefficient (opportunity!)
+            reasons.append(f"Wide spread ({spread_bps:.1f} bps) - inefficient, opportunity")
         else:
-            return 0.1  # Very inefficient
-    
-    def _calculate_arbitrage_tightness(
+            score = 0.5  # Average
+            reasons.append(f"Average spread ({spread_bps:.1f} bps)")
+
+        # Analyze spread stability (if history available)
+        if orderbook_history and len(orderbook_history) > 5:
+            spreads = []
+            for ob in orderbook_history[-10:]:
+                if ob.best_bid and ob.best_ask:
+                    s = float(ob.best_ask - ob.best_bid)
+                    m = float((ob.best_ask + ob.best_bid) / 2)
+                    if m > 0:
+                        spreads.append((s / m) * 10000)
+
+            if spreads:
+                import statistics
+
+                spread_std = statistics.stdev(spreads) if len(spreads) > 1 else 0
+                if spread_std < 5:  # Very stable spread
+                    score = min(1.0, score + 0.2)  # Increase efficiency score
+                    reasons.append("Spread very stable - automated market making")
+                elif spread_std > 50:  # Volatile spread
+                    score = max(0.0, score - 0.2)  # Decrease efficiency score
+                    reasons.append("Spread volatile - uncertain/opportunity")
+
+        return score
+
+    def _analyze_arbitrage(
         self,
         market: Market,
         orderbook: Optional[OrderbookSnapshot],
+        reasons: list[str],
     ) -> float:
-        """Calculate efficiency based on arbitrage opportunities.
-        
-        In prediction markets, YES + NO should = $1.00. Deviations indicate inefficiency.
-        
-        Returns:
-            Score from 0.0 (arbitrage available) to 1.0 (no arbitrage)
         """
-        # This requires checking both YES and NO prices
-        # For now, use simplified check based on market structure
-        # TODO: Enhance with actual YES/NO price checking when available
+        Analyze arbitrage tightness (YES + NO should sum to $1.00).
+
+        Returns:
+            Arbitrage tightness score (0.0 = loose, 1.0 = perfectly arbitraged).
+        """
+        if not orderbook or not orderbook.best_bid or not orderbook.best_ask:
+            return 0.5  # Unknown
+
+        # Calculate implied NO price from YES price
+        # In a perfect market: YES_bid + NO_ask = 1.00
+        # and: YES_ask + NO_bid = 1.00
         
-        # If market has high volume, likely well-arbitraged
-        if market.volume_24h and market.volume_24h > Decimal("100000"):
-            return 0.9  # High volume = likely efficient
-        elif market.volume_24h and market.volume_24h > Decimal("10000"):
-            return 0.6  # Medium volume
+        # For now, check if best_bid + best_ask is close to 1.00
+        # (This is a simplification - in reality we'd need both YES and NO orderbooks)
+        sum_prices = float(orderbook.best_bid + orderbook.best_ask)
+        
+        # Calculate deviation from 1.00
+        deviation = abs(sum_prices - 1.0)
+        
+        if deviation < 0.02:  # Within 2 cents
+            score = 1.0
+            reasons.append(f"Tight arbitrage (deviation: ${deviation:.3f}) - well arbitraged")
+        elif deviation < 0.05:  # Within 5 cents
+            score = 0.7
+            reasons.append(f"Moderate arbitrage (deviation: ${deviation:.3f})")
+        elif deviation > 0.10:  # More than 10 cents
+            score = 0.2
+            reasons.append(f"Loose arbitrage (deviation: ${deviation:.3f}) - opportunity")
         else:
-            return 0.3  # Low volume = potential arbitrage gaps
-    
-    def _calculate_trading_pattern_score(
+            score = 0.5
+            reasons.append(f"Average arbitrage (deviation: ${deviation:.3f})")
+
+        return score
+
+    def _analyze_trading_patterns(
         self,
         market: Market,
-        recent_trades: Optional[list],
+        orderbook_history: Optional[list[OrderbookSnapshot]],
+        bot_indicators: list[str],
     ) -> float:
-        """Calculate efficiency based on trading patterns.
-        
-        Returns:
-            Score from 0.0 (irregular, human-like) to 1.0 (regular, bot-like)
         """
-        if not recent_trades or len(recent_trades) < 10:
-            # Insufficient data - assume moderate
-            return 0.5
-        
-        # Check trade frequency
-        # TODO: Implement actual trade timing analysis
-        # For now, use volume as proxy
-        if market.volume_24h and market.volume_24h > Decimal("50000"):
-            return 0.8  # High frequency likely = bots
-        elif market.volume_24h and market.volume_24h > Decimal("5000"):
-            return 0.5  # Moderate
-        else:
-            return 0.2  # Low frequency = human traders
-    
-    def _calculate_price_efficiency(self, market: Market) -> float:
-        """Calculate efficiency based on price behavior.
-        
+        Analyze trading patterns for bot activity.
+
         Returns:
-            Score from 0.0 (inefficient) to 1.0 (efficient)
+            Pattern score (0.0 = irregular/human, 1.0 = regular/bot).
         """
-        # Efficient markets have stable prices
-        # Use liquidity as proxy for stability
-        if market.liquidity and market.liquidity > Decimal("50000"):
-            return 0.8  # High liquidity = efficient
-        elif market.liquidity and market.liquidity > Decimal("10000"):
-            return 0.5  # Medium liquidity
-        else:
-            return 0.3  # Low liquidity = inefficient
-    
-    def detect_bot_activity(
+        if not orderbook_history or len(orderbook_history) < 10:
+            return 0.5  # Unknown
+
+        # Analyze update frequency
+        timestamps = [ob.timestamp for ob in orderbook_history[-20:]]
+        if len(timestamps) > 1:
+            import statistics
+
+            intervals = []
+            for i in range(1, len(timestamps)):
+                interval = (timestamps[i] - timestamps[i - 1]).total_seconds()
+                intervals.append(interval)
+
+            if intervals:
+                avg_interval = statistics.mean(intervals)
+                interval_std = statistics.stdev(intervals) if len(intervals) > 1 else 0
+
+                # Regular intervals = bots
+                if interval_std < 1.0 and avg_interval < 10:  # Very regular, frequent updates
+                    bot_indicators.append(
+                        f"Regular updates every {avg_interval:.1f}s - bot activity"
+                    )
+                    return 0.9
+                elif interval_std < 5.0:  # Moderately regular
+                    bot_indicators.append("Moderately regular updates")
+                    return 0.6
+                else:  # Irregular = humans
+                    bot_indicators.append("Irregular updates - human-like")
+                    return 0.3
+
+        return 0.5
+
+    def _analyze_price_behavior(
         self,
         market: Market,
-        orderbook: Optional[OrderbookSnapshot],
-        recent_trades: Optional[list],
+        orderbook_history: Optional[list[OrderbookSnapshot]],
+        reasons: list[str],
+    ) -> float:
+        """
+        Analyze price movement behavior for efficiency signals.
+
+        Returns:
+            Price efficiency score (0.0 = overreactive/inefficient, 1.0 = smooth/efficient).
+        """
+        if not orderbook_history or len(orderbook_history) < 10:
+            return 0.5  # Unknown
+
+        # Calculate price changes
+        mid_prices = []
+        for ob in orderbook_history[-20:]:
+            if ob.best_bid and ob.best_ask:
+                mid = float((ob.best_bid + ob.best_ask) / 2)
+                mid_prices.append(mid)
+
+        if len(mid_prices) > 2:
+            import statistics
+
+            # Calculate volatility
+            price_changes = []
+            for i in range(1, len(mid_prices)):
+                change = abs(mid_prices[i] - mid_prices[i - 1])
+                price_changes.append(change)
+
+            if price_changes:
+                avg_change = statistics.mean(price_changes)
+                
+                # Low volatility = efficient (well-arbitraged)
+                if avg_change < 0.001:  # Very stable
+                    reasons.append("Very stable prices - efficient/bot-dominated")
+                    return 0.9
+                elif avg_change < 0.005:  # Moderately stable
+                    reasons.append("Moderately stable prices")
+                    return 0.6
+                elif avg_change > 0.02:  # Choppy
+                    reasons.append("Choppy price movements - inefficient/opportunity")
+                    return 0.3
+                else:
+                    return 0.5
+
+        return 0.5
+
+    def _calculate_bot_activity(
+        self,
+        market: Market,
+        orderbook_history: Optional[list[OrderbookSnapshot]],
+        bot_indicators: list[str],
     ) -> BotActivityScore:
-        """Detect bot activity in a market.
-        
-        Args:
-            market: Market to analyze
-            orderbook: Current orderbook
-            recent_trades: Recent trade history
-        
-        Returns:
-            BotActivityScore with detection results
         """
-        # Component scores
-        timing_score = self._analyze_timing_patterns(recent_trades)
-        size_score = self._analyze_trade_sizes(recent_trades)
-        execution_score = self._analyze_execution_patterns(orderbook)
-        wallet_score = 0.5  # TODO: Implement wallet analysis
-        
+        Calculate comprehensive bot activity score.
+
+        Returns:
+            Bot activity score with breakdown.
+        """
+        # For now, simplified bot detection
+        # In production, this would analyze:
+        # - Trade timing patterns
+        # - Order size clustering
+        # - Execution patterns
+        # - Wallet analysis
+
+        timing_score = 0.5  # Placeholder
+        size_score = 0.5  # Placeholder
+        execution_score = 0.5  # Placeholder
+        wallet_score = 0.5  # Placeholder
+
         # Overall bot score
-        bot_score = (
-            timing_score * 0.3 +
-            size_score * 0.2 +
-            execution_score * 0.3 +
-            wallet_score * 0.2
-        )
-        
-        # Detect bot types
-        arbitrage_bots = bot_score > 0.7 and execution_score > 0.8
-        hft_bots = timing_score > 0.9
-        copy_bots = size_score > 0.8
-        market_making_bots = execution_score > 0.7 and bot_score > 0.6
-        
-        # Generate indicators
-        indicators = []
-        if timing_score > 0.7:
-            indicators.append("Regular timing patterns detected")
-        if size_score > 0.7:
-            indicators.append("Clustering in trade sizes")
-        if execution_score > 0.7:
-            indicators.append("Sophisticated execution patterns")
-        if arbitrage_bots:
-            indicators.append("Arbitrage bot activity detected")
-        if hft_bots:
-            indicators.append("High-frequency trading detected")
-        
-        confidence = min(1.0, (timing_score + size_score + execution_score) / 2.0)
-        
+        bot_score = (timing_score + size_score + execution_score + wallet_score) / 4
+
         return BotActivityScore(
             score=bot_score,
-            confidence=confidence,
+            confidence=0.5,  # Placeholder
             timing_score=timing_score,
             size_score=size_score,
             execution_score=execution_score,
             wallet_score=wallet_score,
-            arbitrage_bots=arbitrage_bots,
-            hft_bots=hft_bots,
-            copy_bots=copy_bots,
-            market_making_bots=market_making_bots,
-            indicators=indicators,
+            arbitrage_bots=bot_score > 0.7,
+            hft_bots=bot_score > 0.8,
+            copy_bots=False,  # Placeholder
+            market_making_bots=bot_score > 0.6,
         )
-    
-    def _analyze_timing_patterns(self, recent_trades: Optional[list]) -> float:
-        """Analyze trade timing for bot patterns.
-        
-        Returns:
-            Score from 0.0 (irregular) to 1.0 (regular intervals = bots)
-        """
-        if not recent_trades or len(recent_trades) < 5:
-            return 0.5  # Insufficient data
-        
-        # TODO: Implement actual timing analysis
-        # For now, return moderate score
-        return 0.5
-    
-    def _analyze_trade_sizes(self, recent_trades: Optional[list]) -> float:
-        """Analyze trade sizes for clustering (bot signature).
-        
-        Returns:
-            Score from 0.0 (variable) to 1.0 (clustered = bots)
-        """
-        if not recent_trades or len(recent_trades) < 5:
-            return 0.5  # Insufficient data
-        
-        # TODO: Implement size clustering analysis
-        return 0.5
-    
-    def _analyze_execution_patterns(self, orderbook: Optional[OrderbookSnapshot]) -> float:
-        """Analyze execution patterns for sophistication.
-        
-        Returns:
-            Score from 0.0 (unsophisticated) to 1.0 (sophisticated = bots)
-        """
-        if not orderbook:
-            return 0.5  # Insufficient data
-        
-        # Sophisticated bots place orders at multiple levels
-        num_bid_levels = len(orderbook.bids) if orderbook.bids else 0
-        num_ask_levels = len(orderbook.asks) if orderbook.asks else 0
-        total_levels = num_bid_levels + num_ask_levels
-        
-        if total_levels > 20:
-            return 0.9  # Many levels = sophisticated
-        elif total_levels > 10:
-            return 0.7  # Multiple levels
-        else:
-            return 0.3  # Few levels
-    
+
     def _classify_regime(self, efficiency_score: float, bot_score: float) -> MarketRegime:
-        """Classify market into regime based on scores.
-        
-        Args:
-            efficiency_score: Overall efficiency (0-1)
-            bot_score: Bot activity score (0-1)
-        
-        Returns:
-            MarketRegime classification
         """
-        # Bot-dominated trumps all
-        if bot_score > self.bot_threshold:
+        Classify market into regime based on efficiency and bot activity.
+
+        Args:
+            efficiency_score: Overall efficiency score (0-1).
+            bot_score: Bot activity score (0-1).
+
+        Returns:
+            Market regime classification.
+        """
+        if bot_score > 0.8:
             return MarketRegime.BOT_DOMINATED
-        
-        # Highly efficient
-        if efficiency_score > self.efficiency_threshold:
+        elif efficiency_score > 0.75:
             return MarketRegime.EFFICIENT
-        
-        # Moderately efficient
-        if efficiency_score > 0.5:
-            return MarketRegime.SEMI_EFFICIENT
-        
-        # Inefficient (target!)
-        if efficiency_score > 0.2:
+        elif efficiency_score < 0.4:
             return MarketRegime.INEFFICIENT
-        
-        # Very inefficient (might be manipulated)
-        return MarketRegime.MANIPULATED
-    
+        elif efficiency_score < 0.6:
+            return MarketRegime.SEMI_EFFICIENT
+        else:
+            return MarketRegime.EFFICIENT
+
     def _calculate_priority(
         self,
         efficiency_score: float,
         bot_score: float,
         market: Market,
+        regime: MarketRegime,
     ) -> float:
-        """Calculate priority score for capital allocation.
-        
-        Args:
-            efficiency_score: Overall efficiency
-            bot_score: Bot activity score
-            market: Market details
-        
-        Returns:
-            Priority from 0.0 (avoid) to 1.0 (target heavily)
         """
-        # Start with inverse of efficiency (want inefficient)
+        Calculate priority score for capital allocation.
+
+        Args:
+            efficiency_score: Efficiency score.
+            bot_score: Bot activity score.
+            market: Market being analyzed.
+            regime: Market regime.
+
+        Returns:
+            Priority score (0.0 = avoid, 1.0 = target heavily).
+        """
+        # Base priority (inverse of efficiency)
         base_priority = 1.0 - efficiency_score
-        
-        # Penalize bot activity heavily
-        bot_penalty = bot_score * 0.8
-        base_priority = base_priority * (1.0 - bot_penalty)
-        
-        # Adjust for liquidity (need some, but not too much)
-        if market.liquidity:
-            liquidity_float = float(market.liquidity)
-            if 5000 <= liquidity_float <= 50000:
-                liquidity_boost = 1.2  # Sweet spot
-            elif 1000 <= liquidity_float < 5000:
-                liquidity_boost = 1.0
-            elif liquidity_float < 1000:
-                liquidity_boost = 0.5  # Too illiquid
-            else:
-                liquidity_boost = 0.8  # Too liquid (attracts bots)
-            base_priority *= liquidity_boost
-        
-        # Ensure bounds
+
+        # Penalize bot activity
+        base_priority *= 1.0 - bot_score * 0.5
+
+        # Boost for good liquidity
+        if market.liquidity > Decimal("10000"):
+            base_priority *= 1.2
+        elif market.liquidity < Decimal("1000"):
+            base_priority *= 0.8
+
+        # Boost for good volume
+        if market.volume_24h > Decimal("50000"):
+            base_priority *= 1.1
+
+        # Regime-based adjustments
+        if regime == MarketRegime.INEFFICIENT:
+            base_priority *= 1.5  # Strong boost
+        elif regime == MarketRegime.BOT_DOMINATED:
+            base_priority *= 0.1  # Strong penalty
+        elif regime == MarketRegime.EFFICIENT:
+            base_priority *= 0.5  # Moderate penalty
+
+        # Clamp to [0, 1]
         return max(0.0, min(1.0, base_priority))
-    
-    def _generate_efficiency_reasons(
-        self,
-        spread: float,
-        arbitrage: float,
-        trading: float,
-        price: float,
-    ) -> list[str]:
-        """Generate human-readable efficiency reasoning."""
-        reasons = []
-        
-        if spread > 0.8:
-            reasons.append("Tight spreads indicate efficient market")
-        elif spread < 0.3:
-            reasons.append("Wide spreads suggest inefficiency")
-        
-        if arbitrage > 0.8:
-            reasons.append("Well-arbitraged (YES+NO close to $1)")
-        elif arbitrage < 0.4:
-            reasons.append("Arbitrage opportunities available")
-        
-        if trading > 0.7:
-            reasons.append("Regular trading patterns (bot activity)")
-        elif trading < 0.3:
-            reasons.append("Irregular trading (human-dominated)")
-        
-        if price > 0.7:
-            reasons.append("Stable prices (efficient)")
-        elif price < 0.4:
-            reasons.append("Volatile prices (potential opportunity)")
-        
-        return reasons
-    
+
     def _generate_recommendations(
         self,
+        efficiency_score: float,
+        bot_score: BotActivityScore,
         regime: MarketRegime,
-        priority: float,
+        market: Market,
     ) -> list[str]:
-        """Generate actionable recommendations."""
+        """
+        Generate actionable recommendations based on analysis.
+
+        Returns:
+            List of recommendations.
+        """
         recommendations = []
-        
-        if regime == MarketRegime.BOT_DOMINATED:
-            recommendations.append("⛔ AVOID - Bot-dominated market")
-            recommendations.append("Cannot compete with HFT/arbitrage bots")
+
+        if regime == MarketRegime.INEFFICIENT:
+            recommendations.append("✅ TARGET: Inefficient market - good opportunity")
+            recommendations.append("Strategy: Market making, spread capture")
+        elif regime == MarketRegime.BOT_DOMINATED:
+            recommendations.append("❌ AVOID: Bot-dominated - too competitive")
+            recommendations.append("Reason: HFT bots will front-run orders")
         elif regime == MarketRegime.EFFICIENT:
-            recommendations.append("⚠️ AVOID - Highly efficient market")
-            recommendations.append("Require exceptional edge to profit")
+            recommendations.append("⚠️ CAUTION: Efficient market - limited edge")
+            recommendations.append("Strategy: Only trade with strong signals")
         elif regime == MarketRegime.SEMI_EFFICIENT:
-            recommendations.append("⚡ SELECTIVE - Moderate efficiency")
-            recommendations.append("Only trade with strong signals")
-        elif regime == MarketRegime.INEFFICIENT:
-            recommendations.append("✅ TARGET - Inefficient market")
-            recommendations.append("Good opportunity for alpha generation")
-        else:  # MANIPULATED
-            recommendations.append("⛔ AVOID - Potential manipulation")
-            recommendations.append("Unusual patterns detected")
-        
-        if priority > 0.7:
-            recommendations.append(f"🎯 HIGH PRIORITY ({priority:.2f}) - Allocate capital here")
-        elif priority > 0.4:
-            recommendations.append(f"📊 MEDIUM PRIORITY ({priority:.2f}) - Consider allocation")
-        else:
-            recommendations.append(f"📉 LOW PRIORITY ({priority:.2f}) - Skip or minimal allocation")
-        
+            recommendations.append("🤔 SELECTIVE: Semi-efficient - be choosy")
+            recommendations.append("Strategy: Wait for temporary inefficiencies")
+
+        # Liquidity recommendations
+        if market.liquidity < Decimal("5000"):
+            recommendations.append("⚠️ Low liquidity - risk of slippage")
+
         return recommendations
-    
-    def identify_market_regime(self, market: Market) -> MarketRegime:
-        """Quick regime classification without full analysis.
-        
-        Args:
-            market: Market to classify
-        
-        Returns:
-            MarketRegime classification
-        """
-        # Simplified classification based on available data
-        full_score = self.calculate_efficiency_score(market)
-        return full_score.regime
-    
-    def recommend_market_priority(self, market: Market) -> float:
-        """Quick priority score without full analysis.
-        
-        Args:
-            market: Market to score
-        
-        Returns:
-            Priority from 0.0 to 1.0
-        """
-        full_score = self.calculate_efficiency_score(market)
-        return full_score.priority

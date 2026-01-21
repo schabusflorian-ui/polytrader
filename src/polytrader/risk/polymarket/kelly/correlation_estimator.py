@@ -1,8 +1,14 @@
 """
-Correlation and variance estimation for Kelly bet sizing.
+CONSOLIDATED Correlation and variance estimation for Kelly bet sizing.
 
-Estimates correlation matrix between active bets and variance of returns
-for portfolio optimization.
+This module consolidates correlation estimation from multiple sources:
+- Linear correlation (Pearson)
+- Non-linear correlation (Mutual Information) - from nonlinear_correlation.py
+- Tail dependency (Crisis correlation) - from tail_dependency.py
+- Historical correlation tracking
+- Category-based priors
+
+Provides comprehensive correlation analysis for portfolio optimization and risk management.
 """
 
 from __future__ import annotations
@@ -14,6 +20,14 @@ from typing import Optional
 import math
 
 import numpy as np
+from scipy import stats
+
+# For non-linear correlation
+try:
+    from sklearn.feature_selection import mutual_info_regression
+    HAS_SKLEARN = True
+except ImportError:
+    HAS_SKLEARN = False
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import Market
@@ -51,6 +65,14 @@ class CorrelationEstimator:
         self._regime: str = "calm"  # Current market regime: calm, volatile, crisis
         self.category_defaults = CategoryCorrelationDefaults()
         """Category and keyword-based correlation defaults."""
+        
+        # NON-LINEAR CORRELATION settings (consolidated from nonlinear_correlation.py)
+        self.mi_n_neighbors: int = 3
+        self.mi_min_observations: int = 20
+        
+        # TAIL DEPENDENCY settings (consolidated from tail_dependency.py)
+        self.crisis_quantile: float = 0.05  # Bottom 5% = crisis
+        self.min_crisis_observations: int = 5
 
     def estimate_correlation_matrix(
         self, active_bets: list[ActiveBet], markets: dict[str, Market]
@@ -668,6 +690,256 @@ class CorrelationEstimator:
             hours_elapsed: Hours since last update.
         """
         correlation_matrix.apply_time_decay(hours_elapsed)
+    
+    # ============================================================================
+    # NON-LINEAR CORRELATION METHODS (consolidated from nonlinear_correlation.py)
+    # ============================================================================
+    
+    def compute_mutual_information(
+        self,
+        returns1: np.ndarray,
+        returns2: np.ndarray,
+    ) -> Optional[float]:
+        """Compute mutual information between two return series.
+        
+        CONSOLIDATED from nonlinear_correlation.py
+        
+        MI measures non-linear dependencies that Pearson correlation misses.
+        Useful for threshold effects, regime changes, and non-monotonic relationships.
+        
+        Args:
+            returns1: First return series.
+            returns2: Second return series.
+        
+        Returns:
+            MI score [0, 1] where 0 = independent, 1 = perfect dependency.
+            Returns None if insufficient data or sklearn not available.
+        """
+        if not HAS_SKLEARN:
+            logger.debug("sklearn_not_available_for_mi")
+            return None
+        
+        if len(returns1) < self.mi_min_observations or len(returns2) < self.mi_min_observations:
+            return None
+        
+        # Align series
+        min_len = min(len(returns1), len(returns2))
+        returns1_aligned = returns1[-min_len:].reshape(-1, 1)
+        returns2_aligned = returns2[-min_len:]
+        
+        try:
+            # Compute MI
+            mi_score = mutual_info_regression(
+                returns1_aligned,
+                returns2_aligned,
+                n_neighbors=self.mi_n_neighbors,
+                random_state=42,
+            )[0]
+            
+            # Normalize to [0, 1] range (MI is unbounded, but typically < 1 for normalized returns)
+            normalized_mi = min(1.0, mi_score)
+            
+            return float(normalized_mi)
+            
+        except Exception as e:
+            logger.warning("mi_calculation_failed", error=str(e))
+            return None
+    
+    def detect_regime_change_correlation(
+        self,
+        returns1: np.ndarray,
+        returns2: np.ndarray,
+        window_size: int = 30,
+    ) -> dict:
+        """Detect if correlation changes across different regimes.
+        
+        CONSOLIDATED from nonlinear_correlation.py
+        
+        Splits data into high/low volatility regimes and compares correlations.
+        
+        Args:
+            returns1: First return series.
+            returns2: Second return series.
+            window_size: Rolling window for volatility calculation.
+        
+        Returns:
+            Dict with regime correlations and change detection.
+        """
+        if len(returns1) < window_size * 2 or len(returns2) < window_size * 2:
+            return {"regime_change_detected": False}
+        
+        # Align series
+        min_len = min(len(returns1), len(returns2))
+        r1 = returns1[-min_len:]
+        r2 = returns2[-min_len:]
+        
+        # Calculate rolling volatility for regime detection
+        vol1 = np.array([np.std(r1[max(0, i-window_size):i+1]) 
+                        for i in range(len(r1))])
+        
+        # Split into high/low volatility regimes
+        median_vol = np.median(vol1)
+        high_vol_mask = vol1 > median_vol
+        low_vol_mask = ~high_vol_mask
+        
+        if np.sum(high_vol_mask) < 10 or np.sum(low_vol_mask) < 10:
+            return {"regime_change_detected": False}
+        
+        # Correlation in each regime
+        corr_high = np.corrcoef(r1[high_vol_mask], r2[high_vol_mask])[0, 1]
+        corr_low = np.corrcoef(r1[low_vol_mask], r2[low_vol_mask])[0, 1]
+        
+        # Detect significant regime change
+        regime_change = abs(corr_high - corr_low) > 0.3
+        
+        return {
+            "regime_change_detected": regime_change,
+            "high_vol_correlation": float(corr_high),
+            "low_vol_correlation": float(corr_low),
+            "correlation_difference": float(abs(corr_high - corr_low)),
+        }
+    
+    # ============================================================================
+    # TAIL DEPENDENCY METHODS (consolidated from tail_dependency.py)
+    # ============================================================================
+    
+    def calculate_crisis_correlation(
+        self,
+        returns1: np.ndarray,
+        returns2: np.ndarray,
+        quantile: Optional[float] = None,
+    ) -> Optional[float]:
+        """Calculate correlation during crisis periods (tail dependency).
+        
+        CONSOLIDATED from tail_dependency.py
+        
+        Crisis correlation is typically higher than normal correlation.
+        Critical for proper risk management during market crashes.
+        
+        Args:
+            returns1: First return series.
+            returns2: Second return series.
+            quantile: Crisis quantile (bottom X%, uses default if None).
+        
+        Returns:
+            Crisis correlation, or None if insufficient data.
+        """
+        if quantile is None:
+            quantile = self.crisis_quantile
+        
+        if len(returns1) < 20 or len(returns2) < 20:
+            return None
+        
+        # Align series
+        min_len = min(len(returns1), len(returns2))
+        r1 = returns1[-min_len:]
+        r2 = returns2[-min_len:]
+        
+        # Define crisis as bottom quantile for either series
+        threshold1 = np.quantile(r1, quantile)
+        threshold2 = np.quantile(r2, quantile)
+        
+        crisis_mask = (r1 <= threshold1) | (r2 <= threshold2)
+        
+        if np.sum(crisis_mask) < self.min_crisis_observations:
+            return None
+        
+        # Crisis correlation
+        crisis_returns1 = r1[crisis_mask]
+        crisis_returns2 = r2[crisis_mask]
+        
+        if len(crisis_returns1) < 2:
+            return None
+        
+        crisis_corr = np.corrcoef(crisis_returns1, crisis_returns2)[0, 1]
+        
+        return float(crisis_corr)
+    
+    def calculate_tail_beta(
+        self,
+        returns1: np.ndarray,
+        returns2: np.ndarray,
+        quantile: float = 0.05,
+    ) -> Optional[float]:
+        """Calculate tail beta (sensitivity in crisis).
+        
+        CONSOLIDATED from tail_dependency.py
+        
+        Tail beta = regression slope during crisis periods.
+        Measures how much returns1 moves when returns2 crashes.
+        
+        Args:
+            returns1: Dependent variable (portfolio/position).
+            returns2: Independent variable (market/benchmark).
+            quantile: Crisis quantile.
+        
+        Returns:
+            Tail beta, or None if insufficient data.
+        """
+        if len(returns1) < 20 or len(returns2) < 20:
+            return None
+        
+        # Align series
+        min_len = min(len(returns1), len(returns2))
+        r1 = returns1[-min_len:]
+        r2 = returns2[-min_len:]
+        
+        # Define crisis as bottom quantile of r2 (market crashes)
+        threshold = np.quantile(r2, quantile)
+        crisis_mask = r2 <= threshold
+        
+        if np.sum(crisis_mask) < self.min_crisis_observations:
+            return None
+        
+        # Linear regression in crisis
+        crisis_r1 = r1[crisis_mask]
+        crisis_r2 = r2[crisis_mask]
+        
+        if len(crisis_r1) < 2:
+            return None
+        
+        # Calculate beta using OLS
+        slope, _, _, _, _ = stats.linregress(crisis_r2, crisis_r1)
+        
+        return float(slope)
+    
+    def estimate_stress_correlation(
+        self,
+        returns1: np.ndarray,
+        returns2: np.ndarray,
+        stress_multiplier: float = 1.5,
+    ) -> float:
+        """Estimate correlation under stress (conservative adjustment).
+        
+        CONSOLIDATED from tail_dependency.py
+        
+        Increases correlation estimate for risk management purposes.
+        Based on empirical observation that correlations increase during crises.
+        
+        Args:
+            returns1: First return series.
+            returns2: Second return series.
+            stress_multiplier: How much to increase correlation (1.0 = no change).
+        
+        Returns:
+            Stress-adjusted correlation (capped at 1.0).
+        """
+        if len(returns1) < 10 or len(returns2) < 10:
+            # Not enough data - use conservative default
+            return 0.5
+        
+        # Normal correlation
+        min_len = min(len(returns1), len(returns2))
+        normal_corr = np.corrcoef(
+            returns1[-min_len:],
+            returns2[-min_len:],
+        )[0, 1]
+        
+        # Stress adjustment: move toward +1 (positive correlation)
+        stress_corr = normal_corr * stress_multiplier
+        
+        # Cap at 1.0
+        return min(1.0, max(-1.0, stress_corr))
         
         # Also decay cache
         now = datetime.utcnow()

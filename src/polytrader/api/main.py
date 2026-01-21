@@ -18,6 +18,7 @@ from polytrader.api.routes import (
     correlation,
     cross_platform,
     data,
+    health,
     intelligence,
     kelly,
     metrics,
@@ -30,6 +31,8 @@ from polytrader.api.routes import (
     # risk_controls,  # TODO: Requires RiskControlRepository implementation
     risk_dashboard,
     strategies,
+    strategy_analytics,
+    strategy_control,
     strategy_state,
     testing,
     uma,
@@ -157,6 +160,8 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 # Register route modules
 app.include_router(strategies.router, prefix="/api/strategies", tags=["strategies"])
+app.include_router(strategy_analytics.router, prefix="/api/strategy-analytics", tags=["strategy-analytics"])
+app.include_router(strategy_control.router, prefix="/api/strategy-control", tags=["strategy-control"])
 app.include_router(data.router, prefix="/api/data", tags=["data"])
 app.include_router(performance.router, prefix="/api/performance", tags=["performance"])
 app.include_router(testing.router, prefix="/api/testing", tags=["testing"])
@@ -184,30 +189,13 @@ app.include_router(clv.router, prefix="/api", tags=["clv"])  # /api/analytics/cl
 app.include_router(calibration.router, prefix="/api", tags=["calibration"])  # /api/analytics/calibration/* endpoints
 app.include_router(bet_results.router, prefix="/api", tags=["bet-results"])  # /api/analytics/bet-results/* endpoints
 app.include_router(portfolio_monitor.router, prefix="/api", tags=["portfolio"])  # /api/analytics/portfolio/* endpoints
+app.include_router(health.router)  # /health/* endpoints
 
 
 @app.get("/")
 async def root():
     """Root endpoint."""
     return {"message": "Polytrader API", "version": "0.1.0"}
-
-
-@app.get("/health")
-async def health():
-    """Health check endpoint."""
-    try:
-        # Test database connection
-        from polytrader.data.storage import get_database
-        from sqlalchemy import text
-        
-        db = get_database()
-        with db.session() as session:
-            # Simple query to test connection
-            session.execute(text("SELECT 1"))
-        return {"status": "healthy", "database": "connected"}
-    except Exception as e:
-        logger.error("health_check_failed", error=str(e))
-        return {"status": "unhealthy", "database": "disconnected", "error": str(e)}
 
 
 if __name__ == "__main__":

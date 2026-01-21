@@ -38,7 +38,12 @@ AGENT_DEFINITIONS = {
     "sentiment_trader": {
         "description": "Sentiment-based trading and mean reversion strategies",
         "specialization": "sentiment-based",
-        "strategy_names": [],
+        "strategy_names": [
+            "sentiment_divergence",
+            "contrarian_reversal",
+            "sentiment_mean_reversion",
+            "volatility_sentiment",
+        ],
         "substrategies": [
             "Sentiment-Based Trading",
             "Contrarian Reversal",
@@ -49,19 +54,28 @@ AGENT_DEFINITIONS = {
     "arbitrage_specialist": {
         "description": "All forms of arbitrage across markets, time, and semantics",
         "specialization": "arbitrage",
-        "strategy_names": [],
+        "strategy_names": [
+            "statistical_arbitrage",
+            "correlation_arbitrage",
+            "cross_platform_arbitrage",
+        ],
         "substrategies": [
             "Statistical Arbitrage",
-            "Cross-Market Arbitrage",
+            "Correlation Arbitrage",
+            "Cross-Platform Arbitrage",
             "Temporal Arbitrage",
             "Oracle Arbitrage",
-            "Semantic Arbitrage",
         ],
     },
     "information_edge": {
         "description": "Information asymmetry detection and early signal identification",
         "specialization": "information-asymmetry",
-        "strategy_names": [],
+        "strategy_names": [
+            "information_asymmetry",
+            "whale_following",
+            "information_flow",
+            "predictive_orderflow",
+        ],
         "substrategies": [
             "Information Asymmetry Detection",
             "Whale Following",
@@ -72,7 +86,11 @@ AGENT_DEFINITIONS = {
     "timing_master": {
         "description": "Event-driven and timing-based strategies",
         "specialization": "timing-based",
-        "strategy_names": [],
+        "strategy_names": [
+            "time_decay_strategy",
+            "temporal_pattern_strategy",
+            "optimal_timing_strategy",
+        ],
         "substrategies": [
             "Event-Driven/Time-Decay",
             "Temporal Pattern Recognition",

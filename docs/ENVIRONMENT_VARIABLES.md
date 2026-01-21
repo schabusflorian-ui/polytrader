@@ -1,0 +1,241 @@
+# Environment Variables Reference
+
+Complete reference for all environment variables used by Polytrader.
+
+## Core Configuration
+
+### `ENVIRONMENT`
+- **Description**: Deployment environment
+- **Default**: `development`
+- **Required**: No
+- **Valid Values**: `development`, `staging`, `production`
+- **Example**: `ENVIRONMENT=production`
+
+### `LOG_LEVEL`
+- **Description**: Logging level
+- **Default**: `INFO`
+- **Required**: No
+- **Valid Values**: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`
+- **Example**: `LOG_LEVEL=INFO`
+
+### `DATABASE_URL`
+- **Description**: Database connection URL
+- **Default**: `sqlite:///./polytrader.db`
+- **Required**: Yes (for production)
+- **Format**: `postgresql://user:password@host:port/database` or `sqlite:///path/to/db.db`
+- **Example**: `DATABASE_URL=postgresql://polytrader:secret@localhost:5432/polytrader`
+
+## API Credentials
+
+### `BROKER_API_KEY`
+- **Description**: Polymarket API key
+- **Default**: None
+- **Required**: Yes (for live trading)
+- **Example**: `BROKER_API_KEY=your_api_key_here`
+
+### `BROKER_API_SECRET`
+- **Description**: Polymarket API secret
+- **Default**: None
+- **Required**: Yes (for live trading)
+- **Example**: `BROKER_API_SECRET=your_api_secret_here`
+
+### `BROKER_API_PASSPHRASE`
+- **Description**: Polymarket API passphrase
+- **Default**: None
+- **Required**: Yes (for live trading)
+- **Example**: `BROKER_API_PASSPHRASE=your_passphrase_here`
+
+## Trading Configuration
+
+### `ENABLE_LIVE_TRADING`
+- **Description**: Enable live order execution
+- **Default**: `false`
+- **Required**: No
+- **Valid Values**: `true`, `false`
+- **Example**: `ENABLE_LIVE_TRADING=false`
+
+### `USE_PAPER_TRADING`
+- **Description**: Use paper trading mode (simulated orders)
+- **Default**: `true`
+- **Required**: No
+- **Valid Values**: `true`, `false`
+- **Example**: `USE_PAPER_TRADING=true`
+
+## Risk Management
+
+### `MAX_POSITION_SIZE`
+- **Description**: Maximum position size in USD
+- **Default**: `10000`
+- **Required**: No
+- **Constraints**: Must be > 0
+- **Example**: `MAX_POSITION_SIZE=5000`
+
+### `RISK_PER_TRADE`
+- **Description**: Maximum risk per trade as decimal (0.02 = 2%)
+- **Default**: `0.02`
+- **Required**: No
+- **Constraints**: 0 < value <= 1
+- **Example**: `RISK_PER_TRADE=0.01`
+
+### `MAX_LEVERAGE`
+- **Description**: Maximum leverage allowed
+- **Default**: `1.0`
+- **Required**: No
+- **Constraints**: Must be >= 1.0
+- **Example**: `MAX_LEVERAGE=2.0`
+
+### `PORTFOLIO_MAX_DRAWDOWN_PCT`
+- **Description**: Portfolio-level maximum drawdown percentage (0.20 = 20%)
+- **Default**: `0.20`
+- **Required**: No
+- **Constraints**: 0 < value < 1
+- **Example**: `PORTFOLIO_MAX_DRAWDOWN_PCT=0.15`
+
+### `STOP_LOSS_DEFAULT_PCT`
+- **Description**: Default stop-loss percentage (0.10 = 10%)
+- **Default**: `0.10`
+- **Required**: No
+- **Constraints**: 0.01 <= value <= 0.50
+- **Example**: `STOP_LOSS_DEFAULT_PCT=0.08`
+
+### `TAKE_PROFIT_DEFAULT_PCT`
+- **Description**: Default take-profit percentage (0.20 = 20%)
+- **Default**: `0.20`
+- **Required**: No
+- **Constraints**: 0.01 <= value <= 2.0
+- **Example**: `TAKE_PROFIT_DEFAULT_PCT=0.25`
+
+## Caching
+
+### `CACHE_TYPE`
+- **Description**: Cache backend type
+- **Default**: `memory`
+- **Required**: No
+- **Valid Values**: `memory`, `redis`
+- **Example**: `CACHE_TYPE=redis`
+
+### `CACHE_MAXSIZE`
+- **Description**: Maximum cache size (for in-memory cache)
+- **Default**: `1000`
+- **Required**: No
+- **Example**: `CACHE_MAXSIZE=5000`
+
+### `CACHE_DEFAULT_TTL`
+- **Description**: Default cache TTL in seconds
+- **Default**: `300`
+- **Required**: No
+- **Example**: `CACHE_DEFAULT_TTL=600`
+
+### `REDIS_HOST`
+- **Description**: Redis host (if using Redis cache)
+- **Default**: `localhost`
+- **Required**: No (Yes if CACHE_TYPE=redis)
+- **Example**: `REDIS_HOST=localhost`
+
+### `REDIS_PORT`
+- **Description**: Redis port
+- **Default**: `6379`
+- **Required**: No
+- **Example**: `REDIS_PORT=6379`
+
+### `REDIS_DB`
+- **Description**: Redis database number
+- **Default**: `0`
+- **Required**: No
+- **Example**: `REDIS_DB=0`
+
+### `REDIS_PASSWORD`
+- **Description**: Redis password (if authentication enabled)
+- **Default**: None
+- **Required**: No
+- **Example**: `REDIS_PASSWORD=your_redis_password`
+
+## Monitoring & Observability
+
+### `OTEL_EXPORTER_OTLP_ENDPOINT`
+- **Description**: OpenTelemetry collector endpoint
+- **Default**: `http://localhost:4317`
+- **Required**: No
+- **Example**: `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317`
+
+### `OTEL_SERVICE_NAME`
+- **Description**: Service name for tracing
+- **Default**: `polytrader`
+- **Required**: No
+- **Example**: `OTEL_SERVICE_NAME=polytrader-prod`
+
+## Example .env File
+
+```bash
+# Core
+ENVIRONMENT=development
+LOG_LEVEL=INFO
+DATABASE_URL=postgresql://polytrader:password@localhost:5432/polytrader
+
+# API Credentials (for live trading)
+BROKER_API_KEY=your_key
+BROKER_API_SECRET=your_secret
+BROKER_API_PASSPHRASE=your_passphrase
+
+# Trading
+ENABLE_LIVE_TRADING=false
+USE_PAPER_TRADING=true
+
+# Risk Management
+MAX_POSITION_SIZE=5000
+RISK_PER_TRADE=0.01
+MAX_LEVERAGE=1.5
+PORTFOLIO_MAX_DRAWDOWN_PCT=0.15
+
+# Caching
+CACHE_TYPE=memory
+CACHE_MAXSIZE=1000
+CACHE_DEFAULT_TTL=300
+
+# Monitoring
+OTEL_SERVICE_NAME=polytrader-dev
+```
+
+## Production Example
+
+```bash
+# Production configuration
+ENVIRONMENT=production
+LOG_LEVEL=INFO
+DATABASE_URL=postgresql://polytrader:secure_password@db.example.com:5432/polytrader
+
+# API Credentials
+BROKER_API_KEY=prod_api_key
+BROKER_API_SECRET=prod_api_secret
+BROKER_API_PASSPHRASE=prod_passphrase
+
+# Trading (enable live trading)
+ENABLE_LIVE_TRADING=true
+USE_PAPER_TRADING=false
+
+# Risk Management (conservative settings)
+MAX_POSITION_SIZE=10000
+RISK_PER_TRADE=0.01
+MAX_LEVERAGE=1.0
+PORTFOLIO_MAX_DRAWDOWN_PCT=0.10
+
+# Caching (use Redis)
+CACHE_TYPE=redis
+REDIS_HOST=redis.example.com
+REDIS_PORT=6379
+REDIS_PASSWORD=redis_password
+
+# Monitoring
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+OTEL_SERVICE_NAME=polytrader-production
+```
+
+## Validation
+
+On startup, the system validates:
+- Required variables are set (when needed)
+- Values are within acceptable ranges
+- Database connectivity
+- File system access
+
+See `src/polytrader/core/startup_validator.py` for validation logic.

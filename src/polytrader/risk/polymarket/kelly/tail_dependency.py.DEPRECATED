@@ -1,0 +1,30 @@
+"""
+DEPRECATED: This file has been consolidated into correlation_estimator.py
+
+All functionality from TailDependencyEstimator has been merged into
+the CorrelationEstimator class in correlation_estimator.py.
+
+New methods in CorrelationEstimator:
+- calculate_crisis_correlation() - Tail dependency during crises
+- calculate_tail_beta() - Sensitivity in crisis periods
+- estimate_stress_correlation() - Stress-adjusted correlation
+
+Migration:
+    # Old:
+    from polytrader.risk.polymarket.kelly.tail_dependency import TailDependencyEstimator
+    estimator = TailDependencyEstimator()
+    crisis_corr = estimator.calculate_crisis_correlation(returns1, returns2)
+    
+    # New:
+    from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEstimator
+    estimator = CorrelationEstimator(config, database)
+    crisis_corr = estimator.calculate_crisis_correlation(returns1, returns2)
+
+Date Deprecated: 2026-01-21
+Consolidated Into: correlation_estimator.py
+"""
+
+# Re-export for backwards compatibility (temporary)
+from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEstimator as TailDependencyEstimator
+
+__all__ = ["TailDependencyEstimator"]

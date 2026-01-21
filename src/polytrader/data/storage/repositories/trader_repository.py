@@ -66,7 +66,7 @@ class TraderRepository:
         values = {
             "trader_id": trader_id,
             "total_trades": total_trades,
-            "total_volume": total_volume,
+            "total_volume_traded": total_volume,  # Map to correct database column name
             "win_rate": win_rate,
             "total_pnl": total_pnl,
             "trader_tier": trader_tier,
@@ -74,9 +74,9 @@ class TraderRepository:
             "updated_at": datetime.utcnow(),
         }
         
-        # Add any additional fields from kwargs
+        # Add any additional fields from kwargs (like quality_score)
         for key, value in kwargs.items():
-            if hasattr(TraderProfileModel, key):
+            if value is not None and hasattr(TraderProfileModel, key):
                 values[key] = value
         
         # Use PostgreSQL INSERT ... ON CONFLICT for upsert
@@ -87,12 +87,13 @@ class TraderRepository:
             index_elements=["trader_id"],
             set_={
                 "total_trades": stmt.excluded.total_trades + TraderProfileModel.total_trades,
-                "total_volume": func.coalesce(stmt.excluded.total_volume, Decimal(0)) + func.coalesce(TraderProfileModel.total_volume, Decimal(0)),
+                "total_volume_traded": func.coalesce(stmt.excluded.total_volume_traded, Decimal(0)) + func.coalesce(TraderProfileModel.total_volume_traded, Decimal(0)),
                 "win_rate": stmt.excluded.win_rate,
                 "total_pnl": stmt.excluded.total_pnl,
                 "trader_tier": stmt.excluded.trader_tier,
                 "last_trade_date": stmt.excluded.last_trade_date,
                 "updated_at": stmt.excluded.updated_at,
+                "quality_score": stmt.excluded.quality_score,
             }
         )
         
@@ -121,6 +122,7 @@ class TraderRepository:
         self,
         tier: Optional[str] = None,
         min_trades: int = 0,
+        min_quality_score: Optional[float] = None,
         limit: int = 100
     ) -> List[TraderProfileModel]:
         """Get top traders by total volume.
@@ -128,6 +130,7 @@ class TraderRepository:
         Args:
             tier: Filter by trader tier ('whale', 'profitable', etc.)
             min_trades: Minimum number of trades
+            min_quality_score: Minimum quality score (0.0 to 1.0)
             limit: Maximum number of results
 
         Returns:
@@ -139,6 +142,9 @@ class TraderRepository:
         
         if tier:
             query = query.filter(TraderProfileModel.trader_tier == tier)
+        
+        if min_quality_score is not None:
+            query = query.filter(TraderProfileModel.quality_score >= min_quality_score)
         
         return (
             query.order_by(desc(TraderProfileModel.total_volume_traded))
@@ -332,19 +338,27 @@ class TraderRepository:
 
     def get_recent_whale_alerts(
         self,
+        hours: int = 24,
         limit: int = 50,
         unnotified_only: bool = False
     ) -> List[WhaleAlertModel]:
         """Get recent whale alerts.
 
         Args:
+            hours: Only return alerts from last N hours (default: 24)
             limit: Maximum number of results
             unnotified_only: Only return unnotified alerts
 
         Returns:
             List of WhaleAlertModel
         """
+        from datetime import datetime, timedelta
+        
         query = self.session.query(WhaleAlertModel)
+        
+        # Filter by time
+        cutoff_time = datetime.utcnow() - timedelta(hours=hours)
+        query = query.filter(WhaleAlertModel.timestamp >= cutoff_time)
         
         if unnotified_only:
             query = query.filter(WhaleAlertModel.notified == False)

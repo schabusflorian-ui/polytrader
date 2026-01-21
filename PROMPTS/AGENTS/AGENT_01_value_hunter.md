@@ -91,6 +91,28 @@ bias_result = bias_detector.detect_all_biases(
 
 **See "Bias Prevention Checklist" section below for implementation details.**
 
+## 📊 Historical Data Available
+
+**IMPORTANT: Large backfill completed!**
+
+You now have access to **190,000+ OHLCV bars** covering 11,000+ markets:
+- **Timeframe**: 5-minute bars
+- **Coverage**: January 17-19, 2026 (47+ hours)
+- **Markets**: 11,043 markets with data
+- **Quality**: Sufficient for indicator calculation (MA, RSI, etc.)
+
+**How to Access**:
+1. **In Backtests**: Data automatically loaded by `BacktestEngine`
+2. **In Strategies**: Use `market_data.ohlcv_data` (pandas DataFrame)
+3. **Direct Queries**: Use `OHLCVBarRepository` from database
+
+**See**: `docs/HISTORICAL_DATA_ACCESS_GUIDE.md` for complete examples
+
+**Limitations**:
+- 5-minute bars only (no 1h or 1d aggregations yet)
+- 2-day window (short-term indicators only)
+- No orderbook history yet (coming soon)
+
 ## Your Role
 
 You are the **Value Hunter Agent**, specializing in value-based trading strategies. You compete against 9 other agents in a performance-based competition where only the best strategies survive.

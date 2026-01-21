@@ -1,0 +1,142 @@
+# Orderbook Collection Configuration
+# Settings for collecting orderbook snapshots to build microstructure history
+
+# Collection Mode
+# Options: snapshot (polling), streaming (WebSocket), full (intelligence service)
+collection_mode: snapshot
+
+# Snapshot Collection Settings (for 'snapshot' mode)
+snapshot:
+  # Interval between snapshots (seconds)
+  # 300 = 5 minutes (matches OHLCV timeframe)
+  # 60 = 1 minute (more granular)
+  # 3600 = 1 hour (lightweight)
+  interval_seconds: 300
+  
+  # Maximum number of markets to track
+  # Start with 50-100, scale up once stable
+  max_markets: 100
+  
+  # Minimum market liquidity to track (USD)
+  min_liquidity_usd: 1000
+  
+  # Market selection strategy
+  # Options: liquidity (highest liquidity first), activity (most active), mixed
+  selection_strategy: liquidity
+
+# Streaming Settings (for 'streaming' mode)
+streaming:
+  # Enable WebSocket streaming
+  enabled: false
+  
+  # Maximum snapshots to keep in memory per market
+  max_snapshot_history: 1000
+  
+  # Target update latency (milliseconds)
+  target_latency_ms: 100
+  
+  # Reconnect settings
+  max_reconnect_attempts: 5
+  reconnect_delay_seconds: 5
+
+# Full Intelligence Settings (for 'full' mode)
+intelligence:
+  # Enable comprehensive data collection
+  enabled: false
+  
+  # Discovery interval (minutes)
+  discovery_interval_minutes: 15
+  
+  # Collection interval (minutes)
+  collection_interval_minutes: 5
+  
+  # Analysis interval (minutes)
+  analysis_interval_minutes: 60
+
+# Market Tier Settings
+# Different collection frequencies for different market tiers
+market_tiers:
+  # High-value markets (>$100k liquidity)
+  high_value:
+    threshold_usd: 100000
+    collection_interval_seconds: 300  # 5 minutes
+    
+  # Medium-value markets ($10k-$100k liquidity)
+  medium_value:
+    threshold_usd: 10000
+    collection_interval_seconds: 900  # 15 minutes
+    
+  # Low-value markets (<$10k liquidity)
+  low_value:
+    threshold_usd: 0
+    collection_interval_seconds: 3600  # 1 hour
+
+# Data Quality Settings
+quality:
+  # Minimum bid-ask spread (reject if tighter, likely stale)
+  min_spread: 0.0001
+  
+  # Maximum bid-ask spread (reject if wider, likely error)
+  max_spread: 0.99
+  
+  # Minimum orderbook depth levels to collect
+  min_depth_levels: 5
+  
+  # Maximum orderbook depth levels to store
+  max_depth_levels: 10
+  
+  # Reject snapshots with no bids or asks
+  reject_empty_orderbooks: true
+
+# Database Settings
+database:
+  # Batch insert size for bulk operations
+  batch_size: 100
+  
+  # Connection pool size
+  pool_size: 10
+  
+  # Enable compression for orderbook JSONB fields
+  compression_enabled: true
+
+# Monitoring & Alerting
+monitoring:
+  # Enable performance monitoring
+  enabled: true
+  
+  # Log stats interval (seconds)
+  stats_interval_seconds: 60
+  
+  # Alert thresholds
+  alerts:
+    # Alert if collection rate drops below threshold (snapshots/min)
+    min_collection_rate: 1.0
+    
+    # Alert if failure rate exceeds threshold (%)
+    max_failure_rate: 10.0
+    
+    # Alert if no snapshots collected for N minutes
+    no_data_timeout_minutes: 10
+
+# Recommended Startup Command
+# Based on this config:
+#
+# python scripts/start_orderbook_collection.py \
+#   --mode snapshot \
+#   --interval 300 \
+#   --limit 100
+
+# Notes:
+# 1. Start with 'snapshot' mode for simplicity and reliability
+# 2. Use 300s interval to match existing 5-minute OHLCV bars
+# 3. Track 100 markets initially, scale up once stable
+# 4. Monitor for 1 hour to verify collection is working
+# 5. After 24 hours, you'll have ~288 snapshots per market
+# 6. After 7 days, you'll have ~2,000 snapshots per market
+#
+# This will enable:
+# - Spread analysis over time
+# - Liquidity event detection
+# - Hidden order inference
+# - Flow toxicity measurement
+# - Market impact models

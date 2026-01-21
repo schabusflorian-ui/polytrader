@@ -160,14 +160,14 @@ class SmartMoneyFollowingStrategy(BaseStrategy):
         )
         
         # Get primary outcome
-        if not market.outcomes or len(market.outcomes) == 0:
+        if not market_data.all_outcomes or len(market_data.all_outcomes) == 0:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
                 reason="No outcomes available",
             )
         
-        primary_outcome = market.outcomes[0]
+        primary_outcome = market_data.all_outcomes[0]
         
         # Calculate estimated probability
         # Start with market price, adjust based on flow direction

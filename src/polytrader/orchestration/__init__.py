@@ -7,7 +7,7 @@ Coordinates the main trading loop, scheduled tasks, events, and lifecycle manage
 from polytrader.orchestration.events import EventBus, EventType
 from polytrader.orchestration.lifecycle import LifecycleManager
 from polytrader.orchestration.scheduler import TaskScheduler
-from polytrader.orchestration.trading_loop import TradingOrchestrator
+# TradingOrchestrator loaded lazily via __getattr__ to avoid circular import
 
 __all__ = [
     "EventBus",
@@ -16,3 +16,11 @@ __all__ = [
     "TaskScheduler",
     "TradingOrchestrator",
 ]
+
+
+def __getattr__(name: str):
+    """Lazy attribute access for components that trigger heavy imports."""
+    if name == "TradingOrchestrator":
+        from polytrader.orchestration.trading_loop import TradingOrchestrator
+        return TradingOrchestrator
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

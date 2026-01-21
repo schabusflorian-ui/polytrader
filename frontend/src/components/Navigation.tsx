@@ -40,6 +40,13 @@ const NAVIGATION_STRUCTURE: Record<string, NavSection> = {
       { path: '/risk', label: 'Risk' },
     ]
   },
+  strategyManagement: {
+    label: 'Strategy Management',
+    items: [
+      { path: '/strategy-management', label: 'Portfolio View' },
+      { path: '/strategy-management/control', label: 'Control Panel' },
+    ]
+  },
   analytics: {
     label: 'Analytics',
     items: [

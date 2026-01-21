@@ -178,7 +178,7 @@ class BackfillService:
             # Fetch price history from CLOB API
             # Check if date range is too long and split if needed
             date_range_days = (end_date - start_date).days
-            max_safe_days = 30  # Conservative limit to avoid API errors
+            max_safe_days = 7  # API rejects >7 days for most markets - start conservative
 
             if date_range_days > max_safe_days:
                 # Use date splitting for long ranges

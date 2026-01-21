@@ -8,6 +8,29 @@
 
 Research shows different market types have different price convergence patterns as expiry approaches. Sports markets converge quickly (1-2 hours before event), political markets have slow convergence, crypto markets can be volatile until the last minute. **Timing matters** - entering too early means capital tied up, too late means missing the move.
 
+## 📊 Historical Data Available
+
+**IMPORTANT: Large backfill completed!**
+
+You now have access to **190,000+ OHLCV bars** covering 11,000+ markets:
+- **Timeframe**: 5-minute bars
+- **Coverage**: January 17-19, 2026 (47+ hours)
+- **Markets**: 11,043 markets with data
+- **Quality**: Sufficient for convergence pattern analysis
+
+**How to Access**:
+1. **In Analysis**: Use `OHLCVBarRepository` to query historical bars
+2. **In Strategies**: Data available via `market_data.ohlcv_data`
+3. **For Backtests**: Automatically loaded by `BacktestEngine`
+
+**See**: `docs/HISTORICAL_DATA_ACCESS_GUIDE.md` for complete examples
+
+**Use Cases for Time Decay Modeling**:
+- Analyze price convergence rates as expiry approaches
+- Identify category-specific decay patterns
+- Measure volatility changes over time
+- Optimize entry timing based on historical patterns
+
 ## Your Mission
 
 Build time decay models that predict convergence behavior and optimize entry/exit timing for maximum capital efficiency.
