@@ -919,3 +919,157 @@ class CrossPlatformPriceModel(Base):
     
     # Metadata
     platform_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
+
+
+# ============================================================================
+# UMA Resolution Intelligence Models
+# ============================================================================
+
+
+class UMADisputeModel(Base):
+    """SQLAlchemy model for uma_disputes table."""
+
+    __tablename__ = "uma_disputes"
+
+    dispute_id = Column(String(255), primary_key=True)
+    market_id = Column(String(255), nullable=False)
+    disputed_at = Column(DateTime(timezone=True), nullable=False)
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Parties and outcomes
+    disputer_address = Column(String(255), nullable=True)
+    original_outcome = Column(String(255), nullable=True)
+    disputed_outcome = Column(String(255), nullable=True)
+    final_outcome = Column(String(255), nullable=True)
+    bond_amount = Column(Numeric(20, 8), nullable=True)
+
+    # Status
+    status = Column(String(50), nullable=False)
+    voting_ends_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Vote tallies
+    total_votes_for = Column(Numeric(20, 8), default=0)
+    total_votes_against = Column(Numeric(20, 8), default=0)
+    votes_revealed = Column(Integer, default=0)
+    votes_unrevealed = Column(Integer, default=0)
+
+    # Evidence
+    evidence_for = Column(Text, nullable=True)
+    evidence_against = Column(Text, nullable=True)
+
+    # Metadata
+    dispute_metadata = Column(JSONB, name="metadata", nullable=True)
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+
+    __table_args__ = (
+        Index("idx_uma_disputes_market", "market_id"),
+        Index("idx_uma_disputes_status", "status"),
+        Index("idx_uma_disputes_disputed_at", "disputed_at"),
+    )
+
+
+class UMAVoteModel(Base):
+    """SQLAlchemy model for uma_votes table."""
+
+    __tablename__ = "uma_votes"
+
+    vote_id = Column(String(255), primary_key=True)
+    dispute_id = Column(String(255), ForeignKey("uma_disputes.dispute_id"), nullable=False)
+    voter_address = Column(String(255), nullable=False)
+
+    # Timing
+    voted_at = Column(DateTime(timezone=True), nullable=False)
+    revealed_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Vote details
+    vote_direction = Column(String(50), nullable=True)
+    vote_amount = Column(Numeric(20, 8), nullable=True)
+    is_revealed = Column(Boolean, default=False)
+    was_with_majority = Column(Boolean, nullable=True)
+    outcome = Column(String(50), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+
+    __table_args__ = (
+        Index("idx_uma_votes_dispute", "dispute_id"),
+        Index("idx_uma_votes_voter", "voter_address"),
+        Index("idx_uma_votes_voted_at", "voted_at"),
+    )
+
+
+class UMAVoterModel(Base):
+    """SQLAlchemy model for uma_voters table."""
+
+    __tablename__ = "uma_voters"
+
+    voter_address = Column(String(255), primary_key=True)
+
+    # Token holdings
+    uma_token_balance = Column(Numeric(20, 8), default=0)
+    voting_power = Column(Float, default=0)
+
+    # Voting statistics
+    total_votes_cast = Column(Integer, default=0)
+    total_votes_revealed = Column(Integer, default=0)
+    total_votes_won = Column(Integer, default=0)
+    reveal_rate = Column(Float, default=0)
+    alignment_with_majority = Column(Float, default=0)
+
+    # Classification
+    is_whale = Column(Boolean, default=False)
+    is_delegate = Column(Boolean, default=False)
+    likely_polymarket_affiliated = Column(Boolean, default=False)
+
+    # Behavioral metrics
+    avg_time_to_vote_seconds = Column(Integer, nullable=True)
+
+    last_updated = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+
+    __table_args__ = (
+        Index("idx_uma_voters_whale", "is_whale"),
+        Index("idx_uma_voters_voting_power", "voting_power"),
+    )
+
+
+class ResolutionRiskAssessmentModel(Base):
+    """SQLAlchemy model for resolution_risk_assessments table."""
+
+    __tablename__ = "resolution_risk_assessments"
+
+    id = Column(String(255), primary_key=True)
+    market_id = Column(String(255), nullable=False)
+    assessed_at = Column(DateTime(timezone=True), nullable=False)
+
+    # Risk scores
+    dispute_probability = Column(Float, nullable=False)
+    ambiguity_score = Column(Float, nullable=False)
+    controversy_level = Column(String(50), nullable=False)
+
+    # Prediction
+    predicted_outcome = Column(String(255), nullable=True)
+    outcome_confidence = Column(Float, default=0)
+
+    # Risk factors and actions
+    risk_factors = Column(ARRAY(String), nullable=True)
+    protective_actions = Column(ARRAY(String), nullable=True)
+
+    # Detailed scores
+    objectivity_score = Column(Float, default=0.5)
+    measurability_score = Column(Float, default=0.5)
+    data_availability_score = Column(Float, default=0.5)
+    precedent_score = Column(Float, default=0.5)
+
+    # Metadata
+    risk_metadata = Column(JSONB, name="metadata", nullable=True)
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+
+    __table_args__ = (
+        Index("idx_risk_assessments_market", "market_id"),
+        Index("idx_risk_assessments_assessed_at", "assessed_at"),
+        Index("idx_risk_assessments_dispute_prob", "dispute_probability"),
+    )

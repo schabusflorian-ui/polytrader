@@ -185,7 +185,7 @@ class PortfolioVarianceCalculator:
         new_bet: ActiveBet,
         correlations: CorrelationMatrix,
         variances: np.ndarray,
-        bankroll: float,
+        bankroll: float = 1.0,  # Legacy parameter, kept for compatibility
     ) -> float:
         """Calculate how much adding a new bet would increase portfolio variance.
         
@@ -196,20 +196,20 @@ class PortfolioVarianceCalculator:
             new_bet: Proposed new bet.
             correlations: Correlation matrix (including new bet).
             variances: Variance vector (including new bet).
-            bankroll: Total bankroll.
+            bankroll: Legacy parameter (not used, positions use current_fraction).
         
         Returns:
             Change in portfolio variance from adding the new bet.
         """
         # Calculate current variance
         current_var = self.calculate_portfolio_variance(
-            existing_positions, correlations, variances[:len(existing_positions)], bankroll
+            existing_positions, correlations, variances[:len(existing_positions)]
         )
         
         # Calculate variance with new bet
         all_positions = existing_positions + [new_bet]
         new_var = self.calculate_portfolio_variance(
-            all_positions, correlations, variances, bankroll
+            all_positions, correlations, variances
         )
         
         marginal_impact = new_var - current_var
@@ -219,7 +219,7 @@ class PortfolioVarianceCalculator:
             current_variance=current_var,
             new_variance=new_var,
             marginal_impact=marginal_impact,
-            new_bet_size=float(new_bet.size),
+            new_bet_fraction=float(new_bet.current_fraction),
         )
         
         return marginal_impact

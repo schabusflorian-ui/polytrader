@@ -215,18 +215,22 @@ class PriceAggregator:
                 logger.warning("outcome_id_required", market_id=market_id)
                 return None
             
-            # Get orderbook from CLOB using outcome's token ID
-            orderbook = await self.poly.get_orderbook(market_id, outcome_id)
-            
-            if not orderbook or not orderbook.get('bids') or not orderbook.get('asks'):
+            # Get orderbook from CLOB using outcome's token ID (synchronous call)
+            try:
+                orderbook = self.poly.get_orderbook(market_id, outcome_id)
+            except Exception as e:
+                logger.error("polymarket_orderbook_error", market_id=market_id, error=str(e))
                 return None
             
-            # Get best bid and ask
-            best_bid = Decimal(str(orderbook['bids'][0]['price'])) if orderbook['bids'] else Decimal(0)
-            best_ask = Decimal(str(orderbook['asks'][0]['price'])) if orderbook['asks'] else Decimal(1)
+            if not orderbook or not orderbook.bids or not orderbook.asks:
+                return None
+            
+            # Get best bid and ask from OrderbookSnapshot
+            best_bid = Decimal(str(orderbook.bids[0].price)) if orderbook.bids else Decimal(0)
+            best_ask = Decimal(str(orderbook.asks[0].price)) if orderbook.asks else Decimal(1)
             spread = best_ask - best_bid
             
-            # Volume would come from market data
+            # Volume from orderbook if available
             volume_24h = Decimal(0)  # TODO: Get from market data API
             
             return {

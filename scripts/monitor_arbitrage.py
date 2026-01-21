@@ -29,7 +29,7 @@ import json
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent / 'src'))
 
-from polytrader.data.alternative.polymarket_client import PolymarketCLOBClient
+from polytrader.data.polymarket.gamma_client import GammaClient
 from polytrader.strategy.arbitrage_signals import (
     ArbitrageSignalGenerator,
     ArbitrageSignal,
@@ -48,7 +48,7 @@ class ArbitrageMonitor:
     
     def __init__(
         self,
-        polymarket_client: PolymarketCLOBClient,
+        polymarket_client: GammaClient,
         db_connection,
         signal_generator: ArbitrageSignalGenerator,
     ):
@@ -283,7 +283,7 @@ Examples:
         print(f"   • Minimum strength: {args.min_strength}")
     
     # Initialize clients
-    poly_client = PolymarketCLOBClient()
+    poly_client = GammaClient()
     
     # Database connection
     db_url = os.getenv('DATABASE_URL')

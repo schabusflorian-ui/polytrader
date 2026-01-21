@@ -50,6 +50,7 @@ from polytrader.data.storage.repositories import (
     OrderbookSnapshotRepository,
     OutcomeRepository,
     PositionRepository,
+    ResolutionRiskRepository,
     SignalRepository,
     StrategyExecutionRepository,
     StrategyHealthRepository,
@@ -57,6 +58,8 @@ from polytrader.data.storage.repositories import (
     StrategyResultRepository,
     StrategyStateRepository,
     TradeRepository,
+    UMADisputeRepository,
+    UMAVoterRepository,
 )
 from polytrader.data.storage.repositories.trader_repository import TraderRepository
 from polytrader.data.storage.repositories.factor_repository import FactorRepository
@@ -120,4 +123,8 @@ __all__ = [
     "TraderRepository",
     "FactorRepository",
     "ICRepository",
+    # Repositories - UMA
+    "UMADisputeRepository",
+    "UMAVoterRepository",
+    "ResolutionRiskRepository",
 ]
