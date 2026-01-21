@@ -176,7 +176,7 @@ class CorrelationMonitorService:
             repo = MarketRepository(session)
             
             # Get all open markets
-            markets_models = repo.get_all_by_status("open")
+            markets_models = repo.list_open(limit=1000)
             
             # Convert to Market objects
             markets = []
