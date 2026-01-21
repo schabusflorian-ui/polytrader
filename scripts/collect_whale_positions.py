@@ -201,16 +201,24 @@ def collect_whale_positions(
                             text("""
                                 UPDATE trader_profiles
                                 SET total_volume_traded = :volume,
+                                    total_pnl = :total_pnl,
+                                    total_trades = total_trades + :new_trades,
+                                    avg_position_size = :avg_position_size,
                                     trader_tier = :tier,
                                     last_trade_date = :last_trade,
-                                    updated_at = :updated_at
+                                    updated_at = :updated_at,
+                                    api_last_updated = :api_updated
                                 WHERE trader_id = :trader_id
                             """),
                             {
                                 "volume": total_volume,
+                                "total_pnl": total_pnl,
+                                "new_trades": len(positions),
+                                "avg_position_size": total_position_value / len(positions) if positions else 0,
                                 "tier": classify_trader_tier(total_volume, total_position_value, total_pnl),
                                 "last_trade": snapshot_timestamp,
                                 "updated_at": datetime.now(timezone.utc),
+                                "api_updated": datetime.now(timezone.utc),
                                 "trader_id": address,
                             }
                         )
@@ -219,17 +227,67 @@ def collect_whale_positions(
                         conn.execute(
                             text("""
                                 INSERT INTO trader_profiles
-                                (trader_id, total_volume_traded, trader_tier, 
-                                 first_trade_date, last_trade_date, created_at, updated_at)
+                                (trader_id, total_volume_traded, total_pnl, total_trades, 
+                                 avg_position_size, trader_tier, first_trade_date, last_trade_date, 
+                                 created_at, updated_at, api_last_updated)
                                 VALUES
-                                (:trader_id, :volume, :tier, :first_trade, :last_trade, :created_at, :updated_at)
+                                (:trader_id, :volume, :total_pnl, :total_trades, :avg_position_size,
+                                 :tier, :first_trade, :last_trade, :created_at, :updated_at, :api_updated)
                             """),
                             {
                                 "trader_id": address,
                                 "volume": total_volume,
+                                "total_pnl": total_pnl,
+                                "total_trades": len(positions),
+                                "avg_position_size": total_position_value / len(positions) if positions else 0,
                                 "tier": classify_trader_tier(total_volume, total_position_value, total_pnl),
                                 "first_trade": snapshot_timestamp,
                                 "last_trade": snapshot_timestamp,
+                                "created_at": datetime.now(timezone.utc),
+                                "updated_at": datetime.now(timezone.utc),
+                                "api_updated": datetime.now(timezone.utc),
+                            }
+                        )
+            
+            # NEW: Update trader_market_activity table
+            if not dry_run and positions:
+                # Group positions by market
+                market_positions = {}
+                for pos in positions:
+                    market_id = pos.get("conditionId", "")
+                    if market_id not in market_positions:
+                        market_positions[market_id] = []
+                    market_positions[market_id].append(pos)
+                
+                # Store activity for each market
+                for market_id, market_positions_list in market_positions.items():
+                    market_volume = sum(float(p.get("initialValue", 0)) for p in market_positions_list)
+                    avg_position_value = sum(float(p.get("currentValue", 0)) for p in market_positions_list) / len(market_positions_list)
+                    
+                    with engine.begin() as conn:
+                        conn.execute(
+                            text("""
+                                INSERT INTO trader_market_activity
+                                (trader_id, market_id, position_count, total_volume, 
+                                 avg_position_value, last_activity, created_at, updated_at)
+                                VALUES
+                                (:trader_id, :market_id, :position_count, :total_volume,
+                                 :avg_position_value, :last_activity, :created_at, :updated_at)
+                                ON CONFLICT (trader_id, market_id) 
+                                DO UPDATE SET
+                                    position_count = EXCLUDED.position_count,
+                                    total_volume = EXCLUDED.total_volume,
+                                    avg_position_value = EXCLUDED.avg_position_value,
+                                    last_activity = EXCLUDED.last_activity,
+                                    updated_at = EXCLUDED.updated_at
+                            """),
+                            {
+                                "trader_id": address,
+                                "market_id": market_id,
+                                "position_count": len(market_positions_list),
+                                "total_volume": market_volume,
+                                "avg_position_value": avg_position_value,
+                                "last_activity": snapshot_timestamp,
                                 "created_at": datetime.now(timezone.utc),
                                 "updated_at": datetime.now(timezone.utc),
                             }
