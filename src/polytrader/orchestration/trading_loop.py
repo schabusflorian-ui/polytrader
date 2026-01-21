@@ -1248,3 +1248,22 @@ class TradingOrchestrator:
             "lifecycle_state": self.lifecycle.get_state().value,
             "uptime_seconds": self.lifecycle.get_uptime(),
         }
+
+
+async def main():
+    """Main entry point for trading loop."""
+    orchestrator = TradingOrchestrator()
+    
+    try:
+        await orchestrator.run()
+    except KeyboardInterrupt:
+        logger.info("received_keyboard_interrupt")
+        await orchestrator.stop()
+    except Exception as e:
+        logger.error("orchestrator_failed", error=str(e), exc_info=True)
+        await orchestrator.stop()
+        raise
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
