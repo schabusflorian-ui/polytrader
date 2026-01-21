@@ -120,6 +120,8 @@ class TradePlanner:
             try:
                 from polytrader.portfolio.hrp_engine import HRPEngine
                 from polytrader.portfolio.models import PortfolioConstraints
+                from polytrader.portfolio.rebalancing_manager import RebalancingManager
+                from polytrader.portfolio.category_diversification import CategoryDiversificationFilter
                 from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEstimator
                 from polytrader.risk.polymarket.kelly.config import KellyConfig
                 
@@ -131,10 +133,27 @@ class TradePlanner:
                 )
                 kelly_config = KellyConfig()
                 self.correlation_estimator = CorrelationEstimator(kelly_config)
+                
+                # Add rebalancing manager
+                rebalancing_config = hrp_settings.get('rebalancing', {})
+                self.rebalancing_manager = RebalancingManager(
+                    rebalance_interval_days=rebalancing_config.get('interval_days', 7),
+                    variance_threshold=rebalancing_config.get('variance_threshold', 0.20),
+                    drift_threshold=rebalancing_config.get('drift_threshold', 0.10),
+                )
+                
+                # Add category diversification filter
+                category_limits = hrp_settings.get('category_limits', {})
+                self.category_filter = CategoryDiversificationFilter(
+                    max_category_exposure=category_limits,
+                    default_max_exposure=category_limits.get('default', 0.40),
+                )
+                
                 logger.info(
                     "hrp_enabled",
                     min_weight=self.hrp_constraints.min_weight,
                     max_weight=self.hrp_constraints.max_weight,
+                    rebalance_interval=self.rebalancing_manager.rebalance_interval,
                 )
             except Exception as e:
                 logger.warning(
@@ -496,6 +515,21 @@ class TradePlanner:
                     current_positions[pos.market_id] = pos
         timings["position_loading"] = time.time() - t0
 
+        # Create portfolio state if HRP enabled
+        portfolio_state = None
+        if self.enable_hrp and hasattr(self, 'category_filter'):
+            from polytrader.portfolio.strategy_context import get_portfolio_state_from_positions
+            
+            positions_list = list(current_positions.values())
+            category_limits = self.category_filter.max_category_exposure if hasattr(self, 'category_filter') else {}
+            
+            portfolio_state = get_portfolio_state_from_positions(
+                positions=positions_list,
+                category_limits=category_limits,
+            )
+            
+            logger.debug("portfolio_state_created", n_positions=portfolio_state.n_positions)
+        
         # Create strategy context
         context = StrategyContext(
             account_equity=account_equity,
@@ -508,6 +542,7 @@ class TradePlanner:
             ),
             market_conditions=None,  # Will be set per market
             available_capital=account_equity,
+            portfolio_state=portfolio_state,  # Add portfolio state for HRP-aware strategies
         )
 
         planned_orders = []
@@ -694,10 +729,21 @@ class TradePlanner:
         # Step 7: Apply HRP portfolio optimization if enabled
         if self.enable_hrp and len(planned_orders) > 1:
             t0 = time.time()
+            # Build markets dictionary from orders
+            markets_dict = {}
+            for order in planned_orders:
+                if order.market_id and order.market_id not in markets_dict:
+                    # Try to find market from the filtered list
+                    for m in markets:
+                        if m.id == order.market_id:
+                            markets_dict[m.id] = m
+                            break
+            
             planned_orders = self._apply_hrp_reweighting(
                 orders=planned_orders,
                 account_equity=account_equity,
                 current_positions=current_positions,
+                markets=markets_dict if markets_dict else None,
             )
             timings["hrp_optimization"] = time.time() - t0
 
@@ -837,19 +883,40 @@ class TradePlanner:
         orders: list[Order],
         account_equity: Decimal,
         current_positions: dict[str, "Position"],
+        markets: Optional[dict[str, Market]] = None,
     ) -> list[Order]:
         """Apply HRP portfolio optimization to reweight orders.
+        
+        Includes rebalancing logic and category diversification.
         
         Args:
             orders: List of planned orders.
             account_equity: Account equity.
             current_positions: Current positions.
+            markets: Optional markets dictionary for category filtering.
         
         Returns:
             Reweighted orders with HRP-optimized sizes.
         """
         if not self.enable_hrp or len(orders) <= 1:
             return orders
+        
+        # Check if rebalancing is needed (if RebalancingManager available)
+        if hasattr(self, 'rebalancing_manager') and current_positions:
+            positions_list = list(current_positions.values())
+            portfolio_variance = self._calculate_portfolio_variance(current_positions, markets or {})
+            
+            should_rebalance, reason = self.rebalancing_manager.should_rebalance(
+                current_positions=positions_list,
+                current_portfolio_variance=portfolio_variance if portfolio_variance > 0 else None,
+            )
+            
+            if not should_rebalance:
+                logger.info("hrp_rebalancing_skipped", reason="within_thresholds")
+                # Still apply HRP but log that we're not rebalancing
+                pass  # Continue with HRP reweighting
+            else:
+                logger.info("hrp_rebalancing_triggered", reason=reason)
         
         try:
             import numpy as np
@@ -947,6 +1014,53 @@ class TradePlanner:
                 total_weight=sum(hrp_weights[new_bet_start_idx:]),
             )
             
+            # Apply category diversification if available
+            if hasattr(self, 'category_filter') and markets:
+                # Convert orders to portfolio allocation for filtering
+                from polytrader.portfolio.models import PortfolioAllocation, PositionAllocation
+                import numpy as np
+                
+                allocations = [
+                    PositionAllocation(
+                        market_id=order.market_id,
+                        outcome_id=order.outcome_id,
+                        size=Decimal(str(float(order.quantity or 0) * float(order.price or 0.5))),
+                        hrp_weight=float(order.metadata.get("hrp_weight", 0)),
+                        kelly_fraction=0.0,  # Not calculated here
+                        category=markets.get(order.market_id).category if order.market_id in markets else None,
+                    )
+                    for order in reweighted_orders
+                ]
+                
+                total_size = sum(a.size for a in allocations)
+                allocation = PortfolioAllocation(
+                    allocations=allocations,
+                    total_size=total_size,
+                    hrp_weights=hrp_weights[new_bet_start_idx:],
+                )
+                
+                # Apply category limits
+                filtered_allocation = self.category_filter.apply_category_limits(allocation, markets)
+                
+                # Convert back to orders with adjusted sizes
+                for i, order in enumerate(reweighted_orders):
+                    if i < len(filtered_allocation.allocations):
+                        alloc = filtered_allocation.allocations[i]
+                        # Recalculate quantity from size
+                        entry_price = float(order.price or 0.5)
+                        new_quantity = Decimal(str(float(alloc.size) / entry_price)) if entry_price > 0 else Decimal("0")
+                        order.quantity = new_quantity
+                
+                logger.info("category_limits_applied", n_orders=len(reweighted_orders))
+            
+            # Record rebalance if manager available
+            if hasattr(self, 'rebalancing_manager') and should_rebalance:
+                portfolio_variance = self._calculate_portfolio_variance(current_positions, markets or {})
+                self.rebalancing_manager.record_rebalance(
+                    allocation=None,  # Would need full allocation object
+                    portfolio_variance=portfolio_variance if portfolio_variance > 0 else None,
+                )
+            
             return reweighted_orders
         
         except Exception as e:
@@ -956,6 +1070,122 @@ class TradePlanner:
                 returning_original_orders=True,
             )
             return orders
+    
+    def _calculate_portfolio_variance(
+        self,
+        positions: dict[str, "Position"],
+        markets: dict[str, Market],
+    ) -> float:
+        """Calculate current portfolio variance.
+        
+        Uses correlation matrix and position weights.
+        
+        Args:
+            positions: Current positions dictionary.
+            markets: Markets dictionary.
+        
+        Returns:
+            Portfolio variance.
+        """
+        if not positions or not self.enable_hrp:
+            return 0.0
+        
+        try:
+            import numpy as np
+            from polytrader.portfolio.models import ActiveBet
+            
+            # Get position weights
+            total_value = sum(float(p.quantity) * float(p.entry_price or 0.5) for p in positions.values())
+            if total_value == 0:
+                return 0.0
+            
+            # Convert positions to active bets for correlation estimation
+            active_bets = []
+            for market_id, position in positions.items():
+                if position.quantity > 0:
+                    active_bets.append(ActiveBet(
+                        bet_id=market_id,
+                        market_id=market_id,
+                        outcome_id=position.outcome_id or "",
+                        estimated_probability=float(position.entry_price or 0.5),
+                        market_price=float(position.current_price or position.entry_price or 0.5),
+                        position_size=float(position.quantity),
+                    ))
+            
+            if not active_bets:
+                return 0.0
+            
+            # Get correlation matrix
+            corr_matrix = self.correlation_estimator.estimate_correlation_matrix(active_bets)
+            
+            # Calculate weights
+            weights = np.array([
+                float(p.quantity) * float(p.entry_price or 0.5) / total_value
+                for p in positions.values() if p.quantity > 0
+            ])
+            
+            # Estimate variances (binary outcome: p*(1-p))
+            variances = np.array([
+                float(p.entry_price or 0.5) * (1 - float(p.entry_price or 0.5))
+                for p in positions.values() if p.quantity > 0
+            ])
+            
+            # Calculate covariance matrix
+            covariance = np.outer(np.sqrt(variances), np.sqrt(variances)) * corr_matrix.matrix
+            
+            # Portfolio variance: w^T * Cov * w
+            portfolio_variance = float(np.dot(weights, np.dot(covariance, weights)))
+            
+            return portfolio_variance
+        
+        except Exception as e:
+            logger.warning("portfolio_variance_calculation_failed", error=str(e))
+            return 0.0
+    
+    def _get_price_history(
+        self,
+        market_ids: list[str],
+        days: int = 7,
+    ) -> dict[str, list[tuple[datetime, float]]]:
+        """Retrieve price history from database.
+        
+        Args:
+            market_ids: List of market IDs.
+            days: Days of history to retrieve.
+        
+        Returns:
+            Dictionary of market_id -> list[(timestamp, price)].
+        """
+        try:
+            from polytrader.data.storage import PriceRepository
+            from datetime import timedelta
+            
+            price_history = {}
+            cutoff = datetime.utcnow() - timedelta(days=days)
+            
+            with self.database.session() as session:
+                price_repo = PriceRepository(session)
+                
+                for market_id in market_ids:
+                    try:
+                        prices = price_repo.get_recent_prices(
+                            market_id=market_id,
+                            since=cutoff,
+                            limit=168,  # 7 days * 24 hours
+                        )
+                        if prices:
+                            price_history[market_id] = [
+                                (p.timestamp, float(p.price))
+                                for p in prices
+                            ]
+                    except Exception as e:
+                        logger.debug("price_history_fetch_failed", market_id=market_id, error=str(e))
+            
+            return price_history
+        
+        except Exception as e:
+            logger.warning("price_history_retrieval_failed", error=str(e))
+            return {}
     
     def _record_factor_prediction(
         self,

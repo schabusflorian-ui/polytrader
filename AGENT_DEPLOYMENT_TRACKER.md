@@ -1641,6 +1641,196 @@ monitoring:
 
 ---
 
+### Agent 10: Edge Estimation System
+
+**Status**: ⚠️ Partially Integrated (70% complete)  
+**Feature Flag**: `USE_ENHANCED_EDGE_ESTIMATION` (default: OFF, requires Kelly engine)  
+**Risk Level**: LOW (behind Kelly engine flag, tested, backward compatible)
+
+**What's Deployed**:
+- ✅ Enhanced edge calculator with Bayesian calibration
+- ✅ Cost modeling (spread, slippage, fees)
+- ✅ Regime-dependent edge adjustments
+- ✅ Uncertainty quantification with confidence intervals
+- ✅ Conservative vs optimistic estimates
+- ✅ Integration with Kelly engine (when enabled)
+- ✅ Comprehensive tests and documentation
+
+**What's Pending** (Critical Integration Gaps):
+- [ ] **P0**: Enable Kelly engine by default (currently OFF)
+- [ ] **P0**: Implement bot activity detection (hardcoded to 0.0)
+- [ ] **P0**: Implement volatility calculation (hardcoded to 0.0)
+- [ ] **P0**: Use edge estimates in position sizing (currently cosmetic only)
+- [ ] **P1**: Add outcome recording for adaptive learning (never called)
+- [ ] **P2**: Enable category-specific thresholds
+
+**To Enable**:
+```bash
+# First enable Kelly engine (prerequisite)
+export USE_KELLY_BET_SIZING=true
+export USE_ENHANCED_EDGE_ESTIMATION=true
+
+# Configure edge estimation
+export EDGE_DECAY_HALF_LIFE_DAYS=30
+export EDGE_USE_CONSERVATIVE=true
+
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+```
+
+**Known Issues** (Honest Assessment):
+- ⚠️ Kelly engine disabled by default → Agent 10 never runs (0% adoption)
+- ⚠️ Bot activity = 0.0 (hardcoded) → Regime adjustments incomplete (-30% value)
+- ⚠️ Volatility = 0.0 (hardcoded) → Risk adjustments incomplete
+- ⚠️ Edge estimates calculated but NOT used for sizing (cosmetic only)
+- ⚠️ No adaptive learning (record_bet_outcome never called)
+- ✅ Code quality: Excellent (clean, tested, documented)
+- ✅ Integration with Kelly: Done (but Kelly is OFF)
+
+**Integration Work Needed**: ~1 week
+- Day 1-2: Implement volatility + bot activity detection
+- Day 3: Use edge estimates in position sizing  
+- Day 4: Add outcome recording
+- Day 5: Test and validate
+
+**Monitoring**:
+```bash
+# Check if edge estimation is running
+tail -f logs/polytrader.log | grep "enhanced_edge_estimate"
+
+# Verify inputs are not zero
+tail -f logs/polytrader.log | grep "recent_bot_activity\|volatility"
+
+# Check edge-based Kelly adjustments
+tail -f logs/polytrader.log | grep "kelly_reduced_for_edge_uncertainty"
+
+# Monitor outcome recording
+tail -f logs/polytrader.log | grep "edge_outcome_recorded"
+```
+
+**Rollback**:
+```bash
+export USE_ENHANCED_EDGE_ESTIMATION=false
+# OR
+export USE_KELLY_BET_SIZING=false
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+```
+
+**Documentation**: 
+- `EDGE_ESTIMATION_README.md` - Features and usage
+- `AGENT_10_INTEGRATION_GAPS.md` - Integration checklist (NEW)
+- `EDGE_ESTIMATION_COMPLETE.md` - Now marked as "70% complete"
+
+**Production Readiness**: 70% (code works, integration incomplete)
+- Core features: 100% implemented
+- Integration: 30% complete (wired but disabled + missing inputs)
+
+---
+
+### Agent 12: IC Analysis & Strategy Selection
+
+**Status**: ⚠️ Not Integrated (10% complete)  
+**Feature Flag**: `USE_AGENT12_IC_ANALYSIS` (default: OFF)  
+**Risk Level**: LOW (standalone code, no production impact)
+
+**What's Deployed**:
+- ✅ IC Calculator (Spearman correlation)
+- ✅ Multiple testing correction (FDR - Benjamini-Hochberg)
+- ✅ ICIR (IC stability metric)
+- ✅ Mutual information (non-linear dependencies)
+- ✅ Decay-weighted IC (30-day half-life)
+- ✅ Category-specific thresholds (crypto/politics/sports/business)
+- ✅ Dynamic weight allocation
+- ✅ Rolling IC tracker (30/90/180 days)
+- ✅ Backtest IC analyzer
+- ✅ Comprehensive tests (all passing)
+- ✅ Complete documentation
+
+**What's Pending** (Critical Integration Gaps):
+- [ ] **P0**: DynamicStrategySelector not used (wrong class in production)
+- [ ] **P0**: IC calculator not initialized in TradePlanner
+- [ ] **P0**: No signal-outcome tracking (IC has no data)
+- [ ] **P0**: No IC computation pipeline (never runs automatically)
+- [ ] **P0**: Database schema for trade outcomes
+- [ ] **P1**: Merge duplicate StrategySelector classes
+- [ ] **P1**: Enable FDR correction in production calls
+- [ ] **P2**: Enable category-specific thresholds
+
+**Current Reality**:
+- Code exists: ✅
+- Tests pass: ✅
+- Used in production: ❌ (0% integration)
+- Data pipeline: ❌ (doesn't exist)
+
+**To Enable** (after integration):
+```bash
+export USE_AGENT12_IC_ANALYSIS=true
+export AGENT12_USE_MUTUAL_INFO=true
+export AGENT12_USE_FDR_CORRECTION=true
+export AGENT12_USE_DECAY_WEIGHTING=true
+
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+```
+
+**Known Issues** (Honest Assessment):
+- ⚠️ DynamicStrategySelector created but NEVER imported (orphaned code)
+- ⚠️ Production uses different StrategySelector class (confusion)
+- ⚠️ No signal-outcome tracking (IC calculation has no data)
+- ⚠️ No IC computation job (metrics never calculated)
+- ⚠️ FDR correction implemented but never runs
+- ⚠️ Mutual information calculated but never used for decisions
+- ⚠️ 12 documentation files, 0 production integration
+- ✅ Code quality: Excellent (professional-grade implementation)
+- ✅ Validation: All tests pass (with mock data)
+
+**Integration Work Needed**: ~2 weeks
+- Week 1: Data pipeline (signal-outcome tracking, outcome store, IC computation service)
+- Week 2: Wire into TradePlanner, test, validate
+
+**Monitoring** (after integration):
+```bash
+# Check IC calculations
+tail -f logs/polytrader.log | grep "ic_calculated"
+
+# Monitor strategy selection
+tail -f logs/polytrader.log | grep "strategy_active\|strategy_disabled"
+
+# Check FDR correction
+tail -f logs/polytrader.log | grep "fdr_correction_applied"
+
+# View ICIR values
+tail -f logs/polytrader.log | grep "icir_calculated"
+
+# Check weight allocation
+tail -f logs/polytrader.log | grep "strategy_weights_calculated"
+```
+
+**Rollback**:
+```bash
+export USE_AGENT12_IC_ANALYSIS=false
+systemctl restart polytrader-api
+systemctl restart polytrader-trading-loop
+```
+
+**Documentation**: 
+- `AGENT_12_COMPLETE.md` - Now marked as "10% integrated"
+- `AGENT_12_INTEGRATION_GAPS.md` - Integration checklist (NEW)
+- `AGENT_12_ENHANCEMENTS_COMPLETE.md` - Enhancement features
+- `config/ic_analysis.yaml` - Configuration
+- `INTEGRATION_CHECKLIST_AGENTS_10_12.md` - Complete integration guide (NEW)
+
+**Production Readiness**: 10% (code excellent, integration absent)
+- Core features: 100% implemented
+- Professional enhancements: 100% implemented  
+- Data pipeline: 0% complete
+- Production integration: 0% complete
+
+**Recommendation**: Integrate after Agent 1 generates signals to test with
+
+---
+
 ## Template for New Agents
 
 ### Agent XX: [Feature Name]
@@ -1732,6 +1922,8 @@ Centralized list of all feature flags:
 | `USE_KELLY_BET_SIZING` | OFF | Agent Kelly | Advanced Kelly bet sizing | LOW |
 | `KELLY_BASE_FRACTION` | 0.25 | Agent Kelly | Base Kelly fraction multiplier | LOW |
 | N/A | ON | Agent CRO | Professional risk management (always-on) | LOW |
+| `USE_ENHANCED_EDGE_ESTIMATION` | OFF | Agent 10 | Enhanced edge calc (requires Kelly ON) | LOW |
+| `EDGE_USE_CONSERVATIVE` | ON | Agent 10 | Use conservative edge estimates | LOW |
 | `USE_AGENT12_ENHANCEMENTS` | OFF | Agent 12 | Enhanced signal validation with FDR, ICIR, MI | LOW |
 | `AGENT12_USE_MUTUAL_INFO` | ON | Agent 12 | Non-linear dependency detection | LOW |
 | `AGENT12_USE_FDR_CORRECTION` | ON | Agent 12 | Multiple testing correction | LOW |

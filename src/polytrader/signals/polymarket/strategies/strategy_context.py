@@ -16,6 +16,7 @@ from polytrader.signals.polymarket.market_conditions import MarketConditions
 if TYPE_CHECKING:
     from polytrader.analytics.factors.factor_calculator import MarketFactors
     from polytrader.analytics.ic_calculator import ICAnalysis
+    from polytrader.portfolio.strategy_context import PortfolioState
 
 
 @dataclass
@@ -75,6 +76,16 @@ class StrategyContext:
     """Available capital for new positions.
     
     Calculated as: account_equity - margin_used
+    """
+    
+    portfolio_state: Optional["PortfolioState"] = None
+    """Portfolio state for HRP-aware strategies.
+    
+    Provides visibility into category exposures, portfolio variance,
+    and rebalancing status. Strategies can use this to self-regulate
+    and avoid generating signals in crowded categories.
+    
+    Available when HRP portfolio optimization is enabled.
     """
     
     # Factor analysis enrichment (optional)
