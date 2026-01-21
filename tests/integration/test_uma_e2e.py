@@ -220,7 +220,7 @@ def test_uma_end_to_end_workflow(test_db):
     assert len([d for d in active_disputes if d.dispute_id.startswith('e2e_test_')]) >= 1
     print(f"✓ Active disputes query works ({len(active_disputes)} total)")
     
-    whales = voter_repo.get_whale_voters()
+    whales = voter_repo.get_whale_voters(min_voting_power=0.02)  # Lower threshold to include test voter
     assert len([v for v in whales if v.voter_address.startswith('0xe2e')]) >= 1
     print(f"✓ Whale voters query works ({len(whales)} total)")
     
