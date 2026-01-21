@@ -129,6 +129,7 @@ class Order(BaseModel):
     broker_order_id: Optional[str] = Field(None, description="Order ID from broker")
     error_message: Optional[str] = Field(None, description="Error message if order failed")
     idempotency_key: Optional[str] = Field(None, description="Idempotency key for safe retries")
+    strategy_id: Optional[str] = Field(None, description="Strategy/agent that created this order")
 
     @model_validator(mode="after")
     def validate_order(self) -> "Order":
@@ -211,6 +212,7 @@ class Position(BaseModel):
     entry_price: Optional[Decimal] = Field(None, gt=0, description="Average entry price")
     current_price: Optional[Decimal] = Field(None, gt=0, description="Current market price")
     updated_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Last update time (UTC)")
+    strategy_id: Optional[str] = Field(None, description="Strategy/agent that opened this position")
 
     def direction(self) -> PositionDirection:
         """Get position direction.
@@ -303,6 +305,7 @@ class Trade(BaseModel):
     fee: Decimal = Field(default=Decimal("0"), ge=0, description="Trading fee")
     timestamp: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Fill time (UTC)")
     broker_trade_id: Optional[str] = Field(None, description="Trade ID from broker")
+    strategy_id: Optional[str] = Field(None, description="Strategy/agent that executed this trade")
 
     def gross_value(self) -> Decimal:
         """Calculate gross trade value (before fees).

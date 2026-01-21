@@ -24,6 +24,8 @@ from polytrader.execution.polymarket.smart_router import SmartOrderRouter, Execu
 from polytrader.execution.polymarket.execution_quality import ExecutionQualityTracker, get_execution_quality_tracker
 from polytrader.core.latency_tracker import get_latency_tracker
 from polytrader.core.idempotency import get_idempotency_manager, IdempotencyError
+from polytrader.risk.polymarket.risk_enforcer import RiskEnforcer
+from polytrader.risk.polymarket.risk_events import get_risk_event_handler
 import hashlib
 import json
 
@@ -102,9 +104,6 @@ class PolymarketExecutionService:
         with self.latency_tracker.measure("order_execution", metadata={"order_id": order.id}):
             # Risk validation (enforce critical limits)
             try:
-                from polytrader.risk.polymarket.risk_enforcer import RiskEnforcer
-                from polytrader.risk.polymarket.risk_events import get_risk_event_handler
-                
                 # Get current equity for risk validation
                 try:
                     account = self.account_service.get_account("default")

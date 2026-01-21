@@ -129,7 +129,7 @@ class HRPTradePlanner:
             rebalance_interval=self.rebalancing_manager.rebalance_interval,
         )
     
-    def plan_trades(
+    async def plan_trades(
         self,
         account_equity: Decimal,
         max_trades: int = 10,
@@ -155,7 +155,7 @@ class HRPTradePlanner:
         """
         if not self.enable_hrp:
             # HRP disabled, use base planner
-            return self.base_planner.plan_trades(
+            return await self.base_planner.plan_trades(
                 account_equity=account_equity,
                 max_trades=max_trades,
                 min_signal_strength=min_signal_strength,
@@ -194,7 +194,7 @@ class HRPTradePlanner:
         # Step 2: Generate signals using base planner
         # Note: Base planner returns orders, we need signals for HRP
         # So we'll need to extract signals from the planner
-        base_orders = self.base_planner.plan_trades(
+        base_orders = await self.base_planner.plan_trades(
             account_equity=account_equity,
             max_trades=max_trades * 2,  # Get more candidates for HRP to optimize
             min_signal_strength=min_signal_strength,

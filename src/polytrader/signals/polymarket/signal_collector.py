@@ -194,52 +194,60 @@ class SignalCollector:
             Whale signal data or None if unavailable.
         """
         try:
+            import asyncio
             from polytrader.analytics.factors.factor_calculator import FactorCalculator
             from polytrader.data.storage import MarketRepository
             
-            # Use existing FactorCalculator
-            async with self.database.async_session() as session:
-                calc = FactorCalculator(session)
+            # Use sync session with asyncio.to_thread
+            def _get_whale_factors():
+                with self.database.session() as session:
+                    calc = FactorCalculator(session)
+                    
+                    # Get market
+                    market_repo = MarketRepository(session)
+                    market = market_repo.get(market_id)
+                    
+                    if not market:
+                        return None
+                    
+                    # Calculate factors (includes whale factors)
+                    return calc.calculate_factors(
+                        market=market,
+                        outcome_id=outcome_id,
+                        include_phase2_factors=True,
+                    )
+            
+            # Run in thread to avoid blocking
+            factors = await asyncio.to_thread(_get_whale_factors)
+            
+            if not factors:
+                return None
                 
-                # Get market
-                market_repo = MarketRepository(session)
-                market = await market_repo.get_async(market_id)
-                
-                if not market:
-                    return None
-                
-                # Calculate factors (includes whale factors)
-                factors = await calc.calculate_factors(
-                    market=market,
-                    outcome_id=outcome_id,
-                    include_phase2_factors=True,
-                )
-                
-                # Extract whale-related signals
-                # Combine multiple whale factors into a single score
-                whale_activity = factors.whale_activity_factor or 0.0
-                smart_money = factors.smart_money_factor or 0.0
-                sentiment_divergence = factors.sentiment_divergence_factor or 0.0
-                
-                # Weighted combination: activity is primary, others support
-                combined_score = (
-                    whale_activity * 0.5 +
-                    smart_money * 0.3 +
-                    sentiment_divergence * 0.2
-                )
-                
-                whale_signal = {
-                    "score": combined_score,
-                    "components": {
-                        "whale_activity": whale_activity,
-                        "smart_money": smart_money,
-                        "sentiment_divergence": sentiment_divergence,
-                    },
-                    "age_seconds": 0.0,  # Fresh calculation
-                    "timestamp": datetime.utcnow(),
-                }
-                
-                return whale_signal
+            # Extract whale-related signals
+            # Combine multiple whale factors into a single score
+            whale_activity = factors.whale_activity_factor or 0.0
+            smart_money = factors.smart_money_factor or 0.0
+            sentiment_divergence = factors.sentiment_divergence_factor or 0.0
+            
+            # Weighted combination: activity is primary, others support
+            combined_score = (
+                whale_activity * 0.5 +
+                smart_money * 0.3 +
+                sentiment_divergence * 0.2
+            )
+            
+            whale_signal = {
+                "score": combined_score,
+                "components": {
+                    "whale_activity": whale_activity,
+                    "smart_money": smart_money,
+                    "sentiment_divergence": sentiment_divergence,
+                },
+                "age_seconds": 0.0,  # Fresh calculation
+                "timestamp": datetime.utcnow(),
+            }
+            
+            return whale_signal
                 
         except Exception as e:
             self.logger.error("whale_signal_collection_failed", error=str(e))

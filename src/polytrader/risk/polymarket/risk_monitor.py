@@ -222,3 +222,38 @@ class RiskMonitor:
             logger.warning("risk_threshold_alerts", alerts=alerts, account_id=self.account_id)
 
         return metrics, alerts
+
+    def get_recent_violations(self, hours: int = 24) -> list[dict]:
+        """Get recent risk violations.
+
+        Args:
+            hours: Number of hours to look back.
+
+        Returns:
+            List of violation dictionaries.
+        """
+        from polytrader.risk.polymarket.risk_auditor import RiskAuditor
+
+        auditor = RiskAuditor(
+            policy_manager=self.policy_manager,
+            risk_enforcer=self.risk_enforcer,
+            database=self.database,
+            account_id=self.account_id,
+        )
+
+        report = auditor.audit_system()
+
+        # Convert findings to violations
+        violations = [
+            {
+                "type": finding.type,
+                "severity": finding.severity,
+                "description": finding.description,
+                "position_id": finding.position_id,
+                "market_id": finding.market_id,
+                "timestamp": datetime.utcnow().isoformat(),
+            }
+            for finding in report.findings
+        ]
+
+        return violations

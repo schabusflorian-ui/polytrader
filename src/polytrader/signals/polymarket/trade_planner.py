@@ -47,6 +47,7 @@ class TradePlanner:
     def __init__(
         self,
         database: Optional[Database] = None,
+        event_bus: Optional["EventBus"] = None,
         use_new_framework: bool = True,
         enable_factor_analysis: bool = True,
         enable_hrp: bool = False,
@@ -58,6 +59,7 @@ class TradePlanner:
 
         Args:
             database: Database instance (uses global if None).
+            event_bus: Event bus for publishing events (uses global if None).
             use_new_framework: Whether to use new strategy framework (default: True).
                 Set to False for backward compatibility with old signal generator.
             enable_factor_analysis: Enable factor analysis enrichment (default: True).
@@ -67,6 +69,7 @@ class TradePlanner:
             orderbook_analyzer: Optional OrderbookAnalyzer instance for microstructure signals.
         """
         self.database = database or get_database()
+        self.event_bus = event_bus
         self.market_filter = MarketFilter(database)
         self.enable_factor_analysis = enable_factor_analysis
         self.enable_hrp = enable_hrp
@@ -253,10 +256,12 @@ class TradePlanner:
                 from polytrader.signals.polymarket.signal_collector import SignalCollector
                 from polytrader.signals.polymarket.signal_fusion_engine import SignalFusionEngine
                 from polytrader.signals.polymarket.signal_registry import SignalRegistry
+                from polytrader.signals.polymarket.regime_detector import RegimeDetector
                 from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
                 from polytrader.data.intelligence.analyzer import IntelligenceAnalyzer
                 
                 self.signal_registry = SignalRegistry()
+                self.regime_detector = RegimeDetector(database=self.database)
                 self.orderbook_analyzer = OrderbookAnalyzer(database=self.database)
                 self.intelligence_analyzer = IntelligenceAnalyzer(database=self.database)
                 
@@ -269,7 +274,8 @@ class TradePlanner:
                     registry=self.signal_registry,
                     collector=self.signal_collector,
                     database=self.database,
-                    event_bus=None,  # Will use global event bus if available
+                    regime_detector=self.regime_detector,
+                    event_bus=self.event_bus,
                 )
                 logger.info(
                     "unified_signals_enabled",
@@ -363,7 +369,7 @@ class TradePlanner:
         
         return filtered
 
-    def plan_trades(
+    async def plan_trades(
         self,
         account_equity: Decimal,
         max_trades: int = 10,
@@ -441,7 +447,7 @@ class TradePlanner:
         logger.info("markets_after_all_filters", count=len(markets))
 
         if self.use_new_framework:
-            return self._plan_trades_new_framework(
+            return await self._plan_trades_new_framework(
                 markets=markets,
                 account_equity=account_equity,
                 max_trades=max_trades,
@@ -455,7 +461,7 @@ class TradePlanner:
                 min_signal_strength=min_signal_strength,
             )
 
-    def _plan_trades_new_framework(
+    async def _plan_trades_new_framework(
         self,
         markets: list[Market],
         account_equity: Decimal,
@@ -603,13 +609,10 @@ class TradePlanner:
                     unified_signals_list = []
                     for outcome in market.outcomes:
                         try:
-                            import asyncio
-                            unified_signal = asyncio.run(
-                                self.signal_fusion_engine.generate_unified_signal(
-                                    market_id=market.id,
-                                    outcome_id=outcome.id,
-                                    timeout_ms=750,
-                                )
+                            unified_signal = await self.signal_fusion_engine.generate_unified_signal(
+                                market_id=market.id,
+                                outcome_id=outcome.id,
+                                timeout_ms=750,
                             )
                             if unified_signal and unified_signal.is_actionable():
                                 unified_signals_list.append(unified_signal)

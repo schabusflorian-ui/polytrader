@@ -59,6 +59,7 @@ class RiskEnforcer:
         policy_manager: Optional[RiskPolicyManager] = None,
         database: Optional[Database] = None,
         risk_manager: Optional["PolymarketRiskManager"] = None,
+        use_dynamic_limits: bool = True,
     ):
         """Initialize risk enforcer.
 
@@ -66,10 +67,18 @@ class RiskEnforcer:
             policy_manager: Risk policy manager (creates default if None).
             database: Database instance (uses global if None).
             risk_manager: Existing risk manager (for compatibility).
+            use_dynamic_limits: Whether to use regime-aware dynamic limits (default: True).
         """
         self.policy_manager = policy_manager or RiskPolicyManager()
         self.database = database or get_database()
         self.risk_manager = risk_manager
+        self.use_dynamic_limits = use_dynamic_limits
+        
+        # Initialize dynamic limit adjuster if enabled
+        self.dynamic_limit_adjuster = None
+        if use_dynamic_limits:
+            from polytrader.risk.polymarket.dynamic_limits import DynamicLimitAdjuster
+            self.dynamic_limit_adjuster = DynamicLimitAdjuster(policy_manager=self.policy_manager)
 
     def validate_order(
         self,

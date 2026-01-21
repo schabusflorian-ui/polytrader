@@ -95,6 +95,7 @@ class TradingOrchestrator:
         # Initialize TradePlanner with unified signals and orderbook analyzer
         self.trade_planner = TradePlanner(
             database=self.database,
+            event_bus=self.event_bus,
             enable_unified_signals=self.settings.use_unified_signals,
             orderbook_analyzer=self.orderbook_analyzer,
         )

@@ -594,8 +594,17 @@ weight_allocation:
 - [ ] Pull Request created and merged
 - [ ] Week 1 paper trading validation
 - [ ] Threshold re-tuning with real production data
-- [ ] Frontend SystemicRiskNetwork component deployment (optional)
-- [ ] Correlation arbitrage strategy implementation (Agent 03)
+- [ ] Remove duplicate nonlinear_correlation.py module (cleanup)
+- [ ] Integrate or remove tail_dependency.py (currently orphaned - not used in production)
+- [ ] Wire SystemicRiskNetwork component to RiskManagement page
+- [ ] Validate with historical data (measure actual drawdown reduction)
+
+**Known Issues** (Honest Assessment):
+- ⚠️ Tail dependency module exists but NOT integrated (435 lines of orphaned code)
+- ⚠️ Non-linear correlation duplicated between nonlinear_correlation.py and correlation_estimator.py
+- ⚠️ SystemicRiskNetwork.tsx component exists but not imported in app
+- ✅ FIXED: Correlation monitor now auto-starts (was not starting before)
+- ✅ FIXED: Systemic risk API endpoints now implemented
 
 **To Enable**:
 ```bash

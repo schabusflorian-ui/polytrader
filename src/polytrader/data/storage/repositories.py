@@ -913,6 +913,22 @@ class TradeRepository:
         """
         return self.session.query(TradeModel).filter(TradeModel.order_id == order_id).all()
 
+    def get_all(self) -> list[TradeModel]:
+        """Get all trades.
+
+        Returns:
+            List of trade models.
+        """
+        return self.session.query(TradeModel).all()
+
+    def get_all_trades(self) -> list[TradeModel]:
+        """Get all trades (alias for compatibility).
+
+        Returns:
+            List of trade models.
+        """
+        return self.get_all()
+
 
 class SignalRepository:
     """Repository for signal operations."""
