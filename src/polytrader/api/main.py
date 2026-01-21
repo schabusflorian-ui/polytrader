@@ -178,7 +178,7 @@ app.include_router(strategy_control.router, prefix="/api/strategy-control", tags
 app.include_router(data.router, prefix="/api/data", tags=["data"])
 app.include_router(performance.router, prefix="/api/performance", tags=["performance"])
 app.include_router(testing.router, prefix="/api/testing", tags=["testing"])
-app.include_router(uma.router)
+app.include_router(uma.router, prefix="/api/uma", tags=["uma"])
 app.include_router(notifications.router, prefix="/api/notifications", tags=["notifications"])
 app.include_router(alerts.router, prefix="/api/alerts", tags=["alerts"])
 app.include_router(accounts.router, prefix="/api/accounts", tags=["accounts"])
