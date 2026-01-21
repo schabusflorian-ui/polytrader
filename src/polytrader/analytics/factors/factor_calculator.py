@@ -40,6 +40,7 @@ from polytrader.analytics.factors.sentiment_divergence import SentimentDivergenc
 from polytrader.analytics.factors.crowding_detector import CrowdingDetector
 from polytrader.analytics.factors.smart_money_momentum import SmartMoneyMomentumCalculator
 from polytrader.analytics.factors.tier_performance import TierPerformanceAnalyzer
+from polytrader.data.storage.models import MarketMetricsModel
 
 logger = get_logger(__name__)
 
