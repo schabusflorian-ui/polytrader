@@ -115,6 +115,18 @@ class TradePlanner:
                 )
                 self.factor_service = None
         
+        # Initialize UMA signal service if enabled
+        self.uma_signal_service = None
+        self.enable_uma_signals = os.environ.get("USE_UMA_RESOLUTION_INTELLIGENCE", "false").lower() == "true"
+        if self.enable_uma_signals:
+            try:
+                from polytrader.data.uma.signal_generator import UMASignalService, UMASignalGenerator
+                self.uma_signal_service = UMASignalService(UMASignalGenerator())
+                logger.info("uma_signal_service_enabled")
+            except Exception as e:
+                logger.warning("uma_signal_service_initialization_failed", error=str(e))
+                self.uma_signal_service = None
+        
         # Initialize HRP components if enabled
         if enable_hrp:
             try:
@@ -213,9 +225,9 @@ class TradePlanner:
                 IntegratedStrategyEvaluator,
             )
             
-            # Initialize Kelly engine if feature flag is enabled
+            # Initialize Kelly engine (enabled by default for Agent 10 edge estimation)
             kelly_engine = None
-            use_kelly = os.getenv("USE_KELLY_BET_SIZING", "false").lower() == "true"
+            use_kelly = os.getenv("USE_KELLY_BET_SIZING", "true").lower() == "true"
             
             if use_kelly:
                 try:
@@ -639,6 +651,60 @@ class TradePlanner:
                             error=str(e),
                         )
                 
+                # Collect UMA signals if available
+                uma_signals_list = []
+                if self.uma_signal_service:
+                    try:
+                        from polytrader.data.storage import ResolutionRiskRepository
+                        
+                        # Get resolution risk assessment for this market
+                        with self.database.session() as session:
+                            risk_repo = ResolutionRiskRepository(session)
+                            risk_assessment = risk_repo.get_latest_for_market(market.id)
+                        
+                        if risk_assessment:
+                            # Convert to domain model
+                            from polytrader.data.uma.models import ResolutionRiskAssessment
+                            assessment = ResolutionRiskAssessment(
+                                market_id=risk_assessment.market_id,
+                                assessed_at=risk_assessment.assessed_at,
+                                dispute_probability=risk_assessment.dispute_probability,
+                                ambiguity_score=risk_assessment.ambiguity_score,
+                                controversy_level=risk_assessment.controversy_level,
+                                predicted_outcome=risk_assessment.predicted_outcome,
+                                outcome_confidence=risk_assessment.outcome_confidence,
+                                risk_factors=risk_assessment.risk_factors or [],
+                                protective_actions=risk_assessment.protective_actions or [],
+                                objectivity_score=risk_assessment.objectivity_score,
+                                measurability_score=risk_assessment.measurability_score,
+                                data_availability_score=risk_assessment.data_availability_score,
+                                precedent_score=risk_assessment.precedent_score,
+                                metadata=risk_assessment.metadata or {},
+                            )
+                            
+                            # Generate UMA signals for each outcome
+                            for outcome in market.outcomes:
+                                uma_signals = self.uma_signal_service.generate_signals_for_risk_assessment(
+                                    market_id=market.id,
+                                    outcome_id=outcome.id,
+                                    risk_assessment=assessment,
+                                    current_position=None,  # Would need to get from position repo
+                                )
+                                uma_signals_list.extend(uma_signals)
+                        
+                        if uma_signals_list:
+                            logger.debug(
+                                "uma_signals_collected",
+                                market_id=market.id,
+                                count=len(uma_signals_list),
+                            )
+                    except Exception as e:
+                        logger.warning(
+                            "uma_signal_collection_failed",
+                            market_id=market.id,
+                            error=str(e),
+                        )
+                
                 if self.enable_unified_signals and self.signal_fusion_engine:
                     # Generate unified signals for this market
                     unified_signals_list = []
@@ -679,6 +745,16 @@ class TradePlanner:
                         results,
                         orderbook_signals=orderbook_signals if orderbook_signals else None,
                     )
+                
+                # Add UMA signals to the aggregated signals
+                if uma_signals_list:
+                    aggregated_signals.extend(uma_signals_list)
+                    logger.debug(
+                        "uma_signals_added_to_aggregation",
+                        uma_signals=len(uma_signals_list),
+                        total_signals=len(aggregated_signals),
+                    )
+                
                 timings["signal_aggregation"] += time.time() - t0
 
                 # Step 6: Convert signals to orders
