@@ -441,6 +441,32 @@ class Settings(BaseSettings):
         description="Insider score threshold for flagging (0-1)",
     )
     
+    # UMA Resolution Intelligence Configuration
+    uma_risk_detection_enabled: bool = Field(
+        default=False,
+        description="Enable UMA resolution risk detection",
+    )
+    uma_enabled: bool = Field(
+        default=False,
+        description="Enable UMA monitoring service",
+    )
+    uma_polygon_rpc_url: str = Field(
+        default="https://polygon-rpc.com",
+        description="Polygon RPC URL for UMA contracts",
+    )
+    uma_ethereum_rpc_url: str = Field(
+        default="https://eth.llamarpc.com",
+        description="Ethereum RPC URL for UMA token",
+    )
+    uma_update_interval_seconds: int = Field(
+        default=60,
+        description="UMA data update interval in seconds",
+    )
+    uma_cache_ttl_seconds: int = Field(
+        default=300,
+        description="UMA data cache TTL in seconds",
+    )
+    
     # Unified Signals Configuration (HYBRID - Feature Flagged)
     use_unified_signals: bool = Field(
         default=True,  # ENABLED: 2026-01-21 - Testing in paper trading

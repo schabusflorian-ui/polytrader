@@ -11,7 +11,7 @@ from typing import Optional
 
 from polytrader.analytics.ic_calculator import TradeOutcome
 from polytrader.core.logging import get_logger
-from polytrader.data.storage import Database
+from polytrader.data.storage.database import Database
 
 logger = get_logger(__name__)
 

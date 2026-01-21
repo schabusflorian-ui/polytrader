@@ -11,11 +11,13 @@ from typing import Optional, TYPE_CHECKING
 
 from polytrader.core.account_service import AccountService
 from polytrader.core.logging import get_logger, log_state_change
-from polytrader.core.models import Account, Position
+from polytrader.core.models import Account, Position, Trade
 from polytrader.core.models_polymarket import Market, MarketStatus, Outcome
 from polytrader.data.polymarket import GammaClient
 from polytrader.data.storage import Database, MarketRepository, OutcomeRepository, PositionRepository, get_database
 from polytrader.data.storage.models import PositionModel
+from polytrader.orchestration.outcome_tracker import get_outcome_tracker
+from datetime import datetime
 
 if TYPE_CHECKING:
     from polytrader.risk.polymarket.bet_sizing_interface import BetSizingEngine
@@ -213,6 +215,44 @@ class ResolutionMonitor:
                             bet_id=f"{market_id}_{position.outcome_id}",
                             error=str(e),
                             continuing_without_kelly_update=True,
+                        )
+                
+                # Record outcome for Agent 10 & 12 (adaptive learning & IC analysis)
+                outcome_tracker = get_outcome_tracker()
+                if outcome_tracker is not None:
+                    try:
+                        # Create Trade object for outcome recording
+                        trade = Trade(
+                            id=f"trade_{position.id}",
+                            market_id=market_id,
+                            outcome_id=position.outcome_id or "",
+                            entry_price=position.entry_price,
+                            exit_price=position_resolved_price,
+                            quantity=position.outcome_token_quantity,
+                            pnl=realized_pnl,
+                            exit_timestamp=datetime.utcnow(),
+                            strategy_name=getattr(position, 'strategy_name', 'unknown'),
+                        )
+                        
+                        # Record outcome (for both Agent 10 edge learning and Agent 12 IC)
+                        outcome_tracker.record_trade_outcome(
+                            trade=trade,
+                            original_signal=None,  # TODO: Fetch from signal store
+                            position=position,
+                            edge_estimate=None,  # TODO: Fetch from position metadata
+                        )
+                        
+                        logger.debug(
+                            "outcome_recorded_for_agents",
+                            market_id=market_id,
+                            pnl=str(realized_pnl),
+                            agents=["Agent 10", "Agent 12"],
+                        )
+                    except Exception as e:
+                        logger.warning(
+                            "outcome_recording_failed",
+                            error=str(e),
+                            market_id=market_id,
                         )
 
                 # Mark position for deletion

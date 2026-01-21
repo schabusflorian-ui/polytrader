@@ -34,6 +34,12 @@ from polytrader.orchestration.live_performance_monitor import AlertThresholds
 # Risk monitoring system
 from polytrader.execution.risk_monitoring import PositionMonitoringService
 
+# Agent 10 & 12 integration
+from polytrader.orchestration.outcome_tracker import OutcomeTracker, initialize_outcome_tracker
+from polytrader.orchestration.ic_computation_service import ICComputationService, initialize_ic_service
+from polytrader.data.storage.outcome_store import OutcomeStore, initialize_outcome_store
+from polytrader.analytics.ic_calculator import ICCalculator
+
 if TYPE_CHECKING:
     from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
     from polytrader.data.intelligence import IntelligenceOrchestrator
@@ -140,6 +146,9 @@ class TradingOrchestrator:
         )
         logger.info("strategy_health_monitor_initialized")
 
+        # Initialize Agent 10 & 12 infrastructure
+        self._initialize_agent_infrastructure()
+
         # State tracking
         self.running = False
         self.loop_interval = self.settings.trading_loop_interval_seconds
@@ -228,6 +237,73 @@ class TradingOrchestrator:
         )
         
         return system
+    
+    def _initialize_agent_infrastructure(self) -> None:
+        """Initialize Agent 10 (Edge Estimation) & Agent 12 (IC Analysis) infrastructure.
+        
+        Sets up:
+        - Outcome store for recording trade results
+        - Outcome tracker for both agents
+        - IC computation service for Agent 12
+        """
+        try:
+            # Initialize outcome store (Agent 12)
+            self.outcome_store = initialize_outcome_store(self.database)
+            logger.info("outcome_store_initialized")
+            
+            # Initialize IC calculator (Agent 12)
+            self.ic_calculator = ICCalculator(
+                min_samples=80,
+                strong_ic_threshold=0.08,
+                weak_ic_threshold=0.03,
+            )
+            logger.info("ic_calculator_initialized")
+            
+            # Initialize IC computation service (Agent 12)
+            self.ic_service = initialize_ic_service(
+                database=self.database,
+                ic_calculator=self.ic_calculator,
+                outcome_store=self.outcome_store,
+            )
+            logger.info("ic_computation_service_initialized")
+            
+            # Initialize outcome tracker (Agent 10 & 12)
+            # Get Kelly engine from trade planner
+            kelly_engine = None
+            if hasattr(self.trade_planner, 'kelly_engine'):
+                kelly_engine = self.trade_planner.kelly_engine
+            
+            self.outcome_tracker = initialize_outcome_tracker(
+                kelly_engine=kelly_engine,
+                ic_outcome_store=self.outcome_store,
+            )
+            logger.info(
+                "outcome_tracker_initialized",
+                edge_tracking=kelly_engine is not None,
+                ic_tracking=True,
+            )
+            
+            # Schedule daily IC computation (Agent 12)
+            self.scheduler.add_daily_task(
+                task_id="ic_computation",
+                coro=self.ic_service.compute_all_strategy_ic,
+                hour=2,  # 2 AM UTC
+                minute=0,
+            )
+            logger.info("ic_computation_scheduled_daily", time="02:00 UTC")
+            
+            logger.info("agent_infrastructure_initialized", agents=["Agent 10", "Agent 12"])
+            
+        except Exception as e:
+            logger.error(
+                "agent_infrastructure_initialization_failed",
+                error=str(e),
+                hint="Agents 10 & 12 will not function correctly",
+            )
+            # Set to None so we don't try to use them
+            self.outcome_store = None
+            self.outcome_tracker = None
+            self.ic_service = None
 
     async def _on_startup(self) -> None:
         """Startup callback."""
@@ -629,9 +705,8 @@ class TradingOrchestrator:
                 # Fallback to default if account not found
                 account_equity = Decimal("10000")
 
-            # Plan trades (runs in thread since it's sync)
-            orders = await asyncio.to_thread(
-                self.trade_planner.plan_trades,
+            # Plan trades (async call with unified signals support)
+            orders = await self.trade_planner.plan_trades(
                 account_equity=account_equity,
                 max_trades=10,
                 min_signal_strength=0.6,

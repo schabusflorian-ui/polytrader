@@ -11,8 +11,7 @@ from decimal import Decimal
 from typing import Optional
 
 from polytrader.core.logging import get_logger
-from polytrader.core.models import Trade, Position
-from polytrader.signals.polymarket.signal_models import Signal
+from polytrader.core.models import Trade, Position, Signal
 
 logger = get_logger(__name__)
 
