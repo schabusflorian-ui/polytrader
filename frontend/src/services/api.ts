@@ -27,6 +27,76 @@ export const api = {
     fetchAPI<any>(`/strategies/${name}/performance`),
   getStrategyHealth: (name: string) => fetchAPI<any>(`/strategies/${name}/health`),
 
+  // Strategy Analytics
+  getStrategyPerformanceHistory: (
+    name: string,
+    params?: {
+      interval?: 'hour' | 'day' | 'week'
+      days_back?: number
+      metric?: 'win_rate' | 'pnl' | 'sharpe'
+    }
+  ) => {
+    const query = new URLSearchParams()
+    if (params?.interval) query.append('interval', params.interval)
+    if (params?.days_back) query.append('days_back', params.days_back.toString())
+    if (params?.metric) query.append('metric', params.metric)
+    return fetchAPI<any[]>(`/strategy-analytics/${name}/performance-history?${query.toString()}`)
+  },
+  getStrategyExecutionTimeline: (name: string, params?: { days_back?: number; include_errors?: boolean }) => {
+    const query = new URLSearchParams()
+    if (params?.days_back) query.append('days_back', params.days_back.toString())
+    if (params?.include_errors !== undefined) query.append('include_errors', params.include_errors.toString())
+    return fetchAPI<any[]>(`/strategy-analytics/${name}/execution-timeline?${query.toString()}`)
+  },
+  getStrategyRegimePerformance: (name: string) =>
+    fetchAPI<any[]>(`/strategy-analytics/${name}/market-regime-performance`),
+  getStrategySignalLifecycle: (name: string, params?: { days_back?: number; limit?: number }) => {
+    const query = new URLSearchParams()
+    if (params?.days_back) query.append('days_back', params.days_back.toString())
+    if (params?.limit) query.append('limit', params.limit.toString())
+    return fetchAPI<any[]>(`/strategy-analytics/${name}/signals/lifecycle?${query.toString()}`)
+  },
+  getStrategySignalQuality: (name: string) =>
+    fetchAPI<any>(`/strategy-analytics/${name}/signals/quality-metrics`),
+  getStrategyLiveStatus: (name: string) =>
+    fetchAPI<any>(`/strategy-analytics/${name}/live-status`),
+  compareStrategies: (strategyNames: string[], params?: { days_back?: number }) => {
+    const query = new URLSearchParams()
+    query.append('strategy_names', strategyNames.join(','))
+    if (params?.days_back) query.append('days_back', params.days_back.toString())
+    return fetchAPI<any[]>(`/strategy-analytics/compare?${query.toString()}`)
+  },
+
+  // Strategy Control
+  enableStrategy: (name: string, reason?: string) =>
+    fetchAPI<any>(`/strategy-control/${name}/enable`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  disableStrategy: (name: string, reason: string) =>
+    fetchAPI<any>(`/strategy-control/${name}/disable`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  updateStrategyParameters: (name: string, parameters: any, validationMode: 'strict' | 'lenient' = 'strict') =>
+    fetchAPI<any>(`/strategy-control/${name}/parameters`, {
+      method: 'PUT',
+      body: JSON.stringify({ parameters, validation_mode: validationMode }),
+    }),
+  setStrategyRiskLimits: (name: string, limits: any) =>
+    fetchAPI<any>(`/strategy-control/${name}/risk-limits`, {
+      method: 'PUT',
+      body: JSON.stringify(limits),
+    }),
+  getStrategyRiskLimits: (name: string) =>
+    fetchAPI<any>(`/strategy-control/${name}/risk-limits`),
+  resetCircuitBreaker: (name: string) =>
+    fetchAPI<any>(`/strategy-control/${name}/circuit-breaker/reset`, {
+      method: 'POST',
+    }),
+  getStrategyControlStatus: (name: string) =>
+    fetchAPI<any>(`/strategy-control/${name}/status`),
+
   // Data
   getMarkets: (params?: { status?: string; category?: string; limit?: number }) => {
     const query = new URLSearchParams()

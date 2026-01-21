@@ -1,0 +1,339 @@
+"""
+Momentum Value Strategy for Agent 01.
+
+Identifies markets where price is trending strongly toward resolution
+but hasn't fully converged yet (still value remaining).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional
+
+import pandas as pd
+
+from polytrader.core.logging import get_logger
+from polytrader.core.models import Signal
+from polytrader.core.types import SignalDirection
+from polytrader.risk.polymarket.edge_calculator import EdgeCalculator
+from polytrader.risk.polymarket.enhanced_edge_calculator import EnhancedEdgeCalculator
+from polytrader.risk.polymarket.edge_estimation_models import EdgeContext
+from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
+from polytrader.signals.polymarket.strategies.market_data import MarketData
+from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
+from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
+from polytrader.signals.polymarket.strategies.orderbook_integration_mixin import OrderbookIntegrationMixin
+from polytrader.ml.features import FeatureExtractor
+from polytrader.ml.category_priors import CategoryPriorCalculator
+
+logger = get_logger(__name__)
+
+
+class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
+    """Momentum value strategy - ride the trend with positive expected value.
+    
+    Strategy Logic:
+    1. Detect strong momentum in price movement
+    2. Verify momentum is supported by volume (not just noise)
+    3. Estimate where price is heading based on momentum
+    4. Enter if current price < estimated target (still value left)
+    5. Exit signal when momentum weakens or target reached
+    
+    Example:
+        Market: "Will Bitcoin hit $100k?"
+        - Price moved: 40% → 55% → 68% (strong upward momentum)
+        - Volume increasing (confirmation)
+        - Momentum predicts: 75% eventual price
+        - Current: 68%
+        - Edge: 7% (75% - 68%)
+        - Signal: LONG (momentum still has room to run)
+    """
+    
+    def __init__(
+        self,
+        min_momentum_strength: float = 0.02,
+        min_momentum_consistency: float = 0.7,
+        min_volume_confirmation: float = 1.5,
+        min_edge_threshold: float = 0.05,
+        min_confidence: float = 0.65,
+        min_liquidity: Decimal = Decimal("1000"),
+        lookback_period: int = 20,
+    ):
+        """Initialize momentum value strategy.
+        
+        Args:
+            min_momentum_strength: Minimum average price change per bar.
+            min_momentum_consistency: Minimum % of moves in same direction.
+            min_volume_confirmation: Minimum volume spike vs average.
+            min_edge_threshold: Minimum edge to generate signal.
+            min_confidence: Minimum confidence in estimate.
+            min_liquidity: Minimum market liquidity.
+            lookback_period: Bars to analyze for momentum.
+        """
+        self.min_momentum_strength = min_momentum_strength
+        self.min_momentum_consistency = min_momentum_consistency
+        self.min_volume_confirmation = min_volume_confirmation
+        self.min_edge_threshold = min_edge_threshold
+        self.min_confidence = min_confidence
+        self.min_liquidity = min_liquidity
+        self.lookback_period = lookback_period
+        
+        self.edge_calculator = EdgeCalculator(min_edge_threshold=min_edge_threshold)
+        self.feature_extractor = FeatureExtractor(lookback_period=lookback_period)
+        
+        # Initialize orderbook analyzer
+        self.init_orderbook_analyzer()
+        
+        # Try to use enhanced edge calculator
+        try:
+            self.enhanced_edge_calculator = EnhancedEdgeCalculator(
+                min_edge_threshold=min_edge_threshold,
+            )
+            self._use_enhanced_edge = True
+        except Exception as e:
+            logger.warning("failed_to_init_enhanced_edge_calculator", error=str(e))
+            self.enhanced_edge_calculator = None
+            self._use_enhanced_edge = False
+        
+        # Try to initialize prior calculator
+        try:
+            self.prior_calculator = CategoryPriorCalculator()
+        except Exception as e:
+            logger.warning("failed_to_initialize_prior_calculator", error=str(e))
+            self.prior_calculator = None
+    
+    @property
+    def name(self) -> str:
+        return "momentum_value_strategy"
+    
+    @property
+    def version(self) -> str:
+        return "1.0.0"
+    
+    def analyze(
+        self,
+        market,
+        market_data: MarketData,
+        context: StrategyContext,
+    ) -> StrategyResult:
+        """Analyze market for momentum value opportunities.
+        
+        Args:
+            market: Market instance.
+            market_data: Market data.
+            context: Strategy context.
+        
+        Returns:
+            StrategyResult with signals or reasons for no signal.
+        """
+        # Check liquidity
+        if market.liquidity and market.liquidity < self.min_liquidity:
+            return StrategyResult.no_signal(
+                "insufficient_liquidity",
+                metadata={"liquidity": float(market.liquidity)},
+            )
+        
+        # Need OHLCV data for momentum analysis
+        if market_data.ohlcv is None or len(market_data.ohlcv) < self.lookback_period:
+            return StrategyResult.no_signal(
+                "insufficient_data",
+                metadata={"bars": len(market_data.ohlcv) if market_data.ohlcv is not None else 0},
+            )
+        
+        signals = []
+        
+        # Analyze each outcome
+        for outcome in market_data.outcomes:
+            if outcome.price <= 0 or outcome.price >= 1:
+                continue
+            
+            current_price = float(outcome.price)
+            
+            # Extract features
+            try:
+                features = self.feature_extractor.extract(
+                    market=market,
+                    outcome=outcome,
+                    market_data=market_data,
+                    current_price=current_price,
+                )
+            except Exception as e:
+                logger.warning(
+                    "feature_extraction_failed",
+                    error=str(e),
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                )
+                continue
+            
+            # Check momentum conditions
+            if features.momentum_strength is None or features.momentum_consistency is None:
+                continue
+            
+            # 1. Check momentum strength
+            if abs(features.momentum_strength) < self.min_momentum_strength:
+                continue
+            
+            # 2. Check momentum consistency
+            if features.momentum_consistency < self.min_momentum_consistency:
+                continue
+            
+            # 3. Check volume confirmation (if available)
+            if features.volume_spike is not None:
+                if features.volume_spike < self.min_volume_confirmation:
+                    continue
+            
+            # 4. Estimate target price based on momentum
+            target_price = self._estimate_momentum_target(
+                current_price=current_price,
+                features=features,
+                market_data=market_data,
+            )
+            
+            # 5. Calculate edge
+            edge_calc = self.edge_calculator.calculate_edge(
+                strategy_probability=target_price,
+                market_price=Decimal(str(current_price)),
+                direction=SignalDirection.LONG if features.momentum_strength > 0 else SignalDirection.SHORT,
+            )
+            
+            if not edge_calc.is_value_bet:
+                continue
+            
+            # 6. Calculate confidence
+            confidence = self._calculate_confidence(features)
+            
+            # Generate signal direction first
+            signal_direction = SignalDirection.LONG if features.momentum_strength > 0 else SignalDirection.SHORT
+            
+            # Adjust confidence based on orderbook
+            confidence = self.adjust_confidence_by_orderbook(
+                confidence,
+                market.id,
+                outcome.id,
+                signal_direction.value,
+            )
+            
+            if confidence < self.min_confidence:
+                continue
+            
+            # Check orderbook execution quality
+            if self.should_skip_by_orderbook(market.id, outcome.id):
+                continue
+            
+            signal = Signal(
+                market_id=market.id,
+                outcome_id=outcome.id,
+                direction=signal_direction,
+                strength=min(1.0, abs(edge_calc.edge) * 5),  # Scale edge to strength
+                source=self.name,
+                metadata={
+                    "momentum_strength": features.momentum_strength,
+                    "momentum_consistency": features.momentum_consistency,
+                    "target_price": target_price,
+                    "current_price": current_price,
+                    "edge": edge_calc.edge,
+                    "edge_pct": edge_calc.edge_percentage,
+                    "expected_value": edge_calc.expected_value,
+                    "confidence": confidence,
+                    "volume_spike": features.volume_spike,
+                },
+            )
+            
+            signals.append(signal)
+            
+            logger.info(
+                "momentum_value_signal",
+                market_id=market.id,
+                outcome_id=outcome.id,
+                direction=signal_direction.value,
+                target=target_price,
+                current=current_price,
+                edge=edge_calc.edge,
+                confidence=confidence,
+            )
+        
+        if signals:
+            return StrategyResult.with_signals(signals)
+        
+        return StrategyResult.no_signal("no_momentum_opportunities")
+    
+    def _estimate_momentum_target(
+        self,
+        current_price: float,
+        features,
+        market_data: MarketData,
+    ) -> float:
+        """Estimate where momentum will take the price.
+        
+        Args:
+            current_price: Current market price.
+            features: Extracted features.
+            market_data: Market data.
+        
+        Returns:
+            Estimated target price (0-1).
+        """
+        # Start with current price
+        target = current_price
+        
+        # Project momentum forward
+        # Assume momentum continues for 50% of remaining time/distance
+        if features.momentum_strength > 0:
+            # Upward momentum
+            distance_to_top = 1.0 - current_price
+            projection = features.momentum_strength * 10  # Scale up
+            target += min(distance_to_top * 0.5, projection)
+        else:
+            # Downward momentum
+            distance_to_bottom = current_price
+            projection = abs(features.momentum_strength) * 10
+            target -= min(distance_to_bottom * 0.5, projection)
+        
+        # Apply category prior if available
+        if self.prior_calculator and market_data.market.category:
+            try:
+                target = self.prior_calculator.adjust_probability(
+                    strategy_prob=target,
+                    category=market_data.market.category,
+                    alpha=0.8,  # 80% weight to momentum estimate
+                )
+            except Exception:
+                pass
+        
+        # Clamp to valid range
+        return max(0.01, min(0.99, target))
+    
+    def _calculate_confidence(self, features) -> float:
+        """Calculate confidence in momentum signal.
+        
+        Args:
+            features: Extracted features.
+        
+        Returns:
+            Confidence score (0-1).
+        """
+        confidence = 0.5  # Base confidence
+        
+        # Boost for strong momentum
+        if features.momentum_strength is not None:
+            confidence += min(0.2, abs(features.momentum_strength) * 5)
+        
+        # Boost for consistent momentum
+        if features.momentum_consistency is not None:
+            confidence += (features.momentum_consistency - 0.5) * 0.4
+        
+        # Boost for volume confirmation
+        if features.volume_spike is not None and features.volume_spike > 2.0:
+            confidence += 0.1
+        
+        # Boost for low volatility (more predictable)
+        if features.price_volatility is not None and features.price_volatility < 0.05:
+            confidence += 0.1
+        
+        # Penalty for close to expiry (less time for momentum to play out)
+        if features.time_to_close_hours is not None and features.time_to_close_hours < 12:
+            confidence *= 0.9
+        
+        return min(1.0, confidence)

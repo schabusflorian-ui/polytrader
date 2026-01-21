@@ -7,7 +7,7 @@ Monitors market resolutions and calculates realized P&L.
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
 from polytrader.core.account_service import AccountService
 from polytrader.core.logging import get_logger, log_state_change
@@ -17,22 +17,32 @@ from polytrader.data.polymarket import GammaClient
 from polytrader.data.storage import Database, MarketRepository, OutcomeRepository, PositionRepository, get_database
 from polytrader.data.storage.models import PositionModel
 
+if TYPE_CHECKING:
+    from polytrader.risk.polymarket.bet_sizing_interface import BetSizingEngine
+
 logger = get_logger(__name__)
 
 
 class ResolutionMonitor:
     """Service for monitoring market resolutions and settling positions."""
 
-    def __init__(self, database: Optional[Database] = None, gamma_client: Optional[GammaClient] = None) -> None:
+    def __init__(
+        self, 
+        database: Optional[Database] = None, 
+        gamma_client: Optional[GammaClient] = None,
+        kelly_engine: Optional["BetSizingEngine"] = None,
+    ) -> None:
         """Initialize resolution monitor.
 
         Args:
             database: Database instance (uses global if None).
             gamma_client: Gamma API client (creates new if None).
+            kelly_engine: Kelly bet sizing engine for learning from outcomes (optional).
         """
         self.database = database or get_database()
         self.gamma_client = gamma_client or GammaClient()
         self.account_service = AccountService(database=self.database)
+        self.kelly_engine = kelly_engine
 
     def check_market_resolution(self, market_id: str) -> bool:
         """Check if a market has resolved and process settlement.
@@ -169,6 +179,41 @@ class ResolutionMonitor:
                     realized_pnl=str(realized_pnl),
                     cash_credit=str(cash_credit),
                 )
+                
+                # Notify Kelly engine of bet settlement (for learning loop)
+                if self.kelly_engine and position.outcome_id:
+                    try:
+                        bet_id = f"{market_id}_{position.outcome_id}"
+                        closing_price = position_resolved_price
+                        was_profitable = position_outcome.is_winning and position.entry_price < closing_price
+                        
+                        # Calculate return
+                        if position.entry_price and position.entry_price > 0:
+                            final_return = float((closing_price - position.entry_price) / position.entry_price)
+                        else:
+                            final_return = 0.0
+                        
+                        self.kelly_engine.update_bet_settlement(
+                            bet_id=bet_id,
+                            closing_price=closing_price,
+                            was_profitable=was_profitable,
+                            final_return=final_return,
+                        )
+                        
+                        logger.info(
+                            "kelly_settlement_updated",
+                            bet_id=bet_id,
+                            closing_price=str(closing_price),
+                            was_profitable=was_profitable,
+                            final_return=f"{final_return:.4f}",
+                        )
+                    except Exception as e:
+                        logger.warning(
+                            "kelly_settlement_failed",
+                            bet_id=f"{market_id}_{position.outcome_id}",
+                            error=str(e),
+                            continuing_without_kelly_update=True,
+                        )
 
                 # Mark position for deletion
                 position_ids_to_delete.append(position.id)

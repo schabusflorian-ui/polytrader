@@ -19,7 +19,7 @@ from typing import Optional
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Position, Signal
-from polytrader.core.models_polymarket import Market
+from polytrader.core.models_polymarket import Market, OrderbookSnapshot
 from polytrader.core.types import SignalDirection
 from polytrader.risk.polymarket.edge_calculator import EdgeCalculator, EdgeCalculation
 from polytrader.risk.polymarket.tail_risk import TailRiskCalculator, TailRiskMetrics
@@ -127,6 +127,7 @@ class IntegratedStrategyEvaluator:
         entry_price: Decimal,
         current_positions: Optional[dict[str, Position]] = None,
         account_equity: Optional[Decimal] = None,
+        orderbook: Optional["OrderbookSnapshot"] = None,
     ) -> IntegratedStrategyEvaluation:
         """Evaluate a strategy signal with all integrated features.
         
@@ -145,6 +146,7 @@ class IntegratedStrategyEvaluator:
             entry_price: Expected entry price.
             current_positions: Optional current positions for portfolio analysis.
             account_equity: Optional account equity for position sizing.
+            orderbook: Optional orderbook snapshot for liquidity analysis.
         
         Returns:
             IntegratedStrategyEvaluation with complete analysis.
@@ -185,6 +187,7 @@ class IntegratedStrategyEvaluator:
                     current_positions=current_positions or {},
                     entry_price=entry_price,
                     win_probability=edge_calc.strategy_probability,  # Use edge-corrected probability
+                    orderbook=orderbook,  # Pass orderbook for liquidity analysis
                 )
                 
                 # Get Kelly sizing result

@@ -25,6 +25,10 @@ from polytrader.signals.polymarket.orderbook_analyzer import (
     FlowToxicity,
     HiddenOrderSignal,
 )
+from polytrader.signals.polymarket.orderbook_proxy import (
+    OHLCVOrderbookProxy,
+    ProxiedOrderbookMetrics,
+)
 from polytrader.signals.polymarket.strategies.base_strategy import (
     BaseStrategy,
     Signal,
@@ -76,7 +80,21 @@ class ImbalanceReversionStrategy(BaseStrategy):
     - Toxicity spikes (informed traders entering)
     - Target profit reached (0.5-2%)
     - Stop loss (0.3%)
+    
+    OHLCV Proxy Support:
+    - Uses OHLCV bars when real orderbook unavailable
+    - Buy pressure from price+volume → imbalance proxy
+    - Volume spikes → liquidity events
+    - Confidence scoring adjusts position sizing
     """
+    
+    def __init__(self):
+        """Initialize strategy with OHLCV proxy."""
+        super().__init__()
+        self.ohlcv_proxy = OHLCVOrderbookProxy(
+            min_bars=20,
+            volume_spike_threshold=2.5,
+        )
     
     @property
     def name(self) -> str:
@@ -84,7 +102,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
     
     @property
     def version(self) -> str:
-        return "1.0.0"
+        return "1.1.0"  # Updated with OHLCV proxy support
     
     # Thresholds
     MIN_IMBALANCE_RATIO = 3.0  # Minimum for entry (3:1)
@@ -103,15 +121,94 @@ class ImbalanceReversionStrategy(BaseStrategy):
         self,
         orderbook_analyzer: Optional[OrderbookAnalyzer] = None,
         streaming_service: Optional[OrderbookStreamingService] = None,
+        use_ohlcv_proxy: bool = True,
     ):
-        """Initialize strategy."""
+        """Initialize strategy.
+        
+        Args:
+            orderbook_analyzer: Real orderbook analyzer (optional).
+            streaming_service: Orderbook streaming service (optional).
+            use_ohlcv_proxy: Enable OHLCV proxy fallback (default: True).
+        """
         self.orderbook_analyzer = orderbook_analyzer or OrderbookAnalyzer(
             streaming_service=streaming_service
         )
         self.streaming_service = streaming_service
+        self.use_ohlcv_proxy = use_ohlcv_proxy
         
         # Track active positions
         self.active_positions: dict[tuple[str, str], MicrostructureSignal] = {}
+    
+    def _get_orderbook_signals_with_fallback(
+        self,
+        market_id: str,
+        outcome_id: str,
+        ohlcv_bars: Optional[list] = None,
+    ) -> tuple[Optional[OrderbookSignals], bool]:
+        """Get orderbook signals with OHLCV proxy fallback.
+        
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+            ohlcv_bars: OHLCV bars for proxy (required if using proxy).
+            
+        Returns:
+            (orderbook_signals, is_proxy) tuple.
+        """
+        # Try real orderbook first
+        try:
+            ob_signals = self.orderbook_analyzer.analyze_order_book(market_id, outcome_id)
+            if ob_signals:
+                return ob_signals, False
+        except Exception as e:
+            logger.debug("orderbook_unavailable", error=str(e))
+        
+        # Fall back to OHLCV proxy
+        if self.use_ohlcv_proxy and ohlcv_bars and self.ohlcv_proxy:
+            try:
+                proxy_metrics = self.ohlcv_proxy.get_metrics(market_id, outcome_id, ohlcv_bars)
+                if proxy_metrics and proxy_metrics.confidence > 0.3:
+                    # Convert proxy metrics to OrderbookSignals format
+                    ob_signals = self._proxy_to_orderbook_signals(proxy_metrics)
+                    logger.info(
+                        "using_ohlcv_proxy",
+                        market_id=market_id[:16],
+                        confidence=f"{proxy_metrics.confidence:.0%}"
+                    )
+                    return ob_signals, True
+            except Exception as e:
+                logger.warning("ohlcv_proxy_failed", error=str(e))
+        
+        return None, False
+    
+    def _proxy_to_orderbook_signals(self, metrics: ProxiedOrderbookMetrics) -> OrderbookSignals:
+        """Convert OHLCV proxy metrics to OrderbookSignals format.
+        
+        Args:
+            metrics: Proxied orderbook metrics.
+            
+        Returns:
+            OrderbookSignals compatible object.
+        """
+        # Calculate imbalance ratio from buy pressure
+        # buy_pressure of 0.7 = 70% buying = 7:3 ratio = 2.33
+        imbalance_ratio = metrics.estimated_buy_pressure / (1 - metrics.estimated_buy_pressure) if metrics.estimated_buy_pressure < 0.999 else 999.0
+        
+        return OrderbookSignals(
+            market_id=metrics.market_id,
+            outcome_id=metrics.outcome_id,
+            timestamp=metrics.timestamp,
+            spread_pct=metrics.spread_percentage,
+            imbalance_ratio=imbalance_ratio,
+            total_depth=metrics.volume_ma * Decimal("2"),  # Rough estimate
+            buy_pressure=metrics.estimated_buy_pressure,
+            sell_pressure=1 - metrics.estimated_buy_pressure,
+            net_flow=metrics.estimated_buy_pressure * 2 - 1,  # Scale to -1 to 1
+            informed_score=0.5,  # Unknown from OHLCV
+            large_order_count=1 if metrics.liquidity_event else 0,
+            signal_strength=metrics.estimated_buy_pressure * 2 - 1,  # -1 to 1
+            confidence=metrics.confidence,
+        )
     
     def analyze(
         self,
@@ -143,17 +240,25 @@ class ImbalanceReversionStrategy(BaseStrategy):
             outcome_id = outcome.id
             key = (market_id, outcome_id)
             
-            # Get comprehensive microstructure analysis
-            ob_signals = self.orderbook_analyzer.analyze_order_book(market_id, outcome_id)
+            # Get comprehensive microstructure analysis (with OHLCV fallback)
+            ohlcv_bars = market_data.ohlcv_data if hasattr(market_data, 'ohlcv_data') else None
+            ob_signals, is_proxy = self._get_orderbook_signals_with_fallback(
+                market_id, outcome_id, ohlcv_bars
+            )
+            
             if not ob_signals:
                 return StrategyResult(
                     strategy_name=self.name,
                     signals=[],
                     confidence=0.0,
                     market_conditions={},
-                    metadata={"reasoning": ["No orderbook data"]},
+                    metadata={"reasoning": ["No orderbook or OHLCV data"]},
                     timestamp=datetime.utcnow()
                 )
+            
+            # Add proxy indicator to reasoning
+            if is_proxy:
+                reasoning.append(f"Using OHLCV proxy (confidence: {ob_signals.confidence:.0%})")
             
             # Check if we have an active position
             if key in self.active_positions:
@@ -221,6 +326,28 @@ class ImbalanceReversionStrategy(BaseStrategy):
         reasoning = []
         market_id = market.id
         outcome_id = outcome.id
+        
+        # 0. Market quality filters (Priority 3)
+        # Filter out illiquid/stale markets with suspicious characteristics
+        MIN_LIQUIDITY = 10000  # $10k minimum
+        MAX_SPREAD_QUALITY_PCT = 10.0  # 10% maximum spread
+        MAX_IMBALANCE_RATIO = 20.0  # Flag suspicious ratios > 20:1
+        
+        # Check minimum liquidity
+        if hasattr(market, 'liquidity') and market.liquidity is not None:
+            if float(market.liquidity) < MIN_LIQUIDITY:
+                reasoning.append(f"Liquidity too low (${float(market.liquidity):.0f} < ${MIN_LIQUIDITY})")
+                return None
+        
+        # Check spread is not absurdly wide (likely illiquid/stale)
+        if ob_signals.spread_pct > MAX_SPREAD_QUALITY_PCT:
+            reasoning.append(f"Spread absurdly wide ({ob_signals.spread_pct:.1f}% > {MAX_SPREAD_QUALITY_PCT}%) - likely stale market")
+            return None
+        
+        # Check for suspicious imbalance ratios (>20:1 suggests stale/broken orderbook)
+        if ob_signals.imbalance_ratio > MAX_IMBALANCE_RATIO:
+            reasoning.append(f"Suspicious imbalance ratio ({ob_signals.imbalance_ratio:.1f}:1 > {MAX_IMBALANCE_RATIO}:1) - likely stale orderbook")
+            return None
         
         # 1. Check time to close
         from datetime import datetime
@@ -605,6 +732,27 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         reasoning = []
         market_id = market.id
         outcome_id = outcome.id
+        
+        # 0. Market quality filters (Priority 3)
+        MIN_LIQUIDITY = 10000  # $10k minimum
+        MAX_SPREAD_QUALITY_PCT = 10.0  # 10% maximum spread
+        MAX_IMBALANCE_RATIO = 20.0  # Flag suspicious ratios > 20:1
+        
+        # Check minimum liquidity
+        if hasattr(market, 'liquidity') and market.liquidity is not None:
+            if float(market.liquidity) < MIN_LIQUIDITY:
+                reasoning.append(f"Liquidity too low (${float(market.liquidity):.0f} < ${MIN_LIQUIDITY})")
+                return None
+        
+        # Check spread is not absurdly wide
+        if ob_signals.spread_pct > MAX_SPREAD_QUALITY_PCT:
+            reasoning.append(f"Spread absurdly wide ({ob_signals.spread_pct:.1f}% > {MAX_SPREAD_QUALITY_PCT}%)")
+            return None
+        
+        # Check for suspicious imbalance ratios
+        if ob_signals.imbalance_ratio > MAX_IMBALANCE_RATIO:
+            reasoning.append(f"Suspicious imbalance ratio ({ob_signals.imbalance_ratio:.1f}:1 > {MAX_IMBALANCE_RATIO}:1)")
+            return None
         
         # 1. Check time to close
         from datetime import datetime

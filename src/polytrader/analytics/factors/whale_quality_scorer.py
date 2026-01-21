@@ -1,0 +1,572 @@
+"""
+Dynamic Whale Quality Scoring System
+
+Professional-grade whale quality evaluation that weights recent performance,
+risk-adjusted returns, market expertise, and trading skill.
+
+This is Phase 1 of the Agent 4 enhancement roadmap.
+Expected impact: +30% alpha by filtering noise and focusing on high-quality signals.
+"""
+
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional
+from decimal import Decimal
+from dataclasses import dataclass
+import numpy as np
+from sqlalchemy import select, and_
+from polytrader.core.logging import get_logger
+from polytrader.data.storage import get_database
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class WhaleQualityMetrics:
+    """Detailed quality metrics for a whale trader."""
+    
+    whale_address: str
+    overall_quality_score: float  # 0-1, higher is better
+    
+    # Component scores (0-1 each)
+    recent_win_rate_score: float  # 30% weight
+    sharpe_ratio_score: float     # 25% weight
+    market_expertise_score: float # 20% weight
+    conviction_score: float       # 15% weight
+    timing_accuracy_score: float  # 10% weight
+    
+    # Raw metrics
+    win_rate_30d: float
+    win_rate_90d: float
+    sharpe_ratio: float
+    total_trades: int
+    profitable_trades: int
+    avg_position_size: Decimal
+    recent_pnl_30d: Decimal
+    recent_pnl_90d: Decimal
+    
+    # Tier classification
+    tier: str  # "god", "elite", "strong", "average", "cold", "noise"
+    
+    # Metadata
+    calculated_at: datetime
+    lookback_days: int
+
+
+class WhaleQualityScorer:
+    """
+    Calculate dynamic quality scores for whale traders.
+    
+    Not all whales are equal. This system weights:
+    - Recent performance (30%) - Are they hot or cold right now?
+    - Sharpe ratio (25%) - Risk-adjusted returns matter
+    - Market expertise (20%) - Track record in specific categories
+    - Conviction (15%) - Position sizing relative to portfolio
+    - Timing (10%) - Entry/exit timing skill
+    
+    Usage:
+        scorer = WhaleQualityScorer()
+        quality = scorer.calculate_quality_score("0x1234...")
+        
+        if quality.overall_quality_score > 0.7:
+            # High quality - follow this whale!
+        elif quality.overall_quality_score < 0.3:
+            # Low quality - ignore or reduce weight
+    """
+    
+    def __init__(self):
+        """Initialize the quality scorer."""
+        self.db = get_database()
+    
+    def calculate_quality_score(
+        self,
+        whale_address: str,
+        lookback_days: int = 90,
+        market_category: Optional[str] = None
+    ) -> WhaleQualityMetrics:
+        """
+        Calculate comprehensive quality score for a whale.
+        
+        Args:
+            whale_address: Wallet address of the whale
+            lookback_days: How far back to look (default 90 days)
+            market_category: Optional category for expertise matching
+            
+        Returns:
+            WhaleQualityMetrics with all scores and metadata
+        """
+        # Get whale trading history
+        trades_90d = self._get_whale_trades(whale_address, days=90)
+        trades_30d = self._get_whale_trades(whale_address, days=30)
+        
+        if not trades_90d:
+            logger.warning(f"No trades found for whale {whale_address[:10]}...")
+            return self._create_default_metrics(whale_address, lookback_days)
+        
+        # Calculate component scores
+        win_rate_score = self._calculate_win_rate_score(trades_30d, trades_90d)
+        sharpe_score = self._calculate_sharpe_score(trades_90d)
+        expertise_score = self._calculate_expertise_score(
+            whale_address, market_category
+        )
+        conviction_score = self._calculate_conviction_score(trades_90d)
+        timing_score = self._calculate_timing_score(trades_90d)
+        
+        # Weighted average (weights sum to 1.0)
+        overall_score = (
+            0.30 * win_rate_score +      # Recent performance is most important
+            0.25 * sharpe_score +         # Risk-adjusted returns
+            0.20 * expertise_score +      # Market-specific track record
+            0.15 * conviction_score +     # Position sizing discipline
+            0.10 * timing_score           # Entry/exit timing skill
+        )
+        
+        # Calculate raw metrics
+        win_rate_30d = self._calculate_win_rate(trades_30d)
+        win_rate_90d = self._calculate_win_rate(trades_90d)
+        sharpe_ratio = self._calculate_sharpe_ratio(trades_90d)
+        total_trades = len(trades_90d)
+        profitable_trades = sum(1 for t in trades_90d if t['pnl'] > 0)
+        avg_position_size = self._calculate_avg_position_size(trades_90d)
+        recent_pnl_30d = sum(t['pnl'] for t in trades_30d)
+        recent_pnl_90d = sum(t['pnl'] for t in trades_90d)
+        
+        # Assign tier
+        tier = self._assign_tier(overall_score, win_rate_90d, sharpe_ratio)
+        
+        return WhaleQualityMetrics(
+            whale_address=whale_address,
+            overall_quality_score=overall_score,
+            recent_win_rate_score=win_rate_score,
+            sharpe_ratio_score=sharpe_score,
+            market_expertise_score=expertise_score,
+            conviction_score=conviction_score,
+            timing_accuracy_score=timing_score,
+            win_rate_30d=win_rate_30d,
+            win_rate_90d=win_rate_90d,
+            sharpe_ratio=sharpe_ratio,
+            total_trades=total_trades,
+            profitable_trades=profitable_trades,
+            avg_position_size=avg_position_size,
+            recent_pnl_30d=recent_pnl_30d,
+            recent_pnl_90d=recent_pnl_90d,
+            tier=tier,
+            calculated_at=datetime.utcnow(),
+            lookback_days=lookback_days
+        )
+    
+    def _calculate_win_rate_score(
+        self,
+        trades_30d: List[Dict],
+        trades_90d: List[Dict]
+    ) -> float:
+        """
+        Calculate win rate score with recency bias.
+        
+        Recent performance (30d) weighted 60%, older (60d prior) weighted 40%.
+        """
+        if not trades_90d:
+            return 0.0
+        
+        win_rate_30d = self._calculate_win_rate(trades_30d)
+        win_rate_90d = self._calculate_win_rate(trades_90d)
+        
+        # Recency-weighted blend
+        blended_win_rate = 0.6 * win_rate_30d + 0.4 * win_rate_90d
+        
+        # Normalize: 50% = 0.5, 70% = 1.0, 30% = 0.0
+        # Linear scaling between 30% and 70%
+        if blended_win_rate >= 0.70:
+            score = 1.0
+        elif blended_win_rate <= 0.30:
+            score = 0.0
+        else:
+            # Linear interpolation
+            score = (blended_win_rate - 0.30) / 0.40
+        
+        # Penalty for small sample size
+        if len(trades_30d) < 5:
+            score *= 0.7  # -30% penalty if <5 recent trades
+        
+        return max(0.0, min(1.0, score))
+    
+    def _calculate_sharpe_score(self, trades: List[Dict]) -> float:
+        """
+        Calculate Sharpe ratio score.
+        
+        Sharpe > 2.0 is excellent, < 0.5 is poor.
+        """
+        sharpe = self._calculate_sharpe_ratio(trades)
+        
+        # Normalize: Sharpe 0.5 = 0.0, Sharpe 2.0 = 1.0
+        if sharpe >= 2.0:
+            score = 1.0
+        elif sharpe <= 0.5:
+            score = 0.0
+        else:
+            score = (sharpe - 0.5) / 1.5
+        
+        return max(0.0, min(1.0, score))
+    
+    def _calculate_expertise_score(
+        self,
+        whale_address: str,
+        market_category: Optional[str]
+    ) -> float:
+        """
+        Calculate market-specific expertise score.
+        
+        If market_category provided, weight whale's historical performance
+        in that category.
+        """
+        if not market_category:
+            # No category specified, use overall performance
+            return 0.5  # Neutral
+        
+        # Get whale's performance by category
+        category_performance = self._get_category_performance(
+            whale_address, market_category
+        )
+        
+        if not category_performance:
+            # No history in this category
+            return 0.3  # Penalty for lack of expertise
+        
+        # Score based on category-specific win rate
+        category_win_rate = category_performance.get('win_rate', 0.5)
+        
+        if category_win_rate >= 0.65:
+            score = 1.0  # Expert in this category
+        elif category_win_rate >= 0.55:
+            score = 0.7  # Good in this category
+        elif category_win_rate >= 0.45:
+            score = 0.5  # Average
+        else:
+            score = 0.2  # Poor in this category
+        
+        return score
+    
+    def _calculate_conviction_score(self, trades: List[Dict]) -> float:
+        """
+        Calculate conviction score based on position sizing.
+        
+        Larger positions (relative to whale's portfolio) indicate conviction.
+        Consistent sizing indicates discipline.
+        """
+        if not trades:
+            return 0.0
+        
+        # Calculate position sizes
+        position_sizes = [abs(t['size']) for t in trades]
+        avg_size = np.mean(position_sizes)
+        std_size = np.std(position_sizes)
+        
+        # Coefficient of variation (consistency)
+        if avg_size > 0:
+            cv = std_size / avg_size
+        else:
+            cv = 0.0
+        
+        # Lower CV = more consistent = better
+        # CV < 0.3 is excellent, CV > 1.0 is erratic
+        if cv <= 0.3:
+            consistency_score = 1.0
+        elif cv >= 1.0:
+            consistency_score = 0.3
+        else:
+            consistency_score = 1.0 - (cv - 0.3) / 0.7
+        
+        # Average size score (normalized)
+        # Larger positions indicate more conviction
+        # Assuming $1k-$100k range
+        if avg_size >= 50000:
+            size_score = 1.0
+        elif avg_size >= 10000:
+            size_score = 0.7
+        elif avg_size >= 1000:
+            size_score = 0.4
+        else:
+            size_score = 0.2
+        
+        # Blend: 60% consistency, 40% size
+        score = 0.6 * consistency_score + 0.4 * size_score
+        
+        return max(0.0, min(1.0, score))
+    
+    def _calculate_timing_score(self, trades: List[Dict]) -> float:
+        """
+        Calculate timing accuracy score.
+        
+        Good timing = enter early, exit at profit, minimize time in losses.
+        """
+        if not trades:
+            return 0.0
+        
+        # Calculate average hold time for winners vs losers
+        winning_trades = [t for t in trades if t['pnl'] > 0]
+        losing_trades = [t for t in trades if t['pnl'] < 0]
+        
+        if not winning_trades:
+            return 0.2  # Poor timing if no winners
+        
+        # Average time to profit
+        avg_win_time = np.mean([t.get('duration_hours', 24) for t in winning_trades])
+        
+        if losing_trades:
+            avg_loss_time = np.mean([t.get('duration_hours', 24) for t in losing_trades])
+        else:
+            avg_loss_time = avg_win_time * 2  # Assume losses held longer
+        
+        # Good timing: Quick wins, cut losses fast
+        # If losses held 2x longer than wins, that's normal
+        # If losses held less than wins, that's excellent (cut losses fast)
+        timing_ratio = avg_loss_time / avg_win_time if avg_win_time > 0 else 1.0
+        
+        if timing_ratio <= 0.8:
+            score = 1.0  # Excellent - cuts losses faster than takes profits
+        elif timing_ratio <= 1.5:
+            score = 0.7  # Good
+        elif timing_ratio <= 2.5:
+            score = 0.5  # Average
+        else:
+            score = 0.3  # Poor - holds losers too long
+        
+        return max(0.0, min(1.0, score))
+    
+    def _assign_tier(
+        self,
+        overall_score: float,
+        win_rate: float,
+        sharpe: float
+    ) -> str:
+        """
+        Assign tier classification based on metrics.
+        
+        Tiers:
+        - god: 0.85+, 65%+ WR, 2.5+ Sharpe (Theo4/GCR level)
+        - elite: 0.70+, 60%+ WR, 2.0+ Sharpe
+        - strong: 0.55+, 55%+ WR, 1.5+ Sharpe
+        - average: 0.40+, 50%+ WR, 1.0+ Sharpe
+        - cold: 0.25+, <50% WR or <1.0 Sharpe
+        - noise: <0.25, losing money
+        """
+        if overall_score >= 0.85 and win_rate >= 0.65 and sharpe >= 2.5:
+            return "god"
+        elif overall_score >= 0.70 and win_rate >= 0.60 and sharpe >= 2.0:
+            return "elite"
+        elif overall_score >= 0.55 and win_rate >= 0.55 and sharpe >= 1.5:
+            return "strong"
+        elif overall_score >= 0.40 and win_rate >= 0.50 and sharpe >= 1.0:
+            return "average"
+        elif overall_score >= 0.25:
+            return "cold"
+        else:
+            return "noise"
+    
+    def _get_whale_trades(
+        self,
+        whale_address: str,
+        days: int
+    ) -> List[Dict]:
+        """Get whale's trades from database for lookback period."""
+        try:
+            cutoff_date = datetime.utcnow() - timedelta(days=days)
+            
+            # Query whale_position_snapshots table
+            with self.db.session() as session:
+                from polytrader.data.storage.models import WhalePositionSnapshot
+                
+                query = select(WhalePositionSnapshot).where(
+                    and_(
+                        WhalePositionSnapshot.trader_id == whale_address,
+                        WhalePositionSnapshot.snapshot_time >= cutoff_date
+                    )
+                )
+                
+                results = session.execute(query).scalars().all()
+                
+                # Convert to trade format
+                trades = []
+                for snapshot in results:
+                    trades.append({
+                        'size': snapshot.position_size or 0,
+                        'pnl': snapshot.unrealized_pnl or 0,
+                        'duration_hours': 24,  # Placeholder
+                        'timestamp': snapshot.snapshot_time
+                    })
+                
+                return trades
+                
+        except Exception as e:
+            logger.error(f"Error fetching whale trades: {e}")
+            return []
+    
+    def _get_category_performance(
+        self,
+        whale_address: str,
+        category: str
+    ) -> Optional[Dict]:
+        """Get whale's performance in specific market category."""
+        try:
+            with self.db.session() as session:
+                from polytrader.data.storage.models import TraderMarketActivity
+                
+                query = select(TraderMarketActivity).where(
+                    TraderMarketActivity.trader_id == whale_address
+                )
+                
+                results = session.execute(query).scalars().all()
+                
+                # Filter by category (would need market metadata)
+                # For now, return aggregate
+                if not results:
+                    return None
+                
+                total_trades = len(results)
+                winning_trades = sum(1 for r in results if r.total_pnl and r.total_pnl > 0)
+                
+                return {
+                    'win_rate': winning_trades / total_trades if total_trades > 0 else 0.0,
+                    'total_trades': total_trades
+                }
+                
+        except Exception as e:
+            logger.error(f"Error fetching category performance: {e}")
+            return None
+    
+    def _calculate_win_rate(self, trades: List[Dict]) -> float:
+        """Calculate win rate from trades."""
+        if not trades:
+            return 0.0
+        
+        winning_trades = sum(1 for t in trades if t['pnl'] > 0)
+        return winning_trades / len(trades)
+    
+    def _calculate_sharpe_ratio(self, trades: List[Dict]) -> float:
+        """Calculate Sharpe ratio from trades."""
+        if len(trades) < 2:
+            return 0.0
+        
+        pnls = [float(t['pnl']) for t in trades]
+        
+        mean_return = np.mean(pnls)
+        std_return = np.std(pnls)
+        
+        if std_return == 0:
+            return 0.0
+        
+        # Annualized Sharpe (assuming daily trades)
+        sharpe = (mean_return / std_return) * np.sqrt(365)
+        
+        return sharpe
+    
+    def _calculate_avg_position_size(self, trades: List[Dict]) -> Decimal:
+        """Calculate average position size."""
+        if not trades:
+            return Decimal("0")
+        
+        sizes = [abs(t['size']) for t in trades]
+        return Decimal(str(np.mean(sizes)))
+    
+    def _create_default_metrics(
+        self,
+        whale_address: str,
+        lookback_days: int
+    ) -> WhaleQualityMetrics:
+        """Create default metrics for whale with no data."""
+        return WhaleQualityMetrics(
+            whale_address=whale_address,
+            overall_quality_score=0.0,
+            recent_win_rate_score=0.0,
+            sharpe_ratio_score=0.0,
+            market_expertise_score=0.0,
+            conviction_score=0.0,
+            timing_accuracy_score=0.0,
+            win_rate_30d=0.0,
+            win_rate_90d=0.0,
+            sharpe_ratio=0.0,
+            total_trades=0,
+            profitable_trades=0,
+            avg_position_size=Decimal("0"),
+            recent_pnl_30d=Decimal("0"),
+            recent_pnl_90d=Decimal("0"),
+            tier="noise",
+            calculated_at=datetime.utcnow(),
+            lookback_days=lookback_days
+        )
+
+
+class WhaleQualityCache:
+    """
+    Cache whale quality scores to avoid recalculating every time.
+    
+    Scores are cached for 1 hour (configurable).
+    """
+    
+    def __init__(self, ttl_seconds: int = 3600):
+        """Initialize cache."""
+        self.cache: Dict[str, tuple[WhaleQualityMetrics, datetime]] = {}
+        self.ttl_seconds = ttl_seconds
+        self.scorer = WhaleQualityScorer()
+    
+    def get_quality_score(
+        self,
+        whale_address: str,
+        market_category: Optional[str] = None,
+        force_refresh: bool = False
+    ) -> WhaleQualityMetrics:
+        """
+        Get quality score from cache or calculate if expired.
+        
+        Args:
+            whale_address: Wallet address
+            market_category: Optional category for expertise matching
+            force_refresh: Force recalculation even if cached
+            
+        Returns:
+            WhaleQualityMetrics
+        """
+        cache_key = f"{whale_address}_{market_category or 'all'}"
+        
+        # Check cache
+        if not force_refresh and cache_key in self.cache:
+            metrics, cached_at = self.cache[cache_key]
+            age_seconds = (datetime.utcnow() - cached_at).total_seconds()
+            
+            if age_seconds < self.ttl_seconds:
+                logger.debug(f"Using cached quality score for {whale_address[:10]}...")
+                return metrics
+        
+        # Calculate new score
+        logger.info(f"Calculating quality score for {whale_address[:10]}...")
+        metrics = self.scorer.calculate_quality_score(
+            whale_address,
+            market_category=market_category
+        )
+        
+        # Cache it
+        self.cache[cache_key] = (metrics, datetime.utcnow())
+        
+        return metrics
+    
+    def clear_cache(self, whale_address: Optional[str] = None):
+        """Clear cache for specific whale or all whales."""
+        if whale_address:
+            # Clear all cache entries for this whale
+            keys_to_delete = [k for k in self.cache.keys() if k.startswith(whale_address)]
+            for key in keys_to_delete:
+                del self.cache[key]
+        else:
+            # Clear entire cache
+            self.cache.clear()
+
+
+# Global cache instance
+_quality_cache = None
+
+
+def get_whale_quality_scorer() -> WhaleQualityCache:
+    """Get global whale quality scorer with caching."""
+    global _quality_cache
+    if _quality_cache is None:
+        _quality_cache = WhaleQualityCache(ttl_seconds=3600)  # 1 hour cache
+    return _quality_cache

@@ -1,5 +1,18 @@
 # Agent 01 (Value Hunter) - Roadblocks & Learnings Document
 
+## ⚠️ UPDATE (2026-01-19): Data Now Available!
+
+This document reflects the state BEFORE the large historical backfill.
+
+**Current Status**:
+- ✅ **190,154 OHLCV bars** now available
+- ✅ **11,043 markets** with 47+ hours of data
+- ✅ Sufficient for strategy development and backtesting
+
+See `docs/HISTORICAL_DATA_ACCESS_GUIDE.md` for access instructions.
+
+---
+
 **Agent**: Value Hunter (Agent #1)  
 **Date**: Initial Implementation  
 **Purpose**: Document roadblocks, learnings, and best practices to help other agents run smoothly

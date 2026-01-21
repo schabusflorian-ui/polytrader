@@ -24,7 +24,7 @@ EdgeCalculator = EnhancedEdgeCalculator
 from polytrader.risk.polymarket.liquidity_modeling import LiquidityModel, MarketImpact
 from polytrader.risk.polymarket.performance_attribution import PerformanceAttributor, PerformanceMetrics
 from polytrader.risk.polymarket.risk_budgeting import RiskBudgetManager, StrategyRiskBudget
-from polytrader.risk.polymarket.risk_dashboard import RiskDashboard
+# RiskDashboard loaded lazily via __getattr__ to avoid circular import
 from polytrader.risk.polymarket.risk_policy import RiskPolicy, RiskPolicyManager
 from polytrader.risk.polymarket.risk_enforcer import RiskEnforcer
 from polytrader.risk.polymarket.risk_limits import LimitSeverity, RiskLimitSet
@@ -32,6 +32,7 @@ from polytrader.risk.polymarket.risk_limits import LimitSeverity, RiskLimitSet
 # Lazy imports to avoid issues during test collection:
 # - tail_risk: avoids numpy segmentation fault
 # - risk_manager: avoids SQLAlchemy model loading issues
+# - risk_dashboard: avoids circular import with orchestration
 
 def _get_tail_risk():
     """Lazy import for TailRiskCalculator and TailRiskMetrics."""
@@ -54,6 +55,9 @@ def __getattr__(name: str):
             return TailRiskMetrics
     elif name == "PolymarketRiskManager":
         return _get_risk_manager()
+    elif name == "RiskDashboard":
+        from polytrader.risk.polymarket.risk_dashboard import RiskDashboard
+        return RiskDashboard
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # Note: Probability calibration is provided by Kelly engine:

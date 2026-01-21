@@ -165,17 +165,66 @@ def register_strategy_from_class(
         return False
 
 
+_default_registry_instance = None
+
 def get_default_registry() -> StrategyRegistry:
     """Get a StrategyRegistry with all example strategies pre-registered.
     
     This is the recommended way to get a registry for CLI and batch execution.
+    Uses a singleton pattern to ensure strategies are registered once.
     
     Returns:
         StrategyRegistry with strategies registered.
     """
-    registry = StrategyRegistry()
+    global _default_registry_instance
+    
+    if _default_registry_instance is None:
+        _default_registry_instance = StrategyRegistry()
     
     # Auto-register example strategies
-    auto_register_strategies(registry, "polytrader.signals.polymarket.strategies.examples")
+        auto_register_strategies(_default_registry_instance, "polytrader.signals.polymarket.strategies.examples")
+        
+        # Auto-register Agent 5 strategies
+        try:
+            from polytrader.signals.polymarket.strategies.time_decay_strategy import TimeDecayStrategy
+            from polytrader.signals.polymarket.strategies.temporal_pattern_strategy import TemporalPatternStrategy
+            from polytrader.signals.polymarket.strategies.optimal_timing_strategy import OptimalTimingStrategy
+            
+            _default_registry_instance.register(
+                TimeDecayStrategy,
+                default_config={
+                    "min_signal_strength": 0.6,
+                    "min_time_to_close_hours": 1.0,
+                    "early_entry_days": 7.0,
+                    "exit_before_hours": 1.0,
+                    "time_decay_threshold": 0.6,
+                },
+                description="Event-driven time-decay strategy with resolution proximity trading",
+                tags=["timing", "event-driven", "time-decay", "agent05"],
+            )
+            
+            _default_registry_instance.register(
+                TemporalPatternStrategy,
+                default_config={
+                    "min_signal_strength": 0.65,
+                    "min_pattern_confidence": 0.60,
+                },
+                description="Temporal pattern recognition using time-of-day and day-of-week signals",
+                tags=["timing", "patterns", "temporal", "agent05"],
+            )
+            
+            _default_registry_instance.register(
+                OptimalTimingStrategy,
+                default_config={
+                    "min_signal_strength": 0.65,
+                    "min_timing_quality": 0.60,
+                    "min_expected_return": 0.05,
+                    "max_hold_days": 5.0,
+                },
+                description="Optimal timing strategy using convergence models for entry/exit optimization",
+                tags=["timing", "optimization", "convergence", "agent05"],
+            )
+        except Exception as e:
+            logger.warning("agent05_registration_failed", error=str(e))
     
-    return registry
+    return _default_registry_instance

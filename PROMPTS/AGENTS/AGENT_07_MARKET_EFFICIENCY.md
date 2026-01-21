@@ -8,6 +8,29 @@
 
 Research shows Polymarket has heavy arbitrage bot activity in certain markets (15-min Bitcoin, tight spreads, high volume). These are **efficiency traps** - impossible to profit against sophisticated bots. We need to **detect and avoid** these markets while **finding inefficient markets** where our edge matters.
 
+## 📊 Historical Data Available
+
+**IMPORTANT: Large backfill completed!**
+
+You now have access to **190,000+ OHLCV bars** covering 11,000+ markets:
+- **Timeframe**: 5-minute bars
+- **Coverage**: January 17-19, 2026 (47+ hours)
+- **Markets**: 11,043 markets with data
+- **Quality**: Sufficient for efficiency analysis (spread behavior, price patterns)
+
+**How to Access**:
+1. **In Analysis**: Use `OHLCVBarRepository` to query historical bars
+2. **In Strategies**: Data available via `market_data.ohlcv_data`
+3. **For Backtests**: Automatically loaded by `BacktestEngine`
+
+**See**: `docs/HISTORICAL_DATA_ACCESS_GUIDE.md` for complete examples
+
+**Use Cases for Efficiency Scoring**:
+- Analyze spread stability over 47 hours
+- Detect price reaction speed to events
+- Identify mean-reverting vs trending patterns
+- Measure volatility and trading patterns
+
 ## Your Mission
 
 Build a market efficiency scoring system that routes capital to winnable markets and avoids bot-dominated efficiency traps.

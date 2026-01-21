@@ -2,6 +2,11 @@
 Backtesting engine for strategies.
 
 Simulates strategy execution on historical data with realistic fill simulation.
+
+**Historical Data**: As of 2026-01-19, 190K+ OHLCV bars available covering 
+11K+ markets. Data automatically loaded via DataProvider.
+
+See docs/HISTORICAL_DATA_ACCESS_GUIDE.md for data availability details.
 """
 
 from __future__ import annotations

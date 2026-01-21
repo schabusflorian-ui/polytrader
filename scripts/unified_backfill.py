@@ -477,7 +477,7 @@ class UnifiedBackfillPipeline:
             else:
                 # All markets (not just open)
                 from polytrader.data.storage.models import MarketModel
-                from sqlalchemy import select, case
+                from sqlalchemy import select, case, func
                 from sqlalchemy.orm import joinedload
                 
                 query = (
@@ -522,6 +522,7 @@ class UnifiedBackfillPipeline:
         logger.info("stratified_sampling", total_limit=total_limit)
         
         # Get market counts by category and status
+        # FILTER: Only markets with actual trading history
         category_query = text("""
             SELECT 
                 category,
@@ -542,10 +543,15 @@ class UnifiedBackfillPipeline:
         if not strata:
             # Fallback to simple query
             from polytrader.data.storage.models import MarketModel
-            from sqlalchemy import select
+            from sqlalchemy import select, func
             from sqlalchemy.orm import joinedload
             
-            query = select(MarketModel).options(joinedload(MarketModel.outcomes)).limit(total_limit)
+            query = (
+                select(MarketModel)
+                .options(joinedload(MarketModel.outcomes))
+                .order_by(MarketModel.liquidity.desc())
+                .limit(total_limit)
+            )
             result = session.execute(query)
             return result.scalars().unique().all()
         
@@ -624,6 +630,89 @@ class UnifiedBackfillPipeline:
         
         return sampled_markets
     
+    async def _process_market_batch(
+        self,
+        markets: List[MarketModel],
+        start_date: datetime,
+        end_date: datetime,
+        batch_start: int,
+        batch_end: int,
+        total_markets: int
+    ) -> List[Dict]:
+        """
+        Process a batch of markets in parallel.
+        
+        Args:
+            markets: List of all markets
+            start_date: Backfill start date
+            end_date: Backfill end date
+            batch_start: Start index of batch
+            batch_end: End index of batch
+            total_markets: Total number of markets (for progress)
+            
+        Returns:
+            List of results for each market in batch
+        """
+        batch = markets[batch_start:batch_end]
+        tasks = []
+        
+        for i, market in enumerate(batch, start=batch_start + 1):
+            task = self.process_market(
+                market=market,
+                start_date=start_date,
+                end_date=end_date
+            )
+            tasks.append(task)
+        
+        # Execute batch in parallel
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        
+        # Process results and update stats
+        processed_results = []
+        for i, (market, result) in enumerate(zip(batch, results), start=batch_start + 1):
+            # Handle exceptions
+            if isinstance(result, Exception):
+                result = {
+                    "market_id": market.id,
+                    "bars": 0,
+                    "factors": False,
+                    "traders": 0,
+                    "positions": 0,
+                    "success": False,
+                    "error": str(result)
+                }
+            
+            # Update stats (thread-safe since we're in async context)
+            self.stats["markets_processed"] += 1
+            
+            if result["success"]:
+                self.stats["markets_successful"] += 1
+            else:
+                self.stats["markets_failed"] += 1
+            
+            # Print progress for this market
+            question = market.question[:50] if market.question else "N/A"
+            print(f"[{i}/{total_markets}] {market.id}")
+            print(f"  {question}...")
+            
+            if result["success"]:
+                if result["bars"] > 0:
+                    print(f"  ✓ {result['bars']} OHLCV bars backfilled")
+                else:
+                    print(f"  ⚠️  No OHLCV data available")
+                
+                if result["factors"]:
+                    print(f"  ✓ Factors calculated and stored")
+                
+                if result["traders"] > 0:
+                    print(f"  ✓ {result['traders']} traders discovered, {result['positions']} positions collected")
+            else:
+                print(f"  ✗ Failed: {result['error']}")
+            
+            processed_results.append(result)
+        
+        return processed_results
+    
     async def run(
         self,
         start_date: datetime,
@@ -631,9 +720,11 @@ class UnifiedBackfillPipeline:
         market_id: Optional[str] = None,
         limit: Optional[int] = None,
         stratified: bool = False,
+        parallel_workers: int = 10,
+        batch_size: int = 10,
     ):
         """
-        Run the unified backfill pipeline.
+        Run the unified backfill pipeline with parallel processing.
         
         Args:
             start_date: Backfill start date
@@ -641,6 +732,8 @@ class UnifiedBackfillPipeline:
             market_id: Optional specific market ID
             limit: Optional max number of markets
             stratified: Use stratified sampling for better coverage
+            parallel_workers: Number of concurrent workers (default: 10)
+            batch_size: Markets per batch (default: 10)
         """
         # Get markets to process
         markets = await self.get_markets_to_process(
@@ -657,56 +750,45 @@ class UnifiedBackfillPipeline:
             return
         
         print(f"\n{'='*70}")
-        print(f"UNIFIED BACKFILL PIPELINE")
+        print(f"UNIFIED BACKFILL PIPELINE (PARALLEL MODE)")
         print(f"{'='*70}")
         print(f"Markets: {total_markets}")
         print(f"Date Range: {start_date.date()} to {end_date.date()}")
         print(f"Mode: {'Incremental' if self.incremental else 'Full'}")
         print(f"Collect Traders: {'Yes' if self.collect_traders else 'No'}")
+        print(f"Parallel Workers: {parallel_workers}")
+        print(f"Batch Size: {batch_size}")
         print(f"{'='*70}\n")
         
-        # Process each market
-        for i, market in enumerate(markets, 1):
-            question = market.question[:50] if market.question else "N/A"
+        # Process markets in batches with parallelism
+        batch_start = 0
+        while batch_start < total_markets:
+            batch_end = min(batch_start + batch_size, total_markets)
             
-            print(f"[{i}/{total_markets}] {market.id}")
-            print(f"  {question}...")
+            print(f"\n🚀 Processing batch {batch_start//batch_size + 1} (markets {batch_start + 1}-{batch_end})...")
             
-            result = await self.process_market(
-                market=market,
+            batch_results = await self._process_market_batch(
+                markets=markets,
                 start_date=start_date,
-                end_date=end_date
+                end_date=end_date,
+                batch_start=batch_start,
+                batch_end=batch_end,
+                total_markets=total_markets
             )
             
-            self.stats["markets_processed"] += 1
+            # Progress update every batch
+            print(f"\n  📊 Progress: {batch_end}/{total_markets} ({100*batch_end//total_markets}%)")
+            print(f"     Bars: {self.stats['bars_backfilled']}")
+            print(f"     Factors: {self.stats['factors_calculated']}")
+            print(f"     Traders: {self.stats['traders_discovered']}")
+            print(f"     Positions: {self.stats['trader_positions_collected']}")
+            print(f"     Success Rate: {100*self.stats['markets_successful']//max(1, self.stats['markets_processed'])}%\n")
             
-            if result["success"]:
-                self.stats["markets_successful"] += 1
-                
-                if result["bars"] > 0:
-                    print(f"  ✓ {result['bars']} OHLCV bars backfilled")
-                else:
-                    print(f"  ⚠️  No OHLCV data available")
-                
-                if result["factors"]:
-                    print(f"  ✓ Factors calculated and stored")
-                
-                if result["traders"] > 0:
-                    print(f"  ✓ {result['traders']} traders discovered, {result['positions']} positions collected")
-            else:
-                self.stats["markets_failed"] += 1
-                print(f"  ✗ Failed: {result['error']}")
+            batch_start = batch_end
             
-            # Progress update every 10 markets
-            if i % 10 == 0:
-                print(f"\n  📊 Progress: {i}/{total_markets}")
-                print(f"     Bars: {self.stats['bars_backfilled']}")
-                print(f"     Factors: {self.stats['factors_calculated']}")
-                print(f"     Traders: {self.stats['traders_discovered']}")
-                print(f"     Positions: {self.stats['trader_positions_collected']}\n")
-            
-            # Rate limiting between markets
-            await asyncio.sleep(0.5)
+            # Small delay between batches to avoid overwhelming API
+            if batch_end < total_markets:
+                await asyncio.sleep(1.0)
         
         # Final summary
         self._print_summary()
@@ -799,6 +881,18 @@ Examples:
         action="store_true",
         help="Use stratified sampling across categories/tiers (recommended for >1000 markets)"
     )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=10,
+        help="Number of parallel workers (default: 10)"
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=10,
+        help="Markets per batch (default: 10)"
+    )
     
     args = parser.parse_args()
     
@@ -826,7 +920,9 @@ Examples:
             end_date=end_date,
             market_id=args.market_id,
             limit=args.limit,
-            stratified=args.stratified
+            stratified=args.stratified,
+            parallel_workers=args.workers,
+            batch_size=args.batch_size
         )
     except KeyboardInterrupt:
         print("\n\n⚠️  Backfill interrupted by user\n")

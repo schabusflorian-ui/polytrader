@@ -10,10 +10,12 @@ from typing import Any, Optional
 
 import httpx
 
+from polytrader.core.cache import get_cache
 from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerConfig, CircuitBreakerOpenError
 from polytrader.core.config import get_settings
 from polytrader.core.exceptions import BrokerConnectionError, DataError, DataNotFoundError
 from polytrader.core.logging import get_logger, log_external_api_call
+from polytrader.core.rate_limiter import TokenBucketRateLimiter
 
 logger = get_logger(__name__)
 
@@ -40,6 +42,12 @@ class DataClient:
         self.client = httpx.Client(
             timeout=timeout,
             headers=headers,
+        )
+        self.cache = get_cache()
+        self.rate_limiter = TokenBucketRateLimiter(
+            rate=10.0,  # 10 requests per second
+            capacity=20,  # Burst capacity
+            name="data_api"
         )
         
         # Initialize circuit breaker for Data API

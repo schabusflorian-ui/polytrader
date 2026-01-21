@@ -230,6 +230,9 @@ class TradingOrchestrator:
 
     async def _on_startup(self) -> None:
         """Startup callback."""
+        # Initialize database with markets if empty (first run)
+        await self._initialize_database()
+        
         # Initialize account if it doesn't exist
         try:
             self.account_service.initialize_account(account_id="default", initial_cash=Decimal("10000"))
@@ -267,6 +270,36 @@ class TradingOrchestrator:
 
         await self.scheduler.start()
         await self._setup_scheduled_tasks()
+
+    async def _initialize_database(self) -> None:
+        """Populate database with markets if empty (first run)."""
+        try:
+            with self.database.session() as session:
+                from polytrader.data.storage.repositories import MarketRepository
+                
+                market_repo = MarketRepository(session)
+                
+                # Check if markets table is empty
+                count = session.query(market_repo.model_class).count()
+                
+                if count == 0:
+                    logger.info("database_empty_running_initial_discovery")
+                    
+                    # Run initial market discovery
+                    synced = await asyncio.to_thread(
+                        self.market_discovery.discover_markets,
+                        status="open",
+                        limit=500,
+                        incremental=False
+                    )
+                    
+                    logger.info("initial_discovery_completed", markets=synced)
+                else:
+                    logger.info("database_already_populated", market_count=count)
+                    
+        except Exception as e:
+            logger.warning("database_initialization_failed", error=str(e))
+            # Continue startup even if initialization fails
 
     async def _on_shutdown(self) -> None:
         """Shutdown callback."""
@@ -326,25 +359,20 @@ class TradingOrchestrator:
             interval_seconds=self.settings.health_check_interval_seconds,
         )
 
-        # Position price updates (every 30 seconds)
+        # CONSOLIDATED: Position valuation (combines price updates + equity refresh)
+        # Runs every 2 minutes for better performance (was 30s + 5min = 2 separate tasks)
         self.scheduler.add_periodic_task(
-            task_id="position_price_updates",
-            func=self._update_position_prices_task,
-            interval_seconds=30,
+            task_id="position_valuation",
+            func=self._position_valuation_task,
+            interval_seconds=120,  # 2 minutes
         )
 
-        # Order reconciliation (every 60 seconds)
+        # CONSOLIDATED: Reconciliation (combines order + account reconciliation)
+        # Runs every 5 minutes for better efficiency (was 60s + daily = 2 separate tasks)
         self.scheduler.add_periodic_task(
-            task_id="order_reconciliation",
-            func=self._reconcile_orders_task,
-            interval_seconds=60,
-        )
-
-        # Equity refresh (every 5 minutes)
-        self.scheduler.add_periodic_task(
-            task_id="equity_refresh",
-            func=self._refresh_equity_task,
-            interval_seconds=300,
+            task_id="reconciliation",
+            func=self._reconciliation_task,
+            interval_seconds=300,  # 5 minutes
         )
 
         # Position synchronization (every 5 minutes)
@@ -352,13 +380,6 @@ class TradingOrchestrator:
             task_id="position_sync",
             func=self._sync_positions_task,
             interval_seconds=300,
-        )
-
-        # Account reconciliation (daily)
-        self.scheduler.add_periodic_task(
-            task_id="account_reconciliation",
-            func=self._reconcile_account_task,
-            interval_seconds=86400,  # 24 hours
         )
 
         # Drawdown protection monitoring (every 30 seconds)
@@ -400,6 +421,15 @@ class TradingOrchestrator:
             
             logger.info("whale_monitoring_tasks_scheduled", 
                        includes_historical_tracking=True)
+        
+        # OHLCV health monitoring (every 30 minutes)
+        # NOTE: Real-time OHLCV collection should run as separate process via start_realtime_collection.py
+        # This task monitors that OHLCV data is being collected
+        self.scheduler.add_periodic_task(
+            task_id="ohlcv_health_check",
+            func=self._check_ohlcv_health,
+            interval_seconds=1800,  # 30 minutes
+        )
 
         logger.info("scheduled_tasks_setup_completed")
 
@@ -828,6 +858,137 @@ class TradingOrchestrator:
         except Exception as e:
             logger.error("account_reconciliation_failed", error=str(e), exc_info=True)
 
+    async def _position_valuation_task(self) -> None:
+        """CONSOLIDATED: Position prices + equity refresh (runs every 2 minutes).
+        
+        Combines:
+        - Position price updates (was: every 30s)
+        - Equity refresh (was: every 5min)
+        
+        Performance improvement: 2 tasks → 1 task, reduced DB connection pressure.
+        """
+        try:
+            # Step 1: Update position prices
+            from polytrader.execution.polymarket.position_price_update import PositionPriceUpdateService
+            
+            price_service = PositionPriceUpdateService(database=self.database)
+            updated = await asyncio.to_thread(price_service.update_all_positions)
+            
+            # Step 2: Refresh equity (always run after price updates)
+            equity = await asyncio.to_thread(self.account_service.calculate_equity, "default")
+            await asyncio.to_thread(
+                self.account_service.update_equity,
+                "default",
+                equity,
+                reason="Periodic position valuation",
+            )
+            
+            logger.debug(
+                "position_valuation_complete",
+                positions_updated=updated,
+                equity=str(equity),
+            )
+            
+        except Exception as e:
+            logger.error("position_valuation_failed", error=str(e), exc_info=True)
+    
+    async def _reconciliation_task(self) -> None:
+        """CONSOLIDATED: Order + account reconciliation (runs every 5 minutes).
+        
+        Combines:
+        - Order reconciliation (was: every 60s)
+        - Account reconciliation (was: daily)
+        
+        Performance improvement: 2 tasks → 1 task, more frequent account checks.
+        """
+        try:
+            # Step 1: Reconcile pending orders
+            from polytrader.execution.polymarket.order_reconciliation import OrderReconciliationService
+            
+            order_service = OrderReconciliationService(database=self.database)
+            reconciled = await asyncio.to_thread(order_service.reconcile_pending_orders)
+            
+            # Step 2: Full account reconciliation
+            from polytrader.core.account_reconciliation import AccountReconciliationService
+            
+            account_service = AccountReconciliationService(database=self.database)
+            report = await asyncio.to_thread(account_service.reconcile, "default")
+            
+            # Log results
+            if reconciled > 0 or not report.is_balanced:
+                logger.info(
+                    "reconciliation_complete",
+                    orders_reconciled=reconciled,
+                    account_balanced=report.is_balanced,
+                    balance_discrepancy=str(report.balance_discrepancy) if not report.is_balanced else None,
+                )
+            
+            if not report.is_balanced:
+                logger.warning(
+                    "account_reconciliation_discrepancy",
+                    account_id=report.account_id,
+                    balance_discrepancy=str(report.balance_discrepancy),
+                    equity_discrepancy=str(report.equity_discrepancy),
+                )
+                
+        except Exception as e:
+            logger.error("reconciliation_failed", error=str(e), exc_info=True)
+
+    async def _check_ohlcv_health(self) -> None:
+        """Monitor OHLCV data collection health (scheduled task - every 30 minutes).
+        
+        This task verifies that OHLCV data is being collected for Agent 05 (Timing Master).
+        Real-time collection should run via scripts/start_realtime_collection.py.
+        """
+        try:
+            from polytrader.data.storage.repositories.ohlcv_repository import OHLCVBarRepository
+            from datetime import datetime, timedelta
+            
+            async with self.database.session() as session:
+                ohlcv_repo = OHLCVBarRepository(session)
+                
+                # Check for recent OHLCV bars (last 15 minutes)
+                since = datetime.utcnow() - timedelta(minutes=15)
+                
+                # Sample a few markets to check
+                with self.database.session() as market_session:
+                    from polytrader.data.storage.repositories import MarketRepository
+                    market_repo = MarketRepository(market_session)
+                    sample_markets = market_repo.list_open(limit=5)
+                    
+                    if not sample_markets:
+                        logger.warning("ohlcv_health_check_no_markets")
+                        return
+                    
+                    markets_with_recent_data = 0
+                    total_recent_bars = 0
+                    
+                    for market in sample_markets:
+                        recent_bars = ohlcv_repo.get_recent(
+                            market_id=market.id,
+                            since=since,
+                            limit=10
+                        )
+                        if recent_bars:
+                            markets_with_recent_data += 1
+                            total_recent_bars += len(recent_bars)
+                    
+                    if markets_with_recent_data == 0:
+                        logger.warning(
+                            "ohlcv_collection_stalled",
+                            message="No OHLCV bars in last 15 minutes. Check if start_realtime_collection.py is running."
+                        )
+                    else:
+                        logger.info(
+                            "ohlcv_collection_healthy",
+                            markets_with_data=markets_with_recent_data,
+                            total_markets_checked=len(sample_markets),
+                            recent_bars=total_recent_bars
+                        )
+                        
+        except Exception as e:
+            logger.error("ohlcv_health_check_failed", error=str(e), exc_info=True)
+    
     async def _check_drawdown_protection_task(self) -> None:
         """Scheduled task for drawdown protection monitoring."""
         try:

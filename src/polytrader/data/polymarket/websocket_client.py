@@ -414,6 +414,10 @@ class WebSocketClient:
             await self.websocket.close()
             logger.info("websocket_disconnected")
 
+    async def close(self) -> None:
+        """Close WebSocket connection (alias for disconnect)."""
+        await self.disconnect()
+
     async def __aenter__(self) -> "WebSocketClient":
         """Async context manager entry."""
         await self.connect()

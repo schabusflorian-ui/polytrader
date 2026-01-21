@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
-from polytrader.agents.competition import AgentCompetition, CompetitionConfig
+if TYPE_CHECKING:
+    from polytrader.agents.competition import AgentCompetition, CompetitionConfig
+
 from polytrader.core.logging import get_logger
 from polytrader.optimization.ab_test_manager import ABTestManager
 from polytrader.optimization.bandit_allocator import BanditAlgorithm, MultiArmedBandit
@@ -123,10 +125,8 @@ class AutonomousSystem:
             self.config.feedback_config = FeedbackConfig()
         if self.config.alert_thresholds is None:
             self.config.alert_thresholds = AlertThresholds()
-        if self.config.competition_config is None:
-            self.config.competition_config = CompetitionConfig()
         
-        # Initialize components
+        # Initialize components (competition_config set inside _init_components)
         self._init_components()
         
         # Running state
@@ -149,6 +149,13 @@ class AutonomousSystem:
     
     def _init_components(self) -> None:
         """Initialize all system components."""
+        # Lazy import to avoid circular dependency
+        from polytrader.agents.competition import AgentCompetition, CompetitionConfig
+        
+        # Initialize competition config if not set
+        if self.config.competition_config is None:
+            self.config.competition_config = CompetitionConfig()
+        
         # Core monitoring
         self.monitor = LivePerformanceMonitor(
             database=self.database,

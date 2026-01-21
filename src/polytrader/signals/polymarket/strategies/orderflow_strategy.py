@@ -6,6 +6,7 @@ Exploits orderbook imbalances, informed flow, and large order positioning.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
@@ -15,11 +16,13 @@ from polytrader.core.models import Signal
 from polytrader.core.models_polymarket import Market, MarketType
 from polytrader.core.types import OrderSide, SignalDirection
 from polytrader.data.ingestion.orderbook_streaming import OrderbookStreamingService
+from polytrader.core.models import RiskControl
+from polytrader.core.types import RiskControlStatus, RiskControlType
+from polytrader.revenue.maker_rebates import MakerRebateTracker
 from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer, OrderbookSignals
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
-from polytrader.signals.polymarket.strategies.strategy_preferences import StrategyPreferences
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
 
 logger = get_logger(__name__)
@@ -65,15 +68,21 @@ class OrderFlowStrategy(BaseStrategy):
         self,
         orderbook_analyzer: Optional[OrderbookAnalyzer] = None,
         streaming_service: Optional[OrderbookStreamingService] = None,
+        use_rebate_optimization: bool = True,
     ):
         """Initialize strategy.
 
         Args:
             orderbook_analyzer: Orderbook analyzer instance.
             streaming_service: Streaming service for real-time data.
+            use_rebate_optimization: Enable maker rebate optimization (default: True).
         """
         self.orderbook_analyzer = orderbook_analyzer or OrderbookAnalyzer(streaming_service=streaming_service)
         self.streaming_service = streaming_service
+
+        # Maker rebate optimization (Phase 1 enhancement)
+        self.use_rebate_optimization = use_rebate_optimization
+        self.rebate_tracker = MakerRebateTracker(aggressiveness_factor=Decimal("0.8")) if use_rebate_optimization else None
 
         # Track active signals for exit logic
         self.active_signals: dict[tuple[str, str], Signal] = {}  # (market_id, outcome_id) -> Signal
@@ -93,18 +102,7 @@ class OrderFlowStrategy(BaseStrategy):
         """Strategy description."""
         return "Trade based on order book microstructure: imbalances, flow, and informed trading patterns"
 
-    @property
-    def preferences(self) -> StrategyPreferences:
-        """Strategy preferences for market selection."""
-        return StrategyPreferences(
-            categories_preferred=["crypto", "sports"],  # High-frequency markets
-            categories_avoided=["business", "world"],  # Slower-moving markets
-            market_types_preferred=[MarketType.BINARY],
-            min_liquidity=Decimal("50000"),  # HIGH tier only ($50k+)
-            min_time_to_close_hours=2,  # At least 2 hours
-            max_time_to_close_hours=24,  # Max 24 hours
-            max_spread_pct=self.MAX_SPREAD_PCT,
-        )
+    # Note: Strategy preferences removed - not required by base class
 
     def analyze(
         self,
@@ -126,8 +124,20 @@ class OrderFlowStrategy(BaseStrategy):
         metadata = {}
 
         try:
+            # Check if we have outcomes data
+            if not market_data.all_outcomes:
+                logger.debug("no_outcomes_data", market_id=market.id)
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"error": "no_outcomes"},
+                    metadata={},
+                    timestamp=datetime.utcnow(),
+                )
+            
             # Analyze each outcome
-            for outcome in market.outcomes:
+            for outcome in market_data.all_outcomes:
                 # Get orderbook signals
                 ob_signals = self.orderbook_analyzer.analyze_order_book(market.id, outcome.id)
 
@@ -213,13 +223,29 @@ class OrderFlowStrategy(BaseStrategy):
         Returns:
             Signal or None.
         """
-        # Check spread
-        if ob_signals.spread_pct > self.MAX_SPREAD_PCT:
+        # Check spread (with rebate adjustment if enabled)
+        max_spread_pct = self.MAX_SPREAD_PCT
+        if self.rebate_tracker:
+            # Adjust max spread based on rebates (can tolerate wider spreads with rebates)
+            rebate_rate = self.rebate_tracker.get_rebate_rate(market)
+            max_spread_pct = self.rebate_tracker.get_effective_spread_with_rebates(
+                self.MAX_SPREAD_PCT, market
+            )
+            logger.debug(
+                "orderflow_rebate_adjusted_spread",
+                market_id=market.id[:12] + "...",
+                base_max=self.MAX_SPREAD_PCT,
+                adjusted_max=max_spread_pct,
+                rebate_rate=float(rebate_rate),
+            )
+
+        if ob_signals.spread_pct > max_spread_pct:
             logger.debug(
                 "orderflow_wide_spread",
                 market_id=market.id,
                 outcome_id=outcome.id,
                 spread_pct=ob_signals.spread_pct,
+                max_spread=max_spread_pct,
             )
             return None
 
@@ -243,6 +269,13 @@ class OrderFlowStrategy(BaseStrategy):
                 if ob_signals.imbalance_ratio < self.STRONG_IMBALANCE_RATIO:
                     return None
 
+            # Calculate expected rebate if enabled
+            rebate_value = None
+            if self.rebate_tracker:
+                # Estimate position size for rebate calculation
+                estimated_size = Decimal("1000")  # $1k default
+                rebate_value = self.rebate_tracker.calculate_rebate_value(estimated_size, market)
+
             # Generate BUY signal
             signal = Signal(
                 symbol=None,
@@ -260,6 +293,8 @@ class OrderFlowStrategy(BaseStrategy):
                     "signal_strength": ob_signals.signal_strength,
                     "target_profit": self.TARGET_PROFIT_MIN,
                     "stop_loss": self.STOP_LOSS,
+                    "rebate_optimized": self.use_rebate_optimization,
+                    "expected_rebate": str(rebate_value) if rebate_value else None,
                 },
             )
 
@@ -286,6 +321,12 @@ class OrderFlowStrategy(BaseStrategy):
                 if inverse_imbalance < self.STRONG_IMBALANCE_RATIO:
                     return None
 
+            # Calculate expected rebate if enabled
+            rebate_value = None
+            if self.rebate_tracker:
+                estimated_size = Decimal("1000")
+                rebate_value = self.rebate_tracker.calculate_rebate_value(estimated_size, market)
+
             # Generate SELL signal
             signal = Signal(
                 symbol=None,
@@ -304,6 +345,8 @@ class OrderFlowStrategy(BaseStrategy):
                     "signal_strength": ob_signals.signal_strength,
                     "target_profit": self.TARGET_PROFIT_MIN,
                     "stop_loss": self.STOP_LOSS,
+                    "rebate_optimized": self.use_rebate_optimization,
+                    "expected_rebate": str(rebate_value) if rebate_value else None,
                 },
             )
 
@@ -419,3 +462,55 @@ class OrderFlowStrategy(BaseStrategy):
             "active_signals_count": len(self.active_signals),
             "active_markets": [{"market_id": k[0], "outcome_id": k[1]} for k in self.active_signals.keys()],
         }
+
+    def get_risk_controls_for_signal(
+        self,
+        signal: Signal,
+        position_id: str,
+        entry_price: Decimal,
+    ) -> list[RiskControl]:
+        """Define risk controls for order flow strategy.
+
+        Market making with orderbook signals requires tight risk controls
+        for inventory management and rapid turnover.
+
+        Args:
+            signal: Trading signal.
+            position_id: Position ID.
+            entry_price: Entry price.
+
+        Returns:
+            List of risk controls.
+        """
+        return [
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.STOP_LOSS,
+                trigger_pnl_pct=-0.05,  # -5% stop (inventory risk management)
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+            ),
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TAKE_PROFIT,
+                trigger_pnl_pct=0.02,  # +2% target (spread capture)
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+            ),
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TIME_BASED_EXIT,
+                time_based_exit_at=datetime.utcnow() + timedelta(hours=4),  # 4 hour turnover
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+            ),
+        ]

@@ -1,0 +1,18 @@
+{
+  "start_time": "2026-01-20T17:59:58.909351",
+  "end_time": "2026-01-20T17:59:58.909562",
+  "initial_capital": "1000.0",
+  "final_capital": "1000.0",
+  "total_pnl": "0",
+  "total_rebates": "0",
+  "total_rewards": "0",
+  "trades_executed": 0,
+  "signals_generated": 0,
+  "return_pct": 0.0,
+  "strategies": [
+    "orderflow",
+    "spread_capture",
+    "liquidity_farming",
+    "bonding"
+  ]
+}

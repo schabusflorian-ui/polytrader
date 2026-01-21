@@ -1,6 +1,19 @@
 # Data Collection Status
 
-**Last Updated:** 2026-01-17 13:30 UTC
+## ⚠️ UPDATE (2026-01-19): Data Now Available!
+
+This document reflects the state BEFORE the large historical backfill.
+
+**Current Status**:
+- ✅ **190,154 OHLCV bars** now available
+- ✅ **11,043 markets** with 47+ hours of data
+- ✅ Sufficient for strategy development and backtesting
+
+See `docs/HISTORICAL_DATA_ACCESS_GUIDE.md` for access instructions.
+
+---
+
+**Last Updated:** 2026-01-17 13:30 UTC (Document shows pre-backfill state)
 
 ## Executive Summary
 

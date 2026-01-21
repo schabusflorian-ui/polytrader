@@ -1,7 +1,15 @@
 """
-Time Decay Strategy for Agent 08.
+Time Decay Strategy for Agent 5 (Timing Master).
 
-Optimizes entry timing based on convergence patterns and market expiry.
+Event-driven timing strategy that optimizes entry timing based on convergence 
+patterns and market expiry. This is Agent 5's primary strategy.
+
+Features:
+- Resolution proximity trading (enter early, exit before settlement)
+- Time-decay exploitation using convergence models
+- Category-specific timing windows
+- Exit before settlement buffer (default: 1 hour)
+- Risk controls optimized for timing strategies
 """
 
 from __future__ import annotations
@@ -9,64 +17,197 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
+import uuid
 
 from polytrader.core.logging import get_logger
-from polytrader.core.models import Signal
+from polytrader.core.models import Signal, RiskControl
 from polytrader.core.models_polymarket import Market
-from polytrader.core.types import OrderSide
+from polytrader.core.types import OrderSide, RiskControlType, RiskControlStatus
 from polytrader.signals.polymarket.strategies.base_strategy import (
     BaseStrategy,
-    StrategyMetadata,
-    StrategyResult,
     TradeOutcome,
 )
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
+from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
 from polytrader.signals.polymarket.time_decay_analyzer import TimeDecayAnalyzer, TimingDecision
 
 logger = get_logger(__name__)
 
 
 class TimeDecayStrategy(BaseStrategy):
-    """Strategy that optimizes entry/exit timing based on convergence patterns."""
+    """Agent 5: Event-Driven Time-Decay Strategy.
+    
+    Optimizes entry/exit timing based on convergence patterns and resolution proximity.
+    Exits before settlement to avoid final convergence phase.
+    """
     
     def __init__(
         self,
-        name: str = "time_decay_strategy",
-        version: str = "1.0.0",
         min_signal_strength: float = 0.6,
         min_time_to_close_hours: float = 1.0,
+        early_entry_days: float = 7.0,  # Enter up to 7 days before resolution
+        exit_before_hours: float = 1.0,  # Exit 1 hour before settlement
+        time_decay_threshold: float = 0.6,  # Minimum time-decay signal strength
     ):
         """Initialize Time Decay Strategy.
         
         Args:
-            name: Strategy name
-            version: Strategy version
             min_signal_strength: Minimum signal strength to consider
             min_time_to_close_hours: Minimum time remaining to enter
+            early_entry_days: Maximum days before resolution to enter
+            exit_before_hours: Hours before settlement to exit
+            time_decay_threshold: Minimum time-decay signal strength
         """
-        super().__init__(name=name, version=version)
+        super().__init__()
         self.min_signal_strength = min_signal_strength
         self.min_time_to_close_hours = min_time_to_close_hours
+        self.early_entry_days = early_entry_days
+        self.exit_before_hours = exit_before_hours
+        self.time_decay_threshold = time_decay_threshold
         self.time_decay_analyzer = TimeDecayAnalyzer()
     
-    def get_metadata(self) -> StrategyMetadata:
+    @property
+    def name(self) -> str:
+        """Strategy name."""
+        return "time_decay_strategy"
+    
+    @property
+    def version(self) -> str:
+        """Strategy version."""
+        return "1.1.0"
+    
+    def get_metadata(self) -> dict:
         """Get strategy metadata."""
-        return StrategyMetadata(
-            name=self.name,
-            version=self.version,
-            description="Optimizes entry/exit timing based on time decay and convergence patterns",
-            categories_preferred=["sports", "crypto", "entertainment"],  # Fast-moving markets
-            categories_excluded=None,
-            min_volume_24h=Decimal("2000"),
-            min_liquidity=Decimal("5000"),
-            min_time_to_close_hours=self.min_time_to_close_hours,
-            max_time_to_close_hours=168,  # Max 1 week
-            parameters={
+        return {
+            "name": self.name,
+            "version": self.version,
+            "description": "Agent 5: Event-driven time-decay strategy with resolution proximity trading",
+            "categories_preferred": ["sports", "crypto", "entertainment"],  # Fast-moving markets
+            "categories_excluded": None,
+            "min_volume_24h": str(Decimal("2000")),
+            "min_liquidity": str(Decimal("5000")),
+            "min_time_to_close_hours": self.min_time_to_close_hours,
+            "max_time_to_close_hours": self.early_entry_days * 24,  # Based on early_entry_days
+            "parameters": {
                 "min_signal_strength": self.min_signal_strength,
                 "min_time_to_close_hours": self.min_time_to_close_hours,
+                "early_entry_days": self.early_entry_days,
+                "exit_before_hours": self.exit_before_hours,
+                "time_decay_threshold": self.time_decay_threshold,
             },
+        }
+    
+    def get_risk_controls_for_signal(
+        self,
+        signal: Signal,
+        position_id: str,
+        entry_price: Decimal,
+    ) -> list[RiskControl]:
+        """Get risk controls for timing strategy.
+        
+        Timing strategies need:
+        - Tight stop-loss (timing can reverse quickly)
+        - Medium take-profit (timing moves are medium-sized)
+        - Time-based exit (timing edges are temporary)
+        - Trailing stop (can catch extended moves)
+        
+        Args:
+            signal: The signal that generated the position
+            position_id: Position ID for the controls
+            entry_price: Entry price for the position
+        
+        Returns:
+            List of risk controls
+        """
+        controls = []
+        
+        # Stop-loss: -8% (timing can reverse)
+        controls.append(
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.STOP_LOSS,
+                trigger_pnl_pct=Decimal("-0.08"),
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={
+                    "strategy": self.name,
+                    "strategy_version": self.version,
+                    "rationale": "timing_reversal_protection",
+                    "risk_profile": "medium",
+                },
+            )
         )
+        
+        # Take-profit: +20% (medium timing moves)
+        controls.append(
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TAKE_PROFIT,
+                trigger_pnl_pct=Decimal("0.20"),
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={
+                    "strategy": self.name,
+                    "strategy_version": self.version,
+                    "rationale": "medium_timing_move",
+                    "risk_profile": "medium",
+                },
+            )
+        )
+        
+        # Time-based exit: Based on expected hold time from signal metadata
+        expected_hold_hours = signal.metadata.get("expected_hold_hours", 24)
+        exit_time = datetime.utcnow() + timedelta(hours=float(expected_hold_hours))
+        
+        controls.append(
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TIME_BASED_EXIT,
+                time_based_exit_at=exit_time,
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={
+                    "strategy": self.name,
+                    "strategy_version": self.version,
+                    "rationale": "timing_edge_temporary",
+                    "expected_hold_hours": expected_hold_hours,
+                    "risk_profile": "medium",
+                },
+            )
+        )
+        
+        # Trailing stop: 10% (catch trends)
+        controls.append(
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TRAILING_STOP,
+                trigger_price=entry_price * Decimal("0.92"),  # Initial 8% below entry
+                trailing_distance=entry_price * Decimal("0.10"),  # 10% trailing distance
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={
+                    "strategy": self.name,
+                    "strategy_version": self.version,
+                    "rationale": "catch_trend_extensions",
+                    "risk_profile": "medium",
+                },
+            )
+        )
+        
+        return controls
     
     def analyze(
         self,
@@ -89,28 +230,54 @@ class TimeDecayStrategy(BaseStrategy):
             if not market.end_date:
                 return StrategyResult(
                     strategy_name=self.name,
-                    market_id=market.id,
                     timestamp=datetime.utcnow(),
                     signals=[],
-                    analysis={"error": "No end_date available"},
-                    trade_outcome=TradeOutcome.INSUFFICIENT_DATA,
+                    confidence=0.0,
+                    market_conditions={},
+                    metadata={"error": "No end_date available", "market_id": market.id},
                 )
             
-            time_to_close = market.end_date - datetime.utcnow()
-            hours_to_close = time_to_close.total_seconds() / 3600
+            # Handle both datetime objects and ISO format strings
+            if isinstance(market.end_date, str):
+                from dateutil.parser import parse
+                end_date = parse(market.end_date)
+            else:
+                end_date = market.end_date
             
-            # Skip if too close to expiry (not enough time for convergence)
-            if hours_to_close < self.min_time_to_close_hours:
+            time_to_close = end_date - datetime.utcnow()
+            hours_to_close = time_to_close.total_seconds() / 3600
+            days_to_close = hours_to_close / 24
+            
+            # Skip if too close to expiry (exit buffer)
+            if hours_to_close < self.exit_before_hours:
                 return StrategyResult(
                     strategy_name=self.name,
-                    market_id=market.id,
                     timestamp=datetime.utcnow(),
                     signals=[],
-                    analysis={
+                    confidence=0.0,
+                    market_conditions={"timing": "too_close_to_expiry"},
+                    metadata={
+                        "market_id": market.id,
                         "hours_to_close": hours_to_close,
-                        "reason": "Too close to expiry",
+                        "exit_buffer": self.exit_before_hours,
+                        "reason": "Within exit buffer - too close to settlement",
                     },
-                    trade_outcome=TradeOutcome.ADVERSE_CONDITIONS,
+                )
+            
+            # Skip if too early (outside entry window)
+            if days_to_close > self.early_entry_days:
+                return StrategyResult(
+                    strategy_name=self.name,
+                    timestamp=datetime.utcnow(),
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"timing": "too_early"},
+                    metadata={
+                        "market_id": market.id,
+                        "days_to_close": days_to_close,
+                        "early_entry_days": self.early_entry_days,
+                        "reason": "Too early - outside entry window",
+                    },
                 )
             
             # Check if in acceleration phase (exit existing positions)
@@ -124,37 +291,38 @@ class TimeDecayStrategy(BaseStrategy):
                 # In acceleration phase, we should exit, not enter
                 return StrategyResult(
                     strategy_name=self.name,
-                    market_id=market.id,
                     timestamp=datetime.utcnow(),
                     signals=[],
-                    analysis={
+                    confidence=0.0,
+                    market_conditions={"timing": "in_exit_window"},
+                    metadata={
+                        "market_id": market.id,
                         "hours_to_close": hours_to_close,
                         "in_acceleration_phase": True,
                         "reason": "In final convergence phase - exit window",
                     },
-                    trade_outcome=TradeOutcome.ADVERSE_CONDITIONS,
                 )
             
             # Check if we have outcomes
             if not market_data.all_outcomes:
                 return StrategyResult(
                     strategy_name=self.name,
-                    market_id=market.id,
                     timestamp=datetime.utcnow(),
                     signals=[],
-                    analysis={"error": "No outcomes available"},
-                    trade_outcome=TradeOutcome.INSUFFICIENT_DATA,
+                    confidence=0.0,
+                    market_conditions={},
+                    metadata={"error": "No outcomes available", "market_id": market.id},
                 )
             
             # Need OHLCV data for signal
             if not market_data.ohlcv_bars or len(market_data.ohlcv_bars) < 5:
                 return StrategyResult(
                     strategy_name=self.name,
-                    market_id=market.id,
                     timestamp=datetime.utcnow(),
                     signals=[],
-                    analysis={"error": "Insufficient OHLCV data"},
-                    trade_outcome=TradeOutcome.INSUFFICIENT_DATA,
+                    confidence=0.0,
+                    market_conditions={},
+                    metadata={"error": "Insufficient OHLCV data", "market_id": market.id},
                 )
             
             # Get current price
@@ -169,9 +337,16 @@ class TimeDecayStrategy(BaseStrategy):
                 old_price = market_data.ohlcv_bars[0].close
                 price_change = float((current_price - old_price) / old_price)
             
+            # Calculate resolution proximity score
+            # Markets closer to resolution have higher urgency/opportunity
+            proximity_score = self._calculate_proximity_score(hours_to_close)
+            
             # Generate signal strength based on trend and time to close
             # Stronger trends + optimal timing = higher signal strength
             base_signal_strength = min(0.9, abs(price_change) * 10)  # Scale price change
+            
+            # Adjust by proximity score
+            base_signal_strength = base_signal_strength * proximity_score
             
             # Check if we're in optimal entry window
             optimal_timing = self.time_decay_analyzer.estimate_optimal_entry_time(
@@ -200,16 +375,17 @@ class TimeDecayStrategy(BaseStrategy):
                 
                 return StrategyResult(
                     strategy_name=self.name,
-                    market_id=market.id,
                     timestamp=datetime.utcnow(),
                     signals=[],
-                    analysis={
+                    confidence=0.0,
+                    market_conditions={"timing": "wait_for_optimal"},
+                    metadata={
+                        "market_id": market.id,
                         "timing_decision": timing_decision.action,
                         "wait_until": optimal_timing.recommended_entry.isoformat(),
                         "reason": timing_decision.reason,
                         "hours_to_close": hours_to_close,
                     },
-                    trade_outcome=TradeOutcome.TIMING_SUBOPTIMAL,
                 )
             
             # We're in the optimal window - generate signal
@@ -218,15 +394,16 @@ class TimeDecayStrategy(BaseStrategy):
             if signal_strength < self.min_signal_strength:
                 return StrategyResult(
                     strategy_name=self.name,
-                    market_id=market.id,
                     timestamp=datetime.utcnow(),
                     signals=[],
-                    analysis={
+                    confidence=0.0,
+                    market_conditions={"signal_quality": "weak"},
+                    metadata={
+                        "market_id": market.id,
                         "signal_strength": signal_strength,
                         "min_required": self.min_signal_strength,
                         "reason": "Signal too weak",
                     },
-                    trade_outcome=TradeOutcome.NO_OPPORTUNITY,
                 )
             
             # Determine side based on trend direction
@@ -247,6 +424,10 @@ class TimeDecayStrategy(BaseStrategy):
                     "expected_hold_hours": optimal_timing.expected_hold_time.total_seconds() / 3600,
                     "expected_return": optimal_timing.expected_return,
                     "timing_confidence": optimal_timing.confidence,
+                    "proximity_score": proximity_score,
+                    "days_to_close": days_to_close,
+                    "strategy": "time_decay",
+                    "agent": "agent_05_timing_master",
                 },
                 timestamp=datetime.utcnow(),
             )
@@ -262,18 +443,21 @@ class TimeDecayStrategy(BaseStrategy):
             
             return StrategyResult(
                 strategy_name=self.name,
-                market_id=market.id,
                 timestamp=datetime.utcnow(),
                 signals=[signal],
-                analysis={
+                confidence=float(signal_strength),
+                market_conditions={"timing": "optimal", "liquidity": "sufficient"},
+                metadata={
+                    "market_id": market.id,
                     "hours_to_close": hours_to_close,
                     "in_optimal_window": True,
                     "signal_strength": signal_strength,
                     "price_change": price_change,
                     "expected_hold_hours": optimal_timing.expected_hold_time.total_seconds() / 3600,
                     "optimal_exit": optimal_timing.recommended_exit.isoformat(),
+                    "proximity_score": proximity_score,
+                    "days_to_close": days_to_close,
                 },
-                trade_outcome=TradeOutcome.SIGNAL_GENERATED,
             )
             
         except Exception as e:
@@ -286,9 +470,37 @@ class TimeDecayStrategy(BaseStrategy):
             )
             return StrategyResult(
                 strategy_name=self.name,
-                market_id=market.id,
                 timestamp=datetime.utcnow(),
                 signals=[],
-                analysis={"error": str(e)},
-                trade_outcome=TradeOutcome.ERROR,
+                confidence=0.0,
+                market_conditions={},
+                metadata={"error": str(e), "market_id": market.id},
             )
+    
+    def _calculate_proximity_score(self, hours_to_close: float) -> float:
+        """Calculate resolution proximity score.
+        
+        Markets closer to resolution have higher scores (more urgent).
+        Score ranges from 0.5 (very early) to 1.0 (near resolution).
+        
+        Args:
+            hours_to_close: Hours until market resolution
+        
+        Returns:
+            Proximity score (0.5 to 1.0)
+        """
+        days_to_close = hours_to_close / 24
+        
+        # Optimal window: 1-7 days before resolution
+        if days_to_close <= 1:
+            # Very close to resolution - highest score
+            return 1.0
+        elif days_to_close <= 3:
+            # Sweet spot - high score
+            return 0.95
+        elif days_to_close <= 7:
+            # Good timing - medium-high score
+            return 0.85
+        else:
+            # Too early - lower score
+            return 0.70

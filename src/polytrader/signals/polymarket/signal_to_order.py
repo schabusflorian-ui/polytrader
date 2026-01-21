@@ -127,6 +127,11 @@ class SignalToOrderPipeline:
             strength=signal.strength,
             source="aggregated",
         )
+        
+        # Extract orderbook from strategy result if available
+        orderbook_snapshot = None
+        if strategy_result and hasattr(strategy_result, 'market_data') and strategy_result.market_data:
+            orderbook_snapshot = strategy_result.market_data.orderbook
 
         # Evaluate with integrated evaluator
         evaluation = self.integrated_evaluator.evaluate_strategy_signal(
@@ -136,6 +141,7 @@ class SignalToOrderPipeline:
             entry_price=Decimal(str(entry_price)),
             current_positions=current_positions,
             account_equity=Decimal(str(account_equity)),
+            orderbook=orderbook_snapshot,  # Pass orderbook for liquidity analysis
         )
 
         # Skip if not a value bet or recommended action is SKIP

@@ -1,0 +1,55 @@
+# Curated Whale Addresses for Tracking
+# Source: Polymarket Leaderboard + Polywhaler.com
+# Updated: January 21, 2026
+# Total: 17 Elite Whales ($1.1B+ Volume, $92M+ Profit)
+
+# RANK #1 - Theo4 (GCR) - $22M profit, $43M volume
+0x56687bf447db6ffa42ffe2204a05edaa20f55839
+
+# RANK #2 - Fredi9999 - $16.6M profit, $76M volume
+0x1f2dd6d473f3e824cd2f8a89d9c69fb96f6ad0cf
+
+# RANK #3 - Len9311238 - $10.2M profit
+0x78b9ac44a6d7d7a076c14e0ad518b301b63c6b76
+
+# RANK #4 - Morbius1
+0xd235973291b2b75ff4070e9c0b01728c520b0f29
+
+# RANK #5 - Blockgraze
+0x98f7207b2461aaa89f89945ddc1f0bee628fb3e4
+
+# RANK #8 - Cryptoprediction21
+0x863134d00841b2e200492805a01e1e2f5defaa53
+
+# RANK #10 - Kelxyz - $206M volume
+0x6a72f61820b26b1fe4d956e17b6dc2a1ea3033ee
+
+# RANK #11 - Onchain527
+0x8119010a6e589062aa03583bb3f39ca632d9f887
+
+# RANK #12 - Anonymous Mega-Whale - $51M volume
+0x006cc834Cc092684F1B56626E23BEdB3835c16ea
+
+# RANK #14 - Awesomely8
+0x885783760858e1bd5dd09a3c3f916cfa251ac270
+
+# RANK #15 - Matteoeth
+0x23786fdad0073692157c6d7dc81f281843a35fcb
+
+# RANK #16 - Nftmgmt
+0xd0c042c08f755ff940249f62745e82d356345565
+
+# RANK #17 - RN1 - $144M volume
+0x2005d16a84ceefa912d4e380cd32e7ff827875ea
+
+# RANK #19 - Ongggggg
+0x94a428cfa4f84b264e01f70d93d02bc96cb36356
+
+# RANK #20 - CBA
+0xc2e7800b5af46e6093872b177b7a5e7f0563be51
+
+# RANK #23 - Optimist
+0x507e52ef684ca2dd91f90a9d26d149dd3288beae
+
+# RANK #25 - Jmiller
+0x16b29c50f2439faf627209b2ac0c7bbddaa8a881

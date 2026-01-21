@@ -1,0 +1,29 @@
+"""
+DEPRECATED: This file has been consolidated into correlation_estimator.py
+
+All functionality from NonLinearCorrelationEstimator has been merged into
+the CorrelationEstimator class in correlation_estimator.py.
+
+New methods in CorrelationEstimator:
+- compute_mutual_information() - Non-linear dependency detection
+- detect_regime_change_correlation() - Regime-dependent correlation
+
+Migration:
+    # Old:
+    from polytrader.risk.polymarket.kelly.nonlinear_correlation import NonLinearCorrelationEstimator
+    estimator = NonLinearCorrelationEstimator()
+    mi = estimator.compute_mutual_information(returns1, returns2)
+    
+    # New:
+    from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEstimator
+    estimator = CorrelationEstimator(config, database)
+    mi = estimator.compute_mutual_information(returns1, returns2)
+
+Date Deprecated: 2026-01-21
+Consolidated Into: correlation_estimator.py
+"""
+
+# Re-export for backwards compatibility (temporary)
+from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEstimator as NonLinearCorrelationEstimator
+
+__all__ = ["NonLinearCorrelationEstimator"]

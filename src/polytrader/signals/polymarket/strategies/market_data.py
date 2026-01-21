@@ -130,3 +130,7 @@ class MarketData:
     
     timestamp: datetime = field(default_factory=datetime.utcnow)
     """Timestamp when this data was collected."""
+    
+    # Backward compatibility for strategies expecting ohlcv_bars as a list
+    ohlcv_bars: Optional[list] = None
+    """Legacy OHLCV bars as list (for backward compatibility)."""

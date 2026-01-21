@@ -49,6 +49,9 @@ class SignalMonitor:
         check_interval: int = 300,
         log_file: str = "signal_monitor.log",
         signals_file: str = "signals_detected.jsonl",
+        min_liquidity: int = 10000,
+        min_edge: float = 0.05,
+        min_confidence: float = 0.70,
     ):
         """Initialize signal monitor.
         
@@ -57,18 +60,22 @@ class SignalMonitor:
             check_interval: Seconds between scans
             log_file: Path to log file
             signals_file: Path to signals JSON lines file
+            min_liquidity: Minimum market liquidity in USD
+            min_edge: Minimum edge threshold (default 5%)
+            min_confidence: Minimum confidence threshold (default 70%)
         """
         self.min_bars = min_bars
         self.check_interval = check_interval
         self.log_file = Path(log_file)
         self.signals_file = Path(signals_file)
         
-        # Initialize strategies
+        # Initialize strategies with configurable parameters
         self.strategies = {
             "value_based_market_selection": ValueBasedMarketSelection(
                 margin_of_safety=0.2,
-                min_edge_threshold=0.05,
-                min_confidence=0.70,
+                min_edge_threshold=min_edge,
+                min_confidence=min_confidence,
+                min_liquidity=Decimal(str(min_liquidity)),
             ),
             "clear_win_detection": ClearWinDetection(
                 max_margin=0.15,
@@ -323,6 +330,13 @@ class SignalMonitor:
         print(f"  Min Bars: {self.min_bars}")
         print(f"  Check Interval: {self.check_interval}s ({self.check_interval // 60} minutes)")
         print(f"  Signals File: {self.signals_file}")
+        print(f"\nStrategy Thresholds:")
+        vbms = self.strategies.get("value_based_market_selection")
+        if vbms:
+            print(f"  Min Liquidity: ${vbms.min_liquidity:,}")
+            print(f"  Min Edge: {vbms.min_edge_threshold * 100:.1f}%")
+            print(f"  Min Confidence: {vbms.min_confidence * 100:.1f}%")
+            print(f"  Margin of Safety: {vbms.margin_of_safety * 100:.1f}%")
         print(f"\nStrategies:")
         for name in self.strategies:
             print(f"  - {name}")
@@ -390,6 +404,24 @@ def main():
         default="signals_detected.jsonl",
         help="Signals output file (JSONL format)",
     )
+    parser.add_argument(
+        "--min-liquidity",
+        type=int,
+        default=10000,
+        help="Minimum market liquidity in USD (default: 10000)",
+    )
+    parser.add_argument(
+        "--min-edge",
+        type=float,
+        default=0.05,
+        help="Minimum edge threshold as decimal (default: 0.05 = 5%%)",
+    )
+    parser.add_argument(
+        "--min-confidence",
+        type=float,
+        default=0.70,
+        help="Minimum confidence threshold (default: 0.70 = 70%%)",
+    )
     
     args = parser.parse_args()
     
@@ -398,6 +430,9 @@ def main():
         check_interval=args.interval,
         log_file=args.log_file,
         signals_file=args.signals_file,
+        min_liquidity=args.min_liquidity,
+        min_edge=args.min_edge,
+        min_confidence=args.min_confidence,
     )
     
     monitor.run()

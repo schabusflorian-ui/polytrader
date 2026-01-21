@@ -20,15 +20,20 @@ from polytrader.core.logging import get_logger
 from polytrader.core.models import Signal
 from polytrader.core.types import SignalDirection
 from polytrader.risk.polymarket.edge_calculator import EdgeCalculator, EdgeCalculation
+from polytrader.risk.polymarket.enhanced_edge_calculator import EnhancedEdgeCalculator
+from polytrader.risk.polymarket.edge_estimation_models import EdgeContext
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
+from polytrader.signals.polymarket.strategies.orderbook_integration_mixin import OrderbookIntegrationMixin
+from polytrader.ml.category_priors import CategoryPriorCalculator
+from polytrader.ml.features import FeatureExtractor
 
 logger = get_logger(__name__)
 
 
-class ValueBasedMarketSelection(BaseStrategy):
+class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
     """Value-based market selection strategy.
     
     This strategy identifies mispriced markets by comparing market price
@@ -60,6 +65,7 @@ class ValueBasedMarketSelection(BaseStrategy):
         min_confidence: float = 0.7,
         min_liquidity: Decimal = Decimal("10000"),
         lookback_period: int = 20,
+        use_category_priors: bool = True,
     ):
         """Initialize value-based market selection strategy.
         
@@ -69,13 +75,47 @@ class ValueBasedMarketSelection(BaseStrategy):
             min_confidence: Minimum confidence in probability estimate (default 0.7).
             min_liquidity: Minimum market liquidity in USD (default $10k).
             lookback_period: Period for historical analysis (default 20 bars).
+            use_category_priors: Whether to use category priors for Bayesian estimation (default True).
         """
         self.margin_of_safety = margin_of_safety
         self.min_edge_threshold = min_edge_threshold
         self.min_confidence = min_confidence
         self.min_liquidity = min_liquidity
         self.lookback_period = lookback_period
+        self.use_category_priors = use_category_priors
         self.edge_calculator = EdgeCalculator(min_edge_threshold=min_edge_threshold)
+        
+        # Try to use enhanced edge calculator
+        try:
+            self.enhanced_edge_calculator = EnhancedEdgeCalculator(
+                min_edge_threshold=min_edge_threshold,
+            )
+            self._use_enhanced_edge = True
+        except Exception as e:
+            logger.warning("failed_to_init_enhanced_edge_calculator", error=str(e))
+            self.enhanced_edge_calculator = None
+            self._use_enhanced_edge = False
+        
+        # Initialize category prior calculator if enabled
+        if self.use_category_priors:
+            try:
+                self.prior_calculator = CategoryPriorCalculator()
+            except Exception as e:
+                logger.warning(
+                    "failed_to_initialize_prior_calculator",
+                    error=str(e),
+                    fallback="disabled",
+                )
+                self.use_category_priors = False
+                self.prior_calculator = None
+        else:
+            self.prior_calculator = None
+        
+        # Initialize feature extractor
+        self.feature_extractor = FeatureExtractor(lookback_period=lookback_period)
+        
+        # Initialize orderbook analyzer
+        self.init_orderbook_analyzer()
 
     @property
     def name(self) -> str:
@@ -95,9 +135,10 @@ class ValueBasedMarketSelection(BaseStrategy):
         """Estimate true probability from available data.
         
         Uses multiple heuristics:
-        1. Historical price mean (if sufficient data)
-        2. Price momentum (trending toward resolution)
-        3. Market fundamentals (category, volume patterns)
+        1. Category prior (if available) - Bayesian base rate
+        2. Historical price mean (if sufficient data)
+        3. Price momentum (trending toward resolution)
+        4. Market fundamentals (category, volume patterns)
         
         Args:
             market_data: Market data container.
@@ -110,7 +151,45 @@ class ValueBasedMarketSelection(BaseStrategy):
         confidence = 0.0
         estimated_prob = current_price  # Default to market price
         
-        # Heuristic 1: Historical price mean
+        # NEW: Get category prior if available
+        category_prior = None
+        if self.use_category_priors and self.prior_calculator and market_data.market.category:
+            try:
+                category_prior = self.prior_calculator.get_prior(market_data.market.category)
+                # Start with category prior as baseline
+                estimated_prob = category_prior.prior_probability
+                confidence += category_prior.confidence * 0.3  # 30% weight to prior
+                
+                logger.debug(
+                    "using_category_prior",
+                    category=market_data.market.category,
+                    prior=category_prior.prior_probability,
+                    prior_confidence=category_prior.confidence,
+                    sample_size=category_prior.sample_size,
+                )
+            except Exception as e:
+                logger.debug(
+                    "failed_to_get_category_prior",
+                    category=market_data.market.category,
+                    error=str(e),
+                )
+        
+        # Extract features for enhanced estimation
+        try:
+            features = self.feature_extractor.extract(
+                market=market_data.market,
+                market_data=market_data,
+                current_price=current_price,
+            )
+        except Exception as e:
+            logger.warning(
+                "feature_extraction_failed",
+                error=str(e),
+                market_id=market_data.market.id,
+            )
+            features = None
+        
+        # Enhanced Heuristic 1: Historical price mean (25% weight)
         if market_data.ohlcv is not None and len(market_data.ohlcv) > 0:
             if "close" in market_data.ohlcv.columns:
                 prices = market_data.ohlcv["close"].dropna()
@@ -123,20 +202,43 @@ class ValueBasedMarketSelection(BaseStrategy):
                     # Weight: more data = higher confidence
                     data_confidence = min(1.0, len(prices) / 100.0)
                     
-                    # If price is far from mean, might indicate mispricing
-                    # But we need to be careful - could also be new information
-                    estimated_prob = mean_price
-                    confidence += data_confidence * 0.4  # 40% weight to historical mean
-                    
-                    # Heuristic 2: Price momentum
-                    if len(prices) >= 5:
-                        recent_trend = float(prices.tail(5).mean()) - float(prices.tail(10).head(5).mean())
-                        # If trending up, slightly increase estimate
-                        # If trending down, slightly decrease estimate
-                        estimated_prob += recent_trend * 0.1
-                        confidence += 0.2  # 20% weight to momentum
+                    # Blend with current estimate
+                    estimated_prob = 0.7 * estimated_prob + 0.3 * mean_price
+                    confidence += data_confidence * 0.25  # 25% weight to historical mean
         
-        # Heuristic 3: Market fundamentals
+        # Enhanced Heuristic 2: Momentum-based adjustment (20% weight)
+        if features and features.momentum_strength is not None:
+            # Strong positive momentum -> increase probability
+            # Strong negative momentum -> decrease probability
+            momentum_adjustment = features.momentum_strength * 0.5
+            
+            # Apply momentum consistency as a confidence multiplier
+            if features.momentum_consistency is not None and features.momentum_consistency > 0.7:
+                momentum_adjustment *= features.momentum_consistency
+            
+            estimated_prob += momentum_adjustment
+            confidence += 0.2  # 20% weight to momentum
+            
+            logger.debug(
+                "applied_momentum_adjustment",
+                momentum_strength=features.momentum_strength,
+                momentum_consistency=features.momentum_consistency,
+                adjustment=momentum_adjustment,
+            )
+        
+        # Enhanced Heuristic 3: Volume trend (15% weight)
+        if features and features.volume_trend is not None:
+            # Increasing volume with rising price -> bullish signal
+            # Increasing volume with falling price -> bearish signal
+            if market_data.ohlcv is not None and "close" in market_data.ohlcv.columns:
+                prices = market_data.ohlcv["close"].dropna()
+                if len(prices) >= 2:
+                    price_direction = 1 if prices.iloc[-1] > prices.iloc[-2] else -1
+                    volume_signal = features.volume_trend * price_direction * 0.05
+                    estimated_prob += volume_signal
+                    confidence += 0.15  # 15% weight to volume
+        
+        # Heuristic 4: Market fundamentals
         market = market_data.market
         
         # Higher volume/liquidity markets tend to be more efficient
@@ -156,11 +258,67 @@ class ValueBasedMarketSelection(BaseStrategy):
             # Low liquidity - higher chance of mispricing
             confidence += 0.1
         
-        # Normalize probability to [0, 1]
-        estimated_prob = max(0.0, min(1.0, estimated_prob))
+        # Apply Bayesian shrinkage if we have both estimate and prior
+        if category_prior and self.use_category_priors:
+            # Blend strategy estimate with category prior
+            # Alpha determined by prior confidence (higher confidence = more prior weight)
+            estimated_prob = self.prior_calculator.adjust_probability(
+                strategy_prob=estimated_prob,
+                category=market_data.market.category,
+            )
+            
+            logger.debug(
+                "applied_bayesian_shrinkage",
+                original=estimated_prob,
+                adjusted=estimated_prob,
+                category=market_data.market.category,
+            )
         
-        # Normalize confidence
-        confidence = min(1.0, confidence)
+        # Data-driven confidence adjustments based on available features
+        if features:
+            # Bonus confidence for high data quality
+            if features.price_volatility is not None and features.price_volatility < 0.05:
+                # Low volatility = more predictable = higher confidence
+                confidence *= 1.1
+            
+            # Penalty for high volatility (uncertain outcome)
+            if features.price_volatility is not None and features.price_volatility > 0.15:
+                confidence *= 0.9
+            
+            # Bonus for consistent momentum
+            if features.momentum_consistency is not None and features.momentum_consistency > 0.8:
+                confidence *= 1.05
+            
+            # Penalty for close to expiry without clear winner (high uncertainty)
+            if features.time_to_close_hours is not None and features.time_to_close_hours < 6:
+                if 0.3 < current_price < 0.7:  # Still uncertain
+                    confidence *= 0.8
+            
+            # Bonus for high liquidity (more efficient pricing)
+            if features.liquidity_tier == "high":
+                confidence *= 1.1
+            
+            # Penalty for low liquidity (less reliable pricing)
+            elif features.liquidity_tier == "low":
+                confidence *= 0.9
+            
+            # Bonus for large margin to second place (clear favorite)
+            if features.margin_to_second is not None and features.margin_to_second > 0.3:
+                confidence *= 1.1
+        
+        # Normalize probability to [0, 1]
+        estimated_prob = max(0.01, min(0.99, estimated_prob))
+        
+        # Normalize confidence to [0, 1]
+        confidence = max(0.0, min(1.0, confidence))
+        
+        logger.debug(
+            "probability_estimation_complete",
+            estimated_prob=estimated_prob,
+            confidence=confidence,
+            category=market_data.market.category if market_data.market else None,
+            features_used=features is not None,
+        )
         
         return estimated_prob, confidence
 

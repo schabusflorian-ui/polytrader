@@ -43,7 +43,7 @@ class SignalEngine:
         database: Optional[Database] = None,
         max_workers: int = 10,
         enable_caching: bool = True,
-        cache_ttl_seconds: int = 60,
+        cache_ttl_seconds: int = 300,  # Increased from 60s to 5min for better hit rate
         persist_results: bool = True,
         ohlcv_config: Optional[OHLCVConfig] = None,
         load_all_outcomes: bool = True,
@@ -90,6 +90,8 @@ class SignalEngine:
     ) -> list[StrategyResult]:
         """Generate signals in parallel for multiple markets/strategies.
         
+        OPTIMIZED: Uses batch data loading to reduce database queries.
+        
         Args:
             markets: List of markets to analyze.
             strategies: List of strategies to run.
@@ -105,13 +107,30 @@ class SignalEngine:
                 market_count=len(markets),
                 strategy_count=len(strategies),
             )
+            
+            # OPTIMIZATION: Batch load all market data upfront (1 query vs N queries)
+            start_batch_load = time.time()
+            market_data_cache = self._batch_load_market_data(markets)
+            batch_load_ms = (time.time() - start_batch_load) * 1000
+            
+            logger.info(
+                "batch_market_data_loaded",
+                market_count=len(markets),
+                markets_with_data=len(market_data_cache),
+                latency_ms=batch_load_ms
+            )
         
         # Create tasks for parallel execution
         tasks = []
         for market in markets:
             for strategy in strategies:
-                task = self._generate_signal_async(market, strategy, context)
-                tasks.append(task)
+                # Use pre-loaded market data
+                market_data = market_data_cache.get(market.id)
+                if market_data:
+                    task = self._generate_signal_with_data_async(
+                        market, strategy, context, market_data
+                    )
+                    tasks.append(task)
         
         # Execute in parallel
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -269,6 +288,78 @@ class SignalEngine:
             )
             return None
     
+    async def _generate_signal_with_data_async(
+        self,
+        market: Market,
+        strategy: BaseStrategy,
+        context: StrategyContext,
+        market_data: MarketData,
+    ) -> Optional[StrategyResult]:
+        """Generate signal with pre-loaded data (OPTIMIZED for batch processing).
+        
+        Args:
+            market: Market to analyze.
+            strategy: Strategy to run.
+            context: Strategy context.
+            market_data: Pre-loaded market data.
+        
+        Returns:
+            Strategy result or None if failed.
+        """
+        # Run in thread pool to avoid blocking
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(
+            self._executor,
+            self._generate_signal_with_data_sync,
+            market,
+            strategy,
+            context,
+            market_data,
+        )
+        return result
+    
+    def _generate_signal_with_data_sync(
+        self,
+        market: Market,
+        strategy: BaseStrategy,
+        context: StrategyContext,
+        market_data: MarketData,
+    ) -> Optional[StrategyResult]:
+        """Generate signal with pre-loaded data (sync version).
+        
+        Args:
+            market: Market to analyze.
+            strategy: Strategy to run.
+            context: Strategy context.
+            market_data: Pre-loaded market data.
+        
+        Returns:
+            Strategy result or None if failed.
+        """
+        start_time = time.time()
+        
+        try:
+            # Enrich context with factor scores if available
+            enriched_context = self._enrich_context(market, market_data, context)
+            
+            # Generate signal
+            result = strategy.analyze(market, market_data, enriched_context)
+            
+            # Calculate latency
+            latency_ms = (time.time() - start_time) * 1000
+            result.execution_latency_ms = latency_ms
+            
+            return result
+            
+        except Exception as e:
+            logger.error(
+                "signal_generation_error",
+                market_id=market.id,
+                strategy_name=strategy.name,
+                error=str(e),
+            )
+            return None
+    
     def _enrich_context(
         self,
         market: Market,
@@ -327,8 +418,60 @@ class SignalEngine:
         
         return context
 
+    def _batch_load_market_data(self, markets: list[Market]) -> dict[str, MarketData]:
+        """Batch load market data for multiple markets (OPTIMIZED).
+        
+        This method loads data for ALL markets in 3 queries instead of 3N queries.
+        
+        Args:
+            markets: List of markets to load data for.
+            
+        Returns:
+            Dict mapping market_id → MarketData.
+        """
+        # Try to load from cache first
+        result = {}
+        uncached_markets = []
+        
+        for market in markets:
+            if self.enable_caching and self._cache:
+                cache_key = f"market_data:{market.id}"
+                cached_data = self._cache.get(cache_key)
+                if cached_data is not None:
+                    result[market.id] = cached_data
+                    continue
+            
+            uncached_markets.append(market)
+        
+        if not uncached_markets:
+            logger.debug("all_markets_cached", count=len(markets))
+            return result
+        
+        logger.debug(
+            "batch_loading_uncached_markets",
+            total=len(markets),
+            cached=len(result),
+            to_load=len(uncached_markets)
+        )
+        
+        # Use batch loader for uncached markets
+        from polytrader.signals.polymarket.batch_market_loader import BatchMarketDataLoader
+        
+        loader = BatchMarketDataLoader(self.database, self.ohlcv_config)
+        uncached_data = loader.load_batch(uncached_markets, load_indicators=True)
+        
+        # Cache the newly loaded data
+        for market_id, market_data in uncached_data.items():
+            if self.enable_caching and self._cache:
+                cache_key = f"market_data:{market_id}"
+                self._cache.set(cache_key, market_data, ttl=self.cache_ttl_seconds)
+            
+            result[market_id] = market_data
+        
+        return result
+    
     def _get_market_data(self, market: Market) -> MarketData:
-        """Get or load market data.
+        """Get or load market data (LEGACY - use _batch_load_market_data for better performance).
         
         Args:
             market: Market to get data for.

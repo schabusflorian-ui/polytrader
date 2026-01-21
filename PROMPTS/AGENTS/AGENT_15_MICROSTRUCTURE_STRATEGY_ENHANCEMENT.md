@@ -36,6 +36,31 @@ See `docs/STRATEGY_RISK_CONTROL_GUIDE.md` for full implementation examples.
 - PolyTraderPro dominates execution, but lacks intelligence layer
 - Opportunity: Combine our microstructure analysis with strategy selection
 
+## 📊 Historical Data Available
+
+**IMPORTANT: Large backfill completed!**
+
+You now have access to **190,000+ OHLCV bars** covering 11,000+ markets:
+- **Timeframe**: 5-minute bars
+- **Coverage**: January 17-19, 2026 (47+ hours)
+- **Markets**: 11,043 markets with data
+- **Quality**: Sufficient for microstructure analysis
+
+**How to Access**:
+1. **In Backtests**: Data automatically loaded by `BacktestEngine`
+2. **In Strategies**: Use `market_data.ohlcv_data` (pandas DataFrame)
+3. **Direct Queries**: Use `OHLCVBarRepository` from database
+
+**See**: `docs/HISTORICAL_DATA_ACCESS_GUIDE.md` for complete examples
+
+**Limitations**:
+- 5-minute bars only (no tick data yet)
+- 2-day window (47 hours)
+- **No orderbook snapshots yet** (critical for full microstructure analysis)
+- Real-time orderbook collection infrastructure ready but not started
+
+**Note**: Orderbook history is essential for full microstructure strategies. Current OHLCV data enables basic pattern analysis but not bid/ask spread dynamics or order flow analysis.
+
 ## Key Files
 - `src/polytrader/signals/polymarket/orderbook_analyzer.py` - Microstructure signals (670 lines)
 - `src/polytrader/signals/polymarket/strategy_selector.py` - Strategy selection (342 lines)

@@ -1,7 +1,20 @@
 # Comprehensive Historical Data Discovery - Final Report
 
+## ⚠️ UPDATE (2026-01-19): Data Now Available!
+
+This document reflects the state BEFORE the large historical backfill.
+
+**Current Status**:
+- ✅ **190,154 OHLCV bars** now available
+- ✅ **11,043 markets** with 47+ hours of data
+- ✅ Sufficient for strategy development and backtesting
+
+See `docs/HISTORICAL_DATA_ACCESS_GUIDE.md` for access instructions.
+
+---
+
 **Date**: 2026-01-17  
-**Status**: COMPLETED (In Progress: 132/222 remaining markets)  
+**Status**: COMPLETED (In Progress: 132/222 remaining markets) - Document shows pre-backfill investigation  
 **Duration**: ~3 hours
 
 ---

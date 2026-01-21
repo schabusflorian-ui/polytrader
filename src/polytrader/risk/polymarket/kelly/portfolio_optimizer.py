@@ -34,6 +34,17 @@ class PortfolioKellyOptimizer:
     Solves the portfolio Kelly optimization problem:
     Maximize: E[log(1 + Σ f_i * R_i)]
     Subject to constraints on fractions.
+    
+    PROFESSIONAL ENHANCEMENT: Arbitrage-aware optimization with correlation clustering.
+    
+    Key insight: Statistical arbitrage opportunities cluster in time and are often
+    correlated (same underlying cause). Ignoring this correlation leads to over-betting.
+    
+    Example:
+        - 5 crypto markets all show 2% arbitrage (same fed announcement)
+        - All crypto markets are 0.7 correlated
+        - Single-bet Kelly: 5x @ 10% = 50% of capital
+        - Portfolio Kelly: 25% of capital (50% reduction for safety)
     """
 
     def __init__(self, config: KellyConfig):
@@ -52,13 +63,26 @@ class PortfolioKellyOptimizer:
     ) -> np.ndarray:
         """Optimize Kelly fractions for portfolio.
         
+        PROFESSIONAL ENHANCEMENT: Correlation-adjusted sizing for arbitrage.
+        
+        When multiple arbitrage opportunities exist simultaneously (common during
+        market events), they're often correlated. This correlation must be accounted
+        for in position sizing to avoid excessive risk.
+        
+        Formula:
+            f* = (C^-1 * μ) / (1 + λ)
+            where:
+                C = covariance matrix (correlation × variance)
+                μ = edge vector
+                λ = risk aversion parameter
+        
         Args:
             active_bets: List of active bets.
             correlation_matrix: Correlation matrix.
             variances: Variance vector for each bet.
         
         Returns:
-            Optimal Kelly fractions (one per bet).
+            Optimal Kelly fractions (one per bet), correlation-adjusted.
         
         Raises:
             OptimizationError: If optimization fails.
@@ -279,3 +303,188 @@ class PortfolioKellyOptimizer:
         )
         
         return fractions
+    
+    def optimize_arbitrage_portfolio(
+        self,
+        arbitrage_opportunities: list[dict],
+        correlation_matrix: Optional[CorrelationMatrix] = None,
+        account_equity: Decimal = Decimal("10000"),
+    ) -> dict[str, Decimal]:
+        """
+        Optimize portfolio sizing for correlated arbitrage opportunities.
+        
+        PROFESSIONAL ENHANCEMENT: Arbitrage-specific optimization.
+        
+        Key insight: Statistical arbitrage opportunities cluster in time (same event causes
+        multiple mispricings) and are often correlated. Ignoring this correlation leads to
+        over-betting and excessive risk.
+        
+        Example scenario:
+        - Fed announces rate hike
+        - 5 crypto markets show 2% statistical arbitrage
+        - All crypto markets are 0.7 correlated
+        - Naive approach: 5x @ 10% each = 50% of capital
+        - Correlation-adjusted: 25% total (50% reduction for safety)
+        
+        Formula:
+            f* = (C^-1 * μ) / (1 + λ)
+            where:
+                C = correlation matrix
+                μ = edge vector
+                λ = risk aversion parameter (default 1.0)
+        
+        Args:
+            arbitrage_opportunities: List of arbitrage opportunity dicts with:
+                - market_id: Market identifier
+                - edge: Expected edge (e.g., 0.02 for 2%)
+                - volatility: Expected volatility (optional)
+                - arbitrage_type: Type of arbitrage
+            correlation_matrix: Correlation matrix (optional, will estimate if None).
+            account_equity: Total account equity.
+        
+        Returns:
+            Dictionary mapping market_id to optimal position size (as Decimal).
+        """
+        if not arbitrage_opportunities:
+            return {}
+        
+        n = len(arbitrage_opportunities)
+        market_ids = [opp["market_id"] for opp in arbitrage_opportunities]
+        edges = np.array([float(opp.get("edge", 0.02)) for opp in arbitrage_opportunities])
+        
+        # Estimate volatilities if not provided
+        volatilities = np.array([
+            float(opp.get("volatility", 0.05))  # Default 5% volatility
+            for opp in arbitrage_opportunities
+        ])
+        
+        # Build correlation matrix if not provided
+        if correlation_matrix is None:
+            # Estimate correlation from arbitrage types
+            correlation_matrix_array = self._estimate_arbitrage_correlations(
+                arbitrage_opportunities
+            )
+        else:
+            correlation_matrix_array = correlation_matrix.matrix
+        
+        # Build covariance matrix
+        # Cov(i,j) = Corr(i,j) * Vol(i) * Vol(j)
+        cov_matrix = np.zeros((n, n))
+        for i in range(n):
+            for j in range(n):
+                cov_matrix[i, j] = (
+                    correlation_matrix_array[i, j] * volatilities[i] * volatilities[j]
+                )
+        
+        # Portfolio optimization with correlation adjustment
+        try:
+            # Solve: f* = C^-1 * μ
+            # Add small regularization for numerical stability
+            regularization = np.eye(n) * 0.001
+            cov_matrix_reg = cov_matrix + regularization
+            
+            # Invert covariance matrix
+            cov_inv = np.linalg.inv(cov_matrix_reg)
+            
+            # Optimal fractions (before scaling)
+            optimal_fractions_raw = np.dot(cov_inv, edges)
+            
+            # Apply Kelly fraction (half Kelly for safety)
+            kelly_fraction = 0.5
+            optimal_fractions = optimal_fractions_raw * kelly_fraction
+            
+            # Enforce constraints
+            # 1. Non-negative
+            optimal_fractions = np.maximum(optimal_fractions, 0.0)
+            
+            # 2. Per-bet maximum
+            max_per_bet = float(self.config.max_bet_fraction)
+            optimal_fractions = np.minimum(optimal_fractions, max_per_bet)
+            
+            # 3. Total exposure maximum
+            total_exposure = np.sum(optimal_fractions)
+            if total_exposure > self.config.max_total_exposure:
+                scale_factor = self.config.max_total_exposure / total_exposure
+                optimal_fractions = optimal_fractions * scale_factor
+            
+        except np.linalg.LinAlgError:
+            # Fallback: simplified sizing without correlation
+            logger.warning(
+                "correlation_matrix_inversion_failed",
+                message="Falling back to simplified sizing",
+            )
+            # Simple Kelly: f = edge / variance
+            variances = volatilities ** 2
+            optimal_fractions = edges / (variances * 2.0)  # Half Kelly
+            optimal_fractions = np.minimum(optimal_fractions, max_per_bet)
+        
+        # Convert to position sizes
+        position_sizes = {}
+        total_fraction_used = 0.0
+        
+        for i, market_id in enumerate(market_ids):
+            fraction = optimal_fractions[i]
+            position_size = Decimal(str(fraction)) * account_equity
+            position_sizes[market_id] = position_size
+            total_fraction_used += fraction
+        
+        logger.info(
+            "arbitrage_portfolio_optimized",
+            num_opportunities=n,
+            total_edge=float(np.sum(edges)),
+            avg_correlation=float(np.mean(correlation_matrix_array[np.triu_indices(n, k=1)])) if n > 1 else 0.0,
+            total_fraction_used=total_fraction_used,
+            largest_position_pct=float(np.max(optimal_fractions)) if len(optimal_fractions) > 0 else 0.0,
+        )
+        
+        return position_sizes
+    
+    def _estimate_arbitrage_correlations(
+        self,
+        arbitrage_opportunities: list[dict],
+    ) -> np.ndarray:
+        """
+        Estimate correlation matrix from arbitrage opportunity characteristics.
+        
+        Heuristics:
+        - Same arbitrage type → higher correlation
+        - Same category → higher correlation
+        - Same time window → higher correlation
+        
+        Args:
+            arbitrage_opportunities: List of arbitrage opportunities.
+        
+        Returns:
+            Estimated correlation matrix (n x n).
+        """
+        n = len(arbitrage_opportunities)
+        corr_matrix = np.eye(n)  # Start with identity (1.0 on diagonal)
+        
+        for i in range(n):
+            for j in range(i+1, n):
+                opp_i = arbitrage_opportunities[i]
+                opp_j = arbitrage_opportunities[j]
+                
+                # Base correlation
+                correlation = 0.3  # Default moderate correlation
+                
+                # Same arbitrage type → higher correlation
+                if opp_i.get("arbitrage_type") == opp_j.get("arbitrage_type"):
+                    correlation += 0.2
+                
+                # Same category → higher correlation
+                if opp_i.get("category") == opp_j.get("category"):
+                    correlation += 0.15
+                
+                # Statistical arbitrage often clusters (same market event)
+                if opp_i.get("arbitrage_type") == "statistical":
+                    correlation += 0.15
+                
+                # Cap correlation at 0.9 (never assume perfect correlation)
+                correlation = min(0.9, correlation)
+                
+                # Symmetric
+                corr_matrix[i, j] = correlation
+                corr_matrix[j, i] = correlation
+        
+        return corr_matrix

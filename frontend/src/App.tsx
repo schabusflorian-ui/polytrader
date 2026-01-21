@@ -29,6 +29,10 @@ import BetPerformanceTracker from './pages/BetPerformanceTracker'
 import PortfolioMonitor from './pages/PortfolioMonitor'
 import Portfolio from './pages/Portfolio'
 import UMAIntelligence from './pages/UMAIntelligence'
+import StrategyPortfolio from './pages/StrategyPortfolio'
+import StrategyDashboard from './pages/StrategyDashboard'
+import StrategySignalTracker from './pages/StrategySignalTracker'
+import StrategyControlPanel from './pages/StrategyControlPanel'
 import Navigation from './components/Navigation'
 import ErrorBoundary from './components/ErrorBoundary'
 import useKeyboardShortcuts from './hooks/useKeyboardShortcuts'
@@ -113,6 +117,10 @@ function App() {
               <Route path="/analytics/bet-performance" element={<BetPerformanceTracker />} />
               <Route path="/analytics/portfolio-monitor" element={<PortfolioMonitor />} />
               <Route path="/uma" element={<UMAIntelligence />} />
+              <Route path="/strategy-management" element={<StrategyPortfolio />} />
+              <Route path="/strategy-management/control" element={<StrategyControlPanel />} />
+              <Route path="/strategies/:strategyName" element={<StrategyDashboard />} />
+              <Route path="/strategies/:strategyName/signals" element={<StrategySignalTracker />} />
             </Routes>
             </main>
           </div>

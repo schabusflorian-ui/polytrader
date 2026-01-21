@@ -13,12 +13,14 @@ from typing import Any, Optional
 
 import httpx
 
+from polytrader.core.cache import get_cache
 from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerConfig, CircuitBreakerOpenError
 from polytrader.core.config import get_settings
 from polytrader.core.exceptions import BrokerConnectionError, BrokerTimeoutError, DataError, ExecutionError, OrderRejectedError
 from polytrader.core.logging import get_logger, log_external_api_call
 from polytrader.core.models import Order, OrderSide, OrderType
 from polytrader.core.models_polymarket import OrderbookSnapshot
+from polytrader.core.rate_limiter import TokenBucketRateLimiter
 from polytrader.core.retry import retry_api_call
 
 logger = get_logger(__name__)
@@ -40,6 +42,12 @@ class CLOBClient:
         self.timeout = timeout
         self.settings = get_settings()
         self.client = httpx.Client(timeout=timeout)
+        self.cache = get_cache()
+        self.rate_limiter = TokenBucketRateLimiter(
+            rate=15.0,  # 15 requests per second (more permissive than Gamma)
+            capacity=30,  # Burst capacity
+            name="clob_api"
+        )
         
         # Initialize circuit breaker for CLOB API
         self.circuit_breaker = get_circuit_breaker(

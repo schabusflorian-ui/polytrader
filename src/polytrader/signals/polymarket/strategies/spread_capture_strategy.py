@@ -1,0 +1,331 @@
+"""
+Spread Capture Strategy - Pure market making through spread capture.
+
+Exploits bid-ask spreads by providing liquidity on both sides of the book.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+
+from polytrader.core.logging import get_logger
+from polytrader.core.models import RiskControl, Signal
+from polytrader.core.models_polymarket import Market, MarketType
+from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
+from polytrader.revenue.maker_rebates import MakerRebateTracker
+from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
+from polytrader.signals.polymarket.strategies.market_data import MarketData
+from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
+from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
+
+logger = get_logger(__name__)
+
+
+class SpreadCaptureStrategy(BaseStrategy):
+    """
+    Pure market making through spread capture.
+    
+    Entry:
+    - Spread > 1% (profitable opportunity)
+    - High liquidity markets only (>$50k)
+    - Place limit orders on both sides
+    
+    Exit:
+    - Order filled (inventory acquired)
+    - Spread narrows below threshold
+    - Time limit (4 hours)
+    
+    Risk Controls:
+    - Max inventory: $10,000
+    - Stop-loss: -5% (inventory risk)
+    - Take-profit: +2% (spread captured)
+    - Time exit: 4 hours
+    """
+
+    # Thresholds
+    MIN_SPREAD_PCT = 0.01  # 1% minimum spread
+    MIN_LIQUIDITY = Decimal("50000")  # $50k minimum liquidity
+    MAX_INVENTORY = Decimal("10000")  # $10k max inventory per market
+    MAX_SPREAD_PCT = 0.10  # 10% maximum spread (too wide = illiquid)
+
+    def __init__(self, min_spread_pct: float = 0.01, use_rebate_optimization: bool = True):
+        """Initialize strategy.
+
+        Args:
+            min_spread_pct: Minimum spread percentage for entry (default 1%).
+            use_rebate_optimization: Enable maker rebate optimization (default: True).
+        """
+        self.min_spread_pct = min_spread_pct
+        
+        # Maker rebate optimization (Phase 1 enhancement)
+        self.use_rebate_optimization = use_rebate_optimization
+        self.rebate_tracker = MakerRebateTracker(aggressiveness_factor=Decimal("0.8")) if use_rebate_optimization else None
+
+    @property
+    def name(self) -> str:
+        """Strategy name."""
+        return "spread_capture_strategy"
+
+    @property
+    def version(self) -> str:
+        """Strategy version."""
+        return "1.0.0"
+
+    @property
+    def description(self) -> str:
+        """Strategy description."""
+        return "Pure market making through spread capture - provides liquidity and captures bid-ask spread"
+
+    # Note: Strategy preferences removed - not required by base class
+
+    def analyze(
+        self,
+        market: Market,
+        market_data: MarketData,
+        context: StrategyContext,
+    ) -> StrategyResult:
+        """Analyze market and generate signals based on spread opportunities.
+
+        Args:
+            market: Market to analyze.
+            market_data: Market data bundle.
+            context: Strategy context.
+
+        Returns:
+            Strategy result with signals and metadata.
+        """
+        signals = []
+        metadata = {}
+
+        try:
+            # Check if orderbook data available
+            if market_data.orderbook is None:
+                logger.debug("no_orderbook_data", market_id=market.id)
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"error": "no_orderbook_data"},
+                    metadata={},
+                    timestamp=datetime.utcnow(),
+                )
+
+            orderbook = market_data.orderbook
+
+            # Calculate spread
+            if not orderbook.best_bid_price or not orderbook.best_ask_price:
+                logger.debug("no_best_prices", market_id=market.id)
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"error": "no_best_prices"},
+                    metadata={},
+                    timestamp=datetime.utcnow(),
+                )
+
+            # Calculate spread percentage
+            mid_price = (orderbook.best_bid_price + orderbook.best_ask_price) / 2
+            spread = orderbook.best_ask_price - orderbook.best_bid_price
+            spread_pct = float(spread / mid_price)
+
+            metadata["spread_pct"] = spread_pct
+            metadata["mid_price"] = str(mid_price)
+            metadata["best_bid"] = str(orderbook.best_bid_price)
+            metadata["best_ask"] = str(orderbook.best_ask_price)
+
+            # Check spread threshold (with rebate adjustment if enabled)
+            min_spread_required = self.min_spread_pct
+            if self.rebate_tracker:
+                # Adjust minimum spread based on rebates
+                rebate_rate = self.rebate_tracker.get_rebate_rate(market)
+                min_spread_required = self.rebate_tracker.adjust_spread_for_rebates(
+                    self.min_spread_pct,
+                    float(rebate_rate),
+                )
+                logger.debug(
+                    "spread_capture_rebate_adjustment",
+                    market_id=market.id[:12] + "...",
+                    base_min=self.min_spread_pct,
+                    adjusted_min=min_spread_required,
+                    rebate_rate=float(rebate_rate),
+                )
+            
+            if spread_pct < min_spread_required:
+                logger.debug(
+                    "spread_too_narrow",
+                    market_id=market.id,
+                    spread_pct=spread_pct,
+                    min_spread=min_spread_required,
+                )
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"spread_too_narrow": True, "spread_pct": spread_pct},
+                    metadata=metadata,
+                    timestamp=datetime.utcnow(),
+                )
+
+            # Check if spread is too wide (illiquid market)
+            if spread_pct > self.MAX_SPREAD_PCT:
+                logger.debug(
+                    "spread_too_wide",
+                    market_id=market.id,
+                    spread_pct=spread_pct,
+                )
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"spread_too_wide": True, "spread_pct": spread_pct},
+                    metadata=metadata,
+                    timestamp=datetime.utcnow(),
+                )
+
+            # Check current inventory
+            current_inventory = context.get_total_exposure(market.id)
+            if current_inventory >= self.MAX_INVENTORY:
+                logger.debug(
+                    "max_inventory_reached",
+                    market_id=market.id,
+                    inventory=str(current_inventory),
+                )
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"max_inventory": True},
+                    metadata=metadata,
+                    timestamp=datetime.utcnow(),
+                )
+
+            # Calculate confidence based on spread size
+            # Higher spread = higher confidence (more profit potential)
+            confidence = min(1.0, spread_pct / 0.05)  # 5% spread = 100% confidence
+
+            # Generate signal for primary outcome
+            outcome = market_data.all_outcomes[0] if market_data.all_outcomes else None
+            if not outcome:
+                logger.warning("no_outcome", market_id=market.id)
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"error": "no_outcome"},
+                    metadata=metadata,
+                    timestamp=datetime.utcnow(),
+                )
+
+            # Calculate expected rebate if enabled
+            rebate_value = None
+            effective_spread = spread_pct
+            if self.rebate_tracker:
+                estimated_size = Decimal("1000")
+                rebate_value = self.rebate_tracker.calculate_rebate_value(estimated_size, market)
+                effective_spread = self.rebate_tracker.get_effective_spread_with_rebates(spread_pct, market)
+
+            # Create signal (we'll place on both sides, but signal indicates opportunity)
+            # Direction is based on which side has more depth/better opportunity
+            direction = SignalDirection.LONG if float(mid_price) < 0.5 else SignalDirection.SHORT
+
+            signal = Signal(
+                symbol=None,
+                market_id=market.id,
+                outcome_id=outcome.id,
+                direction=direction,
+                strength=confidence,
+                timestamp=datetime.utcnow(),
+                source=self.name,
+                metadata={
+                    "spread_pct": spread_pct,
+                    "mid_price": str(mid_price),
+                    "target_profit_pct": 0.02,  # 2% target
+                    "max_inventory": str(self.MAX_INVENTORY),
+                    "rebate_optimized": self.use_rebate_optimization,
+                    "expected_rebate": str(rebate_value) if rebate_value else None,
+                    "effective_spread_pct": effective_spread if self.rebate_tracker else spread_pct,
+                },
+            )
+
+            signals.append(signal)
+
+            logger.info(
+                "spread_capture_signal",
+                market_id=market.id,
+                outcome_id=outcome.id,
+                spread_pct=spread_pct,
+                confidence=confidence,
+            )
+
+        except Exception as e:
+            logger.error("spread_capture_strategy_failed", market_id=market.id, error=str(e), exc_info=True)
+
+        # Calculate overall confidence
+        confidence = max([s.strength for s in signals]) if signals else 0.0
+
+        return StrategyResult(
+            strategy_name=self.name,
+            signals=signals,
+            confidence=confidence,
+            market_conditions={
+                "spread_opportunity": len(signals) > 0,
+                "spread_pct": metadata.get("spread_pct", 0.0),
+            },
+            metadata=metadata,
+            timestamp=datetime.utcnow(),
+        )
+
+    def get_risk_controls_for_signal(
+        self,
+        signal: Signal,
+        position_id: str,
+        entry_price: Decimal,
+    ) -> list[RiskControl]:
+        """Define risk controls for spread capture strategy.
+
+        Market making requires tight risk controls for inventory management.
+
+        Args:
+            signal: Trading signal.
+            position_id: Position ID.
+            entry_price: Entry price.
+
+        Returns:
+            List of risk controls.
+        """
+        return [
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.STOP_LOSS,
+                trigger_pnl_pct=-0.05,  # -5% stop (inventory risk)
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+            ),
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TAKE_PROFIT,
+                trigger_pnl_pct=0.02,  # +2% target (spread capture)
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+            ),
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TIME_BASED_EXIT,
+                time_based_exit_at=datetime.utcnow() + timedelta(hours=4),  # 4 hour turnover
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+            ),
+        ]
