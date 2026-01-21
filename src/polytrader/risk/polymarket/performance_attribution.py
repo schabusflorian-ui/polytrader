@@ -98,7 +98,7 @@ class PerformanceAttributor:
             database: Database instance (creates default if None).
             risk_free_rate: Risk-free rate for Sharpe ratio calculation.
         """
-        self.database = database or Database()
+        self.database = database or get_database()
         self.risk_free_rate = risk_free_rate
 
     def calculate_strategy_performance(
@@ -124,42 +124,51 @@ class PerformanceAttributor:
 
         with self.database.session() as session:
             # Get all trades for strategy in date range
-            stmt = select(Trade).where(
+            stmt = select(TradeModel).where(
                 and_(
-                    Trade.strategy_id == strategy_id,
-                    Trade.created_at >= start_date,
-                    Trade.created_at <= end_date,
+                    TradeModel.strategy_id == strategy_id,
+                    TradeModel.timestamp >= start_date,
+                    TradeModel.timestamp <= end_date,
                 )
             )
             trades = list(session.execute(stmt).scalars())
 
             # Get all positions for strategy
-            position_stmt = select(Position).where(Position.strategy_id == strategy_id)
+            position_stmt = select(PositionModel).where(PositionModel.strategy_id == strategy_id)
             positions = list(session.execute(position_stmt).scalars())
 
             # Calculate P&L
-            realized_pnl = sum((t.realized_pnl for t in trades), Decimal("0"))
-            unrealized_pnl = sum((p.unrealized_pnl for p in positions), Decimal("0"))
+            # Calculate P&L
+            # Realized P&L: Sum fees paid (negative impact)
+            realized_pnl = -sum((t.fee for t in trades), Decimal("0"))
+            
+            # Unrealized P&L from positions
+            unrealized_pnl = Decimal("0")
+            for position in positions:
+                if position.current_price and position.entry_price and position.quantity:
+                    pnl = (position.current_price - position.entry_price) * position.quantity
+                    unrealized_pnl += pnl
+            
             total_pnl = realized_pnl + unrealized_pnl
 
             # Calculate returns (simplified - assumes starting capital)
             starting_capital = Decimal("10000")  # Default starting capital
             total_return = float(total_pnl / starting_capital) if starting_capital > 0 else 0.0
 
-            # Calculate win rate
-            winning_trades = sum(1 for t in trades if t.realized_pnl > 0)
-            win_rate = winning_trades / len(trades) if trades else 0.0
+            # Calculate win rate (simplified - would need proper tracking)
+            winning_trades = len([p for p in positions if position.current_price and position.entry_price and position.current_price > position.entry_price])
+            win_rate = winning_trades / len(positions) if positions else 0.0
 
-            # Calculate profit factor
-            gross_profit = sum((t.realized_pnl for t in trades if t.realized_pnl > 0), Decimal("0"))
-            gross_loss = abs(sum((t.realized_pnl for t in trades if t.realized_pnl < 0), Decimal("0")))
+            # Calculate profit factor (simplified)
+            gross_profit = sum((pnl for p in positions if (pnl := (p.current_price - p.entry_price) * p.quantity if p.current_price and p.entry_price else Decimal("0")) > 0), Decimal("0"))
+            gross_loss = abs(sum((pnl for p in positions if (pnl := (p.current_price - p.entry_price) * p.quantity if p.current_price and p.entry_price else Decimal("0")) < 0), Decimal("0")))
             profit_factor = float(gross_profit / gross_loss) if gross_loss > 0 else float("inf")
 
             # Calculate average trade P&L
             avg_trade_pnl = realized_pnl / len(trades) if trades else Decimal("0")
 
             # Calculate volatility (simplified - using daily returns)
-            daily_returns = [float(t.realized_pnl / starting_capital) for t in trades]
+            daily_returns = [float(-t.fee / starting_capital) for t in trades if t.fee]
             if len(daily_returns) > 1:
                 mean_return = sum(daily_returns) / len(daily_returns)
                 variance = sum((r - mean_return) ** 2 for r in daily_returns) / (len(daily_returns) - 1)
@@ -203,14 +212,17 @@ class PerformanceAttributor:
             # Calculate market contributions
             market_contributions: dict[str, Decimal] = {}
             for trade in trades:
-                if trade.market_id not in market_contributions:
+                if trade.market_id and trade.market_id not in market_contributions:
                     market_contributions[trade.market_id] = Decimal("0")
-                market_contributions[trade.market_id] += trade.realized_pnl
+                if trade.market_id:
+                    market_contributions[trade.market_id] -= trade.fee  # Fees as cost
 
             for position in positions:
-                if position.market_id not in market_contributions:
+                if position.market_id and position.market_id not in market_contributions:
                     market_contributions[position.market_id] = Decimal("0")
-                market_contributions[position.market_id] += position.unrealized_pnl
+                if position.market_id and position.current_price and position.entry_price:
+                    pnl = (position.current_price - position.entry_price) * position.quantity
+                    market_contributions[position.market_id] += pnl
 
             # Calculate category contributions (simplified - would need market metadata)
             category_contributions: dict[str, Decimal] = {}
@@ -267,21 +279,25 @@ class PerformanceAttributor:
 
         with self.database.session() as session:
             # Get all trades in date range
-            stmt = select(Trade).where(
+            stmt = select(TradeModel).where(
                 and_(
-                    Trade.created_at >= start_date,
-                    Trade.created_at <= end_date,
+                    TradeModel.timestamp >= start_date,
+                    TradeModel.timestamp <= end_date,
                 )
             )
             trades = list(session.execute(stmt).scalars())
 
             # Get all positions
-            position_stmt = select(Position)
+            position_stmt = select(PositionModel)
             positions = list(session.execute(position_stmt).scalars())
 
             # Calculate metrics (same as strategy but for all trades)
-            realized_pnl = sum((t.realized_pnl for t in trades), Decimal("0"))
-            unrealized_pnl = sum((p.unrealized_pnl for p in positions), Decimal("0"))
+            realized_pnl = -sum((t.fee for t in trades), Decimal("0"))
+            unrealized_pnl = Decimal("0")
+            for position in positions:
+                if position.current_price and position.entry_price and position.quantity:
+                    pnl = (position.current_price - position.entry_price) * position.quantity
+                    unrealized_pnl += pnl
             total_pnl = realized_pnl + unrealized_pnl
 
             starting_capital = Decimal("10000")
@@ -297,7 +313,7 @@ class PerformanceAttributor:
             avg_trade_pnl = realized_pnl / len(trades) if trades else Decimal("0")
 
             # Calculate volatility and risk-adjusted metrics
-            daily_returns = [float(t.realized_pnl / starting_capital) for t in trades]
+            daily_returns = [float(-t.fee / starting_capital) for t in trades if t.fee]
             if len(daily_returns) > 1:
                 mean_return = sum(daily_returns) / len(daily_returns)
                 variance = sum((r - mean_return) ** 2 for r in daily_returns) / (len(daily_returns) - 1)

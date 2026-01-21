@@ -196,6 +196,7 @@ class OrderModel(Base):
     filled_price = Column(Numeric(20, 8), nullable=True)
     broker_order_id = Column(String(255), nullable=True)
     error_message = Column(Text, nullable=True)
+    strategy_id = Column(String(255), nullable=True, index=True)  # Strategy/agent that created order
 
     # Constraints
     __table_args__ = (
@@ -225,6 +226,7 @@ class PositionModel(Base):
     entry_price = Column(Numeric(20, 8), nullable=True)
     current_price = Column(Numeric(20, 8), nullable=True)
     updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    strategy_id = Column(String(255), nullable=True, index=True)  # Strategy/agent that opened position
 
     # Constraints
     __table_args__ = (
@@ -254,6 +256,7 @@ class TradeModel(Base):
     fee = Column(Numeric(20, 8), default=0)
     timestamp = Column(DateTime(timezone=True), default=datetime.utcnow)
     broker_trade_id = Column(String(255), nullable=True)
+    strategy_id = Column(String(255), nullable=True, index=True)  # Strategy/agent that executed trade
 
     # Constraints
     __table_args__ = (

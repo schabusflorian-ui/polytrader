@@ -115,9 +115,22 @@ app = FastAPI(
 # Register startup event to initialize strategies
 @app.on_event("startup")
 async def startup_event():
-    """Initialize strategies on startup."""
+    """Initialize strategies and background services on startup."""
+    import asyncio
+    
     logger.info("api_startup_initializing_strategies")
     init_strategy_registry()
+    logger.info("strategies_initialized")
+    
+    # Start correlation monitor service (Agent 11)
+    try:
+        from polytrader.api.routes.risk import get_correlation_monitor
+        monitor = get_correlation_monitor()
+        asyncio.create_task(monitor.start())
+        logger.info("correlation_monitor_started", update_interval_seconds=monitor.update_interval)
+    except Exception as e:
+        logger.error("correlation_monitor_startup_failed", error=str(e))
+    
     logger.info("api_startup_complete")
 
 # Instrument FastAPI with OpenTelemetry

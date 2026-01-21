@@ -151,32 +151,32 @@ class RiskDashboard:
         )
 
         # Calculate portfolio exposure
-        portfolio_exposure = sum((p.quantity * p.current_price for p in positions), Decimal("0"))
+        portfolio_exposure = sum((p.quantity * p.current_price for p in positions if p.current_price), Decimal("0"))
 
         # Get risk violations
         violations = await asyncio.to_thread(
             self.risk_monitor.get_recent_violations,
             hours=24,
         )
-        active_violations = [v for v in violations if not hasattr(v, "resolved") or not v.resolved]
+        active_violations = [v for v in violations if isinstance(v, dict)]  # All violations are dicts
 
         # Get top positions
         sorted_positions = sorted(
             positions,
-            key=lambda p: p.quantity * p.current_price,
+            key=lambda p: abs(p.quantity * p.current_price) if p.current_price else 0,
             reverse=True,
         )
         top_positions = [
             {
                 "market_id": p.market_id,
-                "exposure": float(p.quantity * p.current_price),
-                "pnl": float(p.unrealized_pnl),
+                "exposure": float(p.quantity * p.current_price) if p.current_price else 0.0,
+                "pnl": float((p.current_price - p.entry_price) * p.quantity) if p.current_price and p.entry_price else 0.0,
             }
             for p in sorted_positions[:5]
         ]
 
         # Get strategy metrics
-        strategy_ids = list(set(p.strategy_id for p in positions if p.strategy_id))
+        strategy_ids = list(set(p.strategy_id for p in positions if hasattr(p, "strategy_id") and p.strategy_id))
         strategy_metrics = {}
         for strategy_id in strategy_ids:
             try:

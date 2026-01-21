@@ -269,7 +269,7 @@ async def test_trade_planning(request: TestTradePlanningRequest):
 
     # Plan trades
     try:
-        orders = planner.plan_trades(
+        orders = await planner.plan_trades(
             account_equity=request.account_equity,
             max_trades=request.max_trades,
             min_signal_strength=request.min_signal_strength,

@@ -34,12 +34,14 @@ class PolymarketRiskManager:
         self,
         database: Optional[Database] = None,
         drawdown_protection: Optional[DrawdownProtection] = None,
+        liquidity_model: Optional["LiquidityModel"] = None,
     ) -> None:
         """Initialize risk manager.
 
         Args:
             database: Database instance (uses global if None).
             drawdown_protection: Optional drawdown protection (creates default if None).
+            liquidity_model: Optional liquidity model for market impact analysis.
         """
         self.database = database or get_database()
         from polytrader.core.config import get_settings
@@ -53,6 +55,9 @@ class PolymarketRiskManager:
             cooldown_hours=24,
             recovery_threshold=float(self.settings.max_drawdown) * 0.75,  # 75% of max
         )
+        
+        # Initialize liquidity model
+        self.liquidity_model = liquidity_model
 
     def calculate_position_size(
         self,
@@ -134,6 +139,26 @@ class PolymarketRiskManager:
         # Apply maximum position size limit
         max_size = self.settings.max_position_size
         position_size = min(position_size, max_size)
+
+        # Apply liquidity constraints if liquidity model available
+        if self.liquidity_model and market.liquidity > 0:
+            from polytrader.core.types import OrderType
+            
+            # Adjust position size for liquidity constraints
+            liquidity_adjusted_size = self.liquidity_model.calculate_liquidity_adjusted_size(
+                desired_size=position_size,
+                market=market,
+                order_type=OrderType.LIMIT,
+            )
+            
+            if liquidity_adjusted_size < position_size:
+                logger.info(
+                    "position_size_reduced_for_liquidity",
+                    market_id=market.id,
+                    original_size=str(position_size),
+                    adjusted_size=str(liquidity_adjusted_size),
+                )
+                position_size = liquidity_adjusted_size
 
         # Check minimum position size
         min_size = Decimal("0.01")  # Minimum trade size

@@ -713,3 +713,185 @@ async def get_pair_correlation(market1_id: str, market2_id: str):
         raise HTTPException(
             status_code=500, detail=f"Failed to get pair correlation: {str(e)}"
         )
+
+
+# Systemic Risk Endpoints (Advanced Correlation Features)
+
+@router.get("/systemic-risk/network")
+async def get_systemic_risk_network():
+    """Get systemic risk network data for visualization.
+    
+    Returns:
+        Network data with nodes, links, and risk metrics.
+    """
+    try:
+        from polytrader.risk.polymarket.kelly.systemic_risk_analyzer import SystemicRiskAnalyzer
+        
+        monitor = get_correlation_monitor()
+        corr_matrix = monitor.get_cached_correlations()
+        
+        if corr_matrix is None:
+            raise HTTPException(
+                status_code=404, detail="Correlation matrix not yet computed"
+            )
+        
+        # Build network
+        analyzer = SystemicRiskAnalyzer()
+        network = analyzer.build_correlation_network(
+            markets=corr_matrix.bet_ids,
+            correlation_matrix=corr_matrix.matrix,
+        )
+        
+        # Calculate metrics
+        importance = analyzer.calculate_systemic_importance(network)
+        fragility = analyzer.calculate_network_fragility(network)
+        clusters = analyzer.identify_vulnerability_clusters(network)
+        critical_markets = analyzer.identify_critical_markets(network, top_n=10)
+        
+        # Convert network to JSON-serializable format
+        nodes = [
+            {
+                "id": node,
+                "importance": importance.get(node, 0.0),
+                "label": node[:16] + "..." if len(node) > 16 else node,
+            }
+            for node in network.nodes()
+        ]
+        
+        links = [
+            {
+                "source": u,
+                "target": v,
+                "correlation": float(data.get('correlation', 0.0)),
+                "weight": float(data.get('weight', 0.0)),
+            }
+            for u, v, data in network.edges(data=True)
+        ]
+        
+        return {
+            "nodes": nodes,
+            "links": links,
+            "critical_markets": critical_markets,
+            "fragility": fragility,
+            "clusters": clusters,
+            "network_stats": {
+                "num_nodes": len(nodes),
+                "num_edges": len(links),
+                "density": fragility.get('density', 0.0),
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to get systemic risk network: {str(e)}"
+        )
+
+
+@router.get("/systemic-risk/importance")
+async def get_systemic_importance():
+    """Get systemic importance scores for all markets.
+    
+    Returns:
+        Dictionary mapping market_id -> importance_score.
+    """
+    try:
+        from polytrader.risk.polymarket.kelly.systemic_risk_analyzer import SystemicRiskAnalyzer
+        
+        monitor = get_correlation_monitor()
+        corr_matrix = monitor.get_cached_correlations()
+        
+        if corr_matrix is None:
+            raise HTTPException(
+                status_code=404, detail="Correlation matrix not yet computed"
+            )
+        
+        # Build network and calculate importance
+        analyzer = SystemicRiskAnalyzer()
+        network = analyzer.build_correlation_network(
+            markets=corr_matrix.bet_ids,
+            correlation_matrix=corr_matrix.matrix,
+        )
+        
+        importance = analyzer.calculate_systemic_importance(network)
+        
+        # Sort by importance (highest first)
+        sorted_importance = sorted(
+            importance.items(),
+            key=lambda x: x[1],
+            reverse=True,
+        )
+        
+        return {
+            "importance_scores": {k: v for k, v in sorted_importance},
+            "threshold": analyzer.importance_threshold,
+            "num_markets": len(importance),
+            "high_importance_markets": [
+                k for k, v in sorted_importance 
+                if v > analyzer.importance_threshold
+            ],
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to get systemic importance: {str(e)}"
+        )
+
+
+@router.get("/systemic-risk/contagion/{market_id}")
+async def get_contagion_analysis(market_id: str):
+    """Get contagion risk analysis for a specific market.
+    
+    Args:
+        market_id: Market ID to analyze.
+    
+    Returns:
+        Contagion analysis including affected markets and risk score.
+    """
+    try:
+        from polytrader.risk.polymarket.kelly.systemic_risk_analyzer import SystemicRiskAnalyzer
+        
+        monitor = get_correlation_monitor()
+        corr_matrix = monitor.get_cached_correlations()
+        
+        if corr_matrix is None:
+            raise HTTPException(
+                status_code=404, detail="Correlation matrix not yet computed"
+            )
+        
+        if market_id not in corr_matrix.bet_ids:
+            raise HTTPException(
+                status_code=404, detail=f"Market {market_id} not found in correlation matrix"
+            )
+        
+        # Build network
+        analyzer = SystemicRiskAnalyzer()
+        network = analyzer.build_correlation_network(
+            markets=corr_matrix.bet_ids,
+            correlation_matrix=corr_matrix.matrix,
+        )
+        
+        # Detect contagion risk
+        contagion = analyzer.detect_contagion_risk(network, market_id)
+        
+        # Get importance score
+        importance = analyzer.calculate_systemic_importance(network)
+        market_importance = importance.get(market_id, 0.0)
+        
+        return {
+            "market_id": market_id,
+            "importance_score": market_importance,
+            "contagion_score": contagion['contagion_score'],
+            "direct_contagion": contagion['direct_contagion'],
+            "indirect_contagion": contagion['indirect_contagion'],
+            "contagion_paths": contagion.get('contagion_paths', {}),
+            "is_high_risk": contagion['contagion_score'] > analyzer.contagion_threshold,
+            "threshold": analyzer.contagion_threshold,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to get contagion analysis: {str(e)}"
+        )
