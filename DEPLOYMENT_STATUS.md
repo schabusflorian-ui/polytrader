@@ -1,425 +1,226 @@
-# Risk Automation System - Deployment Status
+# Agent 10 & 12 Deployment Status
 
-## ✅ Deployment Complete
-
-### What Was Done
-
-1. **✅ Database Migration Executed**
-   - Created `risk_controls` table
-   - Added 6 indexes for performance
-   - Schema ready for production
-
-2. **✅ Monitoring Enabled**
-   - Set `RISK_MONITORING_ENABLED=true` in `.env`
-   - Configured 60-second monitoring interval
-   - System will monitor all active positions
-
-3. **✅ System Started**
-   - Trading orchestrator launched
-   - Risk monitoring service initialized
-   - Background monitoring loop running
+**Date**: January 21, 2026 19:26 UTC  
+**Status**: ✅ Migration Applied, Services Restarted
 
 ---
 
-## 🎯 How Your Algo Trading System Now Works
+## Completed Steps
 
-### The Complete Flow
-
-```
-1. Trading Strategy Generates Signal
-   ↓
-2. Trade Planner Creates Order
-   ↓
-3. Execution Service Fills Order
-   ↓
-4. Risk Controls Auto-Attached (NEW!)
-   ↓
-5. Position Monitoring Service Watches (NEW!)
-   ↓
-6. When Trigger Conditions Met (NEW!)
-   ↓
-7. Auto-Exit Order Placed (NEW!)
+### 1. Database Migration ✅
+```bash
+✅ Applied migrations/008_trade_outcomes.sql
+✅ Created trade_outcomes table
+✅ Created 4 indexes
+✅ Added schema_migrations record
 ```
 
-### What Changed for Your Algorithms
+**Verification**:
+```bash
+$ psql -d polytrader -c "\d trade_outcomes"
+✅ Table exists with all columns and indexes
+$ psql -d polytrader -c "SELECT COUNT(*) FROM trade_outcomes;"
+✅ count = 0 (ready for data)
+```
 
-**BEFORE**: 
-- Strategies open positions
-- Positions stay open until manual close or resolution
-- No automated risk management
+### 2. Circular Dependency Fixes ✅
+```bash
+✅ Removed OutcomeStore from storage/__init__.py exports
+✅ Fixed import in outcome_store.py (use database.Database directly)
+✅ Fixed import in outcome_tracker.py (Signal from core.models)
+✅ Committed to git (commit c341712)
+```
 
-**NOW**:
-- Strategies open positions
-- **Risk controls automatically attached**
-- **Background service monitors 24/7**
-- **Auto-exits when stop-loss/take-profit hit**
-- **Trailing stops adjust dynamically**
+### 3. Service Restart ✅
+```bash
+✅ Stopped all running polytrader processes
+✅ Started trading loop with new Agent infrastructure
+✅ Process ID: 98924 (running)
+```
 
 ---
 
-## 🚀 Three Ways Algos Can Use This
+## Current Status
 
-### Option 1: Fully Automatic (Zero Code Changes)
+### Trading Loop
+- **Status**: ✅ Running
+- **PID**: 98924
+- **Log**: `logs/trading_loop_agent_integration.log`
+- **Orderbook Streaming**: ✅ Connected
 
-**Enable in `.env`**:
-```env
-AUTO_CREATE_STOP_LOSS=true
-AUTO_CREATE_TAKE_PROFIT=true
-STOP_LOSS_DEFAULT_PCT=0.10
-TAKE_PROFIT_DEFAULT_PCT=0.20
-```
-
-**Result**: Every position gets automatic -10% stop, +20% take-profit
-
-**Benefits**:
-- ✅ Immediate protection for all strategies
-- ✅ No code changes needed
-- ✅ Consistent risk management
-
-**Best for**: Multi-strategy portfolios, conservative trading
+### API Service
+- **Status**: ⚠️ Not Started (port 8000 conflict)
+- **Action**: Will start separately after verification
 
 ---
 
-### Option 2: Strategy-Specific (Recommended)
+## Monitoring Commands
 
-Each strategy defines its own risk controls:
-
-```python
-class MeanReversionStrategy(BaseStrategy):
-    
-    def get_risk_controls_for_signal(self, signal, position_id, entry_price):
-        """Define custom risk controls."""
-        return [
-            RiskControl(
-                control_type=RiskControlType.STOP_LOSS,
-                trigger_pnl_pct=-0.05,  # Tight 5% stop for mean reversion
-                ...
-            ),
-            RiskControl(
-                control_type=RiskControlType.TAKE_PROFIT,
-                trigger_pnl_pct=0.15,  # Quick 15% target
-                ...
-            ),
-            RiskControl(
-                control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(hours=24),
-                ...
-            )
-        ]
-```
-
-**Benefits**:
-- ✅ Optimal risk controls per strategy type
-- ✅ Mean reversion: tight stops
-- ✅ Trend following: wide stops + trailing
-- ✅ Scalping: very tight stops
-- ✅ Value: medium stops + long hold
-
-**Best for**: Sophisticated multi-strategy systems
-
----
-
-### Option 3: Dynamic Adjustment
-
-Adjust risk controls based on market conditions:
-
-```python
-def get_risk_controls_for_signal(self, signal, position_id, entry_price):
-    """Adjust based on volatility."""
-    
-    volatility = self.calculate_volatility(signal.market_id)
-    
-    # High volatility → wider stops
-    if volatility > 0.20:
-        stop_loss_pct = -0.15
-    else:
-        stop_loss_pct = -0.05
-    
-    return [
-        RiskControl(
-            trigger_pnl_pct=stop_loss_pct,
-            metadata={"volatility": volatility}
-        )
-    ]
-```
-
-**Benefits**:
-- ✅ Adapts to market conditions
-- ✅ Wider stops in volatile markets
-- ✅ Tighter stops in calm markets
-- ✅ Can adjust based on any factor
-
-**Best for**: Advanced adaptive algorithms
-
----
-
-## 📡 Monitoring Your Risk Controls
-
-### Check System Health
+### Check Agent 10 (Edge Estimation)
 
 ```bash
-# Via API
-curl http://localhost:8000/api/risk-controls/statistics/summary
+# Watch for edge estimates with real volatility/bot activity
+tail -f logs/trading_loop_agent_integration.log | grep "enhanced_edge_estimate"
 
-# Expected output:
-{
-  "active_controls": 25,
-  "total_triggered": 142,
-  "trigger_counts_by_type": {
-    "stop_loss": 98,
-    "take_profit": 44
-  }
-}
+# Watch for Kelly adjustments based on edge confidence
+tail -f logs/trading_loop_agent_integration.log | grep "kelly_reduced_for_edge_uncertainty"
+
+# Watch for volatility calculations (should NOT be 0.0)
+tail -f logs/trading_loop_agent_integration.log | grep "volatility_calculated"
+
+# Watch for bot activity detection (should NOT be 0.0)
+tail -f logs/trading_loop_agent_integration.log | grep "bot_activity_detected"
+
+# Watch for outcome recording when markets resolve
+tail -f logs/trading_loop_agent_integration.log | grep "outcome_recorded_for_agents"
 ```
 
-### View Active Controls
+### Check Agent 12 (IC Analysis)
 
 ```bash
-# All active controls
-curl http://localhost:8000/api/risk-controls/?limit=100
+# Check trade outcomes being stored
+psql -d polytrader -c "SELECT COUNT(*), strategy_name FROM trade_outcomes GROUP BY strategy_name;"
 
-# Controls for specific position
-curl http://localhost:8000/api/risk-controls/position/{position_id}
+# Wait for IC computation (runs daily at 2 AM or manual trigger)
+tail -f logs/trading_loop_agent_integration.log | grep "ic_computation"
+
+# Check IC metrics computed
+psql -d polytrader -c "SELECT strategy_name, ic, p_value, n_samples FROM strategy_ic_metrics ORDER BY ic DESC;"
+
+# Watch for strategy selection based on IC
+tail -f logs/trading_loop_agent_integration.log | grep "strategy_filtered_by_ic\|strategy_disabled"
 ```
 
-### Analyze Performance
+### System Health
 
 ```bash
-# View triggered controls (last 100)
-curl http://localhost:8000/api/risk-controls/history/triggered?limit=100
+# Check processes
+ps aux | grep "trading_loop\|polytrader.api" | grep -v grep
 
-# Calculate win rate
-# take_profits / (take_profits + stop_losses) = win rate
+# Check database connections
+psql -d polytrader -c "SELECT count(*) FROM pg_stat_activity WHERE datname='polytrader';"
+
+# Check recent signals generated
+psql -d polytrader -c "SELECT COUNT(*), source FROM signals WHERE timestamp > NOW() - INTERVAL '1 hour' GROUP BY source;"
 ```
 
 ---
 
-## 💡 Strategy Recommendations
+## Next Steps
 
-### Mean Reversion Strategies
-```python
-STOP_LOSS = -5%   # Tight stop (quick reversal expected)
-TAKE_PROFIT = +15%  # Quick target
-TIME_EXIT = 24h   # Don't hold overnight
-TRAILING = No     # Fixed targets better
-```
+### Immediate (Now)
+1. ✅ Migration applied
+2. ✅ Services restarted
+3. ⏳ Monitor for Agent infrastructure logs
+4. ⏳ Wait for market resolution to test outcome recording
+5. ⏳ Trigger manual IC computation or wait for 2 AM
 
-### Trend Following Strategies
-```python
-STOP_LOSS = -20%  # Wide stop (avoid noise)
-TAKE_PROFIT = +100%  # Let it run
-TIME_EXIT = None  # Hold the trend
-TRAILING = Yes (10%)  # Lock in gains
-```
+### Short Term (24 hours)
+1. Monitor edge estimates with real data
+2. Verify volatility and bot activity non-zero
+3. Verify Kelly adjustments occur
+4. Check first trade outcomes recorded
+5. Trigger IC computation manually if needed
 
-### Scalping Strategies
-```python
-STOP_LOSS = -2%   # Very tight
-TAKE_PROFIT = +3%  # Quick profit
-TIME_EXIT = 1h    # Very short hold
-TRAILING = No     # Too noisy
-```
-
-### Value Strategies
-```python
-STOP_LOSS = -15%  # Medium stop
-TAKE_PROFIT = +50%  # Larger target
-TIME_EXIT = None  # Hold to resolution
-TRAILING = Optional  # Use if profitable
-```
+### Medium Term (1 week)
+1. Collect sufficient data for IC analysis
+2. Verify IC metrics computed correctly
+3. Measure strategy selection improvements
+4. Monitor performance vs baseline
+5. Tune parameters if needed
 
 ---
 
-## 🔍 Verify System is Running
+## Expected Behavior
 
-### 1. Check Database
+### When Markets Resolve
+1. `resolution_monitor` detects market resolution
+2. Positions settle with P&L calculated
+3. `outcome_tracker.record_trade_outcome()` called
+4. Trade outcome stored in `trade_outcomes` table
+5. Log: `"outcome_recorded_for_agents"` with market_id and pnl
 
+### When Signals Generated
+1. Kelly engine calculates position size
+2. Volatility calculated from OHLCV (not 0.0)
+3. Bot activity detected from orderbook (not 0.0)
+4. Edge estimate includes regime adjustments
+5. Kelly fraction adjusted if confidence < 0.7
+6. Logs: `"enhanced_edge_estimate"`, `"volatility_calculated"`, `"bot_activity_detected"`
+
+### Daily at 2 AM UTC
+1. IC computation service runs automatically
+2. Retrieves all signals and outcomes from database
+3. Calculates IC (Spearman correlation) for each strategy
+4. Stores results in `strategy_ic_metrics` table
+5. Logs warnings for strategies with IC < 0.03
+6. StrategySelector uses IC for filtering
+
+---
+
+## Troubleshooting
+
+### If No Agent Logs Appear
 ```bash
-psql -d polytrader -c "SELECT COUNT(*) FROM risk_controls WHERE status = 'active';"
+# Check if trading loop has Agent infrastructure
+grep "agent_infrastructure" logs/trading_loop_agent_integration.log
+
+# If not found, check for import errors
+grep -i "error\|traceback" logs/trading_loop_agent_integration.log | head -20
 ```
 
-Expected: Number of active risk controls
-
-### 2. Check Logs
-
+### If Outcomes Not Recording
 ```bash
-tail -f logs/polytrader.log | grep risk_monitoring
+# Check if resolution monitor is working
+tail -f logs/trading_loop_agent_integration.log | grep "position_settled\|market_resolved"
+
+# Manually test outcome store
+python3 -c "from polytrader.data.storage.outcome_store import OutcomeStore; print('✅ Imports work')"
 ```
 
-Look for:
-- `risk_monitoring_initialized`
-- `risk_monitoring_started`
-- `position_monitoring_status` (every 10 iterations)
-
-### 3. Test with Dummy Position
-
+### If IC Not Computing
 ```bash
-# Create a test control
-curl -X POST http://localhost:8000/api/risk-controls/ \
-  -H "Content-Type: application/json" \
-  -d '{
-    "position_id": "test_position",
-    "market_id": "test_market",
-    "outcome_id": "test_outcome",
-    "control_type": "stop_loss",
-    "trigger_pnl_pct": -0.10
-  }'
+# Manually trigger IC computation
+python3 << 'EOF'
+import asyncio
+from polytrader.data.storage.database import get_database
+from polytrader.data.storage.outcome_store import OutcomeStore
+from polytrader.analytics.ic_calculator import ICCalculator
+from polytrader.orchestration.ic_computation_service import ICComputationService
 
-# Verify it was created
-curl http://localhost:8000/api/risk-controls/?limit=1
+async def test():
+    db = get_database()
+    store = OutcomeStore(db)
+    calc = ICCalculator(min_samples=80, strong_ic_threshold=0.08, weak_ic_threshold=0.03)
+    service = ICComputationService(db, calc, store)
+    result = await service.compute_all_strategy_ic()
+    print(f"✅ IC computation: {result}")
+
+asyncio.run(test())
+EOF
 ```
 
 ---
 
-## 📊 What Happens Now
+## Performance Baseline
 
-### Every 60 Seconds (Automatically)
+### Before Agent Integration
+- Sharpe: TBD (measure from last week)
+- Drawdown: TBD
+- Win Rate: TBD
+- False Positives: TBD
 
-1. ✅ System checks all active positions
-2. ✅ Compares current price vs trigger prices
-3. ✅ Calculates current P&L vs trigger P&L
-4. ✅ Updates trailing stop high water marks
-5. ✅ Checks time-based exit conditions
-6. ✅ Places exit orders when triggers hit
-7. ✅ Logs all activity for debugging
-
-### When a Position Opens
-
-1. ✅ Execution service fills order
-2. ✅ Strategy risk controls attached (if defined)
-3. ✅ Fallback to default controls (if auto-create enabled)
-4. ✅ Monitoring service picks it up next cycle
-5. ✅ Protection is active within 60 seconds
-
-### When a Control Triggers
-
-1. ✅ Monitoring service detects trigger condition
-2. ✅ Places exit order (market or limit)
-3. ✅ Updates control status to "triggered"
-4. ✅ Records trigger reason and timestamp
-5. ✅ Links exit order to control
-6. ✅ Position is protected!
+### After Agent Integration (Target)
+- Agent 10: +0.05-0.10 Sharpe, -5-10% drawdown
+- Agent 12: +0.10-0.15 Sharpe, -10-15% drawdown, -87% false positives
+- Combined: +0.15-0.25 Sharpe, $150-250/day on $10k
 
 ---
 
-## 🎯 Key Benefits for Algo Trading
+## Status: ✅ DEPLOYED - MONITORING IN PROGRESS
 
-### 1. Automated Risk Management
-- **No manual intervention** - Set it and forget it
-- **24/7 monitoring** - Never miss a trigger
-- **Consistent execution** - Same logic always applies
-
-### 2. Strategy Optimization
-- **Per-strategy controls** - Optimal stops for each algo
-- **Trigger history** - Analyze what works
-- **Dynamic adjustment** - Adapt to conditions
-
-### 3. Portfolio Protection
-- **System-wide stops** - Portfolio drawdown limits
-- **Circuit breakers** - Stop trading if too many losses
-- **Audit trail** - Full history of all triggers
-
-### 4. Performance Analysis
-- **Win rate tracking** - Take-profits vs stop-losses
-- **Trigger analysis** - Which controls work best
-- **Strategy comparison** - Which algos need tuning
-
----
-
-## 📝 Next Steps for Your Algos
-
-### Immediate (This Week)
-
-1. **Add risk controls to main strategies**
-   - Mean reversion strategies: tight stops
-   - Trend following strategies: trailing stops
-   - Value strategies: medium stops
-
-2. **Test in paper trading**
-   - Verify controls trigger correctly
-   - Check stop-loss accuracy
-   - Validate trailing stop updates
-
-3. **Monitor trigger rates**
-   - Aim for 2:1 take-profit:stop-loss ratio
-   - Adjust thresholds if needed
-   - Check time-based exits
-
-### Short-Term (Next 2 Weeks)
-
-1. **Analyze performance**
-   - Compare with/without risk controls
-   - Calculate protected vs unprotected P&L
-   - Optimize trigger thresholds
-
-2. **Add advanced features**
-   - Dynamic stops based on volatility
-   - Breakeven moves after profit
-   - Partial exits at multiple levels
-
-3. **Build monitoring dashboard**
-   - Real-time control status
-   - Trigger alerts
-   - Performance metrics
-
-### Long-Term (Next Month)
-
-1. **Machine learning optimization**
-   - Learn optimal stop-loss levels
-   - Predict best trailing distances
-   - Adaptive risk controls
-
-2. **Multi-leg strategies**
-   - Hedged positions
-   - Scale in/out rules
-   - Correlated position controls
-
----
-
-## 🚨 Important Notes
-
-### For Production Trading
-
-- ✅ **Always test first** - Use paper trading to verify
-- ✅ **Start conservative** - Tighter stops initially
-- ✅ **Monitor closely** - Watch first 24 hours
-- ✅ **Log everything** - Track all triggers
-- ✅ **Have fallbacks** - Manual override if needed
-
-### Common Pitfalls to Avoid
-
-- ❌ **Too tight stops** - Getting stopped out on noise
-- ❌ **Too wide stops** - Losing too much per trade
-- ❌ **No stops** - Unprotected positions
-- ❌ **Same stops for all** - Not matching strategy type
-- ❌ **Set and forget** - Not monitoring performance
-
----
-
-## 📚 Documentation
-
-- **Full Technical Guide**: `docs/RISK_AUTOMATION_COMPLETE.md`
-- **Algo Trading Guide**: `docs/ALGO_TRADING_RISK_CONTROLS_GUIDE.md`
-- **Implementation Summary**: `AGENT_14_IMPLEMENTATION_SUMMARY.md`
-- **API Reference**: `src/polytrader/api/routes/risk_controls.py`
-
----
-
-## ✅ System Status
-
-**Database**: ✅ Migrated  
-**Configuration**: ✅ Enabled  
-**System**: ✅ Started  
-**API**: ✅ Available at `http://localhost:8000/api/risk-controls/`  
-**Monitoring**: ✅ Active (60-second interval)  
-**Documentation**: ✅ Complete  
-
-**Status**: 🟢 **PRODUCTION READY**
-
----
-
-**Your algorithmic trading system is now fully protected with automated risk management!** 🛡️
-
-Every position gets automatic stop-loss, take-profit, and trailing stop protection without any manual intervention. The system runs 24/7 in the background, monitoring all positions and executing exits when trigger conditions are met.
-
-**No more overnight disasters. No more runaway losses. Just consistent, automated risk management.**
+Services are running with Agent 10 & 12 infrastructure integrated. Waiting for:
+1. Market resolutions to test outcome recording
+2. Signal generation to test edge estimation with real data
+3. IC computation (2 AM UTC or manual trigger)
+4. 24-48 hours of data collection for initial validation
