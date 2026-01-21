@@ -958,7 +958,7 @@ class UMADisputeModel(Base):
     evidence_against = Column(Text, nullable=True)
 
     # Metadata
-    dispute_metadata = Column(JSONB, name="metadata", nullable=True)
+    dispute_metadata = Column(JSONB, name="dispute_metadata", nullable=True)
 
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
@@ -1064,7 +1064,7 @@ class ResolutionRiskAssessmentModel(Base):
     precedent_score = Column(Float, default=0.5)
 
     # Metadata
-    risk_metadata = Column(JSONB, name="metadata", nullable=True)
+    risk_metadata = Column(JSONB, name="risk_metadata", nullable=True)
 
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
 
