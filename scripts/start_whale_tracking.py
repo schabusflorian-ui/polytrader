@@ -132,13 +132,13 @@ class WhaleTrackingService:
         try:
             logger.info("Starting flow metrics calculation...")
             
-            # Import using absolute path since scripts is not a module
+            # Use OHLCV-based flow calculation (works with available data)
             scripts_dir = Path(__file__).parent
             sys.path.insert(0, str(scripts_dir))
-            from calculate_flow_metrics import calculate_flow_metrics
+            from calculate_flow_metrics_from_ohlcv import calculate_flow_metrics
             
             stats = calculate_flow_metrics(
-                markets=None,  # All markets
+                markets=None,  # Top 100 markets
                 interval_minutes=5,
                 lookback_hours=1,  # Only last hour
                 dry_run=False,
@@ -179,6 +179,32 @@ class WhaleTrackingService:
         except Exception as e:
             self.stats["errors"] += 1
             logger.error(f"Performance calculation failed: {e}", exc_info=True)
+    
+    def calculate_market_success(self):
+        """Calculate market success metrics (called hourly)."""
+        try:
+            logger.info("Starting market success metrics calculation...")
+            
+            # Import using absolute path
+            scripts_dir = Path(__file__).parent
+            sys.path.insert(0, str(scripts_dir))
+            from calculate_market_success_metrics import calculate_market_success_metrics_for_all
+            import asyncio
+            
+            stats = asyncio.run(calculate_market_success_metrics_for_all(
+                top_n=100,
+                lookback_days=30,
+                dry_run=False,
+            ))
+            
+            logger.info(
+                f"Market success calculation complete: {stats.get('markets_processed', 0)} markets, "
+                f"{stats.get('metrics_calculated', 0)} metrics"
+            )
+            
+        except Exception as e:
+            self.stats["errors"] += 1
+            logger.error(f"Market success calculation failed: {e}", exc_info=True)
     
     def generate_factors(self):
         """Generate factor scores (called periodically)."""
