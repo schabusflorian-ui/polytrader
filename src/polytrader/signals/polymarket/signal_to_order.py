@@ -325,6 +325,19 @@ class SignalToOrderPipeline:
             except Exception as e:
                 logger.debug("line_shopping_failed", error=str(e), falling_back_to_original=True)
 
+        # Extract strategy_id from signal (primary contributing strategy)
+        strategy_id = None
+        if signal.contributing_strategies:
+            # Use strategy with highest weight, or first if no weights
+            if signal.strategy_weights:
+                strategy_id = max(signal.strategy_weights.items(), key=lambda x: x[1])[0]
+            else:
+                strategy_id = signal.contributing_strategies[0]
+        elif strategy_result and hasattr(strategy_result, 'strategy_name'):
+            strategy_id = strategy_result.strategy_name
+        elif strategy_result and hasattr(strategy_result, 'source'):
+            strategy_id = strategy_result.source
+
         # Create order (use best execution market if found)
         order = Order(
             market_id=best_execution.market_id if best_execution else signal.market_id,
@@ -333,6 +346,7 @@ class SignalToOrderPipeline:
             order_type=OrderType.LIMIT,
             quantity=Decimal(str(position_size)),
             price=Decimal(str(entry_price)),
+            strategy_id=strategy_id,
         )
 
         # Validate with risk manager

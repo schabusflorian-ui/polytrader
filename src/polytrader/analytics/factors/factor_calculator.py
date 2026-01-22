@@ -750,7 +750,7 @@ class FactorCalculator:
                     tp.win_rate,
                     tp.total_pnl,
                     tp.trader_tier,
-                    tma.position_count,
+                    tma.total_trades,
                     tma.total_volume
                 FROM trader_profiles tp
                 JOIN trader_market_activity tma ON tp.trader_id = tma.trader_id
@@ -926,16 +926,16 @@ class FactorCalculator:
                     tp.win_rate,
                     tp.total_volume_traded,
                     tp.avg_position_size,
-                    tma.position_count,
+                    tma.total_trades,
                     tma.total_volume as market_volume,
-                    tma.avg_position_value,
-                    tma.last_activity
+                    COALESCE(tma.total_volume / NULLIF(tma.total_trades, 0), 0) as avg_position_value,
+                    tma.last_trade_timestamp as last_activity
                 FROM trader_profiles tp
                 JOIN trader_market_activity tma ON tp.trader_id = tma.trader_id
                 WHERE tma.market_id = :market_id
                   AND tp.trader_tier = 'whale'  -- Only actual whales
                   AND tp.api_last_updated > NOW() - INTERVAL '7 days'
-                  AND tma.last_activity > NOW() - INTERVAL '30 days'
+                  AND tma.last_trade_timestamp > NOW() - INTERVAL '30 days'
             """)
             
             result = await self.session.execute(query, {"market_id": market_id})

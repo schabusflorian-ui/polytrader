@@ -43,8 +43,16 @@ class AccountService:
 
         Raises:
             DataNotFoundError: If account not found.
+            ValueError: If account_id is not a string.
         """
         from polytrader.core.exceptions import DataNotFoundError
+
+        # Validate account_id is a string (fixes bug where Session object was passed)
+        if not isinstance(account_id, str):
+            raise ValueError(
+                f"account_id must be a string, got {type(account_id).__name__}. "
+                f"Did you accidentally pass a session object? Use account_id='default' instead."
+            )
 
         with self.database.session() as session:
             account_repo = AccountRepository(session)
@@ -73,7 +81,17 @@ class AccountService:
 
         Returns:
             Account model (existing or newly created).
+
+        Raises:
+            ValueError: If account_id is not a string.
         """
+        # Validate account_id is a string
+        if not isinstance(account_id, str):
+            raise ValueError(
+                f"account_id must be a string, got {type(account_id).__name__}. "
+                f"Did you accidentally pass a session object? Use account_id='default' instead."
+            )
+
         if initial_cash is None:
             # Default to 10000 if not specified
             initial_cash = Decimal("10000")

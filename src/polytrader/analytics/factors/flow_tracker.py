@@ -315,11 +315,11 @@ class FlowTracker:
         Returns:
             OrderbookPressure metrics
         """
-        # Get latest orderbook snapshot
+        # Get latest orderbook snapshot (use best_bid_size/best_ask_size; table has no bid_depth/ask_depth)
         query = text("""
             SELECT 
-                bid_depth,
-                ask_depth,
+                best_bid_size as bid_depth,
+                best_ask_size as ask_depth,
                 best_bid_price,
                 best_ask_price,
                 spread,

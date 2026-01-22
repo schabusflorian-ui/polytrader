@@ -7,9 +7,13 @@ Coordinates all trading system components in a continuous loop.
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Optional, TYPE_CHECKING
+
+import yaml
 
 from polytrader.core.account_service import AccountService
 from polytrader.core.config import get_settings
@@ -82,7 +86,10 @@ class TradingOrchestrator:
         # Lazy import to avoid circular dependency
         from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
         self.execution_service = PolymarketExecutionService(database=self.database)
-        self.resolution_monitor = ResolutionMonitor(database=self.database)
+        
+        # ResolutionMonitor will be initialized with kelly_engine after trade_planner is created
+        # (see _initialize_outcome_tracking method)
+        self.resolution_monitor = None
 
         # Initialize orderbook streaming (if enabled)
         self.orderbook_streaming = None
@@ -98,12 +105,44 @@ class TradingOrchestrator:
             )
             logger.info("orderbook_streaming_initialized")
         
+        # Check for HRP environment variable
+        enable_hrp = os.environ.get("USE_HRP_PORTFOLIO_OPTIMIZATION", "false").lower() == "true"
+        hrp_config = None
+        
+        if enable_hrp:
+            # Load HRP config from YAML
+            config_path = Path("config/portfolio_optimization.yaml")
+            if config_path.exists():
+                try:
+                    with open(config_path) as f:
+                        config = yaml.safe_load(f)
+                        portfolio_config = config.get("portfolio_optimization", {})
+                        hrp_config = portfolio_config.get("hrp", {})
+                        # Merge with category_limits and rebalancing
+                        hrp_config = {
+                            **hrp_config,
+                            "category_limits": portfolio_config.get("category_limits", {}),
+                            "rebalancing": portfolio_config.get("rebalancing", {}),
+                        }
+                    logger.info("hrp_config_loaded_from_yaml", path=str(config_path))
+                except Exception as e:
+                    logger.warning(
+                        "hrp_config_load_failed",
+                        error=str(e),
+                        path=str(config_path),
+                        using_defaults=True,
+                    )
+            else:
+                logger.warning("hrp_config_file_not_found", path=str(config_path), using_defaults=True)
+        
         # Initialize TradePlanner with unified signals and orderbook analyzer
         self.trade_planner = TradePlanner(
             database=self.database,
             event_bus=self.event_bus,
             enable_unified_signals=self.settings.use_unified_signals,
             orderbook_analyzer=self.orderbook_analyzer,
+            enable_hrp=enable_hrp,
+            hrp_config=hrp_config,
         )
         
         if self.orderbook_analyzer:
@@ -811,7 +850,7 @@ class TradingOrchestrator:
             if market_ids:
                 # Run in thread since it's sync
                 resolved_count = await asyncio.to_thread(
-                    self.resolution_monitor.monitor_resolutions,
+                    self.resolution_monitor.monitor_resolutions if self.resolution_monitor else lambda x: 0,
                     market_ids=market_ids,
                 )
 
