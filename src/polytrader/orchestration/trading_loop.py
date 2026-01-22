@@ -833,10 +833,23 @@ class TradingOrchestrator:
         logger.info("resolution_monitoring_started")
 
         try:
+            # Initialize resolution monitor if not already initialized
+            if self.resolution_monitor is None:
+                # Get kelly_engine from trade_planner if available
+                kelly_engine = None
+                if hasattr(self, 'trade_planner') and self.trade_planner and hasattr(self.trade_planner, 'kelly_engine'):
+                    kelly_engine = self.trade_planner.kelly_engine
+                
+                self.resolution_monitor = ResolutionMonitor(
+                    database=self.database,
+                    kelly_engine=kelly_engine,
+                )
+                logger.info("resolution_monitor_initialized")
+            
             # Get markets that are pending resolution
             pending_market_ids = await asyncio.to_thread(
                 self.resolution_monitor.get_pending_resolutions
-            )
+            ) if self.resolution_monitor else []
 
             # Also check some open markets (in case status changed)
             with self.database.session() as session:
