@@ -236,6 +236,7 @@ class PaperExecutionService:
                 from polytrader.core.models import Position
                 from polytrader.core.types import PositionDirection
 
+                # Propagate strategy_id from trade to position
                 position = Position(
                     market_id=market_id,
                     outcome_id=outcome_id,
@@ -244,6 +245,7 @@ class PaperExecutionService:
                     avg_entry_price=trade.price,
                     current_price=trade.price,
                     unrealized_pnl=Decimal("0"),
+                    strategy_id=trade.strategy_id,  # Propagate strategy_id from trade
                 )
                 position_repo.create(position)
 

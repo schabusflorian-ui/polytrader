@@ -7,9 +7,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from polytrader.risk.polymarket.edge_estimation_models import EdgeEstimate
 
 
 @dataclass
@@ -55,6 +58,9 @@ class ActiveBet:
     
     category: Optional[str] = None
     """Market category for correlation estimation."""
+    
+    edge_estimate: Optional["EdgeEstimate"] = None
+    """Edge estimate from Agent 10 (if available)."""
     
     def calculate_edge(self) -> float:
         """Calculate the edge (expected value) of this bet.

@@ -221,6 +221,14 @@ class ResolutionMonitor:
                 outcome_tracker = get_outcome_tracker()
                 if outcome_tracker is not None:
                     try:
+                        # Try to get edge estimate from Kelly engine's active bets
+                        edge_estimate = None
+                        if self.kelly_engine and hasattr(self.kelly_engine, '_active_bets'):
+                            bet_id = f"{market_id}_{position.outcome_id}"
+                            active_bet = self.kelly_engine._active_bets.get(bet_id)
+                            if active_bet and hasattr(active_bet, 'edge_estimate'):
+                                edge_estimate = active_bet.edge_estimate
+                        
                         # Create Trade object for outcome recording
                         trade = Trade(
                             id=f"trade_{position.id}",
@@ -239,7 +247,7 @@ class ResolutionMonitor:
                             trade=trade,
                             original_signal=None,  # TODO: Fetch from signal store
                             position=position,
-                            edge_estimate=None,  # TODO: Fetch from position metadata
+                            edge_estimate=edge_estimate,  # Retrieved from Kelly engine
                         )
                         
                         logger.debug(
@@ -247,6 +255,7 @@ class ResolutionMonitor:
                             market_id=market_id,
                             pnl=str(realized_pnl),
                             agents=["Agent 10", "Agent 12"],
+                            edge_estimate_recorded=edge_estimate is not None,
                         )
                     except Exception as e:
                         logger.warning(

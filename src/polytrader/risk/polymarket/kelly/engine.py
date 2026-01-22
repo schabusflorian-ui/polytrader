@@ -357,10 +357,10 @@ class KellyBetSizingEngine(BetSizingEngine):
                 uncertainty=bet.uncertainty,
                 expected_payoff=bet.expected_payoff,
                 current_fraction=0.0,
-                size=Decimal(str(final_fraction * float(account_equity))),
                 entry_time=bet.entry_time,
                 strategy_confidence=bet.strategy_confidence,
                 category=bet.category,
+                edge_estimate=bet.edge_estimate,  # Preserve edge estimate
             )
             
             # Calculate portfolio variance with proposed position
@@ -507,8 +507,10 @@ class KellyBetSizingEngine(BetSizingEngine):
             if position_size == 0:
                 warnings.append("position_below_minimum")
             
-            # Update active bet
+            # Update active bet with final fraction and edge estimate
             bet.current_fraction = final_fraction
+            if 'edge_estimate' in locals() and edge_estimate is not None:
+                bet.edge_estimate = edge_estimate
             self._active_bets[bet_id] = bet
             
             # Calculate edge after fees

@@ -18,6 +18,7 @@ from typing import List, Optional
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from polytrader.analytics.factors.factor_calculator import FactorCalculator, MarketFactors
 from polytrader.core.logging import get_logger
@@ -133,10 +134,11 @@ class FactorCalculationService:
             .where(MarketModel.status == 'open')
             .order_by(MarketModel.volume_24h.desc())
             .limit(limit)
+            .options(joinedload(MarketModel.outcomes))
         )
         
         result = await session.execute(query)
-        markets = result.scalars().all()
+        markets = result.unique().scalars().all()
         
         market_outcome_pairs = []
         for market in markets:
@@ -162,10 +164,11 @@ class FactorCalculationService:
                 MarketModel.status == 'open',
                 MarketModel.liquidity >= min_liquidity
             )
+            .options(joinedload(MarketModel.outcomes))
         )
         
         result = await session.execute(query)
-        markets = result.scalars().all()
+        markets = result.unique().scalars().all()
         
         market_outcome_pairs = []
         for market in markets:
@@ -202,6 +205,7 @@ class FactorCalculationService:
                         )
                         factors_dict[market.id] = factors
                     except Exception as e:
+                        await session.rollback()
                         logger.warning(
                             "tier1_factor_calculation_failed",
                             market_id=market.id,
@@ -258,6 +262,7 @@ class FactorCalculationService:
                         )
                         factors_dict[market.id] = factors
                     except Exception as e:
+                        await session.rollback()
                         logger.warning(
                             "tier2_factor_calculation_failed",
                             market_id=market.id,

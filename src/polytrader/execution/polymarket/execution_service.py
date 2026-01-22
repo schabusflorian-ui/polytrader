@@ -488,6 +488,10 @@ class PolymarketExecutionService:
         Returns:
             Recorded trade.
         """
+        # Propagate strategy_id from order if not already set
+        if order and not trade.strategy_id:
+            trade.strategy_id = order.strategy_id
+        
         # Track slippage if order provided
         if order:
             try:
@@ -537,6 +541,9 @@ class PolymarketExecutionService:
                 # Create new position
                 from polytrader.core.models import Position as PositionModel
 
+                # Propagate strategy_id from order to position
+                strategy_id = trade.strategy_id or (order.strategy_id if order else None)
+
                 new_position = PositionModel(
                     market_id=trade.market_id,
                     outcome_id=trade.outcome_id,
@@ -544,6 +551,7 @@ class PolymarketExecutionService:
                     outcome_token_quantity=trade.quantity if trade.side == OrderSide.BUY else -trade.quantity,
                     entry_price=trade.price,
                     current_price=trade.price,
+                    strategy_id=strategy_id,
                 )
                 position_repo.create_or_update(new_position)
 
