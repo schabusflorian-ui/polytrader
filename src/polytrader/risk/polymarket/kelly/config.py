@@ -156,7 +156,9 @@ class KellyConfig:
         if not 0 <= self.transaction_cost_rate < 1.0:
             raise ValueError(
                 f"transaction_cost_rate must be in [0, 1), got {self.transaction_cost_rate}"
-            )    
+            )
+    
+    # Edge estimation settings (Agent 10)
     use_enhanced_edge: bool = True
     """Enable enhanced edge estimation with uncertainty quantification."""
     
