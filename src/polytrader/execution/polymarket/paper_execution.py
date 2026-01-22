@@ -113,6 +113,10 @@ class PaperExecutionService:
             else:
                 # Order filled successfully
                 trade = fill_result.trade
+                # Propagate strategy_id from order to trade
+                if order.strategy_id and not trade.strategy_id:
+                    trade.strategy_id = order.strategy_id
+                
                 order.broker_order_id = f"PAPER-{uuid.uuid4().hex[:16]}"
                 order.status = OrderStatus.FILLED
                 order.filled_price = trade.price

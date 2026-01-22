@@ -107,6 +107,9 @@ class PositionRepository:
             db_position.outcome_token_quantity = position.outcome_token_quantity
             db_position.entry_price = position.entry_price
             db_position.current_price = position.current_price
+            # Update strategy_id if provided
+            if position.strategy_id:
+                db_position.strategy_id = position.strategy_id
             db_position.updated_at = datetime.utcnow()
             return db_position
         else:
@@ -118,6 +121,7 @@ class PositionRepository:
                 outcome_token_quantity=position.outcome_token_quantity,
                 entry_price=position.entry_price,
                 current_price=position.current_price,
+                strategy_id=position.strategy_id,  # Save strategy_id
             )
             self.session.add(db_position)
             return db_position

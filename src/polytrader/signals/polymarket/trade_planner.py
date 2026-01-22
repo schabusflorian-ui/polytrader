@@ -254,7 +254,9 @@ class TradePlanner:
                         config=kelly_config,
                         risk_manager=self.risk_manager,
                         performance_tracker=self.performance_tracker,
+                        database=self.database,  # Pass database for volatility calculation
                     )
+                    self.kelly_engine = kelly_engine  # Store as instance variable for access
                     logger.info(
                         "kelly_engine_enabled",
                         base_fraction=kelly_config.base_fraction,
@@ -269,6 +271,7 @@ class TradePlanner:
                         exc_info=True,
                     )
             else:
+                self.kelly_engine = None  # Store None when disabled
                 logger.info(
                     "kelly_engine_disabled",
                     feature_flag="USE_KELLY_BET_SIZING",
