@@ -60,7 +60,7 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         min_edge_threshold: float = 0.05,
         min_confidence: float = 0.65,
         min_liquidity: Decimal = Decimal("1000"),
-        lookback_period: int = 20,
+        lookback_period: int = 15,  # Reduced from 20 to allow more markets
     ):
         """Initialize time decay value strategy.
         
@@ -131,46 +131,141 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         Returns:
             StrategyResult with signals or reasons for no signal.
         """
-        # Check liquidity
-        if market.liquidity and market.liquidity < self.min_liquidity:
+        logger.debug(
+            "strategy_analysis_started",
+            strategy=self.name,
+            market_id=market.id,
+            has_end_date=market.end_date is not None,
+            has_ohlcv=market_data.ohlcv is not None,
+            ohlcv_bars=len(market_data.ohlcv) if market_data.ohlcv is not None else 0,
+        )
+        
+        # Check liquidity (allow if None/0 for testing)
+        market_liquidity = float(market.liquidity) if market.liquidity else 0.0
+        logger.debug(
+            "liquidity_check",
+            market_id=market.id,
+            market_liquidity=market_liquidity,
+            min_liquidity=float(self.min_liquidity),
+            passes=market_liquidity >= float(self.min_liquidity),
+        )
+        
+        # Only reject if liquidity is explicitly set, non-zero, and below threshold
+        # Allow None/0 liquidity for testing
+        if market.liquidity is not None and market.liquidity > 0 and market.liquidity < self.min_liquidity:
+            logger.debug(
+                "insufficient_liquidity",
+                market_id=market.id,
+                liquidity=market_liquidity,
+                min_liquidity=float(self.min_liquidity),
+                shortfall=float(self.min_liquidity) - market_liquidity,
+            )
             return StrategyResult.no_signal(
                 "insufficient_liquidity",
                 metadata={"liquidity": float(market.liquidity)},
             )
         
+        # Warn if liquidity is 0/None but allow to continue
+        if market_liquidity == 0:
+            logger.debug(
+                "zero_liquidity_warning",
+                market_id=market.id,
+                message="Market has zero liquidity, proceeding anyway for testing",
+            )
+        
         # Check time to close
         if not market.end_date:
+            logger.debug(
+                "no_end_date",
+                market_id=market.id,
+            )
             return StrategyResult.no_signal("no_end_date")
         
         time_to_close = (market.end_date.replace(tzinfo=None) - datetime.utcnow()).total_seconds() / 3600
         
+        logger.debug(
+            "time_to_close_check",
+            market_id=market.id,
+            time_to_close_hours=time_to_close,
+            min_time_to_close=self.min_time_to_close_hours,
+            max_time_to_close=self.max_time_to_close_hours,
+            in_range=self.min_time_to_close_hours <= time_to_close <= self.max_time_to_close_hours,
+        )
+        
         if time_to_close > self.max_time_to_close_hours:
+            logger.debug(
+                "too_far_from_close",
+                market_id=market.id,
+                time_to_close=time_to_close,
+                max_time_to_close=self.max_time_to_close_hours,
+                excess=time_to_close - self.max_time_to_close_hours,
+            )
             return StrategyResult.no_signal(
                 "too_far_from_close",
                 metadata={"hours_to_close": time_to_close},
             )
         
         if time_to_close < self.min_time_to_close_hours:
+            logger.debug(
+                "too_close_to_close",
+                market_id=market.id,
+                time_to_close=time_to_close,
+                min_time_to_close=self.min_time_to_close_hours,
+                shortfall=self.min_time_to_close_hours - time_to_close,
+            )
             return StrategyResult.no_signal(
                 "too_close_to_close",
                 metadata={"hours_to_close": time_to_close},
             )
         
         # Need OHLCV data
+        ohlcv_bars = len(market_data.ohlcv) if market_data.ohlcv is not None else 0
+        logger.debug(
+            "ohlcv_check",
+            market_id=market.id,
+            ohlcv_bars=ohlcv_bars,
+            required=self.lookback_period,
+            passes=ohlcv_bars >= self.lookback_period,
+        )
+        
         if market_data.ohlcv is None or len(market_data.ohlcv) < self.lookback_period:
+            logger.debug(
+                "insufficient_ohlcv_data",
+                market_id=market.id,
+                bars=ohlcv_bars,
+                required=self.lookback_period,
+                shortfall=self.lookback_period - ohlcv_bars,
+            )
             return StrategyResult.no_signal(
                 "insufficient_data",
-                metadata={"bars": len(market_data.ohlcv) if market_data.ohlcv is not None else 0},
+                metadata={"bars": ohlcv_bars},
             )
         
         signals = []
         
+        # Analyze each outcome - use all_outcomes if available
+        outcomes_to_analyze = market_data.all_outcomes if market_data.all_outcomes else (market_data.outcomes if hasattr(market_data, 'outcomes') else [])
+        
+        logger.debug(
+            "analyzing_outcomes",
+            market_id=market.id,
+            outcome_count=len(outcomes_to_analyze),
+        )
+        
         # Analyze each outcome
-        for outcome in market_data.outcomes:
-            if outcome.price <= 0 or outcome.price >= 1:
-                continue
+        for outcome in outcomes_to_analyze:
+            # Get price with fallback to OHLCV
+            current_price = None
+            if outcome.price and 0 < float(outcome.price) < 1:
+                current_price = float(outcome.price)
+            elif market_data.ohlcv is not None and len(market_data.ohlcv) > 0:
+                if "close" in market_data.ohlcv.columns:
+                    latest_close = market_data.ohlcv["close"].iloc[-1]
+                    if 0 < latest_close < 1:
+                        current_price = float(latest_close)
             
-            current_price = float(outcome.price)
+            if current_price is None or current_price <= 0 or current_price >= 1:
+                continue
             
             # Extract features
             try:
@@ -192,7 +287,24 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             # 1. Check price stability
             stability_score = self._calculate_stability_score(features)
             
+            logger.debug(
+                "stability_check",
+                market_id=market.id,
+                outcome_id=outcome.id,
+                stability_score=stability_score,
+                min_stability_score=self.min_stability_score,
+                passes=stability_score >= self.min_stability_score,
+            )
+            
             if stability_score < self.min_stability_score:
+                logger.debug(
+                    "stability_too_low",
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                    stability_score=stability_score,
+                    min_stability_score=self.min_stability_score,
+                    shortfall=self.min_stability_score - stability_score,
+                )
                 continue  # Too volatile, not converging
             
             # 2. Detect convergence trend

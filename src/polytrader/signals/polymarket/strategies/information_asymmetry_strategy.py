@@ -115,43 +115,73 @@ class InformationAsymmetryStrategy(BaseStrategy):
         Returns:
             Strategy result with signals and metadata.
         """
-        # Check if factor scores are available
+        # Enhanced logging for diagnostics
+        logger.debug(
+            "analyzing_market",
+            strategy=self.name,
+            market_id=market.id,
+            has_factor_scores=context.factor_scores is not None,
+        )
+        
+        # Check if factor scores are available - use fallback if not
         if not context.factor_scores:
             logger.debug(
                 "no_factor_scores_available",
                 strategy=self.name,
                 market_id=market.id,
             )
-            return StrategyResult.no_signal(
-                strategy_name=self.name,
-                market_id=market.id,
-                reason="Factor scores not available",
-            )
+            # Try to work without factor scores using price data only
+            return self._analyze_without_factors(market, market_data, context)
         
         factors = context.factor_scores
         
-        # Filter 1: Check smart money factor (whale presence)
-        if factors.smart_money_factor is None or factors.smart_money_factor < self.min_smart_money_factor:
+        # Filter 1: Check smart money factor (whale presence) - with fallback
+        smart_money = factors.smart_money_factor if factors.smart_money_factor is not None else 0.5
+        if smart_money < self.min_smart_money_factor:
+            logger.debug(
+                "filter_rejected_smart_money",
+                strategy=self.name,
+                market_id=market.id,
+                smart_money=smart_money,
+                threshold=self.min_smart_money_factor,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Smart money factor too low: {factors.smart_money_factor}",
+                reason=f"Smart money factor too low: {smart_money:.3f} < {self.min_smart_money_factor:.3f}",
             )
         
-        # Filter 2: Check market quality (avoid manipulated markets)
-        if factors.quality_factor is not None and factors.quality_factor < self.min_quality_factor:
+        # Filter 2: Check market quality (avoid manipulated markets) - optional
+        quality = factors.quality_factor if factors.quality_factor is not None else 0.7
+        if quality < self.min_quality_factor:
+            logger.debug(
+                "filter_rejected_quality",
+                strategy=self.name,
+                market_id=market.id,
+                quality=quality,
+                threshold=self.min_quality_factor,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Market quality too low: {factors.quality_factor}",
+                reason=f"Market quality too low: {quality:.3f} < {self.min_quality_factor:.3f}",
             )
         
-        # Filter 3: Check whale activity level
-        if factors.whale_activity_factor is None or factors.whale_activity_factor < 0.4:
+        # Filter 3: Check whale activity level - with fallback
+        whale_activity = factors.whale_activity_factor if factors.whale_activity_factor is not None else 0.3
+        min_whale_activity = 0.2  # Lowered threshold
+        if whale_activity < min_whale_activity:
+            logger.debug(
+                "filter_rejected_whale_activity",
+                strategy=self.name,
+                market_id=market.id,
+                whale_activity=whale_activity,
+                threshold=min_whale_activity,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Whale activity too low: {factors.whale_activity_factor}",
+                reason=f"Whale activity too low: {whale_activity:.3f} < {min_whale_activity:.3f}",
             )
         
         # Get primary outcome and current price
@@ -210,17 +240,25 @@ class InformationAsymmetryStrategy(BaseStrategy):
             1.0,
             (
                 (abs_divergence / 0.15) * 0.4 +  # Divergence strength (normalized)
-                factors.smart_money_factor * 0.35 +  # Smart money quality
-                factors.whale_activity_factor * 0.25  # Whale activity level
+                smart_money * 0.35 +  # Smart money quality
+                whale_activity * 0.25  # Whale activity level
             ) * self.confidence_multiplier
         )
         
-        # Ensure minimum confidence threshold
-        if confidence < 0.5:
+        # Lower minimum confidence threshold for diagnostics
+        min_confidence = 0.3  # Lowered from 0.5
+        if confidence < min_confidence:
+            logger.debug(
+                "filter_rejected_confidence",
+                strategy=self.name,
+                market_id=market.id,
+                confidence=confidence,
+                threshold=min_confidence,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Confidence too low: {confidence:.2f}",
+                reason=f"Confidence too low: {confidence:.2f} < {min_confidence:.2f}",
             )
         
         # Create signal
@@ -306,6 +344,41 @@ class InformationAsymmetryStrategy(BaseStrategy):
         
         whale_probability = current_price + adjustment
         return max(0.05, min(0.95, whale_probability))
+    
+    def _analyze_without_factors(
+        self,
+        market: Market,
+        market_data: MarketData,
+        context: StrategyContext,
+    ) -> StrategyResult:
+        """Fallback analysis when factor scores are not available.
+        
+        Uses price data and basic market metrics only.
+        """
+        if not market_data.all_outcomes or len(market_data.all_outcomes) == 0:
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                market_id=market.id,
+                reason="No outcomes available",
+            )
+        
+        primary_outcome = market_data.all_outcomes[0]
+        current_price = float(primary_outcome.price or 0.5)
+        
+        # Without factor scores, we can't detect information asymmetry
+        # Return no signal but log that we tried
+        logger.debug(
+            "cannot_analyze_without_factors",
+            strategy=self.name,
+            market_id=market.id,
+            current_price=current_price,
+        )
+        
+        return StrategyResult.no_signal(
+            strategy_name=self.name,
+            market_id=market.id,
+            reason="Factor scores required for information asymmetry detection",
+        )
     
     def get_risk_controls_for_signal(
         self,

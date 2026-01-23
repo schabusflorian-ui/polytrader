@@ -1,0 +1,55 @@
+.multi-timeframe-chart {
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 8px;
+  padding: 1.25rem;
+}
+
+.chart-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.timeframe-selector {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.timeframe-btn {
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--border-color, #e0e0e0);
+  background: var(--card-bg, #fff);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-size: 0.875rem;
+}
+
+.timeframe-btn:hover {
+  border-color: var(--primary-color, #4caf50);
+}
+
+.timeframe-btn.active {
+  background: var(--primary-color, #4caf50);
+  color: #fff;
+  border-color: var(--primary-color, #4caf50);
+}
+
+.chart-options {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.875rem;
+}
+
+.chart-options label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.chart-container {
+  margin-top: 1rem;
+}

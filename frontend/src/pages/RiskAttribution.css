@@ -1,0 +1,99 @@
+.risk-attribution {
+  padding: 1.5rem;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+.attribution-header {
+  margin-bottom: 2rem;
+}
+
+.attribution-header h1 {
+  margin: 0 0 0.5rem 0;
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.attribution-subtitle {
+  color: var(--text-secondary, #6c757d);
+  font-size: 1rem;
+  margin: 0;
+}
+
+.attribution-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+
+.attribution-section {
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 8px;
+  padding: 1.25rem;
+  margin-bottom: 2rem;
+}
+
+.attribution-section h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin: 0 0 1.5rem 0;
+}
+
+.attribution-charts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2rem;
+}
+
+.chart-container {
+  display: flex;
+  flex-direction: column;
+}
+
+.chart-container h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+
+.concentration-chart {
+  margin-top: 1rem;
+}
+
+.correlation-table {
+  overflow-x: auto;
+}
+
+.correlation-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.correlation-table th,
+.correlation-table td {
+  padding: 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border-color, #e0e0e0);
+}
+
+.correlation-table th {
+  font-weight: 600;
+  background: var(--bg-secondary, #f8f9fa);
+}
+
+.correlation-table tr:hover {
+  background: var(--hover-bg, #f8f9fa);
+}
+
+.correlation-table .high {
+  color: var(--danger-color, #f44336);
+  font-weight: 600;
+}
+
+@media (max-width: 1024px) {
+  .attribution-charts {
+    grid-template-columns: 1fr;
+  }
+}

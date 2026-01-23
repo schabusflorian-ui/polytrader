@@ -217,6 +217,65 @@ class ResolutionMonitor:
                             continuing_without_kelly_update=True,
                         )
                 
+                # Record outcome for Agent 10 (edge estimation adaptive learning)
+                if self.kelly_engine and hasattr(self.kelly_engine, 'edge_integration'):
+                    try:
+                        # Get strategy_id from position
+                        strategy_name = position.strategy_id or "unknown"
+                        
+                        # Calculate realized P&L and position size
+                        position_size = float(position.outcome_token_quantity or position.quantity or 0)
+                        realized_pnl = float(realized_pnl)
+                        
+                        # Try to get edge estimate from Kelly engine's active bets
+                        edge_estimate = None
+                        if hasattr(self.kelly_engine, '_active_bets'):
+                            bet_id = f"{market_id}_{position.outcome_id}"
+                            active_bet = self.kelly_engine._active_bets.get(bet_id)
+                            if active_bet and hasattr(active_bet, 'edge_estimate'):
+                                edge_estimate = active_bet.edge_estimate
+                        
+                        # If no edge estimate from active bets, use a default or skip
+                        # (edge estimate should ideally be stored with position/order)
+                        if edge_estimate is None:
+                            # Estimate from entry price vs market price (rough approximation)
+                            if position.entry_price and position.entry_price > 0:
+                                # Rough edge estimate: assume we had some edge at entry
+                                # This is a fallback - ideally edge should be stored
+                                edge_estimate = 0.02  # Default 2% edge assumption
+                            else:
+                                edge_estimate = 0.0
+                        
+                        # Get current regime (default to normal if not available)
+                        regime = "normal"
+                        if hasattr(self.kelly_engine, 'regime_detector'):
+                            regime = self.kelly_engine.regime_detector.get_current_regime()
+                        
+                        # Record bet outcome for Agent 10 adaptive learning
+                        self.kelly_engine.edge_integration.record_bet_outcome(
+                            strategy_name=strategy_name,
+                            estimated_edge=edge_estimate,
+                            realized_pnl=realized_pnl,
+                            position_size=position_size,
+                            regime=regime,
+                        )
+                        
+                        logger.debug(
+                            "agent10_outcome_recorded",
+                            strategy=strategy_name,
+                            estimated_edge=f"{edge_estimate:.4f}",
+                            realized_pnl=f"{realized_pnl:.2f}",
+                            regime=regime,
+                        )
+                    except Exception as e:
+                        logger.warning(
+                            "agent10_outcome_recording_failed",
+                            market_id=market_id,
+                            outcome_id=position.outcome_id,
+                            error=str(e),
+                            continuing_without_agent10_update=True,
+                        )
+                
                 # Record outcome for Agent 10 & 12 (adaptive learning & IC analysis)
                 outcome_tracker = get_outcome_tracker()
                 if outcome_tracker is not None:

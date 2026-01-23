@@ -1,0 +1,56 @@
+.correlation-heatmap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.heatmap-grid {
+  display: grid;
+  grid-template-columns: 120px repeat(auto-fit, minmax(80px, 1fr));
+  gap: 2px;
+  min-width: 600px;
+}
+
+.heatmap-header,
+.heatmap-label {
+  padding: 0.5rem;
+  background: var(--bg-secondary, #f8f9fa);
+  font-weight: 600;
+  font-size: 0.75rem;
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.heatmap-cell {
+  padding: 0.75rem;
+  text-align: center;
+  font-size: 0.75rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.2s;
+}
+
+.heatmap-cell:hover {
+  transform: scale(1.1);
+  z-index: 10;
+  position: relative;
+}
+
+.heatmap-cell.high {
+  background: rgba(244, 67, 54, 0.8);
+  color: #fff;
+}
+
+.heatmap-cell.medium {
+  background: rgba(255, 193, 7, 0.6);
+  color: #333;
+}
+
+.heatmap-cell.low {
+  background: rgba(200, 200, 200, 0.3);
+  color: #333;
+}

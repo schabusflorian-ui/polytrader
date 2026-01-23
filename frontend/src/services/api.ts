@@ -18,6 +18,9 @@ async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> 
 }
 
 export const api = {
+  // Health
+  getHealth: () => fetchAPI<any>('/health'),
+
   // Strategies
   getStrategies: () => fetchAPI<any[]>('/strategies'),
   getStrategy: (name: string) => fetchAPI<any>(`/strategies/${name}`),
@@ -106,6 +109,7 @@ export const api = {
     return fetchAPI<any[]>(`/data/markets?${query.toString()}`)
   },
   getMarket: (id: string) => fetchAPI<any>(`/data/markets/${id}`),
+  getOrderbook: (marketId: string) => fetchAPI<any>(`/analytics/orderbook/${marketId}`),
   getSignals: (params?: {
     market_id?: string
     source?: string

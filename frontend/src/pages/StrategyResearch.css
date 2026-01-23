@@ -1,0 +1,196 @@
+.strategy-research {
+  padding: 1.5rem;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+.research-header {
+  margin-bottom: 2rem;
+}
+
+.research-header h1 {
+  margin: 0 0 0.5rem 0;
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.research-subtitle {
+  color: var(--text-secondary, #6c757d);
+  font-size: 1rem;
+  margin: 0;
+}
+
+.research-filters {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 2rem;
+  padding: 1rem;
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 8px;
+}
+
+.filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.filter-group label {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.filter-group select,
+.filter-group input {
+  padding: 0.5rem;
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 6px;
+  font-size: 0.875rem;
+}
+
+.research-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1.5rem;
+}
+
+.research-section {
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 8px;
+  padding: 1.25rem;
+}
+
+.research-section h2 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  margin: 0 0 1rem 0;
+}
+
+.markets-list,
+.correlations-list,
+.backtests-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.market-item {
+  padding: 0.75rem;
+  background: var(--bg-secondary, #f8f9fa);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 6px;
+  text-decoration: none;
+  color: inherit;
+  transition: all 0.2s;
+}
+
+.market-item:hover {
+  border-color: var(--primary-color, #4caf50);
+  background: #fff;
+}
+
+.market-header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+
+.market-name {
+  font-weight: 600;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.market-price {
+  font-weight: 700;
+  color: var(--primary-color, #4caf50);
+}
+
+.market-metrics {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.75rem;
+  color: var(--text-secondary, #6c757d);
+}
+
+.patterns-chart {
+  margin-top: 1rem;
+}
+
+.correlation-item {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.75rem;
+  background: var(--bg-secondary, #f8f9fa);
+  border-radius: 6px;
+  font-size: 0.875rem;
+}
+
+.correlation-pair {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.correlation-value {
+  font-weight: 600;
+}
+
+.correlation-value.high {
+  color: var(--warning-color, #ffc107);
+}
+
+.backtest-item {
+  padding: 0.75rem;
+  background: var(--bg-secondary, #f8f9fa);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.backtest-item:hover {
+  border-color: var(--primary-color, #4caf50);
+  background: #fff;
+}
+
+.backtest-header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+
+.backtest-strategy {
+  font-weight: 600;
+}
+
+.backtest-pnl {
+  font-weight: 700;
+}
+
+.backtest-pnl.positive {
+  color: var(--success-color, #28a745);
+}
+
+.backtest-pnl.negative {
+  color: var(--danger-color, #f44336);
+}
+
+.backtest-metrics {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.75rem;
+  color: var(--text-secondary, #6c757d);
+}
+
+@media (max-width: 1024px) {
+  .research-grid {
+    grid-template-columns: 1fr;
+  }
+}

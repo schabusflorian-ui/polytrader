@@ -45,7 +45,9 @@ class RealtimeIngestionService:
             on_order_update: Optional callback for order status updates.
         """
         self.websocket_client = WebSocketClient()
-        await self.websocket_client.connect(channel="user")  # User channel for order updates
+        # Use "market" channel for price and orderbook updates
+        # "user" channel is only needed for authenticated order status updates
+        await self.websocket_client.connect(channel="market")
 
         # Set generic order update handler
         if on_order_update:
@@ -81,11 +83,32 @@ class RealtimeIngestionService:
         Args:
             data: Price update data.
         """
-        market_id = data.get("market")
-        outcome_id = data.get("asset")
+        # Polymarket WebSocket uses various field names
+        market_id = data.get("market") or data.get("condition_id")
+        outcome_id = data.get("asset") or data.get("asset_id") or data.get("token_id")
+        
+        # Price can be in different locations depending on message format
         price = data.get("price")
+        if price is None:
+            # Check for price_change array format (new format as of Sept 2025)
+            price_changes = data.get("price_changes", [])
+            if price_changes and len(price_changes) > 0:
+                # Use first price change
+                price_data = price_changes[0]
+                price = price_data.get("price")
+                if not outcome_id:
+                    outcome_id = price_data.get("asset_id")
+                if not market_id:
+                    market_id = price_data.get("market") or data.get("market")
 
         if not all([market_id, outcome_id, price]):
+            logger.debug(
+                "price_update_missing_fields",
+                has_market=market_id is not None,
+                has_outcome=outcome_id is not None,
+                has_price=price is not None,
+                data_keys=list(data.keys())[:10]
+            )
             return
 
         try:

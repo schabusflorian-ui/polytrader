@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-do
 import { useState, useEffect } from 'react'
 import Dashboard from './pages/Dashboard'
 import DashboardNew from './pages/DashboardNew'
+import CommandCenter from './pages/CommandCenter'
 import TradeDecision from './pages/TradeDecision'
 import StrategyValidation from './pages/StrategyValidation'
 import DataInspection from './pages/DataInspection'
@@ -33,7 +34,11 @@ import StrategyPortfolio from './pages/StrategyPortfolio'
 import StrategyDashboard from './pages/StrategyDashboard'
 import StrategySignalTracker from './pages/StrategySignalTracker'
 import StrategyControlPanel from './pages/StrategyControlPanel'
+import TradingCommandCenter from './pages/TradingCommandCenter'
+import SignalReview from './pages/SignalReview'
+import OpportunityScanner from './pages/OpportunityScanner'
 import Navigation from './components/Navigation'
+import QuickJump from './components/navigation/QuickJump'
 import ErrorBoundary from './components/ErrorBoundary'
 import useKeyboardShortcuts from './hooks/useKeyboardShortcuts'
 import './index.css'
@@ -81,15 +86,18 @@ function App() {
     return (
       <ErrorBoundary>
         <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <QuickJump />
           <div className="app">
             <header className="header">
               <h1>Polytrader</h1>
               <Navigation />
             </header>
+            <WorkspaceSwitcher />
             <main className="main">
             <Routes>
-              <Route path="/" element={<DashboardNew />} />
+              <Route path="/" element={<CommandCenter />} />
               <Route path="/dashboard-old" element={<Dashboard />} />
+              <Route path="/dashboard" element={<DashboardNew />} />
               <Route path="/trade-decision" element={<TradeDecision />} />
               <Route path="/strategies" element={<StrategyValidation />} />
               <Route path="/data" element={<DataInspection />} />
@@ -121,6 +129,23 @@ function App() {
               <Route path="/strategy-management/control" element={<StrategyControlPanel />} />
               <Route path="/strategies/:strategyName" element={<StrategyDashboard />} />
               <Route path="/strategies/:strategyName/signals" element={<StrategySignalTracker />} />
+              <Route path="/trading-center" element={<TradingCommandCenter />} />
+              <Route path="/signals/live" element={<SignalReview />} />
+              <Route path="/opportunities" element={<OpportunityScanner />} />
+              <Route path="/strategy-builder" element={<StrategyBuilder />} />
+              <Route path="/performance/attribution" element={<PerformanceAttribution />} />
+              <Route path="/performance/attribution/:strategyName" element={<PerformanceAttribution />} />
+              <Route path="/performance/strategy/:strategyName" element={<PerformanceDeepDive />} />
+              <Route path="/strategy-deploy" element={<StrategyDeploy />} />
+              <Route path="/risk/scenarios" element={<RiskScenarios />} />
+              <Route path="/risk/attribution" element={<RiskAttribution />} />
+              <Route path="/backtest/design" element={<BacktestDesigner />} />
+              <Route path="/backtest/compare" element={<BacktestCompare />} />
+              <Route path="/markets/:id" element={<MarketDeepDive />} />
+              <Route path="/strategy-research" element={<StrategyResearch />} />
+              <Route path="/testing-workbench" element={<StrategyTestingWorkbench />} />
+              <Route path="/data/query" element={<DataQueryBuilder />} />
+              <Route path="/analytics/custom" element={<CustomAnalytics />} />
             </Routes>
             </main>
           </div>

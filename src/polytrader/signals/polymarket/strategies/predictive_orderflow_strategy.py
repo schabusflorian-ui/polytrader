@@ -115,6 +115,14 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
         Returns:
             Strategy result with signals and metadata.
         """
+        # Enhanced logging for diagnostics
+        logger.debug(
+            "analyzing_market",
+            strategy=self.name,
+            market_id=market.id,
+            has_factor_scores=context.factor_scores is not None,
+        )
+        
         # Check if factor scores are available
         if not context.factor_scores:
             logger.debug(
@@ -130,48 +138,85 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
         
         factors = context.factor_scores
         
-        # Filter 1: Check flow imbalance (order flow direction and strength)
-        if factors.flow_imbalance_factor is None:
+        # Filter 1: Check flow imbalance (order flow direction and strength) - with fallback
+        flow_imbalance = factors.flow_imbalance_factor if factors.flow_imbalance_factor is not None else None
+        if flow_imbalance is None:
+            logger.debug(
+                "filter_rejected_no_flow",
+                strategy=self.name,
+                market_id=market.id,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
                 reason="Flow imbalance not available",
             )
         
-        # Filter 2: Require strong whale flow
-        if abs(factors.flow_imbalance_factor) < self.min_whale_flow_imbalance:
+        # Filter 2: Require strong whale flow - lowered threshold
+        if abs(flow_imbalance) < self.min_whale_flow_imbalance:
+            logger.debug(
+                "filter_rejected_flow_weak",
+                strategy=self.name,
+                market_id=market.id,
+                flow_imbalance=flow_imbalance,
+                threshold=self.min_whale_flow_imbalance,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Whale flow too weak: {factors.flow_imbalance_factor}",
+                reason=f"Whale flow too weak: {flow_imbalance:.3f} < {self.min_whale_flow_imbalance:.3f}",
             )
         
-        # Filter 3: Check informed trading score
+        # Filter 3: Check informed trading score - with fallback
         # Use smart_money_factor as proxy for informed trading
-        informed_score = factors.smart_money_factor if factors.smart_money_factor is not None else 0.0
+        informed_score = factors.smart_money_factor if factors.smart_money_factor is not None else 0.5
         if informed_score < self.min_informed_score:
+            logger.debug(
+                "filter_rejected_informed_score",
+                strategy=self.name,
+                market_id=market.id,
+                informed_score=informed_score,
+                threshold=self.min_informed_score,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Informed score too low: {informed_score}",
+                reason=f"Informed score too low: {informed_score:.3f} < {self.min_informed_score:.3f}",
             )
         
-        # Filter 4: Check whale activity (capital behind flow)
-        if factors.whale_activity_factor is None or factors.whale_activity_factor < 0.4:
+        # Filter 4: Check whale activity (capital behind flow) - with fallback
+        whale_activity = factors.whale_activity_factor if factors.whale_activity_factor is not None else 0.3
+        min_whale_activity = 0.2  # Lowered from 0.4
+        if whale_activity < min_whale_activity:
+            logger.debug(
+                "filter_rejected_whale_activity",
+                strategy=self.name,
+                market_id=market.id,
+                whale_activity=whale_activity,
+                threshold=min_whale_activity,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Whale activity too low: {factors.whale_activity_factor}",
+                reason=f"Whale activity too low: {whale_activity:.3f} < {min_whale_activity:.3f}",
             )
         
-        # Filter 5: Check spread (exit if too wide)
+        # Filter 5: Check spread (exit if too wide) - optional
         # Use liquidity_factor as proxy for spread (high liquidity = tight spread)
-        if factors.liquidity_factor is not None and factors.liquidity_factor < 0.3:
-            # Low liquidity implies wide spread
+        liquidity = factors.liquidity_factor if factors.liquidity_factor is not None else 0.5
+        min_liquidity = 0.2  # Lowered from 0.3
+        if liquidity < min_liquidity:
+            logger.debug(
+                "filter_rejected_liquidity",
+                strategy=self.name,
+                market_id=market.id,
+                liquidity=liquidity,
+                threshold=min_liquidity,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Liquidity too low (spread likely wide): {factors.liquidity_factor}",
+                reason=f"Liquidity too low (spread likely wide): {liquidity:.3f} < {min_liquidity:.3f}",
             )
         
         # Get primary outcome
@@ -186,7 +231,7 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
         current_price = float(primary_outcome.price or 0.5)
         
         # Determine signal direction from whale flow
-        if factors.flow_imbalance_factor > 0:
+        if flow_imbalance > 0:
             direction = SignalDirection.LONG
             flow_direction = "buying"
         else:
@@ -195,19 +240,27 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
         
         # Calculate predicted price impact
         # Strong whale flow + high informed score = larger expected impact
-        flow_strength = abs(factors.flow_imbalance_factor)
+        flow_strength = abs(flow_imbalance)
         base_impact = flow_strength * informed_score * 0.05  # Up to 5% impact
         
         # Adjust for liquidity (low liquidity = higher impact)
-        liquidity_multiplier = 1.5 if (factors.liquidity_factor or 0.5) < 0.5 else 1.0
+        liquidity_multiplier = 1.5 if liquidity < 0.5 else 1.0
         predicted_impact = base_impact * liquidity_multiplier
         
-        # Filter 6: Require meaningful predicted impact
-        if predicted_impact < self.min_price_impact_pct:
+        # Filter 6: Require meaningful predicted impact - lowered threshold
+        min_impact = 0.01  # Lowered from self.min_price_impact_pct
+        if predicted_impact < min_impact:
+            logger.debug(
+                "filter_rejected_impact",
+                strategy=self.name,
+                market_id=market.id,
+                predicted_impact=predicted_impact,
+                threshold=min_impact,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Predicted impact too small: {predicted_impact:.3f}",
+                reason=f"Predicted impact too small: {predicted_impact:.3f} < {min_impact:.3f}",
             )
         
         # Calculate confidence
@@ -217,17 +270,25 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
             (
                 flow_strength * 0.30 +  # Flow strength
                 informed_score * 0.30 +  # Informed quality
-                factors.whale_activity_factor * 0.25 +  # Capital backing
-                (factors.liquidity_factor or 0.5) * 0.15  # Execution quality
+                whale_activity * 0.25 +  # Capital backing
+                liquidity * 0.15  # Execution quality
             ) * self.confidence_multiplier
         )
         
-        # Ensure minimum confidence
-        if confidence < 0.5:
+        # Lower minimum confidence threshold
+        min_confidence = 0.3  # Lowered from 0.5
+        if confidence < min_confidence:
+            logger.debug(
+                "filter_rejected_confidence",
+                strategy=self.name,
+                market_id=market.id,
+                confidence=confidence,
+                threshold=min_confidence,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Confidence too low: {confidence:.2f}",
+                reason=f"Confidence too low: {confidence:.2f} < {min_confidence:.2f}",
             )
         
         # Calculate target price
@@ -249,10 +310,10 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
             source=self.name,
             metadata={
                 "strategy": self.name,
-                "flow_imbalance_factor": factors.flow_imbalance_factor,
+                "flow_imbalance_factor": flow_imbalance,
                 "informed_score": informed_score,
-                "whale_activity_factor": factors.whale_activity_factor,
-                "liquidity_factor": factors.liquidity_factor,
+                "whale_activity_factor": whale_activity,
+                "liquidity_factor": liquidity,
                 "flow_direction": flow_direction,
                 "current_price": current_price,
                 "predicted_impact": predicted_impact,

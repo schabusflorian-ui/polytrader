@@ -116,8 +116,13 @@ class VolatilitySentimentStrategy(BaseStrategy):
             return self._empty_result("insufficient_liquidity")
         
         # Need orderbook for implied volatility (spread)
-        if not market_data.orderbook:
-            return self._empty_result("no_orderbook_data")
+        # Fallback: Estimate spread from OHLCV if orderbook unavailable
+        use_orderbook = market_data.orderbook is not None
+        if not use_orderbook:
+            logger.debug(
+                "no_orderbook_data_using_ohlcv_fallback",
+                market_id=market.id,
+            )
         
         # Need OHLCV for historical volatility
         if market_data.ohlcv is None or len(market_data.ohlcv) == 0:
@@ -130,7 +135,12 @@ class VolatilitySentimentStrategy(BaseStrategy):
         outcome = market_data.all_outcomes[0]
         
         # Calculate implied volatility from spread
-        implied_vol = self._calculate_implied_volatility(market_data.orderbook)
+        if use_orderbook:
+            implied_vol = self._calculate_implied_volatility(market_data.orderbook)
+        else:
+            # Fallback: Estimate spread from OHLCV high-low range
+            implied_vol = self._estimate_implied_volatility_from_ohlcv(market_data.ohlcv)
+        
         if implied_vol is None:
             return self._empty_result("no_implied_volatility")
         
@@ -222,7 +232,8 @@ class VolatilitySentimentStrategy(BaseStrategy):
             "volatility_divergence": str(vol_divergence),
             "sentiment_uncertainty": str(sentiment_uncertainty),
             "signal_type": str(signal_type),
-            "spread": str(float(market_data.orderbook.spread)) if market_data.orderbook.spread else "None",
+            "spread": str(float(market_data.orderbook.spread)) if use_orderbook and market_data.orderbook.spread else "estimated_from_ohlcv",
+            "data_source": "orderbook" if use_orderbook else "ohlcv_estimate",
         }
         
         # Create signal
@@ -280,6 +291,47 @@ class VolatilitySentimentStrategy(BaseStrategy):
         
         # Spread as percentage of midpoint is proxy for implied vol
         implied_vol = spread / midpoint
+        
+        return implied_vol
+    
+    def _estimate_implied_volatility_from_ohlcv(
+        self,
+        ohlcv: pd.DataFrame,
+    ) -> Optional[float]:
+        """Estimate implied volatility from OHLCV high-low range.
+        
+        Uses recent high-low range as proxy for spread.
+        This is less accurate than orderbook but allows strategy to work.
+        
+        Args:
+            ohlcv: OHLCV DataFrame.
+        
+        Returns:
+            Estimated implied volatility (0-1) or None.
+        """
+        if ohlcv is None or len(ohlcv) == 0:
+            return None
+        
+        if "high" not in ohlcv.columns or "low" not in ohlcv.columns or "close" not in ohlcv.columns:
+            return None
+        
+        # Use recent bars (last 10) to estimate spread
+        recent = ohlcv.tail(10)
+        
+        # Calculate average high-low range as proxy for spread
+        ranges = (recent["high"] - recent["low"]).dropna()
+        if len(ranges) == 0:
+            return None
+        
+        avg_range = float(ranges.mean())
+        current_price = float(recent["close"].iloc[-1])
+        
+        if current_price == 0:
+            return None
+        
+        # Range as percentage of price is proxy for implied vol
+        # This is less accurate than orderbook spread, so we apply a penalty
+        implied_vol = (avg_range / current_price) * 0.8  # 20% penalty for using estimate
         
         return implied_vol
 

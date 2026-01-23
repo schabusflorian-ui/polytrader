@@ -1,0 +1,131 @@
+.performance-attribution {
+  padding: 1.5rem;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+.attribution-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 2rem;
+}
+
+.attribution-header h1 {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.timeframe-selector {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.timeframe-btn {
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--border-color, #e0e0e0);
+  background: var(--card-bg, #fff);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-size: 0.875rem;
+}
+
+.timeframe-btn:hover {
+  border-color: var(--primary-color, #4caf50);
+}
+
+.timeframe-btn.active {
+  background: var(--primary-color, #4caf50);
+  color: #fff;
+  border-color: var(--primary-color, #4caf50);
+}
+
+.attribution-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+
+.attribution-section {
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 8px;
+  padding: 1.25rem;
+  margin-bottom: 2rem;
+}
+
+.attribution-section h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin: 0 0 1.5rem 0;
+}
+
+.attribution-charts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2rem;
+  margin-bottom: 2rem;
+}
+
+.chart-container {
+  display: flex;
+  flex-direction: column;
+}
+
+.chart-container h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+
+.attribution-table {
+  overflow-x: auto;
+}
+
+.attribution-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.attribution-table th,
+.attribution-table td {
+  padding: 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border-color, #e0e0e0);
+}
+
+.attribution-table th {
+  font-weight: 600;
+  background: var(--bg-secondary, #f8f9fa);
+}
+
+.attribution-table tr:hover {
+  background: var(--hover-bg, #f8f9fa);
+}
+
+.attribution-table .positive {
+  color: var(--success-color, #28a745);
+  font-weight: 600;
+}
+
+.attribution-table .negative {
+  color: var(--danger-color, #f44336);
+  font-weight: 600;
+}
+
+@media (max-width: 1024px) {
+  .attribution-charts {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .attribution-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1rem;
+  }
+}

@@ -1,0 +1,118 @@
+.live-orderbook {
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 8px;
+  padding: 1.25rem;
+}
+
+.orderbook-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.orderbook-header h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.orderbook-metrics {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.875rem;
+}
+
+.metric {
+  color: var(--text-secondary, #6c757d);
+}
+
+.metric strong {
+  color: var(--text-color, #333);
+  font-weight: 600;
+}
+
+.metric.bullish strong {
+  color: var(--success-color, #28a745);
+}
+
+.metric.bearish strong {
+  color: var(--danger-color, #f44336);
+}
+
+.depth-chart {
+  margin-bottom: 1.5rem;
+}
+
+.orderbook-table {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.orderbook-side h4 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin: 0 0 0.75rem 0;
+  text-align: center;
+}
+
+.orderbook-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.orderbook-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.5rem;
+  border-radius: 4px;
+  font-size: 0.875rem;
+}
+
+.orderbook-row.bid {
+  background: rgba(40, 167, 69, 0.1);
+}
+
+.orderbook-row.ask {
+  background: rgba(244, 67, 54, 0.1);
+}
+
+.orderbook-price {
+  font-weight: 600;
+}
+
+.orderbook-size {
+  color: var(--text-secondary, #6c757d);
+}
+
+.spread-chart {
+  margin-top: 1.5rem;
+}
+
+.spread-chart h4 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin: 0 0 0.75rem 0;
+}
+
+.loading,
+.empty-state {
+  text-align: center;
+  padding: 2rem;
+  color: var(--text-secondary, #6c757d);
+}
+
+@media (max-width: 768px) {
+  .orderbook-table {
+    grid-template-columns: 1fr;
+  }
+  
+  .orderbook-metrics {
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+}

@@ -153,6 +153,16 @@ class SignalEngine:
             failed=len(results) - len(valid_results),
         )
         
+        # Record metrics
+        total_signals = sum(len(r.signals) for r in valid_results if r.signals)
+        self._record_signal_metrics(len(markets), len(strategies), total_signals, len(valid_results))
+        
+        # Persist results and signals to database
+        if self.persist_results and valid_results:
+            self._persist_results(valid_results)
+            # CRITICAL FIX: Also persist individual signals
+            self._persist_signals(valid_results)
+        
         return valid_results
 
     def generate_signals_sync(
@@ -202,9 +212,15 @@ class SignalEngine:
                 total_results=len(results),
             )
             
+            # Record metrics
+            total_signals = sum(len(r.signals) for r in results if r.signals)
+            self._record_signal_metrics(len(markets), len(strategies), total_signals, len(results))
+            
             # Persist results to database (batch operation for scaling)
             if self.persist_results and results:
                 self._persist_results(results)
+                # CRITICAL FIX: Also persist individual signals
+                self._persist_signals(results)
             
             return results
 
@@ -802,6 +818,53 @@ class SignalEngine:
                 error=str(e),
                 results_count=len(results),
             )
+    
+    def _persist_signals(self, results: list[StrategyResult]) -> None:
+        """Persist individual Signal objects to database.
+        
+        CRITICAL FIX: Signals were not being persisted, making monitoring impossible.
+        
+        Args:
+            results: List of strategy results containing signals.
+        """
+        if not results:
+            return
+        
+        try:
+            signals_to_persist = []
+            for result in results:
+                if result.signals:
+                    signals_to_persist.extend(result.signals)
+            
+            if not signals_to_persist:
+                return
+            
+            # Persist signals in batch
+            with self.database.session() as session:
+                from polytrader.data.storage.repositories.signal_repository import SignalRepository
+                
+                signal_repo = SignalRepository(session)
+                for signal in signals_to_persist:
+                    try:
+                        signal_repo.create(signal)
+                    except Exception as e:
+                        logger.warning(
+                            "signal_persistence_failed",
+                            signal_id=signal.market_id,
+                            error=str(e),
+                        )
+                
+                session.commit()
+                logger.debug(
+                    "signals_persisted",
+                    count=len(signals_to_persist),
+                )
+        except Exception as e:
+            logger.error(
+                "signals_persistence_failed",
+                error=str(e),
+                signals_count=len(signals_to_persist) if 'signals_to_persist' in locals() else 0,
+            )
 
     def flush_results(self) -> None:
         """Manually flush pending results to database."""
@@ -825,6 +888,40 @@ class SignalEngine:
         """Clear the market data cache."""
         self._cache.clear()
         logger.debug("signal_engine_cache_cleared")
+
+    def _record_signal_metrics(
+        self,
+        markets_count: int,
+        strategies_count: int,
+        signals_count: int,
+        results_count: int,
+    ) -> None:
+        """Record signal generation metrics.
+        
+        Args:
+            markets_count: Number of markets analyzed.
+            strategies_count: Number of strategies run.
+            signals_count: Total signals generated.
+            results_count: Number of strategy results.
+        """
+        try:
+            from polytrader.observability.metrics import get_metrics_registry
+            
+            registry = get_metrics_registry()
+            
+            # Record signal generation metrics
+            registry.counter("polytrader_signal_generation_runs_total").inc()
+            registry.counter("polytrader_signals_generated_total").inc(signals_count)
+            registry.gauge("polytrader_markets_analyzed").set(markets_count)
+            registry.gauge("polytrader_strategies_executed").set(strategies_count)
+            registry.gauge("polytrader_strategy_results_total").set(results_count)
+            
+            if markets_count > 0:
+                signal_rate = signals_count / markets_count
+                registry.gauge("polytrader_signal_generation_rate").set(signal_rate)
+        except Exception as e:
+            # Don't fail signal generation if metrics fail
+            logger.debug("signal_metrics_recording_failed", error=str(e))
 
     def __del__(self):
         """Cleanup executor on deletion."""

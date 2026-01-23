@@ -13,6 +13,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from polytrader.core.logging import setup_logging, get_logger
+from polytrader.core.threshold_config import get_threshold_config
 from polytrader.data.storage import get_database
 from polytrader.data.storage.repositories.market_repository import MarketRepository
 from polytrader.data.storage.repositories.ohlcv_repository import OHLCVBarRepository
@@ -49,36 +50,30 @@ class EnhancedSignalMonitor:
         self.market_repo = MarketRepository(self.database)
         # Note: OHLCVBarRepository needs a session, created on-demand
         
-        # Initialize all 5 strategies
+        # Load threshold config
+        threshold_config = get_threshold_config()
+        
+        # Initialize all 5 strategies with config thresholds
         self.strategies = {
             "value_based_market_selection": ValueBasedMarketSelection(
-                margin_of_safety=0.2,
-                min_edge_threshold=min_edge,
-                min_confidence=min_confidence,
-                min_liquidity=Decimal(str(min_liquidity)),
-                use_category_priors=True,
+                use_config_thresholds=True,
             ),
             "clear_win_detection": ClearWinDetection(
                 max_margin=0.15,
-                min_probability=min_confidence,
+                min_probability=threshold_config.get_strategy("clear_win_detection", "min_probability", min_confidence),
+                min_liquidity=Decimal(str(threshold_config.get_strategy("clear_win_detection", "min_liquidity", min_liquidity))),
             ),
             "momentum_value_strategy": MomentumValueStrategy(
-                min_momentum_strength=0.02,
-                min_momentum_consistency=0.7,
-                min_volume_confirmation=1.5,
-                min_edge_threshold=min_edge,
+                min_edge_threshold=threshold_config.get_strategy("momentum_value_strategy", "min_edge_threshold", min_edge),
+                min_liquidity=Decimal(str(threshold_config.get_strategy("momentum_value_strategy", "min_liquidity", min_liquidity))),
             ),
             "mean_reversion_value_strategy": MeanReversionValueStrategy(
-                min_deviation_zscore=2.0,
-                max_volume_spike=2.5,
-                mean_reversion_pct=0.8,
-                min_edge_threshold=min_edge,
+                min_edge_threshold=threshold_config.get_strategy("mean_reversion_value_strategy", "min_edge_threshold", min_edge),
+                min_liquidity=Decimal(str(threshold_config.get_strategy("mean_reversion_value_strategy", "min_liquidity", min_liquidity))),
             ),
             "time_decay_value_strategy": TimeDecayValueStrategy(
-                max_time_to_close_hours=24.0,
-                min_time_to_close_hours=1.0,
-                min_stability_score=0.7,
-                min_edge_threshold=min_edge,
+                min_edge_threshold=threshold_config.get_strategy("time_decay_value_strategy", "min_edge_threshold", min_edge),
+                min_liquidity=Decimal(str(threshold_config.get_strategy("time_decay_value_strategy", "min_liquidity", min_liquidity))),
             ),
         }
         

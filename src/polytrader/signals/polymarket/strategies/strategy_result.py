@@ -78,3 +78,31 @@ class StrategyResult:
     Contains OHLCV bars, orderbook, and other data sources.
     Used by downstream components (e.g., Kelly engine) for liquidity analysis.
     """
+    
+    @classmethod
+    def no_signal(
+        cls,
+        reason: str,
+        metadata: Optional[dict[str, Any]] = None,
+        strategy_name: str = "unknown",
+    ) -> "StrategyResult":
+        """Create a StrategyResult with no signals.
+        
+        Convenience method for strategies to return a no-signal result.
+        
+        Args:
+            reason: Reason why no signal was generated.
+            metadata: Optional metadata to include.
+            strategy_name: Name of the strategy.
+        
+        Returns:
+            StrategyResult with empty signals list.
+        """
+        return cls(
+            strategy_name=strategy_name,
+            signals=[],
+            confidence=0.0,
+            market_conditions={"error": reason} if reason else {},
+            metadata=metadata or {},
+            timestamp=datetime.utcnow(),
+        )

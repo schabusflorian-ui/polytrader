@@ -1,0 +1,252 @@
+.trading-command-center {
+  padding: 1.5rem;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+.trading-center-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 2rem;
+}
+
+.trading-center-header h1 {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.trading-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.status-indicator {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.status-indicator.connected {
+  background: var(--success-color, #28a745);
+  box-shadow: 0 0 8px rgba(40, 167, 69, 0.5);
+}
+
+.status-indicator.disconnected {
+  background: var(--danger-color, #f44336);
+}
+
+.trading-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+
+.trading-center-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+}
+
+.trading-center-left,
+.trading-center-right {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.trading-section {
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 8px;
+  padding: 1.25rem;
+}
+
+.trading-section h2 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  margin: 0 0 1rem 0;
+}
+
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.signals-list,
+.orders-list,
+.positions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.signal-item,
+.order-item,
+.position-item {
+  padding: 0.75rem;
+  background: var(--hover-bg, #f8f9fa);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 6px;
+  transition: all 0.2s;
+}
+
+.signal-item:hover,
+.order-item:hover,
+.position-item:hover {
+  border-color: var(--primary-color, #4caf50);
+  background: #fff;
+}
+
+.signal-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.signal-strength {
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.signal-type {
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.signal-time {
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: var(--text-secondary, #6c757d);
+}
+
+.signal-market {
+  font-size: 0.875rem;
+  color: var(--text-secondary, #6c757d);
+  margin-bottom: 0.5rem;
+  word-break: break-all;
+}
+
+.signal-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.btn-small {
+  padding: 0.25rem 0.75rem;
+  font-size: 0.875rem;
+  border: 1px solid var(--primary-color, #4caf50);
+  background: transparent;
+  color: var(--primary-color, #4caf50);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-small:hover {
+  background: var(--primary-color, #4caf50);
+  color: #fff;
+}
+
+.order-header,
+.position-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.order-side,
+.position-side {
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.order-side.buy,
+.position-side.long {
+  background: rgba(40, 167, 69, 0.1);
+  color: var(--success-color, #28a745);
+}
+
+.order-side.sell,
+.position-side.short {
+  background: rgba(244, 67, 54, 0.1);
+  color: var(--danger-color, #f44336);
+}
+
+.order-status {
+  font-size: 0.75rem;
+  color: var(--text-secondary, #6c757d);
+  margin-left: auto;
+}
+
+.position-pnl {
+  font-weight: 600;
+  margin-left: auto;
+}
+
+.position-pnl.positive {
+  color: var(--success-color, #28a745);
+}
+
+.position-pnl.negative {
+  color: var(--danger-color, #f44336);
+}
+
+.order-details,
+.position-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.875rem;
+}
+
+.order-market,
+.position-market {
+  font-size: 0.75rem;
+  color: var(--text-secondary, #6c757d);
+  word-break: break-all;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 2rem;
+  color: var(--text-secondary, #6c757d);
+  font-size: 0.875rem;
+}
+
+.quick-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 1024px) {
+  .trading-center-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .trading-command-center {
+    padding: 1rem;
+  }
+  
+  .trading-metrics-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}

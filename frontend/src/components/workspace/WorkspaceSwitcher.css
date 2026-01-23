@@ -1,0 +1,31 @@
+.workspace-switcher {
+  padding: 0.5rem 1rem;
+  background: var(--bg-secondary, #f8f9fa);
+  border-bottom: 1px solid var(--border-color, #e0e0e0);
+}
+
+.workspace-buttons {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.workspace-btn {
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--border-color, #e0e0e0);
+  background: var(--card-bg, #fff);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.workspace-btn:hover {
+  border-color: var(--primary-color, #4caf50);
+}
+
+.workspace-btn.active {
+  background: var(--primary-color, #4caf50);
+  color: #fff;
+  border-color: var(--primary-color, #4caf50);
+}

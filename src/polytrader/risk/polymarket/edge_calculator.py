@@ -125,6 +125,17 @@ class EdgeCalculator:
         threshold = min_edge_threshold or self.min_edge_threshold
         is_value_bet = expected_value > 0 and abs(edge_percentage) >= threshold
 
+        # Zero edge detection and warning
+        if abs(edge) < 0.0001:  # Essentially zero
+            logger.warning(
+                "zero_edge_detected",
+                strategy_prob=strategy_probability,
+                market_price=price_float,
+                edge=edge,
+                edge_pct=edge_percentage,
+                warning="Strategy probability equals market price - no edge detected. This may indicate insufficient data for probability estimation.",
+            )
+
         logger.debug(
             "edge_calculated",
             strategy_prob=strategy_probability,

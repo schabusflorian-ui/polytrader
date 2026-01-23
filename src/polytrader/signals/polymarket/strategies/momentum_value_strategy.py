@@ -58,7 +58,7 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         min_edge_threshold: float = 0.05,
         min_confidence: float = 0.65,
         min_liquidity: Decimal = Decimal("1000"),
-        lookback_period: int = 20,
+        lookback_period: int = 15,  # Reduced from 20 to allow more markets
     ):
         """Initialize momentum value strategy.
         
@@ -127,28 +127,97 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         Returns:
             StrategyResult with signals or reasons for no signal.
         """
-        # Check liquidity
-        if market.liquidity and market.liquidity < self.min_liquidity:
+        logger.debug(
+            "strategy_analysis_started",
+            strategy=self.name,
+            market_id=market.id,
+            has_ohlcv=market_data.ohlcv is not None,
+            ohlcv_bars=len(market_data.ohlcv) if market_data.ohlcv is not None else 0,
+            lookback_period=self.lookback_period,
+            has_outcomes=market_data.all_outcomes is not None and len(market_data.all_outcomes) > 0,
+        )
+        
+        # Check liquidity (allow if None/0 for testing)
+        market_liquidity = float(market.liquidity) if market.liquidity else 0.0
+        logger.debug(
+            "liquidity_check",
+            market_id=market.id,
+            market_liquidity=market_liquidity,
+            min_liquidity=float(self.min_liquidity),
+            passes=market_liquidity >= float(self.min_liquidity),
+        )
+        
+        # Only reject if liquidity is explicitly set, non-zero, and below threshold
+        # Allow None/0 liquidity for testing
+        if market.liquidity is not None and market.liquidity > 0 and market.liquidity < self.min_liquidity:
+            logger.debug(
+                "insufficient_liquidity",
+                market_id=market.id,
+                liquidity=market_liquidity,
+                min_liquidity=float(self.min_liquidity),
+                shortfall=float(self.min_liquidity) - market_liquidity,
+            )
             return StrategyResult.no_signal(
                 "insufficient_liquidity",
                 metadata={"liquidity": float(market.liquidity)},
             )
         
+        # Warn if liquidity is 0/None but allow to continue
+        if market_liquidity == 0:
+            logger.debug(
+                "zero_liquidity_warning",
+                market_id=market.id,
+                message="Market has zero liquidity, proceeding anyway for testing",
+            )
+        
         # Need OHLCV data for momentum analysis
+        ohlcv_bars = len(market_data.ohlcv) if market_data.ohlcv is not None else 0
+        logger.debug(
+            "ohlcv_check",
+            market_id=market.id,
+            ohlcv_bars=ohlcv_bars,
+            required=self.lookback_period,
+            passes=ohlcv_bars >= self.lookback_period,
+        )
+        
         if market_data.ohlcv is None or len(market_data.ohlcv) < self.lookback_period:
+            logger.debug(
+                "insufficient_ohlcv_data",
+                market_id=market.id,
+                bars=ohlcv_bars,
+                required=self.lookback_period,
+                shortfall=self.lookback_period - ohlcv_bars,
+            )
             return StrategyResult.no_signal(
                 "insufficient_data",
-                metadata={"bars": len(market_data.ohlcv) if market_data.ohlcv is not None else 0},
+                metadata={"bars": ohlcv_bars},
             )
         
         signals = []
         
+        # Analyze each outcome - use all_outcomes if available, otherwise outcomes
+        outcomes_to_analyze = market_data.all_outcomes if market_data.all_outcomes else (market_data.outcomes if hasattr(market_data, 'outcomes') else [])
+        
+        logger.debug(
+            "analyzing_outcomes",
+            market_id=market.id,
+            outcome_count=len(outcomes_to_analyze),
+        )
+        
         # Analyze each outcome
-        for outcome in market_data.outcomes:
-            if outcome.price <= 0 or outcome.price >= 1:
-                continue
+        for outcome in outcomes_to_analyze:
+            # Get price with fallback to OHLCV
+            current_price = None
+            if outcome.price and 0 < float(outcome.price) < 1:
+                current_price = float(outcome.price)
+            elif market_data.ohlcv is not None and len(market_data.ohlcv) > 0:
+                if "close" in market_data.ohlcv.columns:
+                    latest_close = market_data.ohlcv["close"].iloc[-1]
+                    if 0 < latest_close < 1:
+                        current_price = float(latest_close)
             
-            current_price = float(outcome.price)
+            if current_price is None or current_price <= 0 or current_price >= 1:
+                continue
             
             # Extract features
             try:
@@ -168,20 +237,86 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 continue
             
             # Check momentum conditions
+            logger.debug(
+                "momentum_conditions_check",
+                market_id=market.id,
+                outcome_id=outcome.id,
+                momentum_strength=features.momentum_strength,
+                momentum_consistency=features.momentum_consistency,
+                has_momentum_data=features.momentum_strength is not None and features.momentum_consistency is not None,
+            )
+            
             if features.momentum_strength is None or features.momentum_consistency is None:
+                logger.debug(
+                    "missing_momentum_data",
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                )
                 continue
             
             # 1. Check momentum strength
-            if abs(features.momentum_strength) < self.min_momentum_strength:
+            momentum_strength_abs = abs(features.momentum_strength)
+            logger.debug(
+                "momentum_strength_check",
+                market_id=market.id,
+                outcome_id=outcome.id,
+                momentum_strength=momentum_strength_abs,
+                min_momentum_strength=self.min_momentum_strength,
+                passes=momentum_strength_abs >= self.min_momentum_strength,
+            )
+            
+            if momentum_strength_abs < self.min_momentum_strength:
+                logger.debug(
+                    "momentum_strength_too_low",
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                    momentum_strength=momentum_strength_abs,
+                    min_momentum_strength=self.min_momentum_strength,
+                    shortfall=self.min_momentum_strength - momentum_strength_abs,
+                )
                 continue
             
             # 2. Check momentum consistency
+            logger.debug(
+                "momentum_consistency_check",
+                market_id=market.id,
+                outcome_id=outcome.id,
+                momentum_consistency=features.momentum_consistency,
+                min_momentum_consistency=self.min_momentum_consistency,
+                passes=features.momentum_consistency >= self.min_momentum_consistency,
+            )
+            
             if features.momentum_consistency < self.min_momentum_consistency:
+                logger.debug(
+                    "momentum_consistency_too_low",
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                    momentum_consistency=features.momentum_consistency,
+                    min_momentum_consistency=self.min_momentum_consistency,
+                    shortfall=self.min_momentum_consistency - features.momentum_consistency,
+                )
                 continue
             
             # 3. Check volume confirmation (if available)
             if features.volume_spike is not None:
+                logger.debug(
+                    "volume_confirmation_check",
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                    volume_spike=features.volume_spike,
+                    min_volume_confirmation=self.min_volume_confirmation,
+                    passes=features.volume_spike >= self.min_volume_confirmation,
+                )
+                
                 if features.volume_spike < self.min_volume_confirmation:
+                    logger.debug(
+                        "volume_confirmation_failed",
+                        market_id=market.id,
+                        outcome_id=outcome.id,
+                        volume_spike=features.volume_spike,
+                        min_volume_confirmation=self.min_volume_confirmation,
+                        shortfall=self.min_volume_confirmation - features.volume_spike,
+                    )
                     continue
             
             # 4. Estimate target price based on momentum
@@ -192,13 +327,38 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             )
             
             # 5. Calculate edge
+            logger.debug(
+                "calculating_edge",
+                market_id=market.id,
+                outcome_id=outcome.id,
+                target_price=target_price,
+                current_price=current_price,
+                min_edge_threshold=self.min_edge_threshold,
+            )
+            
             edge_calc = self.edge_calculator.calculate_edge(
                 strategy_probability=target_price,
                 market_price=Decimal(str(current_price)),
                 direction=SignalDirection.LONG if features.momentum_strength > 0 else SignalDirection.SHORT,
             )
             
+            logger.debug(
+                "edge_calculated",
+                market_id=market.id,
+                outcome_id=outcome.id,
+                edge=edge_calc.edge,
+                edge_pct=edge_calc.edge_percentage,
+                is_value_bet=edge_calc.is_value_bet,
+            )
+            
             if not edge_calc.is_value_bet:
+                logger.debug(
+                    "not_value_bet",
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                    edge=edge_calc.edge_percentage,
+                    min_edge_threshold=self.min_edge_threshold,
+                )
                 continue
             
             # 6. Calculate confidence

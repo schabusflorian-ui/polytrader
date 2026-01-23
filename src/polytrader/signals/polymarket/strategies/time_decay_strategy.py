@@ -22,6 +22,7 @@ import uuid
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Signal, RiskControl
 from polytrader.core.models_polymarket import Market
+from polytrader.core.threshold_config import get_threshold_config
 from polytrader.core.types import OrderSide, RiskControlType, RiskControlStatus
 from polytrader.signals.polymarket.strategies.base_strategy import (
     BaseStrategy,
@@ -44,11 +45,12 @@ class TimeDecayStrategy(BaseStrategy):
     
     def __init__(
         self,
-        min_signal_strength: float = 0.6,
-        min_time_to_close_hours: float = 1.0,
+        min_signal_strength: Optional[float] = None,
+        min_time_to_close_hours: Optional[float] = None,
         early_entry_days: float = 7.0,  # Enter up to 7 days before resolution
         exit_before_hours: float = 1.0,  # Exit 1 hour before settlement
-        time_decay_threshold: float = 0.6,  # Minimum time-decay signal strength
+        time_decay_threshold: Optional[float] = None,
+        use_config_thresholds: bool = True,
     ):
         """Initialize Time Decay Strategy.
         
@@ -60,11 +62,24 @@ class TimeDecayStrategy(BaseStrategy):
             time_decay_threshold: Minimum time-decay signal strength
         """
         super().__init__()
-        self.min_signal_strength = min_signal_strength
-        self.min_time_to_close_hours = min_time_to_close_hours
+        
+        # Load thresholds from config if enabled
+        if use_config_thresholds:
+            threshold_config = get_threshold_config()
+            
+            if min_signal_strength is None:
+                min_signal_strength = threshold_config.get_strategy("time_decay_strategy", "min_signal_strength", 0.2)
+            if min_time_to_close_hours is None:
+                min_time_to_close_hours = threshold_config.get_strategy("time_decay_strategy", "min_time_to_close_hours", 0.5)
+            if time_decay_threshold is None:
+                time_decay_threshold = threshold_config.get_strategy("time_decay_strategy", "time_decay_threshold", 0.3)
+        
+        # Use defaults if not provided and not using config
+        self.min_signal_strength = min_signal_strength or 0.6
+        self.min_time_to_close_hours = min_time_to_close_hours or 1.0
         self.early_entry_days = early_entry_days
         self.exit_before_hours = exit_before_hours
-        self.time_decay_threshold = time_decay_threshold
+        self.time_decay_threshold = time_decay_threshold or 0.6
         self.time_decay_analyzer = TimeDecayAnalyzer()
     
     @property

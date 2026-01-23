@@ -133,16 +133,36 @@ class SentimentDivergenceStrategy(BaseStrategy):
         divergence, confidence, metadata = divergence_result
         
         # Check thresholds
-        if abs(divergence) < self.divergence_threshold:
-            return self._empty_result(
-                "divergence_below_threshold",
-                metadata={"divergence": str(divergence), "threshold": str(self.divergence_threshold)}
+        # Quality check: Require stronger divergence if using fallback data (lower confidence)
+        effective_threshold = self.divergence_threshold
+        if metadata.get("source") in ["orderbook_proxy", "momentum_proxy"]:
+            # Require 50% stronger divergence for fallback signals
+            effective_threshold = self.divergence_threshold * 1.5
+            logger.debug(
+                "using_fallback_threshold",
+                market_id=market.id,
+                original_threshold=self.divergence_threshold,
+                effective_threshold=effective_threshold,
+                source=metadata.get("source"),
             )
         
-        if confidence < self.min_confidence:
+        if abs(divergence) < effective_threshold:
+            return self._empty_result(
+                "divergence_below_threshold",
+                metadata={"divergence": str(divergence), "threshold": str(effective_threshold)}
+            )
+        
+        # Quality check: Minimum confidence even for fallback signals
+        min_effective_confidence = self.min_confidence
+        if metadata.get("source") in ["orderbook_proxy", "momentum_proxy"]:
+            # Require higher confidence for fallback signals (they're less reliable)
+            # Raise minimum to 0.5 to maintain quality (was 0.3)
+            min_effective_confidence = max(self.min_confidence, 0.5)  # At least 50% confidence
+        
+        if confidence < min_effective_confidence:
             return self._empty_result(
                 "confidence_below_threshold",
-                metadata={"confidence": str(confidence), "min_confidence": str(self.min_confidence)}
+                metadata={"confidence": str(confidence), "min_confidence": str(min_effective_confidence)}
             )
         
         # Determine direction (follow smart money)
@@ -232,33 +252,133 @@ class SentimentDivergenceStrategy(BaseStrategy):
         Returns:
             Tuple of (divergence, confidence, metadata) or None if unavailable.
         """
-        # Note: SentimentDivergenceCalculator requires database session
-        # In a real backtest, this would be passed via market_data.external_data
-        # or context. For now, we'll check if it's available in external_data.
+        # First, check if sentiment divergence is pre-calculated in external_data
+        if market_data.external_data:
+            sentiment_data = market_data.external_data.get("sentiment_divergence")
+            if sentiment_data:
+                return (
+                    sentiment_data.get("divergence", 0.0),
+                    sentiment_data.get("confidence", 0.0),
+                    {
+                        "whale_flow": str(sentiment_data.get("whale_flow", 0.0)),
+                        "retail_flow": str(sentiment_data.get("retail_flow", 0.0)),
+                        "total_volume": str(sentiment_data.get("total_volume", 0.0)),
+                        "whale_count": str(sentiment_data.get("whale_count", 0)),
+                        "retail_count": str(sentiment_data.get("retail_count", 0)),
+                        "source": "pre_calculated",
+                    },
+                )
         
-        if not market_data.external_data:
-            logger.debug(
-                "no_external_data_for_sentiment",
-                market_id=market_id,
-            )
+        # Fallback: Calculate divergence from orderbook if available
+        if market_data.orderbook and market_data.orderbook.imbalance_ratio:
+            return self._calculate_divergence_from_orderbook(market_data)
+        
+        # Fallback: Calculate divergence from OHLCV price momentum
+        if market_data.ohlcv is not None and len(market_data.ohlcv) > 0:
+            return self._calculate_divergence_from_momentum(market_data)
+        
+        logger.debug(
+            "no_sentiment_data_available",
+            market_id=market_id,
+        )
+        return None
+    
+    def _calculate_divergence_from_orderbook(
+        self,
+        market_data: MarketData,
+    ) -> Optional[tuple[float, float, dict]]:
+        """Calculate sentiment divergence from orderbook imbalance.
+        
+        Uses orderbook imbalance as proxy for whale/retail divergence.
+        High imbalance = whales on one side, retail on other.
+        
+        Args:
+            market_data: Market data.
+        
+        Returns:
+            Tuple of (divergence, confidence, metadata) or None.
+        """
+        if not market_data.orderbook or not market_data.orderbook.imbalance_ratio:
             return None
         
-        # Check if sentiment divergence is pre-calculated
-        sentiment_data = market_data.external_data.get("sentiment_divergence")
-        if sentiment_data:
-            return (
-                sentiment_data.get("divergence", 0.0),
-                sentiment_data.get("confidence", 0.0),
-                {
-                    "whale_flow": str(sentiment_data.get("whale_flow", 0.0)),
-                    "retail_flow": str(sentiment_data.get("retail_flow", 0.0)),
-                    "total_volume": str(sentiment_data.get("total_volume", 0.0)),
-                    "whale_count": str(sentiment_data.get("whale_count", 0)),
-                    "retail_count": str(sentiment_data.get("retail_count", 0)),
-                },
-            )
+        ratio = float(market_data.orderbook.imbalance_ratio)
         
-        return None
+        # Convert imbalance ratio to divergence
+        # Ratio > 1 = more bids (whales buying, retail selling) = positive divergence
+        # Ratio < 1 = more asks (whales selling, retail buying) = negative divergence
+        if ratio > 1:
+            # Buy pressure (normalize to 0-1)
+            divergence = min(1.0, (ratio - 1.0) / 2.0)  # Ratio of 3 = max divergence
+        else:
+            # Sell pressure (normalize to -1-0)
+            divergence = max(-1.0, -(1.0 - ratio) * 2.0)  # Ratio of 0.5 = max divergence
+        
+        # Confidence based on how extreme the imbalance is
+        # More extreme = higher confidence
+        imbalance_strength = abs(ratio - 1.0)
+        confidence = min(0.7, 0.4 + (imbalance_strength * 0.3))  # 0.4-0.7 range
+        
+        # Lower confidence for orderbook-only signals (no actual whale/retail data)
+        confidence *= 0.8  # 20% penalty for using proxy
+        
+        metadata = {
+            "imbalance_ratio": str(ratio),
+            "source": "orderbook_proxy",
+            "note": "using_orderbook_as_proxy_for_sentiment",
+        }
+        
+        return (divergence, confidence, metadata)
+    
+    def _calculate_divergence_from_momentum(
+        self,
+        market_data: MarketData,
+    ) -> Optional[tuple[float, float, dict]]:
+        """Calculate sentiment divergence from price momentum.
+        
+        Uses price momentum as weak proxy for sentiment.
+        Strong momentum = positive divergence (buying pressure)
+        Weak/negative momentum = negative divergence (selling pressure)
+        
+        This is a weak signal, so we use lower confidence and higher threshold.
+        
+        Args:
+            market_data: Market data.
+        
+        Returns:
+            Tuple of (divergence, confidence, metadata) or None.
+        """
+        if market_data.ohlcv is None or "close" not in market_data.ohlcv.columns:
+            return None
+        
+        prices = market_data.ohlcv["close"].dropna()
+        if len(prices) < 10:
+            return None
+        
+        # Calculate momentum (rate of change)
+        recent_prices = prices.tail(10)
+        momentum = (recent_prices.iloc[-1] - recent_prices.iloc[0]) / recent_prices.iloc[0]
+        
+        # Convert momentum to divergence (normalize to -1 to 1)
+        # Strong positive momentum = positive divergence
+        # Strong negative momentum = negative divergence
+        divergence = max(-1.0, min(1.0, momentum * 10))  # Scale momentum
+        
+        # Very low confidence for momentum-based signals
+        # Only use if momentum is very strong
+        if abs(momentum) < 0.05:  # Less than 5% move = too weak
+            return None
+        
+        confidence = 0.3  # Low confidence for momentum proxy
+        confidence *= (abs(momentum) / 0.1)  # Boost if momentum > 10%
+        confidence = min(0.5, confidence)  # Cap at 0.5
+        
+        metadata = {
+            "momentum": str(momentum),
+            "source": "momentum_proxy",
+            "note": "using_momentum_as_weak_proxy_for_sentiment",
+        }
+        
+        return (divergence, confidence, metadata)
 
     def _get_external_sentiment(
         self,

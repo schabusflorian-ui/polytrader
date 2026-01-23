@@ -13,6 +13,7 @@ from typing import Optional
 from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import Market, MarketStatus
 from polytrader.core.liquidity_tiers import LiquidityTier, get_liquidity_tier
+from polytrader.core.threshold_config import get_threshold_config
 from polytrader.data.storage import Database, MarketRepository, get_database
 from polytrader.signals.polymarket.market_efficiency_scorer import (
     MarketEfficiencyScorer,
@@ -30,15 +31,19 @@ class MarketFilter:
         self,
         database: Optional[Database] = None,
         use_efficiency_filter: bool = True,
+        use_config_thresholds: bool = True,
     ) -> None:
         """Initialize market filter.
 
         Args:
             database: Database instance (uses global if None).
             use_efficiency_filter: Enable market efficiency filtering.
+            use_config_thresholds: Use thresholds from config file (default: True).
         """
         self.database = database or get_database()
         self.use_efficiency_filter = use_efficiency_filter
+        self.use_config_thresholds = use_config_thresholds
+        self.threshold_config = get_threshold_config() if use_config_thresholds else None
         
         # Initialize efficiency components
         if use_efficiency_filter:
@@ -97,6 +102,17 @@ class MarketFilter:
             min_liquidity_tier=min_liquidity_tier.value if min_liquidity_tier else None,
             filter_illiquid=filter_illiquid,
         )
+
+        # Use config defaults if parameters not provided
+        if self.threshold_config:
+            if min_liquidity is None:
+                min_liquidity = self.threshold_config.get_market_filter("min_liquidity")
+            if min_volume_24h is None:
+                min_volume_24h = self.threshold_config.get_market_filter("min_volume_24h")
+            if max_time_to_close_hours is None:
+                max_time_to_close_hours = self.threshold_config.get_market_filter("max_time_to_close_hours")
+            if min_time_to_close_hours is None:
+                min_time_to_close_hours = self.threshold_config.get_market_filter("min_time_to_close_hours")
 
         with self.database.session() as session:
             repo = MarketRepository(session)

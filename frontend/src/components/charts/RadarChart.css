@@ -1,0 +1,9 @@
+.radar-chart {
+  width: 100%;
+}
+
+.radar-chart h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0 0 1rem 0;
+}
