@@ -1,0 +1,81 @@
+.realtime-pnl {
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 8px;
+  padding: 1.25rem;
+}
+
+.pnl-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.pnl-header h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.pnl-summary {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.pnl-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.pnl-value.positive {
+  color: var(--success-color, #28a745);
+}
+
+.pnl-value.negative {
+  color: var(--danger-color, #f44336);
+}
+
+.pnl-label {
+  font-size: 0.75rem;
+  color: var(--text-secondary, #6c757d);
+}
+
+.pnl-breakdown {
+  display: flex;
+  gap: 2rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-color, #e0e0e0);
+}
+
+.breakdown-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.breakdown-label {
+  font-size: 0.875rem;
+  color: var(--text-secondary, #6c757d);
+}
+
+.breakdown-value {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.breakdown-value.positive {
+  color: var(--success-color, #28a745);
+}
+
+.breakdown-value.negative {
+  color: var(--danger-color, #f44336);
+}
+
+.empty-state {
+  text-align: center;
+  padding: 3rem 1rem;
+  color: var(--text-secondary, #6c757d);
+}

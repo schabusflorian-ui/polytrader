@@ -146,20 +146,29 @@ class SignalToOrderPipeline:
 
         # Skip if not a value bet or recommended action is SKIP
         if not evaluation.is_value_bet or evaluation.recommended_action == "SKIP":
-            logger.debug(
+            logger.info(
                 "signal_skipped_by_integrated_evaluation",
                 market_id=market.id,
+                outcome_id=signal.outcome_id,
                 is_value_bet=evaluation.is_value_bet,
                 recommended_action=evaluation.recommended_action,
                 confidence_score=evaluation.confidence_score,
+                edge_percentage=evaluation.edge_calculation.edge_percentage,
+                expected_value=evaluation.edge_calculation.expected_value,
+                kelly_fraction=evaluation.kelly_fraction,
+                reason="is_value_bet=False" if not evaluation.is_value_bet else "recommended_action=SKIP",
             )
             return None
 
         # Use recommended position size from evaluation
-        if evaluation.recommended_position_size is None:
+        if evaluation.recommended_position_size is None or evaluation.recommended_position_size == 0:
             logger.warning(
                 "no_recommended_position_size",
                 market_id=market.id,
+                outcome_id=signal.outcome_id,
+                kelly_fraction=evaluation.kelly_fraction,
+                confidence_score=evaluation.confidence_score,
+                edge_percentage=evaluation.edge_calculation.edge_percentage,
             )
             return None
 
@@ -241,13 +250,18 @@ class SignalToOrderPipeline:
                 price=str(order.price),
                 edge_percentage=evaluation.edge_calculation.edge_percentage,
                 confidence_score=evaluation.confidence_score,
+                estimated_prob=evaluation.edge_calculation.strategy_probability,
+                market_price=float(evaluation.edge_calculation.market_price),
+                kelly_fraction=evaluation.kelly_fraction,
             )
             return order
         except Exception as e:
             logger.warning(
                 "order_rejected_by_risk",
                 market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
                 error=str(e),
+                error_type=type(e).__name__,
             )
             return None
 

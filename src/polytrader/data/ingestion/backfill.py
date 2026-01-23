@@ -14,7 +14,8 @@ from typing import Optional
 from polytrader.core.logging import get_logger
 from polytrader.core.models import OHLCVBar
 from polytrader.core.types import Timeframe
-from polytrader.data.polymarket import CLOBClient, GammaClient
+from polytrader.data.ingestion.ohlcv_builder import OHLCVBuilder
+from polytrader.data.polymarket import CLOBClient, DataClient, GammaClient
 from polytrader.data.storage import (
     Database,
     OHLCVBarRepository,
@@ -22,6 +23,7 @@ from polytrader.data.storage import (
     OutcomeRepository,
     get_database,
 )
+from polytrader.data.storage.identifier_mapper import IdentifierMapper
 
 logger = get_logger(__name__)
 
@@ -34,6 +36,9 @@ class BackfillService:
         database: Optional[Database] = None,
         gamma_client: Optional[GammaClient] = None,
         clob_client: Optional[CLOBClient] = None,
+        data_client: Optional[DataClient] = None,
+        ohlcv_builder: Optional[OHLCVBuilder] = None,
+        identifier_mapper: Optional[IdentifierMapper] = None,
     ) -> None:
         """Initialize backfill service.
 
@@ -41,10 +46,16 @@ class BackfillService:
             database: Database instance (uses global if None).
             gamma_client: Gamma API client (creates new if None).
             clob_client: CLOB API client (creates new if None).
+            data_client: Data API client (creates new if None).
+            ohlcv_builder: OHLCV builder service (creates new if None).
+            identifier_mapper: Identifier mapper service (creates new if None).
         """
         self.database = database or get_database()
         self.gamma_client = gamma_client or GammaClient()
         self.clob_client = clob_client or CLOBClient()
+        self.data_client = data_client or DataClient()
+        self.ohlcv_builder = ohlcv_builder or OHLCVBuilder()
+        self.identifier_mapper = identifier_mapper or IdentifierMapper(database=self.database)
 
     def backfill_orderbook_snapshots(
         self,
@@ -90,12 +101,13 @@ class BackfillService:
     def backfill_ohlcv_from_api(
         self,
         market_id: str,
-        outcome_id: str,
+        outcome_id: str,  # This is the CLOB token ID for API calls
         timeframe: Timeframe,
         start_date: datetime,
         end_date: datetime,
         rate_limit_delay: float = 0.5,
         skip_existing: bool = True,
+        db_outcome_id: Optional[str] = None,  # Database outcome.id (if different from token_id)
     ) -> int:
         """Backfill OHLCV bars using CLOB API historical price endpoint.
 
@@ -224,13 +236,14 @@ class BackfillService:
                     )
                     return self.backfill_ohlcv_with_date_splitting(
                         market_id=market_id,
-                        outcome_id=outcome_id,
+                        outcome_id=outcome_id,  # CLOB token ID for API
                         timeframe=timeframe,
                         start_date=start_date,
                         end_date=end_date,
                         max_date_range_days=7,  # Start with 7 days
                         rate_limit_delay=rate_limit_delay,
                         skip_existing=skip_existing,
+                        db_outcome_id=db_outcome_id,  # Database outcome.id for records
                     )
 
                 logger.error(
@@ -258,10 +271,15 @@ class BackfillService:
                 return 0
 
             # Convert to OHLCV bars
+            # API returns entries with 't' (timestamp) and 'p' (price) keys
             bars = []
             for entry in history:
-                timestamp = datetime.fromtimestamp(entry.get("timestamp", 0))
-                price = Decimal(str(entry.get("price", 0)))
+                # API uses 't' for timestamp and 'p' for price (per official docs)
+                ts_value = entry.get("t") or entry.get("timestamp", 0)
+                price_value = entry.get("p") or entry.get("price", 0)
+                
+                timestamp = datetime.fromtimestamp(ts_value)
+                price = Decimal(str(price_value))
 
                 # Skip if already exists
                 if timestamp in existing_bar_timestamps:
@@ -269,9 +287,39 @@ class BackfillService:
 
                 # For single price points, use same price for OHLC
                 # In practice, API may return aggregated OHLC data
+                # Use db_outcome_id if provided (database outcome.id), otherwise look it up
+                if db_outcome_id:
+                    bar_outcome_id = db_outcome_id
+                else:
+                    # Look up outcome.id from database using CLOB token_id
+                    with self.database.session() as session:
+                        from polytrader.data.storage import OutcomeRepository
+                        outcome_repo = OutcomeRepository(session)
+                        # Query by clob_token_id and market_id
+                        from sqlalchemy import text
+                        query = text("""
+                            SELECT id FROM outcomes
+                            WHERE clob_token_id = :token_id
+                            AND market_id = :market_id
+                            LIMIT 1
+                        """)
+                        result = session.execute(
+                            query,
+                            {"token_id": outcome_id, "market_id": market_id}
+                        ).fetchone()
+                        if result:
+                            bar_outcome_id = result[0]
+                        else:
+                            logger.warning(
+                                "outcome_not_found_by_token_id",
+                                market_id=market_id,
+                                clob_token_id=outcome_id,
+                            )
+                            continue  # Skip this bar if outcome not found
+                
                 bar = OHLCVBar(
                     market_id=market_id,
-                    outcome_id=outcome_id,
+                    outcome_id=bar_outcome_id,
                     timestamp=timestamp,
                     timeframe=timeframe,
                     open=price,
@@ -372,11 +420,12 @@ class BackfillService:
                 try:
                     count = self.backfill_ohlcv_from_api(
                         market_id=market_id,
-                        outcome_id=clob_token_id,
+                        outcome_id=clob_token_id,  # CLOB token ID for API call
                         timeframe=timeframe,
                         start_date=start_date,
                         end_date=end_date,
                         rate_limit_delay=rate_limit_delay,
+                        db_outcome_id=outcome_id,  # Database outcome.id for records
                     )
                     results[outcome_id] = count
 
@@ -554,12 +603,13 @@ class BackfillService:
 
                 chunk_bars = self.backfill_ohlcv_from_api(
                     market_id=market_id,
-                    outcome_id=outcome_id,
+                    outcome_id=outcome_id,  # CLOB token ID for API
                     timeframe=timeframe,
                     start_date=current_start,
                     end_date=chunk_end,
                     rate_limit_delay=rate_limit_delay,
                     skip_existing=skip_existing,
+                    db_outcome_id=db_outcome_id,  # Database outcome.id for records
                 )
 
                 total_bars += chunk_bars
@@ -818,7 +868,123 @@ class BackfillService:
             volume=volume,
         )
 
+    def backfill_from_trades(
+        self,
+        market_id: str,
+        outcome_id: str,
+        timeframe: Timeframe,
+        start_date: datetime,
+        end_date: datetime,
+        rate_limit_delay: float = 0.5,
+    ) -> int:
+        """Backfill OHLCV bars from trades API.
+
+        Falls back to trades API when /prices-history is unavailable.
+        Fetches trades and builds OHLCV bars using OHLCVBuilder.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID (CLOB token ID).
+            timeframe: Bar timeframe.
+            start_date: Start date for backfill.
+            end_date: End date for backfill.
+            rate_limit_delay: Delay between API calls (seconds).
+
+        Returns:
+            Number of bars backfilled.
+        """
+        logger.info(
+            "backfill_from_trades_started",
+            market_id=market_id,
+            outcome_id=outcome_id,
+            timeframe=timeframe.value,
+            start_date=start_date.isoformat(),
+            end_date=end_date.isoformat(),
+        )
+
+        try:
+            # Get database outcome ID from token ID
+            db_outcome_id = self.identifier_mapper.map_token_to_outcome(outcome_id)
+            if not db_outcome_id:
+                db_outcome_id = outcome_id
+
+            # Fetch trades from Data API
+            trades = []
+            offset = 0
+            max_trades = 50000  # Reasonable limit
+
+            while len(trades) < max_trades:
+                batch = self.data_client.get_trades(limit=1000, offset=offset)
+                if not batch:
+                    break
+
+                # Filter trades for this market/token
+                for trade in batch:
+                    trade_condition_id = trade.get("conditionId")
+                    trade_asset = trade.get("asset") or trade.get("token_id")
+
+                    if trade_condition_id == market_id or trade_asset == outcome_id:
+                        # Convert timestamp
+                        ts = trade.get("timestamp")
+                        if isinstance(ts, (int, float)):
+                            trade_dt = datetime.fromtimestamp(ts if ts < 4102444800 else ts // 1000)
+                            if start_date <= trade_dt <= end_date:
+                                trades.append({
+                                    "timestamp": ts if ts < 4102444800 else ts // 1000,
+                                    "price": float(trade.get("price", 0)),
+                                    "size": float(trade.get("size", 0)),
+                                })
+
+                if len(batch) < 1000:
+                    break
+
+                offset += len(batch)
+                time.sleep(rate_limit_delay)
+
+            if not trades:
+                logger.info("no_trades_found", market_id=market_id, outcome_id=outcome_id)
+                return 0
+
+            # Build OHLCV from trades
+            bars = self.ohlcv_builder.build_from_trades(
+                trades=trades,
+                market_id=market_id,
+                outcome_id=db_outcome_id,
+                timeframe=timeframe,
+                start_date=start_date,
+                end_date=end_date,
+            )
+
+            # Save to database
+            if bars:
+                with self.database.session() as session:
+                    bar_repo = OHLCVBarRepository(session)
+                    bar_repo.bulk_create(bars)
+                    session.commit()
+
+                logger.info(
+                    "backfill_from_trades_completed",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    trades=len(trades),
+                    bars=len(bars),
+                )
+
+            return len(bars)
+
+        except Exception as e:
+            logger.error(
+                "backfill_from_trades_failed",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                error=str(e),
+                exc_info=True,
+            )
+            return 0
+
     def close(self) -> None:
         """Close API client connections."""
         self.gamma_client.close()
         self.clob_client.close()
+        if hasattr(self, 'data_client'):
+            self.data_client.close()

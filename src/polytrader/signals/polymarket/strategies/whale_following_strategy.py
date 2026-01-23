@@ -138,6 +138,14 @@ class WhaleFollowingStrategy(BaseStrategy):
         Returns:
             Strategy result with signals and metadata.
         """
+        # Enhanced logging for diagnostics
+        logger.debug(
+            "analyzing_market",
+            strategy=self.name,
+            market_id=market.id,
+            has_factor_scores=context.factor_scores is not None,
+        )
+        
         # Check if factor scores are available
         if not context.factor_scores:
             logger.debug(
@@ -153,45 +161,83 @@ class WhaleFollowingStrategy(BaseStrategy):
         
         factors = context.factor_scores
         
-        # Filter 1: Check smart money factor (whale presence and quality)
-        if factors.smart_money_factor is None or factors.smart_money_factor < self.min_smart_money:
+        # Filter 1: Check smart money factor (whale presence and quality) - with fallback
+        smart_money = factors.smart_money_factor if factors.smart_money_factor is not None else 0.5
+        if smart_money < self.min_smart_money:
+            logger.debug(
+                "filter_rejected_smart_money",
+                strategy=self.name,
+                market_id=market.id,
+                smart_money=smart_money,
+                threshold=self.min_smart_money,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Smart money factor too low: {factors.smart_money_factor}",
+                reason=f"Smart money factor too low: {smart_money:.3f} < {self.min_smart_money:.3f}",
             )
         
-        # Filter 2: Check whale activity level
-        if factors.whale_activity_factor is None or factors.whale_activity_factor < self.min_whale_activity:
+        # Filter 2: Check whale activity level - with fallback
+        whale_activity = factors.whale_activity_factor if factors.whale_activity_factor is not None else 0.3
+        if whale_activity < self.min_whale_activity:
+            logger.debug(
+                "filter_rejected_whale_activity",
+                strategy=self.name,
+                market_id=market.id,
+                whale_activity=whale_activity,
+                threshold=self.min_whale_activity,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Whale activity too low: {factors.whale_activity_factor}",
+                reason=f"Whale activity too low: {whale_activity:.3f} < {self.min_whale_activity:.3f}",
             )
         
-        # Filter 3: Check for directional flow (whale positioning)
-        if factors.flow_imbalance_factor is None:
+        # Filter 3: Check for directional flow (whale positioning) - with fallback
+        flow_imbalance = factors.flow_imbalance_factor if factors.flow_imbalance_factor is not None else None
+        if flow_imbalance is None:
+            logger.debug(
+                "filter_rejected_no_flow",
+                strategy=self.name,
+                market_id=market.id,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
                 reason="Flow imbalance not available",
             )
         
-        # Filter 4: Require meaningful flow imbalance (whales taking a position)
-        min_flow_threshold = 0.15
-        if abs(factors.flow_imbalance_factor) < min_flow_threshold:
+        # Filter 4: Require meaningful flow imbalance (whales taking a position) - lowered threshold
+        min_flow_threshold = 0.10  # Lowered from 0.15
+        if abs(flow_imbalance) < min_flow_threshold:
+            logger.debug(
+                "filter_rejected_flow_weak",
+                strategy=self.name,
+                market_id=market.id,
+                flow_imbalance=flow_imbalance,
+                threshold=min_flow_threshold,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Flow imbalance too weak: {factors.flow_imbalance_factor}",
+                reason=f"Flow imbalance too weak: {flow_imbalance:.3f} < {min_flow_threshold:.3f}",
             )
         
-        # Filter 5: Check market quality (avoid following whales into bad markets)
-        if factors.quality_factor is not None and factors.quality_factor < 0.4:
+        # Filter 5: Check market quality (avoid following whales into bad markets) - optional
+        quality = factors.quality_factor if factors.quality_factor is not None else 0.5
+        min_quality = 0.3  # Lowered from 0.4
+        if quality < min_quality:
+            logger.debug(
+                "filter_rejected_quality",
+                strategy=self.name,
+                market_id=market.id,
+                quality=quality,
+                threshold=min_quality,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Market quality too low: {factors.quality_factor}",
+                reason=f"Market quality too low: {quality:.3f} < {min_quality:.3f}",
             )
         
         # Get primary outcome
@@ -207,7 +253,7 @@ class WhaleFollowingStrategy(BaseStrategy):
         # Determine signal direction based on whale flow
         # Positive flow imbalance = whales buying = LONG
         # Negative flow imbalance = whales selling = SHORT
-        if factors.flow_imbalance_factor > 0:
+        if flow_imbalance > 0:
             direction = SignalDirection.LONG
         else:
             direction = SignalDirection.SHORT
@@ -218,25 +264,32 @@ class WhaleFollowingStrategy(BaseStrategy):
         # - Flow strength (how strong is the directional positioning)
         # - Market quality (how reliable is the market)
         
-        flow_strength = min(abs(factors.flow_imbalance_factor) / 0.5, 1.0)  # Normalize
-        quality_boost = factors.quality_factor if factors.quality_factor is not None else 0.7
+        flow_strength = min(abs(flow_imbalance) / 0.5, 1.0)  # Normalize
         
         confidence = min(
             1.0,
             (
-                factors.smart_money_factor * 0.35 +  # Whale quality
-                factors.whale_activity_factor * 0.30 +  # Activity level
+                smart_money * 0.35 +  # Whale quality
+                whale_activity * 0.30 +  # Activity level
                 flow_strength * 0.25 +  # Flow strength
-                quality_boost * 0.10  # Market quality
+                quality * 0.10  # Market quality
             ) * self.confidence_multiplier
         )
         
-        # Ensure minimum confidence
-        if confidence < 0.5:
+        # Lower minimum confidence threshold
+        min_confidence = 0.3  # Lowered from 0.5
+        if confidence < min_confidence:
+            logger.debug(
+                "filter_rejected_confidence",
+                strategy=self.name,
+                market_id=market.id,
+                confidence=confidence,
+                threshold=min_confidence,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Confidence too low: {confidence:.2f}",
+                reason=f"Confidence too low: {confidence:.2f} < {min_confidence:.2f}",
             )
         
         # Create signal
@@ -250,10 +303,10 @@ class WhaleFollowingStrategy(BaseStrategy):
             source=self.name,
             metadata={
                 "strategy": self.name,
-                "smart_money_factor": factors.smart_money_factor,
-                "whale_activity_factor": factors.whale_activity_factor,
-                "quality_factor": factors.quality_factor,
-                "flow_imbalance_factor": factors.flow_imbalance_factor,
+                "smart_money_factor": smart_money,
+                "whale_activity_factor": whale_activity,
+                "quality_factor": quality,
+                "flow_imbalance_factor": flow_imbalance,
                 "flow_strength": flow_strength,
                 "whale_direction": "buying" if direction == SignalDirection.LONG else "selling",
             },

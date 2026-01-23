@@ -278,12 +278,28 @@ class TradePlanner:
                     hint="Set USE_KELLY_BET_SIZING=true to enable",
                 )
             
+            # CRITICAL FIX: Use thresholds from config instead of hardcoded values
+            from polytrader.core.threshold_config import get_threshold_config
+            threshold_config = get_threshold_config()
+            
+            # Load thresholds from config
+            config_min_edge = threshold_config.get_edge_calculation("min_edge_threshold")
+            config_min_confidence = threshold_config.get_global("min_confidence")
+            
+            logger.info(
+                "integrated_evaluator_initialized",
+                min_edge_threshold=config_min_edge,
+                min_confidence_score=config_min_confidence,
+                using_config=True,
+            )
+            
             integrated_evaluator = IntegratedStrategyEvaluator(
-                edge_calculator=EdgeCalculator(min_edge_threshold=0.05),
+                edge_calculator=EdgeCalculator(min_edge_threshold=config_min_edge),
                 kelly_engine=kelly_engine,  # Use existing Kelly engine instead of duplicating
                 performance_tracker=self.performance_tracker,
-                min_edge_threshold=0.05,
-                min_confidence_score=0.6,
+                min_edge_threshold=config_min_edge,
+                min_confidence_score=config_min_confidence,
+                use_config_thresholds=True,  # Use config thresholds
             )
             
             # Lazy import to avoid circular dependency
@@ -823,6 +839,12 @@ class TradePlanner:
         # Step 7: Apply HRP portfolio optimization if enabled
         if self.enable_hrp and len(planned_orders) > 1:
             t0 = time.time()
+            logger.info(
+                "applying_hrp_optimization",
+                order_count=len(planned_orders),
+                hrp_enabled=True,
+            )
+            
             # Build markets dictionary from orders
             markets_dict = {}
             for order in planned_orders:
@@ -833,6 +855,7 @@ class TradePlanner:
                             markets_dict[m.id] = m
                             break
             
+            orders_before_hrp = len(planned_orders)
             planned_orders = self._apply_hrp_reweighting(
                 orders=planned_orders,
                 account_equity=account_equity,
@@ -840,6 +863,19 @@ class TradePlanner:
                 markets=markets_dict if markets_dict else None,
             )
             timings["hrp_optimization"] = time.time() - t0
+            
+            logger.info(
+                "hrp_optimization_completed",
+                orders_before=orders_before_hrp,
+                orders_after=len(planned_orders),
+                filtered_out=orders_before_hrp - len(planned_orders),
+            )
+        elif self.enable_hrp and len(planned_orders) <= 1:
+            logger.debug(
+                "hrp_skipped_insufficient_orders",
+                order_count=len(planned_orders),
+                reason="HRP requires 2+ orders for optimization",
+            )
 
         # Calculate total time and log performance metrics
         timings["total"] = time.time() - timings["total"]

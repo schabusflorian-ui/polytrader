@@ -382,18 +382,52 @@ class GammaClient:
             )
             market_type = MarketType.BINARY
         
+        # Determine market status
+        # API may not include status field, so check for resolution indicators
+        status_str = data.get("status")
+        resolution_date = self._parse_timestamp(data.get("resolutionDate") or data.get("resolution_date"))
+        resolved_outcome_id = data.get("resolvedOutcomeId") or data.get("resolved_outcome_id")
+        
+        # Check for additional resolution indicators from API
+        resolved_by = data.get("resolvedBy")
+        closed = data.get("closed", False)
+        closed_time = self._parse_timestamp(data.get("closedTime"))
+        
+        # If status is missing but market has resolution indicators, mark as resolved
+        if not status_str:
+            # Market is resolved if it has any of these indicators:
+            # - resolved_outcome_id
+            # - resolution_date
+            # - resolvedBy field (address that resolved it)
+            # - closed=True with closedTime (indicates market closed/resolved)
+            if resolved_outcome_id or resolution_date or resolved_by or (closed and closed_time):
+                status_str = "resolved"
+            else:
+                status_str = "open"
+        
+        # Parse status, default to open if invalid
+        try:
+            status = MarketStatus(status_str)
+        except ValueError:
+            logger.warning(
+                "invalid_market_status",
+                market_id=market_id,
+                status=status_str,
+            )
+            status = MarketStatus.OPEN
+        
         return Market(
             id=market_id,
             slug=data.get("slug"),
             question=data.get("question") or data.get("title") or data.get("name", ""),
             description=data.get("description"),
             category=data.get("category"),
-            status=MarketStatus(data.get("status", "open")),
+            status=status,
             market_type=market_type,
             start_date=self._parse_timestamp(data.get("startDate") or data.get("start_date")),
             end_date=self._parse_timestamp(data.get("endDate") or data.get("end_date")),
-            resolution_date=self._parse_timestamp(data.get("resolutionDate") or data.get("resolution_date")),
-            resolved_outcome_id=data.get("resolvedOutcomeId") or data.get("resolved_outcome_id"),
+            resolution_date=resolution_date,
+            resolved_outcome_id=resolved_outcome_id,
             volume_total=self._parse_decimal(data.get("volume", 0) or data.get("volume_total", 0)),
             volume_24h=self._parse_decimal(data.get("volume24h", 0) or data.get("volume_24h", 0)),
             liquidity=self._parse_decimal(data.get("liquidity", 0)),

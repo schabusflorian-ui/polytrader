@@ -84,6 +84,18 @@ class WebSocketClient:
             self.websocket = await websockets.connect(url)
             self.running = True
             self.reconnect_attempts = 0
+            
+            # Send initial subscription message after connection
+            # According to Polymarket docs: send subscription with type, assets_ids on connect
+            if channel == "market":
+                # Initial subscription for market channel (can be empty, will subscribe later)
+                initial_message = {
+                    "type": "MARKET",
+                    "assets_ids": [],  # Will subscribe to specific assets via subscribe_price
+                }
+                await self.websocket.send(json.dumps(initial_message))
+                logger.debug("websocket_initial_subscription_sent", channel=channel)
+            
             # Record success
             self.circuit_breaker._on_success()
             logger.info("websocket_connected", url=url, channel=channel)
@@ -121,13 +133,17 @@ class WebSocketClient:
             raise BrokerConnectionError("WebSocket not connected")
 
         subscription_id = f"price:{market_id}:{outcome_id}"
-        # WebSocket uses "market" channel with assets_ids array
+        # Polymarket WebSocket subscription format
+        # According to docs: send subscription message with assets_ids array
+        # The message should be sent after connecting to /ws/market
         message = {
-            "type": "market",
+            "type": "subscribe",
+            "channel": "market",
             "assets_ids": [outcome_id],  # Use clobTokenId (outcome_id) in assets_ids
         }
 
         await self.websocket.send(json.dumps(message))
+        logger.debug("websocket_subscription_sent", message=message)
         self.subscriptions[subscription_id] = callback
         # Store subscription message for reconnection
         self.subscription_messages.append({
@@ -154,13 +170,15 @@ class WebSocketClient:
             raise BrokerConnectionError("WebSocket not connected")
 
         subscription_id = f"orderbook:{market_id}:{outcome_id}"
-        # WebSocket uses "market" channel with assets_ids array for orderbook
+        # Polymarket WebSocket subscription format for orderbook
+        # Use "operation": "subscribe" for dynamic subscriptions
         message = {
-            "type": "market",
+            "operation": "subscribe",
             "assets_ids": [outcome_id],  # Use clobTokenId (outcome_id) in assets_ids
         }
 
         await self.websocket.send(json.dumps(message))
+        logger.debug("websocket_subscription_sent", subscription=subscription_id, asset_id=outcome_id[:16] + "...")
         self.subscriptions[subscription_id] = callback
         # Store subscription message for reconnection
         self.subscription_messages.append({
@@ -254,12 +272,37 @@ class WebSocketClient:
         try:
             async for message in self.websocket:
                 try:
+                    # Skip empty messages (common WebSocket keep-alive)
+                    if not message or not message.strip():
+                        continue
+                    
+                    # Handle both string and bytes messages
+                    if isinstance(message, bytes):
+                        message = message.decode('utf-8')
+                    
+                    # Skip non-JSON messages (like "INVALID OPERATION" text)
+                    if not message.strip().startswith('{') and not message.strip().startswith('['):
+                        logger.debug("websocket_non_json_message", message_preview=message[:50])
+                        continue
+                    
                     data = json.loads(message)
-                    await self._handle_message(data)
+                    
+                    # Handle both dict and list responses
+                    if isinstance(data, list):
+                        # If response is a list, process each item
+                        for item in data:
+                            if isinstance(item, dict):
+                                await self._handle_message(item)
+                    elif isinstance(data, dict):
+                        await self._handle_message(data)
+                    else:
+                        logger.debug("websocket_unexpected_message_type", type=type(data).__name__)
                 except json.JSONDecodeError as e:
-                    logger.warning("websocket_invalid_json", error=str(e))
+                    # Only log if message is not empty (empty messages are normal keep-alives)
+                    if message and message.strip():
+                        logger.debug("websocket_invalid_json", error=str(e), message_preview=message[:50])
                 except Exception as e:
-                    logger.error("websocket_message_error", error=str(e))
+                    logger.error("websocket_message_error", error=str(e), exc_info=True)
 
         except websockets.exceptions.ConnectionClosed:
             logger.warning("websocket_connection_closed")
@@ -285,15 +328,96 @@ class WebSocketClient:
         channel = data.get("channel")
         event_type = data.get("type")  # Some messages use "type" instead of "channel"
         market_id = data.get("market")
-        outcome_id = data.get("asset")
+        outcome_id = data.get("asset") or data.get("asset_id")  # Polymarket uses asset_id
         order_id = data.get("orderId")
 
-        # Route to appropriate callback
-        if channel == "price" and market_id and outcome_id:
-            subscription_id = f"price:{market_id}:{outcome_id}"
-            callback = self.subscriptions.get(subscription_id)
-            if callback:
-                callback(data)
+        # Route price updates - Polymarket uses "price_change" or "last_trade_price" event_type
+        # According to docs: event_type can be "price_change", "last_trade_price", or "best_bid_ask"
+        is_price_update = (
+            channel == "price" 
+            or event_type == "price_change" 
+            or event_type == "last_trade_price"
+            or event_type == "best_bid_ask"
+            or event_type == "price"
+        )
+        
+        if is_price_update:
+            # Handle price_change message format (array of changes)
+            if event_type == "price_change" and "price_changes" in data:
+                # New format (Sept 2025): price_changes is an array
+                price_changes = data.get("price_changes", [])
+                market_id = data.get("market")  # Market is at top level
+                
+                for price_change in price_changes:
+                    asset_id = price_change.get("asset_id")
+                    # Use best_bid or best_ask as price (midpoint)
+                    best_bid = price_change.get("best_bid")
+                    best_ask = price_change.get("best_ask")
+                    price = price_change.get("price")  # Price level affected
+                    
+                    # Calculate mid price if both bid/ask available
+                    if best_bid and best_ask:
+                        try:
+                            mid_price = (float(best_bid) + float(best_ask)) / 2
+                            price = str(mid_price)
+                        except (ValueError, TypeError):
+                            pass
+                    
+                    if market_id and asset_id and price:
+                        subscription_id = f"price:{market_id}:{asset_id}"
+                        callback = self.subscriptions.get(subscription_id)
+                        if callback:
+                            # Create normalized message for callback
+                            normalized_data = {
+                                "market": market_id,
+                                "asset": asset_id,
+                                "asset_id": asset_id,
+                                "price": price,
+                                "best_bid": best_bid,
+                                "best_ask": best_ask,
+                            }
+                            try:
+                                if asyncio.iscoroutinefunction(callback):
+                                    await callback(normalized_data)
+                                else:
+                                    callback(normalized_data)
+                            except Exception as e:
+                                logger.error("price_callback_error", error=str(e), subscription=subscription_id)
+            else:
+                # Handle last_trade_price or other formats
+                # Try to get outcome_id from various fields
+                if not outcome_id:
+                    outcome_id = data.get("asset_id") or data.get("token_id")
+                
+                # Try to get market_id from various fields  
+                if not market_id:
+                    market_id = data.get("market") or data.get("condition_id")
+                
+                # Get price from various locations
+                price = data.get("price")
+                if not price:
+                    # Try best_bid_ask format
+                    best_bid = data.get("best_bid")
+                    best_ask = data.get("best_ask")
+                    if best_bid and best_ask:
+                        try:
+                            price = str((float(best_bid) + float(best_ask)) / 2)
+                        except (ValueError, TypeError):
+                            pass
+                
+                if market_id and outcome_id and price:
+                    subscription_id = f"price:{market_id}:{outcome_id}"
+                    callback = self.subscriptions.get(subscription_id)
+                    if callback:
+                        try:
+                            if asyncio.iscoroutinefunction(callback):
+                                await callback(data)
+                            else:
+                                callback(data)
+                        except Exception as e:
+                            logger.error("price_callback_error", error=str(e), subscription=subscription_id)
+                    else:
+                        logger.debug("price_callback_not_found", subscription=subscription_id, available=list(self.subscriptions.keys())[:5])
 
         elif channel == "orderbook" or event_type == "book":
             # Orderbook updates
@@ -328,7 +452,15 @@ class WebSocketClient:
                 self.order_update_handler(data)
 
         else:
-            logger.debug("websocket_unhandled_message", channel=channel, type=event_type)
+            # Log unhandled messages for debugging (but limit frequency)
+            logger.debug(
+                "websocket_unhandled_message",
+                channel=channel,
+                type=event_type,
+                has_market=market_id is not None,
+                has_outcome=outcome_id is not None,
+                keys=list(data.keys())[:10]
+            )
 
     async def _reconnect(self) -> None:
         """Reconnect to WebSocket server with exponential backoff.

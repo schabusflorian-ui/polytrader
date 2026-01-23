@@ -115,10 +115,27 @@ class RealtimeCollector:
             data: Price update data from WebSocket.
         """
         try:
-            outcome_id = data.get("asset") or data.get("outcome_id")
+            # Polymarket WebSocket uses various field names
+            outcome_id = data.get("asset") or data.get("asset_id") or data.get("outcome_id") or data.get("token_id")
+            
+            # Price can be in different locations
             price = data.get("price")
+            if price is None:
+                # Check for price_change array format (new format as of Sept 2025)
+                price_changes = data.get("price_changes", [])
+                if price_changes and len(price_changes) > 0:
+                    price_data = price_changes[0]
+                    price = price_data.get("price")
+                    if not outcome_id:
+                        outcome_id = price_data.get("asset_id")
 
             if not outcome_id or price is None:
+                logger.debug(
+                    "price_update_skipped",
+                    has_outcome=outcome_id is not None,
+                    has_price=price is not None,
+                    data_keys=list(data.keys())[:10]
+                )
                 return
 
             # Buffer price tick for OHLCV creation
@@ -173,7 +190,16 @@ class RealtimeCollector:
     async def _create_ohlcv_bars(self) -> None:
         """Create OHLCV bars from buffered price ticks."""
         if not price_buffer:
+            logger.debug("ohlcv_buffer_empty", message="No price updates received - buffer is empty")
             return
+        
+        # Log buffer status
+        total_ticks = sum(len(ticks) for ticks in price_buffer.values())
+        logger.debug(
+            "ohlcv_creation_started",
+            outcomes_with_data=len([k for k, v in price_buffer.items() if v]),
+            total_ticks=total_ticks
+        )
 
         bars_created = 0
 

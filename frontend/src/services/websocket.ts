@@ -1,4 +1,4 @@
-type WebSocketChannel = 'positions' | 'alerts' | 'signals' | 'risk' | 'markets'
+type WebSocketChannel = 'positions' | 'alerts' | 'signals' | 'risk' | 'markets' | 'orders' | 'performance' | 'pnl' | 'strategy_status'
 
 interface WebSocketMessage {
   channel: WebSocketChannel

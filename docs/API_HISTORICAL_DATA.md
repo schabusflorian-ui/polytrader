@@ -13,8 +13,11 @@ The codebase uses the CLOB API `/prices-history` endpoint for historical price d
 ### Parameters
 
 - `tokenID` (required): CLOB token ID (outcome identifier)
-- `market` (required): Market ID
-- `interval`: Time interval (`1m`, `5m`, `1h`, `1d`, `max`)
+- `market` (required): **The CLOB token ID for which to fetch price history**
+  - **Note**: Despite the confusing parameter name "market", this parameter expects the token ID (same as tokenID), not a market ID
+  - Per official API docs: "market (string, required): The CLOB token ID for which to fetch price history"
+- `interval`: Time interval (`1m`, `1w`, `1d`, `6h`, `1h`, `max`)
+  - Mutually exclusive with startTs and endTs
 - `startTs`: Start timestamp in Unix seconds (optional)
 - `endTs`: End timestamp in Unix seconds (optional)
 - `fidelity`: Resolution in minutes (optional)
@@ -26,8 +29,8 @@ The API returns either:
 ```json
 {
   "history": [
-    {"timestamp": 1234567890, "price": 0.65},
-    {"timestamp": 1234571490, "price": 0.66}
+    {"t": 1697875200, "p": 0.65},
+    {"t": 1697878800, "p": 0.66}
   ]
 }
 ```
@@ -36,10 +39,12 @@ Or directly as a list:
 
 ```json
 [
-  {"timestamp": 1234567890, "price": 0.65},
-  {"timestamp": 1234571490, "price": 0.66}
+  {"t": 1697875200, "p": 0.65},
+  {"t": 1697878800, "p": 0.66}
 ]
 ```
+
+**Note**: The API uses abbreviated keys: `t` for timestamp and `p` for price. Our implementation handles both formats.
 
 ### Documentation References
 

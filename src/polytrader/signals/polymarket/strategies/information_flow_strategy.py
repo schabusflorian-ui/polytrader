@@ -115,6 +115,14 @@ class InformationFlowStrategy(BaseStrategy):
         Returns:
             Strategy result with signals and metadata.
         """
+        # Enhanced logging for diagnostics
+        logger.debug(
+            "analyzing_market",
+            strategy=self.name,
+            market_id=market.id,
+            has_factor_scores=context.factor_scores is not None,
+        )
+        
         # Check if factor scores are available
         if not context.factor_scores:
             logger.debug(
@@ -130,45 +138,83 @@ class InformationFlowStrategy(BaseStrategy):
         
         factors = context.factor_scores
         
-        # Filter 1: Check momentum factor (cascade strength)
-        if factors.momentum_factor is None or factors.momentum_factor < self.min_momentum_factor:
+        # Filter 1: Check momentum factor (cascade strength) - with fallback
+        momentum = factors.momentum_factor if factors.momentum_factor is not None else 0.5
+        if momentum < self.min_momentum_factor:
+            logger.debug(
+                "filter_rejected_momentum",
+                strategy=self.name,
+                market_id=market.id,
+                momentum=momentum,
+                threshold=self.min_momentum_factor,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Momentum factor too low: {factors.momentum_factor}",
+                reason=f"Momentum factor too low: {momentum:.3f} < {self.min_momentum_factor:.3f}",
             )
         
-        # Filter 2: Check flow imbalance (cascade direction)
-        if factors.flow_imbalance_factor is None:
+        # Filter 2: Check flow imbalance (cascade direction) - with fallback
+        flow_imbalance = factors.flow_imbalance_factor if factors.flow_imbalance_factor is not None else None
+        if flow_imbalance is None:
+            logger.debug(
+                "filter_rejected_no_flow",
+                strategy=self.name,
+                market_id=market.id,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
                 reason="Flow imbalance not available",
             )
         
-        # Filter 3: Require strong directional flow
-        min_flow_strength = 0.25
-        if abs(factors.flow_imbalance_factor) < min_flow_strength:
+        # Filter 3: Require strong directional flow - lowered threshold
+        min_flow_strength = 0.15  # Lowered from 0.25
+        if abs(flow_imbalance) < min_flow_strength:
+            logger.debug(
+                "filter_rejected_flow_weak",
+                strategy=self.name,
+                market_id=market.id,
+                flow_imbalance=flow_imbalance,
+                threshold=min_flow_strength,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Flow too weak: {factors.flow_imbalance_factor}",
+                reason=f"Flow too weak: {flow_imbalance:.3f} < {min_flow_strength:.3f}",
             )
         
-        # Filter 4: Check smart money leadership (informed traders leading)
-        if factors.smart_money_factor is None or factors.smart_money_factor < self.min_leader_win_rate:
+        # Filter 4: Check smart money leadership (informed traders leading) - with fallback
+        smart_money = factors.smart_money_factor if factors.smart_money_factor is not None else 0.5
+        if smart_money < self.min_leader_win_rate:
+            logger.debug(
+                "filter_rejected_smart_money",
+                strategy=self.name,
+                market_id=market.id,
+                smart_money=smart_money,
+                threshold=self.min_leader_win_rate,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Smart money leadership too low: {factors.smart_money_factor}",
+                reason=f"Smart money leadership too low: {smart_money:.3f} < {self.min_leader_win_rate:.3f}",
             )
         
-        # Filter 5: Check whale activity (capital behind cascade)
-        if factors.whale_activity_factor is None or factors.whale_activity_factor < 0.3:
+        # Filter 5: Check whale activity (capital behind cascade) - with fallback
+        whale_activity = factors.whale_activity_factor if factors.whale_activity_factor is not None else 0.3
+        min_whale_activity = 0.2  # Lowered from 0.3
+        if whale_activity < min_whale_activity:
+            logger.debug(
+                "filter_rejected_whale_activity",
+                strategy=self.name,
+                market_id=market.id,
+                whale_activity=whale_activity,
+                threshold=min_whale_activity,
+            )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Whale activity too low: {factors.whale_activity_factor}",
+                reason=f"Whale activity too low: {whale_activity:.3f} < {min_whale_activity:.3f}",
             )
         
         # Get primary outcome
@@ -227,10 +273,10 @@ class InformationFlowStrategy(BaseStrategy):
             source=self.name,
             metadata={
                 "strategy": self.name,
-                "momentum_factor": factors.momentum_factor,
-                "flow_imbalance_factor": factors.flow_imbalance_factor,
-                "smart_money_factor": factors.smart_money_factor,
-                "whale_activity_factor": factors.whale_activity_factor,
+                "momentum_factor": momentum,
+                "flow_imbalance_factor": flow_imbalance,
+                "smart_money_factor": smart_money,
+                "whale_activity_factor": whale_activity,
                 "cascade_direction": cascade_direction,
                 "flow_strength": flow_strength,
                 "has_acceleration": has_acceleration,

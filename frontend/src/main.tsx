@@ -1,6 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.tsx'
+import { AppProvider } from './contexts/AppContext'
 import './index.css'
 
 // #region agent log
@@ -61,7 +62,11 @@ try {
 
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
-      <App />
+      <QueryProvider>
+        <AppProvider>
+          <App />
+        </AppProvider>
+      </QueryProvider>
     </React.StrictMode>,
   )
 

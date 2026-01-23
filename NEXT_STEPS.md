@@ -1,171 +1,197 @@
-# Next Steps for Kelly Engine Integration
+# Next Steps - OHLCV Collection & System Validation
 
-## ✅ Completed
-- All 11 expert panel suggestions implemented
-- All components created and wired up
-- Config fields added
-- No linter errors
+**Date:** 2026-01-22  
+**Status:** ✅ **OHLCV Collection Confirmed Working**
 
-## 🔴 High Priority - Critical Integration
+---
 
-### 1. Bet Settlement Integration
-**Status**: Not integrated  
-**Location**: `src/polytrader/execution/polymarket/resolution_monitor.py`
+## ✅ Confirmation
 
-**Action Required**:
-- Add optional `kelly_engine` parameter to `ResolutionMonitor.__init__()`
-- Call `kelly_engine.update_bet_settlement()` in `_settle_positions()` method
-- Pass closing price, profitability, and final return to Kelly engine
-- This enables CLV tracking, correlation updates, and regime detection
+### OHLCV Collection Status
+- **Process:** ✅ Running (PID 81953)
+- **Subscriptions:** ✅ 72 markets active
+- **Bars Created:** ✅ 3,003+ in last hour
+- **Collection Rate:** ✅ ~50 bars/minute
+- **WebSocket:** ✅ Connected to market channel
+- **Format:** ✅ Correct subscription format
 
-**Code Location**: Line 90-137 in `resolution_monitor.py`
+### Fixes Applied & Verified
+1. ✅ WebSocket channel changed from "user" to "market"
+2. ✅ Subscription format: `{"operation": "subscribe", "assets_ids": [...]}`
+3. ✅ Message routing for `price_change`, `last_trade_price`
+4. ✅ Message handling for lists and bytes
+5. ✅ Price update parsing for multiple field names
 
-### 2. Signal-to-Order Pipeline Integration
-**Status**: Partially integrated  
-**Location**: `src/polytrader/signals/polymarket/signal_to_order.py`
+---
 
-**Action Required**:
-- Verify `bet_sizing_engine` is being called directly (not just through integrated evaluator)
-- Ensure orderbook data flows from request to Kelly engine
-- Add orderbook snapshot to `BetSizingRequest` if not already present
-- Verify `OrderbookAwareSizer` recommendations are used
+## 📋 Immediate Next Steps (Next 30 Minutes)
 
-**Code Location**: Line 99-178 in `signal_to_order.py`
-
-### 3. Orderbook Data Flow
-**Status**: Needs verification  
-**Location**: Multiple files
-
-**Action Required**:
-- Ensure `OrderbookSnapshot` is passed in `BetSizingRequest`
-- Verify `LiquidityAnalyzer` receives orderbook data
-- Test that `OrderbookAwareSizer` gets orderbook for optimal entry calculation
-
-## 🟡 Medium Priority - Testing & Validation
-
-### 4. Run Existing Tests
-**Status**: Not run  
-**Location**: `tests/unit/test_kelly_*.py`, `tests/integration/test_kelly_*.py`
-
-**Action Required**:
+### 1. Monitor OHLCV Collection Continuity
+**Action:** Wait 10-15 minutes and verify new bars are created
 ```bash
-# Run all Kelly tests
-pytest tests/unit/test_kelly_*.py -v
-pytest tests/integration/test_kelly_*.py -v
-
-# Run specific component tests
-pytest tests/unit/test_kelly_engine.py -v
-pytest tests/integration/test_kelly_engine.py -v
+# Check every 5 minutes
+psql ... -c "SELECT COUNT(*) FROM ohlcv_bars WHERE timestamp > NOW() - INTERVAL '10 minutes';"
 ```
+**Success Criteria:** Count increases every 5 minutes
 
-**Expected**: All tests should pass. Fix any failures.
+**Why:** Confirm the collection is stable and continuous, not just a one-time burst.
 
-### 5. Integration Test for Full Flow
-**Status**: Needs creation  
-**Location**: `tests/integration/test_kelly_full_flow.py` (new file)
+---
 
-**Action Required**:
-- Create test that exercises: Signal → Kelly Sizing → Order → Execution → Settlement
-- Verify metrics are recorded
-- Verify CLV tracking updates
-- Verify correlation matrix updates
-- Verify regime detection works
+### 2. Verify Agent 05 OHLCV Access
+**Action:** Check if Agent 05 can access OHLCV data
+```bash
+# Check Agent 05 logs or run a test
+python3 scripts/test_agent_05_ohlcv_access.py  # (if exists)
+```
+**Success Criteria:** Agent 05 can query OHLCV bars from database
 
-### 6. Backtest Integration Verification
-**Status**: Partially integrated  
-**Location**: `src/polytrader/backtest/engine.py`
+**Why:** Agent 05 (Technical Analysis Agent) requires OHLCV data for strategies like:
+- Moving averages
+- RSI indicators
+- Volume analysis
+- Price patterns
 
-**Action Required**:
-- Verify Kelly engine is properly initialized in backtests
-- Test that Kelly sizing works in historical simulation
-- Compare Kelly vs fixed sizing performance
-- Verify metrics export works in backtests
+---
 
-## 🟢 Low Priority - Enhancement & Monitoring
+### 3. Test Strategy Signal Generation
+**Action:** Run a signal generation test for OHLCV-dependent strategies
+```bash
+# Check which strategies use OHLCV
+grep -r "ohlcv\|OHLCV" src/polytrader/signals/
+```
+**Success Criteria:** At least one OHLCV-dependent strategy can generate signals
 
-### 7. Metrics Export & Monitoring
-**Status**: Implemented but not exposed  
-**Location**: `src/polytrader/risk/polymarket/kelly/kelly_metrics.py`
+**Why:** Verify the end-to-end pipeline: Collection → Storage → Strategy Access → Signal Generation
 
-**Action Required**:
-- Add API endpoint to export metrics (Prometheus/JSON)
-- Create monitoring dashboard queries
-- Set up alerts for high tail risk, low CLV, etc.
-- Add metrics to main application metrics endpoint
+---
 
-### 8. Configuration Management
-**Status**: Basic config exists  
-**Location**: `src/polytrader/risk/polymarket/kelly/config.py`
+## 🔄 Short-Term Next Steps (Next 1-2 Hours)
 
-**Action Required**:
-- Add config to main `Settings` class (if not already done)
-- Add environment variable support for all Kelly parameters
-- Create config validation on startup
-- Document all config parameters
+### 4. Scale Up Market Coverage
+**Action:** Increase market limit from 100 to 200+ markets
+```bash
+# Restart with higher limit
+pkill -f start_realtime_collection
+nohup python3 scripts/start_realtime_collection.py --all --limit 200 --ohlcv-interval 5 > logs/ohlcv_collection.log 2>&1 &
+```
+**Success Criteria:** More markets subscribed, more bars created
 
-### 9. Documentation
-**Status**: Needs update  
-**Location**: `docs/KELLY_BET_SIZING.md` (if exists)
+**Why:** More market coverage = more trading opportunities
 
-**Action Required**:
-- Document all new components
-- Add usage examples
-- Document configuration options
-- Add troubleshooting guide
-- Document metrics and observability
+---
 
-### 10. Performance Optimization
-**Status**: Not optimized  
-**Location**: `src/polytrader/risk/polymarket/kelly/engine.py`
+### 5. Verify All Data Pipelines
+**Action:** Check status of all data collection services
+- ✅ OHLCV Collection (WORKING)
+- ⏳ Whale Tracker (verify status)
+- ⏳ Orderbook Collection (verify status)
+- ⏳ Market Discovery (verify status)
 
-**Action Required**:
-- Profile Kelly engine performance
-- Optimize correlation matrix calculations
-- Cache expensive computations
-- Add performance metrics
+**Success Criteria:** All required pipelines are running
 
-## 📋 Recommended Order of Execution
+**Why:** Ensure all agents have access to their required data
 
-1. **Start with #1 (Bet Settlement)** - Critical for learning loop
-2. **Then #2 (Signal-to-Order)** - Ensures proper data flow
-3. **Then #4 (Run Tests)** - Verify everything works
-4. **Then #5 (Integration Test)** - End-to-end validation
-5. **Then #7 (Metrics Export)** - Observability
-6. **Finally #8-10** - Polish and optimization
+---
 
-## 🔍 Quick Verification Checklist
+### 6. Run Full Paper Trading Test
+**Action:** Deploy all agents and monitor for 1-2 hours
+```bash
+python3 scripts/deploy_all_agents_paper_trading.py
+# Monitor logs and dashboard
+```
+**Success Criteria:** 
+- All agents running without errors
+- Strategies can access their required data
+- Signal generation attempts logged (even if no signals due to market efficiency)
 
-Before moving to production:
-- [ ] Bet settlements update Kelly engine
-- [ ] Orderbook data flows to Kelly engine
-- [ ] All unit tests pass
-- [ ] Integration tests pass
-- [ ] Metrics are being recorded
-- [ ] CLV tracking works
-- [ ] Correlation updates work
-- [ ] Regime detection works
-- [ ] Backtests work with Kelly
-- [ ] Configuration is documented
+**Why:** End-to-end validation of the entire system
 
-## 🚀 Getting Started
+---
 
-To start with bet settlement integration:
+## 🎯 Medium-Term Next Steps (Next 1-2 Days)
 
-1. Open `src/polytrader/execution/polymarket/resolution_monitor.py`
-2. Add `kelly_engine` parameter to `__init__`
-3. In `_settle_positions()`, after calculating P&L:
-   ```python
-   if self.kelly_engine:
-       bet_id = f"{market_id}_{outcome_id}"
-       closing_price = Decimal("1.0") if outcome.is_winning else Decimal("0.0")
-       was_profitable = outcome.is_winning and position.entry_price < closing_price
-       final_return = float((closing_price - position.entry_price) / position.entry_price)
-       self.kelly_engine.update_bet_settlement(
-           bet_id=bet_id,
-           closing_price=closing_price,
-           was_profitable=was_profitable,
-           final_return=final_return,
-       )
-   ```
+### 7. Performance Optimization
+**Action:** Monitor and optimize collection performance
+- Check database query performance
+- Monitor WebSocket message throughput
+- Optimize OHLCV bar creation frequency if needed
 
-4. Update `TradePlanner` to pass Kelly engine to ResolutionMonitor
+**Why:** Ensure system can handle scale
+
+---
+
+### 8. Error Handling & Resilience
+**Action:** Add monitoring and alerting
+- WebSocket reconnection logic verification
+- Database connection pooling
+- Circuit breaker status monitoring
+
+**Why:** Production-ready reliability
+
+---
+
+### 9. Dashboard Integration
+**Action:** Add OHLCV collection metrics to dashboard
+- Real-time bar creation rate
+- Market coverage statistics
+- Collection health status
+
+**Why:** Operational visibility
+
+---
+
+## 🚨 If Issues Arise
+
+### OHLCV Collection Stops
+1. Check process: `ps aux | grep start_realtime_collection`
+2. Check logs: `tail -f logs/ohlcv_collection.log`
+3. Check WebSocket: Look for connection errors
+4. Restart if needed: `pkill -f start_realtime_collection && [restart command]`
+
+### No New Bars Created
+1. Verify subscriptions: Check logs for subscription confirmations
+2. Check price updates: Look for `price_update` messages in logs
+3. Verify database: Check if database is accessible
+4. Check time windows: OHLCV bars created every 5 minutes
+
+### Agent Can't Access OHLCV
+1. Verify database schema: `\d ohlcv_bars` in psql
+2. Check data access layer: Review `OutcomeRepository` or similar
+3. Test query: Run a direct SQL query from agent context
+4. Check timestamps: Ensure data is recent enough
+
+---
+
+## 📊 Success Metrics
+
+### Collection Health
+- ✅ Process running continuously
+- ✅ 50+ bars/minute creation rate
+- ✅ No errors in logs
+- ✅ WebSocket connection stable
+
+### Data Quality
+- ✅ Bars created for multiple markets
+- ✅ Timestamps are recent (within 5-10 minutes)
+- ✅ OHLCV data complete (O, H, L, C, V all present)
+
+### Agent Access
+- ✅ Agents can query OHLCV data
+- ✅ Strategies can use OHLCV for calculations
+- ✅ Signal generation attempts logged
+
+---
+
+## 🎯 Priority Order
+
+1. **HIGH:** Monitor OHLCV collection for 15 minutes (confirm stability)
+2. **HIGH:** Verify Agent 05 OHLCV access
+3. **MEDIUM:** Test OHLCV-dependent strategy signal generation
+4. **MEDIUM:** Scale up market coverage
+5. **LOW:** Performance optimization
+6. **LOW:** Dashboard integration
+
+---
+
+**Status:** Ready for next phase. OHLCV collection is working. Proceed with validation and scaling.

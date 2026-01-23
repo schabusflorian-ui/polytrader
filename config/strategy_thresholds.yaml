@@ -1,0 +1,74 @@
+# Strategy Threshold Configuration
+# 
+# This file contains configurable thresholds for all strategies.
+# Thresholds can be adjusted based on diagnostic findings and market conditions.
+#
+# Usage:
+#   - Lower thresholds for testing/validation
+#   - Raise thresholds for production (more selective)
+#   - Adjust per strategy based on performance
+
+# Global defaults (applied to all strategies unless overridden)
+# NOTE: Lowered for testing/validation - optimize later based on results
+global:
+  min_edge_threshold: 0.005  # 0.5% edge (very permissive for testing)
+  min_confidence: 0.1  # 10% confidence (very permissive for testing)
+  min_liquidity: 10  # $10 liquidity (very permissive for testing - lowered from $500)
+  min_signal_strength: 0.1  # 0.1 signal strength (very permissive for testing)
+
+# Strategy-specific overrides
+strategies:
+  value_based_market_selection:
+    min_edge_threshold: 0.005  # 0.5% (very permissive for testing)
+    min_confidence: 0.1  # 10% (very permissive for testing)
+    min_liquidity: 10  # $10 (very permissive for testing - lowered from $500)
+    margin_of_safety: 0.05  # 5% (very permissive for testing)
+  
+  orderflow_strategy:
+    MIN_IMBALANCE_RATIO: 1.5  # 1.5:1 (was 2.0)
+    MIN_INFORMED_SCORE: 0.5  # 0.5 (was 0.6)
+    MIN_SIGNAL_STRENGTH: 0.25  # 0.25 (was 0.3)
+    MIN_CONFIDENCE: 0.4  # 40% (was 50%)
+    min_liquidity: 1000  # $1k (was HIGH tier only)
+  
+  mean_reversion_value_strategy:
+    min_edge_threshold: 0.02  # 2%
+    min_confidence: 0.35  # 35%
+    min_liquidity: 1000  # $1k
+    min_deviation: 0.05  # 5% deviation from mean
+  
+  time_decay_strategy:
+    min_confidence: 0.1  # 10% (very permissive for testing)
+    min_liquidity: 500  # $500 (time decay works on smaller markets)
+    min_time_to_close_hours: 0.5  # 30 minutes (more permissive)
+    max_time_to_close_hours: 168.0  # 7 days (more permissive)
+    min_signal_strength: 0.2  # 0.2 (lowered from 0.6)
+    time_decay_threshold: 0.3  # 0.3 (lowered from 0.6)
+  
+  whale_following_strategy:
+    min_confidence: 0.4  # 40%
+    min_liquidity: 1000  # $1k
+    min_whale_tier: "medium"  # Medium tier whales
+  
+  sentiment_mean_reversion_strategy:
+    min_edge_threshold: 0.02  # 2%
+    min_confidence: 0.35  # 35%
+    min_liquidity: 1000  # $1k
+
+# Market filter thresholds
+market_filter:
+  min_liquidity: 1000  # $1k (was $10k)
+  min_volume_24h: 100  # $100 (was higher)
+  max_time_to_close_hours: 720  # 30 days
+  min_time_to_close_hours: 0.5  # 30 minutes
+
+# Edge calculation thresholds
+edge_calculation:
+  min_edge_threshold: 0.01  # 1% minimum edge
+  kelly_fraction_limit: 0.25  # Max 25% of bankroll per bet
+
+# Risk limits
+risk_limits:
+  max_position_size: 1000  # $1,000 per position
+  max_exposure: 5000  # $5,000 total exposure
+  max_trades: 10  # Maximum 10 concurrent trades

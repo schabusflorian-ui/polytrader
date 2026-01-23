@@ -20,6 +20,7 @@ from typing import Optional
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Position, Signal
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot
+from polytrader.core.threshold_config import get_threshold_config
 from polytrader.core.types import SignalDirection
 from polytrader.risk.polymarket.edge_calculator import EdgeCalculator, EdgeCalculation
 from polytrader.risk.polymarket.tail_risk import TailRiskCalculator, TailRiskMetrics
@@ -97,8 +98,9 @@ class IntegratedStrategyEvaluator:
         kelly_engine: Optional["BetSizingEngine"] = None,
         tail_risk_calculator: Optional[TailRiskCalculator] = None,
         performance_tracker: Optional["StrategyPerformanceTracker"] = None,
-        min_edge_threshold: float = 0.05,
-        min_confidence_score: float = 0.6,
+        min_edge_threshold: Optional[float] = None,
+        min_confidence_score: Optional[float] = None,
+        use_config_thresholds: bool = True,
     ):
         """Initialize integrated strategy evaluator.
         
@@ -107,9 +109,24 @@ class IntegratedStrategyEvaluator:
             kelly_engine: Optional Kelly bet sizing engine (uses for calibration and sizing).
             tail_risk_calculator: Optional tail risk calculator (creates default if None).
             performance_tracker: Optional performance tracker for calibration.
-            min_edge_threshold: Minimum edge percentage for value bets (default 5%).
-            min_confidence_score: Minimum confidence score to take position (default 0.6).
+            min_edge_threshold: Minimum edge percentage for value bets. If None, uses config.
+            min_confidence_score: Minimum confidence score to take position. If None, uses config.
+            use_config_thresholds: Use thresholds from config file (default: True).
         """
+        # Load thresholds from config if not provided
+        if use_config_thresholds:
+            threshold_config = get_threshold_config()
+            if min_edge_threshold is None:
+                min_edge_threshold = threshold_config.get_edge_calculation("min_edge_threshold")
+            if min_confidence_score is None:
+                min_confidence_score = threshold_config.get_global("min_confidence")
+        else:
+            # Use defaults if config not used
+            if min_edge_threshold is None:
+                min_edge_threshold = 0.05
+            if min_confidence_score is None:
+                min_confidence_score = 0.6
+        
         self.edge_calculator = edge_calculator or EdgeCalculator(
             min_edge_threshold=min_edge_threshold
         )
@@ -156,12 +173,41 @@ class IntegratedStrategyEvaluator:
             strategy_name=strategy_result.strategy_name,
             market_id=market.id,
             signal_direction=signal.direction.value,
+            confidence=strategy_result.confidence,
+            has_metadata=bool(strategy_result.metadata),
+            metadata_keys=list(strategy_result.metadata.keys()) if strategy_result.metadata else [],
         )
 
         # Step 1: Calculate true edge first (before calibration)
-        # Use strategy confidence as initial probability estimate
+        # CRITICAL FIX: Use estimated_prob from metadata, not confidence
+        # Confidence represents confidence in the estimate, not the probability itself
+        estimated_prob = None
+        if strategy_result.metadata and 'estimated_prob' in strategy_result.metadata:
+            try:
+                estimated_prob = float(strategy_result.metadata['estimated_prob'])
+            except (ValueError, TypeError):
+                pass
+        
+        # Fallback to confidence only if no estimated_prob available
+        if estimated_prob is None:
+            estimated_prob = strategy_result.confidence
+            logger.warning(
+                "using_confidence_as_probability",
+                strategy_name=strategy_result.strategy_name,
+                market_id=market.id,
+                message="No estimated_prob in metadata, using confidence (may be incorrect)",
+            )
+        else:
+            logger.debug(
+                "using_estimated_prob_from_metadata",
+                strategy_name=strategy_result.strategy_name,
+                market_id=market.id,
+                estimated_prob=estimated_prob,
+                confidence=strategy_result.confidence,
+            )
+        
         edge_calc = self.edge_calculator.calculate_edge(
-            strategy_probability=strategy_result.confidence,
+            strategy_probability=estimated_prob,
             market_price=entry_price,
             direction=signal.direction,
             min_edge_threshold=self.min_edge_threshold,
@@ -179,6 +225,7 @@ class IntegratedStrategyEvaluator:
                 from polytrader.risk.polymarket.bet_sizing_interface import BetSizingRequest
                 
                 # Create bet sizing request
+                # CRITICAL FIX: Use estimated_prob (already extracted above) for win_probability
                 bet_request = BetSizingRequest(
                     signal=signal,
                     strategy_confidence=strategy_result.confidence,
@@ -186,8 +233,16 @@ class IntegratedStrategyEvaluator:
                     market=market,
                     current_positions=current_positions or {},
                     entry_price=entry_price,
-                    win_probability=edge_calc.strategy_probability,  # Use edge-corrected probability
+                    win_probability=estimated_prob,  # Use correct estimated probability, not edge-corrected
                     orderbook=orderbook,  # Pass orderbook for liquidity analysis
+                )
+                
+                logger.debug(
+                    "bet_sizing_request_created",
+                    market_id=market.id,
+                    win_probability=estimated_prob,
+                    strategy_confidence=strategy_result.confidence,
+                    entry_price=float(entry_price),
                 )
                 
                 # Get Kelly sizing result
@@ -282,6 +337,10 @@ class IntegratedStrategyEvaluator:
             confidence_score=confidence_score,
             is_value_bet=edge_calc.is_value_bet,
             edge_percentage=edge_calc.edge_percentage,
+            estimated_prob_used=estimated_prob,
+            market_price=float(entry_price),
+            kelly_fraction=kelly_fraction,
+            recommended_size=float(recommended_size) if recommended_size else None,
         )
 
         return evaluation

@@ -1,0 +1,135 @@
+.annotation-system {
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 8px;
+  padding: 1.25rem;
+}
+
+.annotations-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.annotations-header h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.btn-small {
+  padding: 0.25rem 0.75rem;
+  background: transparent;
+  border: 1px solid var(--border-color, #e0e0e0);
+  color: var(--text-color, #333);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.75rem;
+  transition: all 0.2s;
+}
+
+.btn-small:hover {
+  border-color: var(--primary-color, #4caf50);
+  color: var(--primary-color, #4caf50);
+}
+
+.annotation-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 1rem;
+  background: var(--bg-secondary, #f8f9fa);
+  border-radius: 6px;
+}
+
+.annotation-form textarea,
+.annotation-form input {
+  padding: 0.5rem;
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 6px;
+  font-size: 0.875rem;
+  font-family: inherit;
+}
+
+.annotation-form textarea {
+  resize: vertical;
+  min-height: 60px;
+}
+
+.btn-primary {
+  padding: 0.5rem 1rem;
+  background: var(--primary-color, #4caf50);
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 500;
+  transition: all 0.2s;
+}
+
+.btn-primary:hover {
+  background: #45a049;
+}
+
+.annotations-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.annotation-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem;
+  background: var(--bg-secondary, #f8f9fa);
+  border-radius: 6px;
+}
+
+.annotation-content {
+  flex: 1;
+}
+
+.annotation-content p {
+  margin: 0 0 0.5rem 0;
+  font-size: 0.875rem;
+}
+
+.annotation-tags {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.tag {
+  font-size: 0.75rem;
+  padding: 0.25rem 0.5rem;
+  background: var(--primary-color, #4caf50);
+  color: #fff;
+  border-radius: 4px;
+}
+
+.annotation-meta {
+  font-size: 0.75rem;
+  color: var(--text-secondary, #6c757d);
+}
+
+.btn-small.delete {
+  align-self: flex-start;
+}
+
+.btn-small.delete:hover {
+  border-color: var(--danger-color, #f44336);
+  color: var(--danger-color, #f44336);
+}
+
+.empty-state {
+  text-align: center;
+  padding: 2rem;
+  color: var(--text-secondary, #6c757d);
+  font-size: 0.875rem;
+}

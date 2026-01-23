@@ -109,10 +109,20 @@ class ConstraintEnforcer:
         
         # 3. Correlation-based caps
         if correlation_matrix is not None:
+            adjusted_before_corr = adjusted.copy()
             adjusted, corr_violations = self._enforce_correlation_caps(
                 adjusted, active_bets, correlation_matrix, account_equity
             )
             violations.extend(corr_violations)
+            
+            if len(corr_violations) > 0:
+                logger.debug(
+                    "correlation_constraints_applied",
+                    violations=len(corr_violations),
+                    total_before=float(np.sum(adjusted_before_corr)),
+                    total_after=float(np.sum(adjusted)),
+                    reduction_pct=((np.sum(adjusted_before_corr) - np.sum(adjusted)) / np.sum(adjusted_before_corr) * 100) if np.sum(adjusted_before_corr) > 0 else 0,
+                )
         
         # 4. Drawdown-based reduction
         if current_drawdown > 0:

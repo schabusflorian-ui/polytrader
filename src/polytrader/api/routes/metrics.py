@@ -161,6 +161,31 @@ async def prometheus_metrics():
         if registry_metrics.strip():
             lines.append("\n# Metrics from new services")
             lines.append(registry_metrics)
+        
+        # Signal generation metrics
+        signal_runs = registry.counter("polytrader_signal_generation_runs_total").get_all()
+        if signal_runs:
+            total_runs = sum(signal_runs.values())
+            lines.append(f'# TYPE polytrader_signal_generation_runs_total counter')
+            lines.append(f'polytrader_signal_generation_runs_total {total_runs}')
+        
+        signals_generated = registry.counter("polytrader_signals_generated_total").get_all()
+        if signals_generated:
+            total_signals = sum(signals_generated.values())
+            lines.append(f'# TYPE polytrader_signals_generated_total counter')
+            lines.append(f'polytrader_signals_generated_total {total_signals}')
+        
+        markets_analyzed = registry.gauge("polytrader_markets_analyzed").get_all()
+        if markets_analyzed:
+            total_markets = sum(markets_analyzed.values())
+            lines.append(f'# TYPE polytrader_markets_analyzed gauge')
+            lines.append(f'polytrader_markets_analyzed {total_markets}')
+        
+        signal_rate = registry.gauge("polytrader_signal_generation_rate").get_all()
+        if signal_rate:
+            avg_rate = sum(signal_rate.values()) / len(signal_rate) if signal_rate else 0.0
+            lines.append(f'# TYPE polytrader_signal_generation_rate gauge')
+            lines.append(f'polytrader_signal_generation_rate {avg_rate}')
     except Exception:
         # Silently fail if metrics registry not available
         pass

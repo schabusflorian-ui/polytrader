@@ -1,0 +1,19 @@
+.backtest-charts {
+  width: 100%;
+}
+
+.backtest-charts h3 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin: 0 0 1.5rem 0;
+}
+
+.chart-container {
+  margin-bottom: 2rem;
+}
+
+.chart-container h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0 0 1rem 0;
+}

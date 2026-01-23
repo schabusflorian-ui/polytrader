@@ -562,26 +562,37 @@ class CLOBClient:
         This endpoint is public and works even from geo-restricted regions.
         Perfect for building historical datasets and backtesting.
 
+        **Important API Parameter Note:**
+        The Polymarket API uses confusing parameter naming. The `market` query parameter
+        actually expects the CLOB token ID (not a market ID). Per official documentation:
+        "market (string, required): The CLOB token ID for which to fetch price history"
+
         Args:
-            token_id: CLOB token ID.
-            market_id: Market ID (required by API).
-            start_ts: Start timestamp (Unix seconds, optional).
-            end_ts: End timestamp (Unix seconds, optional).
+            token_id: CLOB token ID (outcome identifier).
+            market_id: **DEPRECATED/UNUSED** - Kept for backward compatibility but not used.
+                The API requires the token_id to be passed as the 'market' parameter.
+            start_ts: Start timestamp in Unix seconds (optional).
+            end_ts: End timestamp in Unix seconds (optional).
             interval: Time interval ('1m', '5m', '1h', '1d', 'max').
+                Mutually exclusive with startTs and endTs.
             fidelity: Resolution in minutes (optional).
 
         Returns:
-            List of price history entries with 'timestamp' and 'price' keys.
+            List of price history entries. Each entry has 't' (timestamp) and 'p' (price) keys.
+            The API returns {"history": [...]} or directly as a list.
 
         Raises:
             DataError: If request fails.
+
+        References:
+            Official API Docs: https://docs.polymarket.com/developers/CLOB/timeseries
         """
-        if not market_id:
-            raise DataError("market_id is required for price history endpoint")
-        
+        # API Parameter Implementation:
+        # The API's 'market' parameter is confusingly named - it expects the token_id, not market_id.
+        # Per official docs: "market (string, required): The CLOB token ID for which to fetch price history"
         params: dict[str, Any] = {
             "tokenID": token_id,
-            "market": market_id,
+            "market": token_id,  # Use token_id as market parameter (per official API docs)
             "interval": interval,
         }
 
@@ -615,6 +626,127 @@ class CLOBClient:
 
         except httpx.RequestError as e:
             logger.error("api_request_failed", endpoint="/prices-history", error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    def get_market_trades(
+        self,
+        condition_id: Optional[str] = None,
+        token_id: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+        status: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        """Get historical trades for a market from CLOB API.
+
+        Fetches historical trades that can be used to build OHLCV data.
+        Per CLOB API documentation, trades can be filtered by condition ID or token ID.
+
+        Args:
+            condition_id: Market condition ID (optional, filters by market).
+            token_id: CLOB token ID (optional, filters by specific outcome).
+            limit: Maximum number of results (default: 100).
+            offset: Pagination offset (default: 0).
+            status: Trade status filter (CONFIRMED, MINED, MATCHED, etc.) (optional).
+
+        Returns:
+            List of trade dictionaries with fields:
+            - market_order_id: Order ID
+            - match_time: Timestamp of trade
+            - bucket_index: Index for multi-transaction trades
+            - price: Trade price
+            - size: Trade size
+            - side: BUY or SELL
+            - status: Trade status
+            - condition_id: Market condition ID
+            - asset_id: Token ID
+
+        Raises:
+            DataError: If request fails.
+            CircuitBreakerOpenError: If circuit breaker is open.
+
+        References:
+            Official API Docs: https://docs.polymarket.com/developers/CLOB/trades/trades
+        """
+        return self._call_with_circuit_breaker(
+            self._get_market_trades_impl, condition_id, token_id, limit, offset, status
+        )
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def _get_market_trades_impl(
+        self,
+        condition_id: Optional[str] = None,
+        token_id: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+        status: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        """Internal implementation of get_market_trades (with retry logic).
+        
+        Note: Per CLOB API docs, this endpoint requires L2 authentication.
+        Endpoint: GET /data/trades
+        """
+        params: dict[str, Any] = {
+            "limit": limit,
+            "offset": offset,
+        }
+
+        # Per CLOB API docs: /data/trades endpoint
+        # Parameters: market (condition ID), limit, offset, before, after
+        if condition_id:
+            params["market"] = condition_id  # API uses 'market' parameter for condition ID
+        if token_id:
+            # Note: token_id filtering may not be directly supported
+            params["tokenId"] = token_id
+        if status:
+            params["status"] = status
+
+        # Build path - per docs: /data/trades (requires L2 auth)
+        path = "/data/trades"
+        
+        # Get auth headers if available
+        headers = {}
+        try:
+            if self.settings.broker_api_key:
+                headers = self._get_auth_headers("GET", path)
+            else:
+                logger.debug("no_auth_available_for_trades", endpoint=path)
+        except Exception as e:
+            # If auth not available, log but continue (will fail with 401)
+            logger.debug("auth_error_for_trades", endpoint=path, error=str(e))
+
+        try:
+            response = self.client.get(f"{self.base_url}{path}", params=params, headers=headers)
+
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}{path}",
+                status_code=response.status_code,
+                condition_id=condition_id,
+                token_id=token_id,
+                limit=limit,
+                offset=offset,
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                # API may return {"data": [...]} or directly as a list
+                if isinstance(data, dict):
+                    return data.get("data", data.get("trades", []))
+                return data if isinstance(data, list) else []
+            elif response.status_code == 401:
+                # Authentication required
+                logger.warning(
+                    "trades_endpoint_requires_auth",
+                    endpoint=path,
+                    message="CLOB /data/trades requires L2 authentication",
+                )
+                raise DataError("CLOB trades endpoint requires authentication (L2 header)")
+            else:
+                raise DataError(f"Failed to get trades: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint=path, error=str(e))
             raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
 
     def close(self) -> None:

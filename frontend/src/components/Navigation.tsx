@@ -2,6 +2,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { api } from '../services/api'
 import AlertPanel from './AlertPanel'
+import PreferencesPanel from './preferences/PreferencesPanel'
 import './Navigation.css'
 
 interface NavItem {
@@ -198,7 +199,7 @@ export default function Navigation() {
         <Link
           to="/alerts"
           className={`nav-link ${isActive('/alerts') ? 'active' : ''}`}
-          style={{ position: 'relative', marginLeft: 'auto' }}
+          style={{ position: 'relative' }}
         >
           Alerts
           {alertCount > 0 && (
@@ -207,9 +208,19 @@ export default function Navigation() {
             </span>
           )}
         </Link>
+
+        {/* Preferences */}
+        <button
+          className="nav-link"
+          onClick={() => setShowPreferences(true)}
+          style={{ marginLeft: 'auto' }}
+        >
+          ⚙️ Settings
+        </button>
       </nav>
       
       {showAlertPanel && <AlertPanel onClose={() => setShowAlertPanel(false)} />}
+      {showPreferences && <PreferencesPanel onClose={() => setShowPreferences(false)} />}
     </>
   )
 }

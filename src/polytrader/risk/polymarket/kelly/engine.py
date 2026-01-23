@@ -198,10 +198,27 @@ class KellyBetSizingEngine(BetSizingEngine):
                 win_prob = max(0.0, min(1.0, win_prob))
             
             # Calibrate probability (strategy_name already set above)
+            logger.debug(
+                "calibrating_probability",
+                strategy_name=strategy_name,
+                raw_probability=win_prob,
+                strategy_confidence=request.strategy_confidence,
+                win_probability_provided=request.win_probability is not None,
+            )
+            
             calibrated = self.probability_calibrator.calibrate(
                 strategy_name=strategy_name,
                 raw_probability=win_prob,
                 strategy_confidence=request.strategy_confidence,
+            )
+            
+            logger.debug(
+                "probability_calibrated",
+                strategy_name=strategy_name,
+                raw_probability=win_prob,
+                calibrated_probability=calibrated.probability,
+                uncertainty=calibrated.uncertainty,
+                sample_size=calibrated.sample_size,
             )
             
             # Record entry for CLV tracking
@@ -344,6 +361,16 @@ class KellyBetSizingEngine(BetSizingEngine):
                 final_fraction = float(constraint_result.adjusted_fractions[bet_index])
             else:
                 final_fraction = scaled_fraction
+            
+            logger.debug(
+                "position_size_calculation",
+                market_id=market.id,
+                outcome_id=signal.outcome_id,
+                kelly_fraction=kelly_fraction,
+                scaled_fraction=scaled_fraction,
+                final_fraction=final_fraction,
+                constraint_violations=len(constraint_result.violations),
+            )
             
             # Agent 11: Portfolio variance check
             # Calculate portfolio variance with proposed position

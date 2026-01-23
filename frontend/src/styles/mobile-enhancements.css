@@ -1,0 +1,87 @@
+/**
+ * Mobile & Tablet Enhancements
+ * Additional responsive optimizations for touch devices
+ */
+
+/* Touch-friendly targets */
+@media (max-width: 768px) {
+  /* Ensure all interactive elements are at least 44x44px for touch */
+  button,
+  .btn-primary,
+  .btn-secondary,
+  .nav-link,
+  .quick-action-button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0.75rem 1rem;
+  }
+
+  /* Larger tap targets for mobile */
+  .metric-card.clickable,
+  .opportunity-item,
+  .signal-item,
+  .market-item {
+    padding: 1rem;
+    min-height: 60px;
+  }
+
+  /* Stack navigation vertically on mobile */
+  .nav-new {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .nav-section {
+    width: 100%;
+  }
+
+  /* Full-width forms on mobile */
+  .config-field input,
+  .config-field select,
+  .config-field textarea {
+    width: 100%;
+    font-size: 16px; /* Prevents zoom on iOS */
+  }
+
+  /* Simplified charts on mobile */
+  .chart-container {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Stack metric cards */
+  .metrics-grid,
+  .attribution-summary,
+  .scanner-stats {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Hide less critical info on mobile */
+  .detail-value,
+  .annotation-meta {
+    font-size: 0.75rem;
+  }
+}
+
+/* Tablet optimizations */
+@media (min-width: 769px) and (max-width: 1024px) {
+  .metrics-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .command-center-grid,
+  .trading-center-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Landscape mobile */
+@media (max-width: 768px) and (orientation: landscape) {
+  .header {
+    padding: 0.5rem 1rem;
+  }
+
+  .main {
+    padding: 1rem;
+  }
+}

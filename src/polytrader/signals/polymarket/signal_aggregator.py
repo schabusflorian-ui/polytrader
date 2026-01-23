@@ -130,12 +130,14 @@ class SignalAggregator:
             if aggregated:
                 aggregated_signals.append(aggregated)
         
-        logger.debug(
+        logger.info(
             "signals_aggregated",
             input_results=len(results),
+            input_signals=sum(len(r.signals) for r in results if r.signals),
             output_signals=len(aggregated_signals),
             method=self.method.value,
             orderbook_enhanced=orderbook_signals is not None,
+            min_confidence=min_confidence,
         )
         
         return aggregated_signals

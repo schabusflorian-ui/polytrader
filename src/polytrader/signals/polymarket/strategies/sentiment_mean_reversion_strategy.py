@@ -55,10 +55,10 @@ class SentimentMeanReversionStrategy(BaseStrategy):
     def __init__(
         self,
         lookback_period: int = 20,
-        std_multiplier: float = 2.0,
-        min_z_score: float = 1.5,
+        std_multiplier: float = 1.5,  # More permissive (was 2.0, then 1.8)
+        min_z_score: float = 1.0,  # More permissive (was 1.5, then 1.3)
         min_sentiment_divergence: float = 0.2,
-        require_sentiment_alignment: bool = True,
+        require_sentiment_alignment: bool = False,  # Make optional by default
         use_orderbook_pressure: bool = True,
         min_liquidity: Decimal = Decimal("5000"),
     ):
@@ -146,33 +146,66 @@ class SentimentMeanReversionStrategy(BaseStrategy):
         
         current_price, mean_val, std_val, upper_band, lower_band, z_score = bb_result
         
-        # Check if price is outside bands
-        if not (current_price < lower_band or current_price > upper_band):
+        # Simplified, more permissive logic: Use Z-score as primary filter
+        # Price outside bands: Very permissive (0.4)
+        # Price within bands: Moderate threshold (0.6)
+        # This allows mean reversion signals when price deviates from mean
+        
+        price_outside_bands = (current_price < lower_band or current_price > upper_band)
+        
+        # Determine minimum Z-score required
+        # Slightly raised to maintain quality while still generating signals
+        if price_outside_bands:
+            # Price outside bands - permissive (0.5 std devs from mean, was 0.4)
+            min_z_required = 0.5
+        else:
+            # Price within bands - moderate threshold (0.7, was 0.6)
+            # This allows signals when price is meaningfully away from mean
+            min_z_required = 0.7
+        
+        # Quality check: Don't allow signals with very weak Z-scores (< 0.3)
+        # This prevents "stupid bets" on markets with no meaningful deviation
+        if abs(z_score) < 0.3:
             return self._empty_result(
-                "price_within_bands",
+                "z_score_too_weak",
+                metadata={
+                    "z_score": z_score,
+                    "min_z_required": 0.3,
+                    "note": "preventing_weak_signals",
+                }
+            )
+        
+        if abs(z_score) < min_z_required:
+            return self._empty_result(
+                "z_score_below_threshold",
                 metadata={
                     "current_price": current_price,
                     "upper_band": upper_band,
                     "lower_band": lower_band,
+                    "z_score": z_score,
+                    "min_z_required": min_z_required,
+                    "price_outside_bands": price_outside_bands,
                 }
             )
         
-        # Check Z-score threshold
-        if abs(z_score) < self.min_z_score:
-            return self._empty_result(
-                "z_score_below_threshold",
-                metadata={"z_score": z_score, "threshold": self.min_z_score}
-            )
-        
         # Determine technical direction
-        if current_price < lower_band:
-            # Oversold = LONG
+        # Use Z-score to determine direction (more reliable than band position)
+        if z_score < 0:
+            # Negative Z-score = below mean = oversold = LONG
             technical_direction = SignalDirection.LONG
-            deviation = (lower_band - current_price) / std_val
+            if current_price < lower_band:
+                deviation = (lower_band - current_price) / std_val
+            else:
+                # Price within bands but below mean - use distance to mean
+                deviation = abs(z_score) / self.std_multiplier
         else:
-            # Overbought = SHORT
+            # Positive Z-score = above mean = overbought = SHORT
             technical_direction = SignalDirection.SHORT
-            deviation = (current_price - upper_band) / std_val
+            if current_price > upper_band:
+                deviation = (current_price - upper_band) / std_val
+            else:
+                # Price within bands but above mean - use distance to mean
+                deviation = abs(z_score) / self.std_multiplier
         
         # Check sentiment alignment
         sentiment_data = self._get_sentiment_divergence(market_data)
@@ -191,15 +224,27 @@ class SentimentMeanReversionStrategy(BaseStrategy):
                 sentiment_aligns = sentiment_divergence <= -self.min_sentiment_divergence
         
         # If alignment required but not met, skip
-        if self.require_sentiment_alignment and not sentiment_aligns:
-            return self._empty_result(
-                "sentiment_not_aligned",
-                metadata={
-                    "technical_direction": technical_direction.value,
-                    "sentiment_divergence": sentiment_divergence,
-                    "min_divergence": self.min_sentiment_divergence,
-                }
-            )
+        # BUT: If sentiment data unavailable, allow technical-only signal with lower confidence
+        if self.require_sentiment_alignment:
+            if sentiment_data is None:
+                # No sentiment data available - allow technical signal but reduce confidence
+                logger.debug(
+                    "no_sentiment_data_technical_only",
+                    market_id=market.id,
+                    z_score=z_score,
+                )
+                # Reduce confidence by 30% for technical-only signals
+                confidence = base_confidence * 0.7
+            elif not sentiment_aligns:
+                # Sentiment data available but doesn't align - skip
+                return self._empty_result(
+                    "sentiment_not_aligned",
+                    metadata={
+                        "technical_direction": technical_direction.value,
+                        "sentiment_divergence": sentiment_divergence,
+                        "min_divergence": self.min_sentiment_divergence,
+                    }
+                )
         
         # Calculate strength (normalized deviation)
         strength = min(1.0, deviation / self.std_multiplier)
