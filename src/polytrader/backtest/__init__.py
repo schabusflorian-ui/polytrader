@@ -55,6 +55,96 @@ from polytrader.backtest.agent_performance_tracker import (
 )
 from polytrader.backtest.agent_risk_assessor import AgentRiskAssessor, AgentRiskProfile
 
+# Factor analysis components
+from polytrader.backtest.factor_ic_analyzer import (
+    FactorICAnalyzer,
+    FactorICReport,
+    FactorICResult,
+    FactorDecayReport,
+    FactorDecayResult,
+    DecayFitDiagnostics,
+    CategoryICReport,
+    CategoryICResult,
+    RegimeICReport,
+    RegimeICResult,
+    FactorTurnoverReport,
+    FactorTurnoverResult,
+)
+from polytrader.backtest.factor_interaction_analyzer import (
+    FactorInteractionAnalyzer,
+    FactorInteractionReport,
+    FactorInteraction,
+    CompositeICResult,
+)
+from polytrader.backtest.alpha_decomposition import (
+    AlphaDecomposer,
+    AlphaDecomposition,
+    AlphaDecompositionReport,
+    FactorBeta,
+)
+from polytrader.backtest.factor_discovery import (
+    FactorDiscovery,
+    FactorDiscoveryReport,
+    FactorDiscoveryResult,
+)
+
+# New HF-grade infrastructure components
+from polytrader.backtest.stratified_sampler import (
+    StratifiedSampler,
+    StratificationReport,
+    TemporalReport,
+    calculate_minimum_sample_size,
+)
+from polytrader.backtest.bootstrap_analyzer import (
+    BootstrapAnalyzer,
+    BootstrapResult,
+    BootstrapComparison,
+)
+from polytrader.backtest.multiple_comparison import (
+    MultipleComparisonCorrector,
+    CorrectionResult,
+    PermutationTestResult,
+    RealityCheckResult,
+)
+from polytrader.backtest.nested_cv import (
+    NestedCrossValidator,
+    NestedCVResult,
+    PurgedKFoldCV,
+    PurgedKFoldResult,
+    CVFold,
+    WalkForwardFold,
+)
+from polytrader.backtest.signal_decay_tracker import (
+    SignalDecayTracker,
+    DecayMetrics,
+    ICTimeSeries,
+    SignalHealthReport,
+)
+from polytrader.backtest.tca import (
+    TransactionCostAnalyzer,
+    TCAReport,
+    TradeExecutionCost,
+    ShortfallDecomposition,
+)
+from polytrader.backtest.capacity_analyzer import (
+    CapacityAnalyzer,
+    CapacityMetrics,
+    CapacityReport,
+    MarketImpactCurve,
+)
+from polytrader.backtest.antifragility import (
+    AntifragilityTester,
+    AntifragilityMetrics,
+    PayoffAsymmetry,
+    StressTestResult,
+)
+from polytrader.backtest.alpha_decomposition import (
+    AlphaDecomposer,
+    AlphaDecomposition,
+    AlphaDecompositionReport,
+    FactorBeta,
+)
+
 __all__ = [
     "BacktestEngine",
     "BacktestConfig",
@@ -113,4 +203,81 @@ __all__ = [
     "AgentComparison",
     "AgentRiskAssessor",
     "AgentRiskProfile",
+    # New HF-grade infrastructure
+    "StratifiedSampler",
+    "StratificationReport",
+    "TemporalReport",
+    "calculate_minimum_sample_size",
+    "BootstrapAnalyzer",
+    "BootstrapResult",
+    "BootstrapComparison",
+    "MultipleComparisonCorrector",
+    "CorrectionResult",
+    "PermutationTestResult",
+    "RealityCheckResult",
+    "NestedCrossValidator",
+    "NestedCVResult",
+    "PurgedKFoldCV",
+    "PurgedKFoldResult",
+    "CVFold",
+    "WalkForwardFold",
+    "SignalDecayTracker",
+    "DecayMetrics",
+    "ICTimeSeries",
+    "SignalHealthReport",
+    "TransactionCostAnalyzer",
+    "TCAReport",
+    "TradeExecutionCost",
+    "ShortfallDecomposition",
+    "CapacityAnalyzer",
+    "CapacityMetrics",
+    "CapacityReport",
+    "MarketImpactCurve",
+    "AntifragilityTester",
+    "AntifragilityMetrics",
+    "PayoffAsymmetry",
+    "StressTestResult",
+    "AlphaDecomposer",
+    "AlphaDecomposition",
+    "AlphaDecompositionReport",
+    "FactorBeta",
+    # Kelly optimization
+    "KellyBacktestOptimizer",
+    "BaseFractionOptimizationResult",
+    "CalibrationAlphaOptimizationResult",
+    "RegimeKellyOptimizationResult",
+    "CorrelationAnalysisResult",
+    "ProbabilityCalibrationValidator",
+    "CalibrationReport",
+    "BinCalibrationResult",
+    "EdgeEstimationAccuracyTracker",
+    "EdgeAccuracyReport",
+    "BiasAnalysis",
+    "HistoricalBetLoader",
+    "HistoricalBet",
+    "KellyReportGenerator",
+    # Factor analysis
+    "FactorICAnalyzer",
+    "FactorICReport",
+    "FactorICResult",
+    "FactorDecayReport",
+    "FactorDecayResult",
+    "DecayFitDiagnostics",
+    "CategoryICReport",
+    "CategoryICResult",
+    "RegimeICReport",
+    "RegimeICResult",
+    "FactorTurnoverReport",
+    "FactorTurnoverResult",
+    "FactorInteractionAnalyzer",
+    "FactorInteractionReport",
+    "FactorInteraction",
+    "CompositeICResult",
+    "AlphaDecomposer",
+    "AlphaDecomposition",
+    "AlphaDecompositionReport",
+    "FactorBeta",
+    "FactorDiscovery",
+    "FactorDiscoveryReport",
+    "FactorDiscoveryResult",
 ]
