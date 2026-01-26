@@ -418,21 +418,133 @@ class FactorCalculator:
         Calculate time-to-close factor: log(days_until_close).
         
         Higher values indicate markets with longer time horizons.
-        Returns None for markets without end_date or already closed.
-        """
-        if market.end_date is None:
-            return None
         
-        # Remove timezone info if present for comparison
-        end_date = market.end_date.replace(tzinfo=None) if market.end_date.tzinfo else market.end_date
+        Fallback logic:
+        1. Use end_date if available
+        2. Fall back to resolution_date if market is resolved
+        3. Estimate from market description (look for date patterns)
+        4. Return None only if no date info available
+        
+        Returns:
+            log(days) factor or None if indeterminate
+        """
+        # Remove timezone for consistent comparison
         ref_date = reference_date.replace(tzinfo=None) if reference_date.tzinfo else reference_date
         
-        days_until_close = (end_date - ref_date).total_seconds() / 86400
+        target_date = None
         
+        # Priority 1: Use end_date
+        if market.end_date is not None:
+            target_date = market.end_date
+            target_date = target_date.replace(tzinfo=None) if target_date.tzinfo else target_date
+        
+        # Priority 2: Use resolution_date (for already resolved markets)
+        elif hasattr(market, 'resolution_date') and market.resolution_date is not None:
+            target_date = market.resolution_date
+            target_date = target_date.replace(tzinfo=None) if target_date.tzinfo else target_date
+        
+        # Priority 3: Try to extract date from market question/description
+        if target_date is None:
+            target_date = self._extract_date_from_market_text(market)
+        
+        # If still no date, return a default based on market type
+        if target_date is None:
+            # Default estimate based on category
+            category = (market.category or "").lower()
+            if "daily" in category or "today" in (market.question or "").lower():
+                # Short-term market estimate
+                return float(np.log(1))  # log(1 day) = 0
+            elif "weekly" in category or "week" in (market.question or "").lower():
+                return float(np.log(7))  # ~1.95
+            elif "monthly" in category:
+                return float(np.log(30))  # ~3.4
+            elif "election" in category or "2024" in (market.question or "") or "2025" in (market.question or ""):
+                # Election markets tend to be longer term
+                return float(np.log(180))  # ~5.2
+            else:
+                # Generic medium-term default
+                return float(np.log(30))  # ~3.4
+        
+        # Calculate days until target
+        days_until_close = (target_date - ref_date).total_seconds() / 86400
+        
+        # For already closed/resolved markets, return 0 (log(1) = 0)
         if days_until_close <= 0:
-            return None  # Market already closed
+            # Market already closed - use small positive value
+            return float(np.log(1))  # 0
+        
+        # Cap extremely long horizons (>5 years is probably data error)
+        days_until_close = min(days_until_close, 1825)  # 5 years max
         
         return float(np.log(max(days_until_close, 1)))
+    
+    def _extract_date_from_market_text(
+        self,
+        market: MarketModel
+    ) -> Optional[datetime]:
+        """
+        Try to extract target date from market question or description.
+        
+        Looks for patterns like:
+        - "by December 31, 2024"
+        - "before Jan 1 2025"
+        - "in 2024"
+        - "Q4 2024"
+        
+        Returns:
+            Extracted datetime or None
+        """
+        import re
+        from datetime import datetime
+        
+        text = f"{market.question or ''} {market.description or ''}".lower()
+        
+        # Pattern 1: Full date like "December 31, 2024" or "Jan 1 2025"
+        month_pattern = r'(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+(\d{1,2}),?\s+(\d{4})'
+        match = re.search(month_pattern, text)
+        if match:
+            try:
+                month_str, day, year = match.groups()
+                month_map = {
+                    'january': 1, 'jan': 1, 'february': 2, 'feb': 2,
+                    'march': 3, 'mar': 3, 'april': 4, 'apr': 4,
+                    'may': 5, 'june': 6, 'jun': 6,
+                    'july': 7, 'jul': 7, 'august': 8, 'aug': 8,
+                    'september': 9, 'sep': 9, 'october': 10, 'oct': 10,
+                    'november': 11, 'nov': 11, 'december': 12, 'dec': 12
+                }
+                month = month_map.get(month_str, 1)
+                return datetime(int(year), month, int(day))
+            except (ValueError, KeyError):
+                pass
+        
+        # Pattern 2: Quarter like "Q4 2024"
+        quarter_pattern = r'q([1-4])\s*(\d{4})'
+        match = re.search(quarter_pattern, text)
+        if match:
+            try:
+                quarter, year = match.groups()
+                # End of quarter
+                quarter_end_months = {1: 3, 2: 6, 3: 9, 4: 12}
+                month = quarter_end_months[int(quarter)]
+                day = 31 if month in [3, 12] else 30
+                return datetime(int(year), month, day)
+            except (ValueError, KeyError):
+                pass
+        
+        # Pattern 3: Just year like "in 2025"
+        year_pattern = r'(?:in|by|before|during)\s+(\d{4})'
+        match = re.search(year_pattern, text)
+        if match:
+            try:
+                year = int(match.group(1))
+                if 2020 <= year <= 2030:
+                    # Assume end of year
+                    return datetime(year, 12, 31)
+            except ValueError:
+                pass
+        
+        return None
 
     def _calculate_category_factors(self, market: MarketModel) -> tuple[float, float, float]:
         """
@@ -1127,7 +1239,7 @@ class FactorCalculator:
                 JOIN markets m ON mfs.market_id = m.id
                 WHERE m.category = :category
                   AND mfs.momentum_factor IS NOT NULL
-                  AND mfs.timestamp > NOW() - INTERVAL '7 days'
+                  AND mfs.score_date > NOW() - INTERVAL '7 days'
             """)
             
             result = await self.session.execute(query, {"category": category})

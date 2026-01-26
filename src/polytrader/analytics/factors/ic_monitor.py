@@ -2,13 +2,17 @@
 IC Monitoring Service - Track factor IC performance over time.
 
 Monitors factor Information Coefficients and triggers alerts when they degrade.
+Includes auto-retirement logic for factors that consistently underperform.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Dict, Optional
+from typing import Dict, List, Optional
+from pathlib import Path
+import json
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,35 +21,316 @@ from polytrader.data.storage.models import MarketModel, OutcomeModel
 
 logger = get_logger(__name__)
 
+# Optional import for backtest integration
+try:
+    from polytrader.backtest.factor_ic_analyzer import FactorICAnalyzer
+    BACKTEST_AVAILABLE = True
+except ImportError:
+    BACKTEST_AVAILABLE = False
+    FactorICAnalyzer = None
+
+
+@dataclass
+class FactorRetirementStatus:
+    """Tracks a factor's retirement status and history."""
+    factor_name: str
+    consecutive_low_ic_weeks: int = 0
+    last_checked: Optional[datetime] = None
+    ic_history: List[float] = field(default_factory=list)
+    retired: bool = False
+    retirement_date: Optional[datetime] = None
+    retirement_reason: Optional[str] = None
+    original_weight: float = 0.0  # Weight before retirement
+
 
 class ICMonitor:
     """
     Monitor factor IC performance and trigger weight adjustments.
+    
+    Includes auto-retirement logic:
+    - Tracks consecutive weeks with IC < retirement_threshold
+    - After retirement_weeks consecutive low IC weeks, factor is retired
+    - Retired factors have weight set to 0
+    - Retirement decisions are logged and can be reversed
     """
     
-    def __init__(self, session: AsyncSession, alert_threshold: float = 0.20):
+    # Auto-retirement configuration
+    RETIREMENT_IC_THRESHOLD = 0.05  # IC below this is considered "dead"
+    RETIREMENT_WEEKS = 3  # Consecutive weeks before retirement
+    IC_HISTORY_LIMIT = 12  # Keep 12 weeks of IC history
+    RETIREMENT_STATE_FILE = "logs/factor_retirement_state.json"
+    
+    def __init__(
+        self,
+        session: AsyncSession,
+        alert_threshold: float = 0.20,
+        use_backtest_tools: bool = True,
+        enable_auto_retirement: bool = True,
+        retirement_ic_threshold: float = 0.05,
+        retirement_weeks: int = 3
+    ):
         """
         Initialize IC Monitor.
         
         Args:
             session: Database session
             alert_threshold: Alert if IC drops by this fraction (0.20 = 20%)
+            use_backtest_tools: If True, use FactorICAnalyzer for accurate IC calculation
+            enable_auto_retirement: If True, automatically retire factors with low IC
+            retirement_ic_threshold: IC threshold below which factor is considered dead
+            retirement_weeks: Consecutive weeks of low IC before retirement
         """
         self.session = session
         self.alert_threshold = alert_threshold
+        self.use_backtest_tools = use_backtest_tools and BACKTEST_AVAILABLE
+        self.enable_auto_retirement = enable_auto_retirement
+        self.retirement_ic_threshold = retirement_ic_threshold
+        self.retirement_weeks = retirement_weeks
+        
+        # Initialize backtest analyzer if available
+        if self.use_backtest_tools:
+            self.ic_analyzer = FactorICAnalyzer(session)
+            logger.info("ic_monitor_using_backtest_tools")
+        else:
+            self.ic_analyzer = None
+            if use_backtest_tools:
+                logger.warning("backtest_tools_not_available_falling_back_to_simple")
         
         # Baseline ICs from 910-market validation (Jan 2026)
         self.baseline_ics = {
-            'momentum': 0.491,
-            'liquidity': -0.170,
-            'volume': 0.113
+            'momentum_factor': 0.491,
+            'liquidity_factor': -0.170,
+            'volume_factor': 0.113
         }
+        
+        # Retirement tracking
+        self.retirement_status: Dict[str, FactorRetirementStatus] = {}
+        self._load_retirement_state()
         
         logger.info(
             "ic_monitor_initialized",
             alert_threshold=alert_threshold,
+            use_backtest_tools=self.use_backtest_tools,
+            enable_auto_retirement=enable_auto_retirement,
+            retirement_ic_threshold=retirement_ic_threshold,
+            retirement_weeks=retirement_weeks,
             baseline_ics=self.baseline_ics
         )
+    
+    def _load_retirement_state(self) -> None:
+        """Load retirement state from file."""
+        state_file = Path(self.RETIREMENT_STATE_FILE)
+        if state_file.exists():
+            try:
+                with open(state_file, "r") as f:
+                    state = json.load(f)
+                
+                for factor_name, data in state.items():
+                    self.retirement_status[factor_name] = FactorRetirementStatus(
+                        factor_name=factor_name,
+                        consecutive_low_ic_weeks=data.get("consecutive_low_ic_weeks", 0),
+                        last_checked=datetime.fromisoformat(data["last_checked"]) if data.get("last_checked") else None,
+                        ic_history=data.get("ic_history", []),
+                        retired=data.get("retired", False),
+                        retirement_date=datetime.fromisoformat(data["retirement_date"]) if data.get("retirement_date") else None,
+                        retirement_reason=data.get("retirement_reason"),
+                        original_weight=data.get("original_weight", 0.0),
+                    )
+                
+                logger.info("retirement_state_loaded", factors=len(self.retirement_status))
+            except Exception as e:
+                logger.warning("retirement_state_load_failed", error=str(e))
+    
+    def _save_retirement_state(self) -> None:
+        """Save retirement state to file."""
+        state_file = Path(self.RETIREMENT_STATE_FILE)
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        
+        try:
+            state = {}
+            for factor_name, status in self.retirement_status.items():
+                state[factor_name] = {
+                    "consecutive_low_ic_weeks": status.consecutive_low_ic_weeks,
+                    "last_checked": status.last_checked.isoformat() if status.last_checked else None,
+                    "ic_history": status.ic_history[-self.IC_HISTORY_LIMIT:],
+                    "retired": status.retired,
+                    "retirement_date": status.retirement_date.isoformat() if status.retirement_date else None,
+                    "retirement_reason": status.retirement_reason,
+                    "original_weight": status.original_weight,
+                }
+            
+            with open(state_file, "w") as f:
+                json.dump(state, f, indent=2)
+            
+            logger.debug("retirement_state_saved")
+        except Exception as e:
+            logger.error("retirement_state_save_failed", error=str(e))
+    
+    async def check_auto_retirement(
+        self,
+        factor_name: str,
+        current_ic: float,
+        current_weight: float = 0.0
+    ) -> Optional[FactorRetirementStatus]:
+        """
+        Check if a factor should be auto-retired based on IC history.
+        
+        Args:
+            factor_name: Name of the factor
+            current_ic: Current IC value
+            current_weight: Current weight in the factor model
+        
+        Returns:
+            FactorRetirementStatus if factor should be retired, None otherwise
+        """
+        if not self.enable_auto_retirement:
+            return None
+        
+        # Get or create retirement status
+        if factor_name not in self.retirement_status:
+            self.retirement_status[factor_name] = FactorRetirementStatus(
+                factor_name=factor_name,
+                original_weight=current_weight
+            )
+        
+        status = self.retirement_status[factor_name]
+        
+        # Skip if already retired
+        if status.retired:
+            logger.debug("factor_already_retired", factor=factor_name)
+            return status
+        
+        # Update IC history
+        status.ic_history.append(current_ic)
+        status.ic_history = status.ic_history[-self.IC_HISTORY_LIMIT:]
+        status.last_checked = datetime.utcnow()
+        
+        # Check if IC is below threshold (use absolute value for factors that can be negative)
+        is_low_ic = abs(current_ic) < self.retirement_ic_threshold
+        
+        if is_low_ic:
+            status.consecutive_low_ic_weeks += 1
+            logger.warning(
+                "factor_low_ic_detected",
+                factor=factor_name,
+                ic=current_ic,
+                consecutive_weeks=status.consecutive_low_ic_weeks,
+                threshold=self.retirement_ic_threshold,
+                weeks_to_retirement=max(0, self.retirement_weeks - status.consecutive_low_ic_weeks)
+            )
+            
+            # Check if factor should be retired
+            if status.consecutive_low_ic_weeks >= self.retirement_weeks:
+                status.retired = True
+                status.retirement_date = datetime.utcnow()
+                status.retirement_reason = (
+                    f"IC ({current_ic:.4f}) below threshold ({self.retirement_ic_threshold}) "
+                    f"for {status.consecutive_low_ic_weeks} consecutive weeks"
+                )
+                status.original_weight = current_weight
+                
+                logger.warning(
+                    "factor_auto_retired",
+                    factor=factor_name,
+                    ic=current_ic,
+                    reason=status.retirement_reason,
+                    ic_history=status.ic_history[-6:],
+                    original_weight=current_weight
+                )
+                
+                self._save_retirement_state()
+                return status
+        else:
+            # Reset consecutive counter if IC recovers
+            if status.consecutive_low_ic_weeks > 0:
+                logger.info(
+                    "factor_ic_recovered",
+                    factor=factor_name,
+                    ic=current_ic,
+                    previous_consecutive_weeks=status.consecutive_low_ic_weeks
+                )
+            status.consecutive_low_ic_weeks = 0
+        
+        self._save_retirement_state()
+        return None
+    
+    def reinstate_factor(self, factor_name: str) -> bool:
+        """
+        Reinstate a retired factor.
+        
+        Args:
+            factor_name: Name of the factor to reinstate
+        
+        Returns:
+            True if factor was reinstated, False otherwise
+        """
+        if factor_name not in self.retirement_status:
+            logger.warning("factor_not_found_for_reinstatement", factor=factor_name)
+            return False
+        
+        status = self.retirement_status[factor_name]
+        
+        if not status.retired:
+            logger.info("factor_not_retired", factor=factor_name)
+            return False
+        
+        status.retired = False
+        status.retirement_date = None
+        status.retirement_reason = None
+        status.consecutive_low_ic_weeks = 0
+        
+        logger.info(
+            "factor_reinstated",
+            factor=factor_name,
+            original_weight=status.original_weight,
+            ic_history=status.ic_history[-6:]
+        )
+        
+        self._save_retirement_state()
+        return True
+    
+    def get_retired_factors(self) -> List[str]:
+        """Get list of all retired factors."""
+        return [
+            name for name, status in self.retirement_status.items()
+            if status.retired
+        ]
+    
+    def get_retirement_report(self) -> Dict:
+        """
+        Generate a report of all factor retirement statuses.
+        
+        Returns:
+            Dictionary with retirement report data
+        """
+        report = {
+            "generated_at": datetime.utcnow().isoformat(),
+            "total_factors_tracked": len(self.retirement_status),
+            "retired_factors": [],
+            "at_risk_factors": [],  # Factors with consecutive low IC weeks
+            "healthy_factors": [],
+        }
+        
+        for name, status in self.retirement_status.items():
+            factor_data = {
+                "factor": name,
+                "consecutive_low_ic_weeks": status.consecutive_low_ic_weeks,
+                "last_checked": status.last_checked.isoformat() if status.last_checked else None,
+                "recent_ic_history": status.ic_history[-6:],
+            }
+            
+            if status.retired:
+                factor_data["retirement_date"] = status.retirement_date.isoformat() if status.retirement_date else None
+                factor_data["retirement_reason"] = status.retirement_reason
+                factor_data["original_weight"] = status.original_weight
+                report["retired_factors"].append(factor_data)
+            elif status.consecutive_low_ic_weeks > 0:
+                factor_data["weeks_to_retirement"] = self.retirement_weeks - status.consecutive_low_ic_weeks
+                report["at_risk_factors"].append(factor_data)
+            else:
+                report["healthy_factors"].append(factor_data)
+        
+        return report
     
     async def check_ic_drift(self, lookback_days: int = 30) -> Dict[str, float]:
         """
@@ -104,6 +389,11 @@ class ICMonitor:
         Returns:
             Dictionary of factor ICs
         """
+        # Use backtest tools if available for accurate IC calculation
+        if self.use_backtest_tools and self.ic_analyzer:
+            return await self._calculate_recent_ics_with_backtest_tools(lookback_days)
+        
+        # Fallback to simplified calculation
         from sqlalchemy import select
         
         cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
@@ -132,9 +422,7 @@ class ICMonitor:
             return {}
         
         # Calculate ICs (simplified - use basic correlation)
-        # In production, use the full IC calculation from calculate_factor_ic_comprehensive.py
-        
-        factor_values = {'momentum': [], 'liquidity': [], 'volume': []}
+        factor_values = {'momentum_factor': [], 'liquidity_factor': [], 'volume_factor': []}
         outcomes = []
         
         for market in recent_markets:
@@ -155,9 +443,9 @@ class ICMonitor:
             
             # Use market attributes as proxy factors
             # (Real implementation would use FactorCalculator)
-            factor_values['momentum'].append(float(market.volume_24h or 0))
-            factor_values['liquidity'].append(float(market.liquidity or 0))
-            factor_values['volume'].append(float(market.volume_total or 0))
+            factor_values['momentum_factor'].append(float(market.volume_24h or 0))
+            factor_values['liquidity_factor'].append(float(market.liquidity or 0))
+            factor_values['volume_factor'].append(float(market.volume_total or 0))
         
         if len(outcomes) < 20:
             return {}
@@ -169,6 +457,43 @@ class ICMonitor:
             ics[factor_name] = ic
         
         logger.info("recent_ics_calculated", ics=ics, sample_size=len(outcomes))
+        
+        return ics
+    
+    async def _calculate_recent_ics_with_backtest_tools(self, lookback_days: int) -> Dict[str, float]:
+        """
+        Calculate ICs using FactorICAnalyzer for accurate results.
+        
+        Args:
+            lookback_days: Number of days to look back
+        
+        Returns:
+            Dictionary of factor ICs
+        """
+        logger.info("calculating_ics_with_backtest_tools", lookback_days=lookback_days)
+        
+        # Calculate IC for key factors
+        factors_to_check = ['momentum_factor', 'liquidity_factor', 'volume_factor']
+        ics = {}
+        
+        try:
+            # Use FactorICAnalyzer to calculate ICs
+            ic_report = await self.ic_analyzer.calculate_factor_ic(
+                factors=factors_to_check,
+                lookforward_period="to_resolution",
+                min_markets=20,
+                reference_date=datetime.utcnow() - timedelta(days=lookback_days)
+            )
+            
+            # Extract ICs from report
+            for result in ic_report.factor_rankings:
+                ics[result.factor] = result.ic
+            
+            logger.info("ics_calculated_with_backtest_tools", ics=ics, sample_size=ic_report.total_markets)
+        except Exception as e:
+            logger.error("backtest_ic_calculation_failed", error=str(e), exc_info=True)
+            # Fallback to empty dict
+            ics = {}
         
         return ics
     

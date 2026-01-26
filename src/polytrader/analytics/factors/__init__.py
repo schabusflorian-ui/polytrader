@@ -65,9 +65,25 @@ from polytrader.analytics.factors.leaderboard_verifier import (
 # )
 
 # Dynamic Weight Adjustment System
-from polytrader.analytics.factors.ic_monitor import ICMonitor
+from polytrader.analytics.factors.ic_monitor import ICMonitor, FactorRetirementStatus
 from polytrader.analytics.factors.weight_optimizer import FactorWeightOptimizer
 from polytrader.analytics.factors.regime_detector import MarketRegimeDetector
+
+# Factor Interactions
+from polytrader.analytics.factors.factor_interactions import (
+    FactorInteractionGenerator,
+    InteractionFactors,
+    generate_all_interactions_for_market,
+)
+
+# Factor Dashboard
+from polytrader.analytics.factors.factor_dashboard import (
+    FactorDashboard,
+    DashboardData,
+    FactorStatus,
+    FactorAlert,
+    generate_dashboard_json,
+)
 
 __all__ = [
     # Core
@@ -91,6 +107,17 @@ __all__ = [
     # "handle_market_resolution",
     # Dynamic Weight Adjustment
     "ICMonitor",
+    "FactorRetirementStatus",
     "FactorWeightOptimizer",
     "MarketRegimeDetector",
+    # Factor Interactions
+    "FactorInteractionGenerator",
+    "InteractionFactors",
+    "generate_all_interactions_for_market",
+    # Factor Dashboard
+    "FactorDashboard",
+    "DashboardData",
+    "FactorStatus",
+    "FactorAlert",
+    "generate_dashboard_json",
 ]
