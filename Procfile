@@ -5,13 +5,11 @@
 # and set the start command to the corresponding line below.
 
 # API Server - Web service with health checks (exposed to internet)
-# This runs migrations on startup and serves the API
-api: python deployment/railway/run-migrations.py && uvicorn polytrader.api.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1
+# This runs database bootstrap on startup and serves the API
+api: python deployment/railway/bootstrap-database.py && uvicorn polytrader.api.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1
 
 # Trading Loop - Background worker for signal generation and trade execution
-# Uses startup script that runs migrations first
-trading: bash scripts/railway/start-trading.sh
+trading: python deployment/railway/bootstrap-database.py && python -m polytrader.orchestration.trading_loop
 
 # Data Collection - Background worker for OHLCV, orderbook, and market discovery
-# Uses startup script that runs migrations first  
-collection: bash scripts/railway/start-collection.sh
+collection: python deployment/railway/bootstrap-database.py && python scripts/core/start/start_unified_collection.py --ohlcv-limit 200 --orderbook-limit 100 --ohlcv-interval 5 --orderbook-interval 300
