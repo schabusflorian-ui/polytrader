@@ -16,6 +16,13 @@ from polytrader.analytics.factors.regression_engine import FactorRegressionEngin
 from polytrader.analytics.factors.strategy_selector import FactorBasedStrategySelector
 from polytrader.data.storage.models import MarketModel, OutcomeModel, OHLCVBarModel
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 
 pytestmark = pytest.mark.integration
 

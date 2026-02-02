@@ -3,6 +3,11 @@ Tests for Kelly criterion integration in backtesting.
 """
 
 import pytest
+
+from tests.backtest.conftest import requires_postgres_compatible_db
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
 from datetime import datetime, timedelta
 from decimal import Decimal
 

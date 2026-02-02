@@ -134,6 +134,9 @@ class NewTraderDetector:
         # Pending profiling queue
         self.pending_candidates: Dict[str, NewTraderCandidate] = {}
         
+        # Fresh wallet alerter (lazy loaded)
+        self._alerter = None
+        
         # Statistics
         self.stats = {
             'polls_completed': 0,
@@ -309,6 +312,16 @@ class NewTraderDetector:
                         size=float(trade.size_usd),
                         queued_for_immediate_profiling=True,
                     )
+                    
+                    # Generate fresh wallet alert
+                    await self._generate_alert(
+                        address=address,
+                        trade_size=trade.size_usd,
+                        market_id=trade.market_id,
+                        outcome_id=trade.outcome_id,
+                        trade_price=trade.price,
+                        trade_timestamp=trade.timestamp,
+                    )
             
             else:
                 # Known address - update candidate if pending
@@ -429,6 +442,16 @@ class NewTraderDetector:
                             "high_value_realtime_trade",
                             address=address[:10] + "...",
                             size=float(trade.size_usd),
+                        )
+                        
+                        # Generate fresh wallet alert
+                        await self._generate_alert(
+                            address=address,
+                            trade_size=trade.size_usd,
+                            market_id=trade.market_id,
+                            outcome_id=trade.outcome_id,
+                            trade_price=trade.price,
+                            trade_timestamp=trade.timestamp,
                         )
                 
                 else:
@@ -885,6 +908,42 @@ class NewTraderDetector:
     def on_profile_complete(self, callback: Callable[[NewTraderCandidate], Any]) -> None:
         """Register callback for completed profiles."""
         self._on_profile_complete_callbacks.append(callback)
+    
+    # Alert generation
+    
+    async def _get_alerter(self):
+        """Get or create the fresh wallet alerter."""
+        if self._alerter is None:
+            try:
+                from polytrader.analytics.fresh_wallet_alerter import FreshWalletAlerter
+                self._alerter = FreshWalletAlerter(self.session, broadcast_alerts=True)
+            except Exception as e:
+                self.logger.debug("alerter_init_failed", error=str(e))
+        return self._alerter
+    
+    async def _generate_alert(
+        self,
+        address: str,
+        trade_size: Decimal,
+        market_id: Optional[str] = None,
+        outcome_id: Optional[str] = None,
+        trade_price: Optional[float] = None,
+        trade_timestamp: Optional[datetime] = None,
+    ) -> None:
+        """Generate a fresh wallet alert for a new trader."""
+        try:
+            alerter = await self._get_alerter()
+            if alerter:
+                await alerter.evaluate_new_trader(
+                    address=address,
+                    first_trade_size=trade_size,
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    trade_price=trade_price,
+                    trade_timestamp=trade_timestamp,
+                )
+        except Exception as e:
+            self.logger.debug("generate_alert_failed", error=str(e))
     
     # Status and reporting
     
