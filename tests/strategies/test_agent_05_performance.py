@@ -20,9 +20,8 @@ from polytrader.signals.polymarket.strategies.temporal_pattern_strategy import T
 from polytrader.signals.polymarket.strategies.optimal_timing_strategy import OptimalTimingStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
-from polytrader.core.models_polymarket import Market, Outcome
+from polytrader.core.models_polymarket import Market, Outcome, MarketStatus
 from polytrader.core.models import OHLCVBar
-from polytrader.core.types import MarketStatus
 
 
 class TestExecutionSpeed:

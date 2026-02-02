@@ -2,11 +2,15 @@
 Unit tests for AccountService.
 
 Tests account management, cash updates, equity calculations, and error handling.
+
+NOTE: These tests require a PostgreSQL database with the 'polytrader_test' role.
+They are skipped if the database connection fails.
 """
 
 from __future__ import annotations
 
 from decimal import Decimal
+import os
 
 import pytest
 
@@ -17,9 +21,31 @@ from polytrader.core.types import OrderSide
 from polytrader.data.storage import Database, get_database
 
 
+def _can_connect_to_test_db() -> bool:
+    """Check if we can connect to the test database."""
+    try:
+        from polytrader.core.config import get_settings
+        settings = get_settings()
+        test_url = settings.database_url.replace("polytrader", "polytrader_test")
+        db = Database(test_url, echo=False)
+        # Try to connect
+        with db.session() as session:
+            session.execute("SELECT 1")
+        return True
+    except Exception:
+        return False
+
+
+# Skip all tests in this module if test database is unavailable
+pytestmark = pytest.mark.skipif(
+    not _can_connect_to_test_db(),
+    reason="PostgreSQL test database (polytrader_test role) not available"
+)
+
+
 @pytest.fixture
 def test_database():
-    """Create test database."""
+    """Create test database using PostgreSQL."""
     from polytrader.data.storage import Database
     from polytrader.core.config import get_settings
 
