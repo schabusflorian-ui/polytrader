@@ -195,8 +195,21 @@ def run_migrations():
             """))
             conn.commit()
             
-            # Get already applied migrations
-            result = conn.execute(text("SELECT filename FROM _migrations WHERE status = 'applied'"))
+            # Add status column if it doesn't exist (for older table versions)
+            try:
+                conn.execute(text("""
+                    ALTER TABLE _migrations ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'applied'
+                """))
+                conn.commit()
+            except Exception:
+                pass  # Column might already exist
+            
+            # Get already applied migrations (handle both old and new schema)
+            try:
+                result = conn.execute(text("SELECT filename FROM _migrations WHERE status = 'applied'"))
+            except Exception:
+                # Fallback for old schema without status column
+                result = conn.execute(text("SELECT filename FROM _migrations"))
             applied = {row[0] for row in result}
         
         # Run pending migrations
