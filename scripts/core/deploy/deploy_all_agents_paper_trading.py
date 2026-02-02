@@ -356,49 +356,48 @@ class PaperTradingOrchestrator:
                             market_data.latest_price = float(mock_market.outcomes[0].get("price", 0.5))
                         
                         # PHASE 1 FIX: Load OHLCV for timing (Agent 05) and technical (Agent 10) strategies.
-                        # Repository requires both market_id and outcome_id to return bars.
+                        # DB-first; if missing, on-demand fetch from Polymarket Data-API (see scripts/core/ohlcv_provider.py).
                         try:
                             import pandas as pd
-                            from polytrader.data.storage.repositories.ohlcv_repository import OHLCVBarRepository
                             from polytrader.core.types import Timeframe
 
                             primary_outcome_id = None
                             if mock_market.outcomes:
-                                # Use first outcome's id (CLOB token id / outcome id in DB)
                                 primary_outcome_id = str(mock_market.outcomes[0].get("id", "")) if isinstance(mock_market.outcomes[0], dict) else str(getattr(mock_market.outcomes[0], "id", ""))
-                            with self.database.session() as session:
-                                ohlcv_repo = OHLCVBarRepository(session)
-                                recent_bars = []
-                                if primary_outcome_id:
-                                    recent_bars = ohlcv_repo.get_recent(
-                                        market_id=mock_market.id,
-                                        outcome_id=primary_outcome_id,
-                                        timeframe=Timeframe.HOUR_1,
-                                        limit=100,
-                                    )
-                            if recent_bars:
-                                # Strategies expect a DataFrame with timestamp, open, high, low, close, volume
-                                rows = []
-                                ohlcv_bars_list = []  # Bar-like objects for time_decay/temporal/optimal_timing
-                                for b in recent_bars:
-                                    ts = getattr(b, "timestamp", None) or (b.get("timestamp") if isinstance(b, dict) else None)
-                                    o = float(getattr(b, "open", 0) or (b.get("open", 0) if isinstance(b, dict) else 0))
-                                    h = float(getattr(b, "high", 0) or (b.get("high", 0) if isinstance(b, dict) else 0))
-                                    lo = float(getattr(b, "low", 0) or (b.get("low", 0) if isinstance(b, dict) else 0))
-                                    c = float(getattr(b, "close", 0) or (b.get("close", 0) if isinstance(b, dict) else 0))
-                                    v = float(getattr(b, "volume", 0) or (b.get("volume", 0) if isinstance(b, dict) else 0))
-                                    if ts is not None:
-                                        rows.append({"timestamp": ts, "open": o, "high": h, "low": lo, "close": c, "volume": v})
-                                        # Bar-like object for strategies that use ohlcv_bars (time_decay, temporal, optimal_timing)
-                                        bar = type("Bar", (), {"timestamp": ts, "open": o, "high": h, "low": lo, "close": c, "volume": v})()
-                                        ohlcv_bars_list.append(bar)
-                                if rows:
-                                    market_data.ohlcv = pd.DataFrame(rows).sort_values("timestamp").reset_index(drop=True)
-                                    market_data.ohlcv_bars = ohlcv_bars_list
-                                    market_data.latest_price = float(rows[-1]["close"])
+                            condition_id = market_dict.get("conditionId") or market_dict.get("condition_id")
+                            outcome_id_map = {}
+                            if mock_market.outcomes:
+                                for o in mock_market.outcomes:
+                                    name = o.get("name") if isinstance(o, dict) else getattr(o, "name", None)
+                                    oid = o.get("id") if isinstance(o, dict) else getattr(o, "id", None)
+                                    if name is not None and oid is not None:
+                                        outcome_id_map[str(name)] = str(oid)
+                            ohlcv_bars_list = []
+                            ohlcv_df = None
+                            if primary_outcome_id:
+                                # Ensure scripts dir on path for ohlcv_provider (project_root/scripts)
+                                _scripts_dir = Path(__file__).resolve().parent.parent.parent
+                                if str(_scripts_dir) not in sys.path:
+                                    sys.path.insert(0, str(_scripts_dir))
+                                from core.ohlcv_provider import load_ohlcv_for_market
+                                ohlcv_bars_list, ohlcv_df = await asyncio.to_thread(
+                                    load_ohlcv_for_market,
+                                    str(mock_market.id),
+                                    primary_outcome_id,
+                                    condition_id=condition_id,
+                                    outcome_id_map=outcome_id_map if outcome_id_map else None,
+                                    timeframe="1h",
+                                    limit=100,
+                                    database=self.database,
+                                    fetch_if_missing=True,
+                                    persist_if_fetched=True,
+                                )
+                            if ohlcv_bars_list and ohlcv_df is not None and len(ohlcv_df) > 0:
+                                market_data.ohlcv = ohlcv_df
+                                market_data.ohlcv_bars = ohlcv_bars_list
+                                market_data.latest_price = float(ohlcv_df["close"].iloc[-1])
                             else:
                                 # Fallback: minimal OHLCV from current outcome price so strategies see "some" data.
-                                # Strategies that need many bars will still no_signal; avoids all failing on None.
                                 latest = float(getattr(market_data, "latest_price", 0.5) or 0.5)
                                 ts = datetime.utcnow()
                                 bar = type("Bar", (), {"timestamp": ts, "open": latest, "high": latest, "low": latest, "close": latest, "volume": 0.0})()

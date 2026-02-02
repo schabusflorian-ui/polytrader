@@ -13,6 +13,13 @@ from polytrader.backtest.factor_interaction_analyzer import FactorInteractionAna
 from polytrader.backtest.alpha_decomposition import AlphaDecomposer
 from polytrader.backtest.factor_discovery import FactorDiscovery
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 
 @pytest.mark.asyncio
 async def test_factor_ic_calculation(session):

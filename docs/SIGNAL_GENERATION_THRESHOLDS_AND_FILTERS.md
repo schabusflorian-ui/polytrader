@@ -15,14 +15,13 @@ This doc explains **why paper trading (and the pipeline) often produces zero sig
 ### 1.2 `market_data.ohlcv` (DataFrame)
 
 - **Required by:** Value strategies (mean_reversion_value, momentum_value, time_decay_value), sentiment (sentiment_mean_reversion, contrarian, volatility_sentiment), technical_pattern, regime_adaptive_systematic, systematic_risk_parity, thorp_quantitative, clear_win_detection (fallback), tail_risk, statistical_arbitrage (optional for regime), and others.
-- **Set in deploy script:** Only when **OHLCV bars exist in the DB** for that market (from backfill). For most markets we never backfill, so `market_data.ohlcv` is `None`.
-- **Blocker:** **Most strategies that need OHLCV return empty** because we don’t have bars for most Gamma markets. Fix: backfill OHLCV for the markets you trade, or relax strategies to work without OHLCV where possible.
+- **Set in deploy script:** **Systemic solution:** DB-first, then **on-demand fetch** from Polymarket Data-API when DB has no bars (see `scripts/core/ohlcv_provider.py`). If Gamma returns `conditionId`/`condition_id`, the provider fetches trades, builds OHLCV, persists to DB, and returns them.
+- **Blocker (if no conditionId):** On-demand fetch is skipped when Gamma does not return conditionId; ensure Gamma API returns conditionId for paper-traded markets so on-demand fetch can run.
 
 ### 1.3 `market_data.ohlcv_bars` (list of bar-like objects)
 
 - **Required by:** **time_decay_strategy**, **temporal_pattern_strategy**, **optimal_timing_strategy** (Agent 05 timing strategies). They check `if not market_data.ohlcv_bars or len(market_data.ohlcv_bars) < 5` (or `< 10`) and use `market_data.ohlcv_bars[-1].close`, etc.
-- **Set in deploy script:** **No.** We set `market_data.ohlcv` (DataFrame) but never `market_data.ohlcv_bars` (list). So these three strategies **always** return empty in paper trading.
-- **Blocker:** **Critical.** Fix: when we have OHLCV rows, also build a list of bar-like objects (with `.timestamp`, `.close`, etc.) and set `market_data.ohlcv_bars`.
+- **Set in deploy script:** **Yes.** When OHLCV is loaded (from DB or OHLCV provider), we set both `market_data.ohlcv` (DataFrame) and `market_data.ohlcv_bars` (list of bar-like objects with `.timestamp`, `.open`, `.high`, `.low`, `.close`, `.volume`).
 
 ### 1.4 `market_data.latest_price`
 

@@ -1,0 +1,481 @@
+"""
+Fresh Wallet Alert System.
+
+Generates and manages alerts for suspicious fresh wallet activity.
+Integrates with the NewTraderDetector to automatically flag:
+- New wallets making large first trades
+- Fresh wallets with unusually high win rates
+- Coordinated fresh wallet activity (potential clusters)
+
+Usage:
+    alerter = FreshWalletAlerter(session)
+    
+    # Process a newly discovered trader
+    alert = await alerter.evaluate_new_trader(candidate)
+    
+    if alert:
+        print(f"ALERT: {alert.alert_type} - Score: {alert.suspicion_score}")
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Optional, List, Dict, Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from polytrader.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class FreshWalletAlert:
+    """An alert for suspicious fresh wallet activity."""
+    
+    # Identification
+    trader_address: str
+    market_id: Optional[str]
+    outcome_id: Optional[str]
+    
+    # Alert details
+    alert_type: str  # 'fresh_large_bet', 'niche_market_entry', 'high_conviction', 'cluster_member'
+    trade_size_usd: Decimal
+    trade_price: Optional[float]
+    wallet_age_hours: Optional[float]
+    
+    # Context
+    market_question: Optional[str]
+    market_category: Optional[str]
+    market_volume_24h: Optional[Decimal]
+    position_pct_of_liquidity: Optional[float]
+    
+    # Scoring
+    suspicion_score: float  # 0-1
+    confidence: float  # 0-1
+    contributing_factors: List[str]
+    
+    # Timestamps
+    trade_timestamp: datetime
+    created_at: datetime
+
+
+class FreshWalletAlerter:
+    """
+    System for generating and managing fresh wallet alerts.
+    
+    Evaluates new traders and generates alerts based on:
+    1. Trade size relative to wallet age
+    2. Market selection (niche vs mainstream)
+    3. Conviction level (position size vs portfolio)
+    4. Timing patterns
+    
+    Thresholds:
+        Large trade: > $5,000
+        Very large trade: > $25,000
+        Fresh wallet: < 168 hours (7 days)
+        Very fresh wallet: < 24 hours
+    """
+    
+    # Thresholds
+    LARGE_TRADE_USD = Decimal("5000")
+    VERY_LARGE_TRADE_USD = Decimal("25000")
+    FRESH_WALLET_HOURS = 168  # 7 days
+    VERY_FRESH_WALLET_HOURS = 24
+    
+    # Alert score weights
+    WEIGHTS = {
+        "trade_size": 0.30,
+        "wallet_age": 0.25,
+        "market_liquidity": 0.20,
+        "category_specialty": 0.15,
+        "timing": 0.10,
+    }
+    
+    def __init__(
+        self,
+        session: AsyncSession,
+        broadcast_alerts: bool = True,
+    ):
+        """
+        Initialize the alerter.
+        
+        Args:
+            session: Database session
+            broadcast_alerts: If True, broadcast alerts via WebSocket
+        """
+        self.session = session
+        self.broadcast_alerts = broadcast_alerts
+        
+        # Stats
+        self.stats = {
+            "traders_evaluated": 0,
+            "alerts_generated": 0,
+            "high_priority_alerts": 0,
+        }
+        
+        self.logger = logger
+    
+    async def evaluate_new_trader(
+        self,
+        address: str,
+        first_trade_size: Decimal,
+        market_id: Optional[str] = None,
+        outcome_id: Optional[str] = None,
+        trade_price: Optional[float] = None,
+        trade_timestamp: Optional[datetime] = None,
+    ) -> Optional[FreshWalletAlert]:
+        """
+        Evaluate a newly discovered trader for suspicious activity.
+        
+        Args:
+            address: Trader wallet address
+            first_trade_size: Size of first trade in USD
+            market_id: Market ID (token ID)
+            outcome_id: Outcome ID
+            trade_price: Trade price
+            trade_timestamp: When the trade occurred
+            
+        Returns:
+            FreshWalletAlert if suspicious, None otherwise
+        """
+        self.stats["traders_evaluated"] += 1
+        trade_timestamp = trade_timestamp or datetime.utcnow()
+        
+        # Skip if trade is too small
+        if first_trade_size < self.LARGE_TRADE_USD:
+            return None
+        
+        # Calculate suspicion factors
+        factors = []
+        scores = {}
+        
+        # 1. Trade size factor
+        trade_size_score = self._calculate_trade_size_score(first_trade_size)
+        scores["trade_size"] = trade_size_score
+        if first_trade_size >= self.VERY_LARGE_TRADE_USD:
+            factors.append(f"Very large first trade: ${float(first_trade_size):,.0f}")
+        else:
+            factors.append(f"Large first trade: ${float(first_trade_size):,.0f}")
+        
+        # 2. Wallet age factor (always fresh for new traders)
+        # Since this is a new trader, they're by definition fresh
+        wallet_age_hours = 0.0  # Just discovered
+        wallet_age_score = 1.0  # Maximum freshness
+        scores["wallet_age"] = wallet_age_score
+        factors.append("Brand new wallet (first trade detected)")
+        
+        # 3. Market liquidity factor (if market info available)
+        liquidity_score = 0.5  # Default
+        market_volume_24h = None
+        position_pct = None
+        
+        if market_id:
+            market_info = await self._get_market_info(market_id)
+            if market_info:
+                liquidity_score = self._calculate_liquidity_score(
+                    first_trade_size, 
+                    market_info.get("volume_24h"),
+                    market_info.get("liquidity")
+                )
+                market_volume_24h = market_info.get("volume_24h")
+                
+                if market_info.get("liquidity"):
+                    position_pct = float(first_trade_size) / float(market_info["liquidity"])
+                    if position_pct > 0.05:  # >5% of liquidity
+                        factors.append(f"Large position: {position_pct:.1%} of market liquidity")
+        
+        scores["market_liquidity"] = liquidity_score
+        
+        # 4. Category specialty factor (would need historical data)
+        # For new traders, we can't assess this yet
+        scores["category_specialty"] = 0.5  # Neutral
+        
+        # 5. Timing factor (is this near market close?)
+        timing_score = await self._calculate_timing_score(market_id, trade_timestamp)
+        scores["timing"] = timing_score
+        if timing_score > 0.7:
+            factors.append("Trade near market resolution")
+        
+        # Calculate overall suspicion score
+        suspicion_score = sum(
+            scores[factor] * weight 
+            for factor, weight in self.WEIGHTS.items()
+        )
+        
+        # Confidence based on available data
+        confidence = 0.7 if market_id else 0.5
+        
+        # Determine alert type
+        if first_trade_size >= self.VERY_LARGE_TRADE_USD:
+            alert_type = "high_conviction"
+        elif position_pct and position_pct > 0.10:
+            alert_type = "niche_market_entry"
+        else:
+            alert_type = "fresh_large_bet"
+        
+        # Get market context
+        market_question = None
+        market_category = None
+        if market_id:
+            market_info = await self._get_market_info(market_id)
+            if market_info:
+                market_question = market_info.get("question")
+                market_category = market_info.get("category")
+        
+        # Create alert
+        alert = FreshWalletAlert(
+            trader_address=address,
+            market_id=market_id,
+            outcome_id=outcome_id,
+            alert_type=alert_type,
+            trade_size_usd=first_trade_size,
+            trade_price=trade_price,
+            wallet_age_hours=wallet_age_hours,
+            market_question=market_question,
+            market_category=market_category,
+            market_volume_24h=market_volume_24h,
+            position_pct_of_liquidity=position_pct,
+            suspicion_score=suspicion_score,
+            confidence=confidence,
+            contributing_factors=factors,
+            trade_timestamp=trade_timestamp,
+            created_at=datetime.utcnow(),
+        )
+        
+        # Save to database
+        await self._save_alert(alert)
+        
+        # Broadcast via WebSocket if enabled
+        if self.broadcast_alerts:
+            await self._broadcast_alert(alert)
+        
+        self.stats["alerts_generated"] += 1
+        if suspicion_score > 0.7:
+            self.stats["high_priority_alerts"] += 1
+        
+        self.logger.info(
+            "fresh_wallet_alert_generated",
+            address=address[:10] + "...",
+            alert_type=alert_type,
+            suspicion_score=f"{suspicion_score:.2f}",
+            trade_size=float(first_trade_size),
+        )
+        
+        return alert
+    
+    def _calculate_trade_size_score(self, trade_size: Decimal) -> float:
+        """Calculate score based on trade size."""
+        if trade_size >= self.VERY_LARGE_TRADE_USD * 2:
+            return 1.0  # $50k+
+        elif trade_size >= self.VERY_LARGE_TRADE_USD:
+            return 0.85  # $25k-$50k
+        elif trade_size >= self.LARGE_TRADE_USD * 2:
+            return 0.7  # $10k-$25k
+        elif trade_size >= self.LARGE_TRADE_USD:
+            return 0.5  # $5k-$10k
+        else:
+            return 0.3  # < $5k
+    
+    def _calculate_liquidity_score(
+        self,
+        trade_size: Decimal,
+        volume_24h: Optional[Decimal],
+        liquidity: Optional[Decimal],
+    ) -> float:
+        """Calculate score based on trade size relative to market."""
+        if not liquidity or liquidity == 0:
+            return 0.5  # Unknown
+        
+        # Position as % of liquidity
+        position_pct = float(trade_size) / float(liquidity)
+        
+        if position_pct > 0.20:
+            return 1.0  # >20% of liquidity - very suspicious
+        elif position_pct > 0.10:
+            return 0.8  # >10%
+        elif position_pct > 0.05:
+            return 0.6  # >5%
+        else:
+            return 0.4  # <5%
+    
+    async def _calculate_timing_score(
+        self,
+        market_id: Optional[str],
+        trade_timestamp: datetime,
+    ) -> float:
+        """Calculate score based on timing relative to market resolution."""
+        if not market_id:
+            return 0.5  # Unknown
+        
+        market_info = await self._get_market_info(market_id)
+        if not market_info or not market_info.get("end_date"):
+            return 0.5
+        
+        end_date = market_info["end_date"]
+        time_to_resolution = end_date - trade_timestamp
+        
+        hours_to_resolution = time_to_resolution.total_seconds() / 3600
+        
+        if hours_to_resolution < 0:
+            return 0.3  # After resolution (shouldn't happen)
+        elif hours_to_resolution < 24:
+            return 0.9  # Within 24 hours
+        elif hours_to_resolution < 72:
+            return 0.7  # Within 3 days
+        elif hours_to_resolution < 168:
+            return 0.5  # Within 7 days
+        else:
+            return 0.3  # More than 7 days
+    
+    async def _get_market_info(self, market_id: str) -> Optional[Dict[str, Any]]:
+        """Get market information from database."""
+        # Try to resolve token ID to market
+        query = text("""
+            SELECT 
+                m.id as market_id,
+                m.question,
+                m.category,
+                m.status,
+                m.end_date,
+                m.volume_24h,
+                m.liquidity
+            FROM outcomes o
+            JOIN markets m ON o.market_id = m.id
+            WHERE o.clob_token_id = :token_id
+               OR o.id = :token_id
+               OR m.id = :token_id
+            LIMIT 1
+        """)
+        
+        try:
+            result = await self.session.execute(query, {"token_id": market_id})
+            row = result.fetchone()
+            
+            if row:
+                return {
+                    "market_id": row.market_id,
+                    "question": row.question,
+                    "category": row.category,
+                    "status": row.status,
+                    "end_date": row.end_date,
+                    "volume_24h": Decimal(str(row.volume_24h)) if row.volume_24h else None,
+                    "liquidity": Decimal(str(row.liquidity)) if row.liquidity else None,
+                }
+            
+            return None
+            
+        except Exception as e:
+            self.logger.debug("get_market_info_failed", error=str(e))
+            return None
+    
+    async def _save_alert(self, alert: FreshWalletAlert) -> None:
+        """Save alert to database."""
+        try:
+            query = text("""
+                INSERT INTO fresh_wallet_alerts (
+                    trader_address,
+                    market_id,
+                    outcome_id,
+                    alert_type,
+                    trade_size_usd,
+                    trade_price,
+                    wallet_age_hours,
+                    market_question,
+                    market_category,
+                    market_volume_24h,
+                    position_pct_of_liquidity,
+                    suspicion_score,
+                    confidence,
+                    contributing_factors,
+                    trade_timestamp,
+                    created_at
+                ) VALUES (
+                    :trader_address,
+                    :market_id,
+                    :outcome_id,
+                    :alert_type,
+                    :trade_size_usd,
+                    :trade_price,
+                    :wallet_age_hours,
+                    :market_question,
+                    :market_category,
+                    :market_volume_24h,
+                    :position_pct_of_liquidity,
+                    :suspicion_score,
+                    :confidence,
+                    :contributing_factors::jsonb,
+                    :trade_timestamp,
+                    :created_at
+                )
+            """)
+            
+            import json
+            await self.session.execute(query, {
+                "trader_address": alert.trader_address,
+                "market_id": alert.market_id,
+                "outcome_id": alert.outcome_id,
+                "alert_type": alert.alert_type,
+                "trade_size_usd": float(alert.trade_size_usd),
+                "trade_price": alert.trade_price,
+                "wallet_age_hours": alert.wallet_age_hours,
+                "market_question": alert.market_question,
+                "market_category": alert.market_category,
+                "market_volume_24h": float(alert.market_volume_24h) if alert.market_volume_24h else None,
+                "position_pct_of_liquidity": alert.position_pct_of_liquidity,
+                "suspicion_score": alert.suspicion_score,
+                "confidence": alert.confidence,
+                "contributing_factors": json.dumps(alert.contributing_factors),
+                "trade_timestamp": alert.trade_timestamp,
+                "created_at": alert.created_at,
+            })
+            
+            await self.session.commit()
+            
+        except Exception as e:
+            self.logger.error("save_alert_failed", error=str(e))
+            await self.session.rollback()
+    
+    async def _broadcast_alert(self, alert: FreshWalletAlert) -> None:
+        """Broadcast alert via WebSocket."""
+        try:
+            from polytrader.api.routes.trader_detection import (
+                broadcast_new_trader_alert,
+                broadcast_high_value_trade_alert,
+            )
+            
+            if alert.alert_type == "high_conviction":
+                await broadcast_high_value_trade_alert(
+                    address=alert.trader_address,
+                    trade_size=float(alert.trade_size_usd),
+                    market_question=alert.market_question,
+                    wallet_age_hours=alert.wallet_age_hours,
+                    is_fresh_wallet=True,
+                )
+            else:
+                await broadcast_new_trader_alert(
+                    address=alert.trader_address,
+                    trade_size=float(alert.trade_size_usd),
+                    market_question=alert.market_question,
+                    side="buy" if alert.trade_price and alert.trade_price > 0.5 else "sell",
+                )
+                
+        except Exception as e:
+            self.logger.debug("broadcast_alert_failed", error=str(e))
+    
+    def get_stats(self) -> Dict[str, Any]:
+        """Get alerter statistics."""
+        return self.stats
+
+
+# Factory function
+async def create_fresh_wallet_alerter(
+    session: AsyncSession,
+    broadcast_alerts: bool = True,
+) -> FreshWalletAlerter:
+    """Create a fresh wallet alerter instance."""
+    return FreshWalletAlerter(session, broadcast_alerts=broadcast_alerts)

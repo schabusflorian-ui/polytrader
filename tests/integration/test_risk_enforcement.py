@@ -13,6 +13,13 @@ from polytrader.core.types import OrderSide, OrderType
 from polytrader.risk.polymarket.risk_enforcer import RiskEnforcer
 from polytrader.risk.polymarket.risk_policy import RiskPolicy, RiskPolicyManager
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 
 class TestRiskEnforcementIntegration:
     """Test risk enforcement integration."""

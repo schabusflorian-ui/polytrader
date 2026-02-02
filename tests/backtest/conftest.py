@@ -1,66 +1,29 @@
 """
-Pytest fixtures for backtest tests.
+Shared fixtures and configuration for backtest tests.
 """
 
-import os
-from datetime import datetime, timedelta
-from decimal import Decimal
-
 import pytest
+from sqlalchemy import create_engine
 
-from polytrader.core.models_polymarket import Market, MarketStatus, MarketType, Outcome
-from polytrader.data.storage import Database
+from polytrader.data.storage.models import Base
 
 
-@pytest.fixture
-def test_database():
-    """Create test database."""
-    import sqlite3
-    from pathlib import Path
+def _can_create_all_tables_in_sqlite() -> bool:
+    """Check if we can create all tables in SQLite.
     
-    # Use in-memory SQLite for faster tests
-    test_url = os.getenv("TEST_DATABASE_URL", "sqlite:///:memory:")
-    
-    # If using file-based SQLite, remove old test file
-    if ":memory:" not in test_url and "sqlite" in test_url:
-        db_path = Path(test_url.replace("sqlite:///", ""))
-        if db_path.exists():
-            db_path.unlink()
-    
-    db = Database(test_url, echo=False)
-    db.create_tables()
-    yield db
-    # Cleanup
+    Some tables use PostgreSQL-specific types (ARRAY, JSONB) that SQLite doesn't support.
+    This function tries to create all tables and returns False if it fails.
+    """
     try:
-        db.drop_tables()
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(engine)
+        return True
     except Exception:
-        pass  # Ignore cleanup errors
+        return False
 
 
-@pytest.fixture
-def test_market():
-    """Create test market."""
-    return Market(
-        id="test_market_1",
-        slug="test-market",
-        question="Test market?",
-        category="Test",
-        status=MarketStatus.OPEN,
-        market_type=MarketType.BINARY,
-        start_date=datetime.utcnow(),
-        end_date=datetime.utcnow() + timedelta(days=7),
-        volume_total=Decimal("10000"),
-        volume_24h=Decimal("2000"),
-        liquidity=Decimal("10000"),
-    )
-
-
-@pytest.fixture
-def test_outcome():
-    """Create test outcome."""
-    return Outcome(
-        id="test_outcome_yes",
-        market_id="test_market_1",
-        name="YES",
-        price=Decimal("0.50"),
-    )
+# Shared marker for tests that need PostgreSQL-compatible database
+requires_postgres_compatible_db = pytest.mark.skipif(
+    not _can_create_all_tables_in_sqlite(),
+    reason="Schema uses PostgreSQL-specific types (ARRAY/JSONB) not supported by SQLite"
+)

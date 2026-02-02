@@ -20,6 +20,13 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 # Add parent directory to path
 sys.path.insert(0, '/Users/florianschabus/polytrader')
 

@@ -6,12 +6,14 @@ Provides endpoints for:
 - Recently discovered traders
 - Trader profiling results
 - Detection configuration
+- WebSocket for real-time alerts
 """
 
+import asyncio
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Query, Depends
+from fastapi import APIRouter, HTTPException, Query, Depends, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 from polytrader.core.logging import get_logger
@@ -19,6 +21,46 @@ from polytrader.data.storage import get_database
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/traders", tags=["Trader Detection"])
+
+# WebSocket connection manager for real-time alerts
+class AlertConnectionManager:
+    """Manages WebSocket connections for real-time alerts."""
+    
+    def __init__(self):
+        self.active_connections: List[WebSocket] = []
+        self._alert_queue: asyncio.Queue = asyncio.Queue()
+    
+    async def connect(self, websocket: WebSocket):
+        await websocket.accept()
+        self.active_connections.append(websocket)
+        logger.info("trader_alert_websocket_connected", connections=len(self.active_connections))
+    
+    def disconnect(self, websocket: WebSocket):
+        if websocket in self.active_connections:
+            self.active_connections.remove(websocket)
+        logger.info("trader_alert_websocket_disconnected", connections=len(self.active_connections))
+    
+    async def broadcast(self, message: dict):
+        """Broadcast message to all connected clients."""
+        disconnected = []
+        for connection in self.active_connections:
+            try:
+                await connection.send_json(message)
+            except Exception:
+                disconnected.append(connection)
+        
+        # Clean up disconnected
+        for conn in disconnected:
+            self.disconnect(conn)
+    
+    async def send_alert(self, alert: dict):
+        """Queue an alert for broadcast."""
+        await self._alert_queue.put(alert)
+        # Broadcast immediately
+        await self.broadcast(alert)
+
+# Global connection manager
+alert_manager = AlertConnectionManager()
 
 
 # Response models
@@ -457,3 +499,149 @@ async def get_fresh_wallets(
     except Exception as e:
         logger.error("get_fresh_wallets_failed", error=str(e))
         raise HTTPException(status_code=500, detail=f"Failed to get fresh wallets: {str(e)}")
+
+
+# WebSocket endpoint for real-time alerts
+
+@router.websocket("/ws/alerts")
+async def trader_alerts_websocket(websocket: WebSocket):
+    """
+    WebSocket endpoint for real-time trader detection alerts.
+    
+    Streams alerts for:
+    - New trader discoveries
+    - High-value trades by fresh wallets
+    - Insider trading signals
+    
+    Message format:
+    {
+        "type": "new_trader" | "high_value_trade" | "insider_alert",
+        "timestamp": "2026-02-02T12:00:00Z",
+        "data": { ... alert-specific data ... }
+    }
+    """
+    await alert_manager.connect(websocket)
+    
+    try:
+        # Send welcome message
+        await websocket.send_json({
+            "type": "connected",
+            "timestamp": datetime.utcnow().isoformat(),
+            "message": "Connected to trader detection alerts"
+        })
+        
+        # Keep connection alive and wait for client messages
+        while True:
+            try:
+                # Wait for ping/pong or client messages
+                data = await asyncio.wait_for(
+                    websocket.receive_text(),
+                    timeout=30.0  # Ping every 30 seconds
+                )
+                
+                # Handle ping
+                if data == "ping":
+                    await websocket.send_json({"type": "pong"})
+                
+            except asyncio.TimeoutError:
+                # Send keepalive
+                try:
+                    await websocket.send_json({"type": "keepalive"})
+                except Exception:
+                    break
+                    
+    except WebSocketDisconnect:
+        logger.info("trader_alerts_client_disconnected")
+    except Exception as e:
+        logger.error("trader_alerts_websocket_error", error=str(e))
+    finally:
+        alert_manager.disconnect(websocket)
+
+
+# Alert broadcasting functions (called by detector service)
+
+async def broadcast_new_trader_alert(
+    address: str,
+    trade_size: float,
+    market_question: Optional[str] = None,
+    side: str = "unknown",
+) -> None:
+    """
+    Broadcast a new trader discovery alert.
+    
+    Args:
+        address: Trader wallet address
+        trade_size: Size of discovery trade in USD
+        market_question: Market name if resolved
+        side: Trade side (buy/sell)
+    """
+    await alert_manager.send_alert({
+        "type": "new_trader",
+        "timestamp": datetime.utcnow().isoformat(),
+        "data": {
+            "address": address,
+            "trade_size_usd": trade_size,
+            "market": market_question,
+            "side": side,
+        }
+    })
+
+
+async def broadcast_high_value_trade_alert(
+    address: str,
+    trade_size: float,
+    market_question: Optional[str] = None,
+    wallet_age_hours: Optional[float] = None,
+    is_fresh_wallet: bool = False,
+) -> None:
+    """
+    Broadcast a high-value trade alert.
+    
+    Args:
+        address: Trader wallet address
+        trade_size: Trade size in USD
+        market_question: Market name
+        wallet_age_hours: Age of wallet in hours
+        is_fresh_wallet: True if wallet is < 7 days old
+    """
+    await alert_manager.send_alert({
+        "type": "high_value_trade",
+        "timestamp": datetime.utcnow().isoformat(),
+        "data": {
+            "address": address,
+            "trade_size_usd": trade_size,
+            "market": market_question,
+            "wallet_age_hours": wallet_age_hours,
+            "is_fresh_wallet": is_fresh_wallet,
+        }
+    })
+
+
+async def broadcast_insider_alert(
+    address: str,
+    suspicion_score: float,
+    alert_type: str,
+    market_question: Optional[str] = None,
+    evidence: Optional[dict] = None,
+) -> None:
+    """
+    Broadcast an insider trading alert.
+    
+    Args:
+        address: Suspected insider address
+        suspicion_score: Score from 0-1
+        alert_type: Type of insider alert
+        market_question: Market name
+        evidence: Supporting evidence
+    """
+    await alert_manager.send_alert({
+        "type": "insider_alert",
+        "timestamp": datetime.utcnow().isoformat(),
+        "data": {
+            "address": address,
+            "suspicion_score": suspicion_score,
+            "alert_type": alert_type,
+            "market": market_question,
+            "evidence": evidence or {},
+        }
+    })
