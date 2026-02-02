@@ -42,6 +42,7 @@ class MarketModel(Base):
     category = Column(String(255), nullable=True)
     status = Column(String(50), nullable=False, default="open")
     market_type = Column(String(50), nullable=True)
+    condition_id = Column(String(255), nullable=True, index=True)  # Ethereum address for OHLCV matching
     start_date = Column(DateTime(timezone=True), nullable=True)
     end_date = Column(DateTime(timezone=True), nullable=True)
     resolution_date = Column(DateTime(timezone=True), nullable=True)

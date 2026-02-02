@@ -30,16 +30,17 @@ class TestTimeDecayStrategy:
     
     def test_initialization(self):
         """Test strategy initialization with default and custom parameters."""
-        # Default parameters
-        strategy = TimeDecayStrategy()
+        # Default parameters (use_config_thresholds=False to assert code defaults)
+        strategy = TimeDecayStrategy(use_config_thresholds=False)
         assert strategy.name == "time_decay_strategy"
         assert strategy.version == "1.1.0"
         assert strategy.min_signal_strength == 0.6
         assert strategy.early_entry_days == 7.0
         assert strategy.exit_before_hours == 1.0
-        
+
         # Custom parameters
         strategy = TimeDecayStrategy(
+            use_config_thresholds=False,
             min_signal_strength=0.7,
             early_entry_days=10.0,
             exit_before_hours=2.0,
@@ -55,7 +56,7 @@ class TestTimeDecayStrategy:
         
         assert metadata["name"] == "time_decay_strategy"
         assert metadata["version"] == "1.1.0"
-        assert "Agent 5" in metadata["description"]
+        assert "Agent 08" in metadata["description"]
         assert metadata["min_volume_24h"] == "2000"
         assert metadata["min_liquidity"] == "5000"
         assert "early_entry_days" in metadata["parameters"]
@@ -527,8 +528,9 @@ class TestPerformanceCharacteristics:
     def test_signal_strength_bounds(self):
         """Verify signal strengths are within valid bounds."""
         # All strategies should return signals with confidence 0.0-1.0
+        # TimeDecayStrategy: use code defaults so min_signal_strength is in range
         strategies = [
-            TimeDecayStrategy(),
+            TimeDecayStrategy(use_config_thresholds=False),
             TemporalPatternStrategy(),
             OptimalTimingStrategy(),
         ]

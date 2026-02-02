@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional, TYPE_CHECKING
+from typing import List, Optional, TYPE_CHECKING
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Order, Position, Trade
@@ -55,8 +55,9 @@ class BacktestConfig:
     enable_fees: bool = True  # Enable fee calculation
     enable_gas_fees: bool = True  # Enable gas fee calculation
     min_liquidity: Decimal = Decimal("100")  # Minimum liquidity for trading
-    timeframe: Timeframe = Timeframe.MINUTE_1  # Default timeframe for OHLCV data
+    timeframe: Timeframe = Timeframe.HOUR_1  # Default timeframe for OHLCV data (most common in DB)
     kelly_config: Optional[KellyConfig] = None  # Kelly bet sizing configuration
+    use_entry_timing_optimizer: bool = False  # Agent 08: gate orders by ENTER/WAIT/SKIP
 
 
 class BacktestEngine:
@@ -93,6 +94,8 @@ class BacktestEngine:
         start_date: datetime,
         end_date: datetime,
         initial_capital: Decimal,
+        markets_override: Optional[List[Market]] = None,
+        max_markets: Optional[int] = None,
     ) -> BacktestResult:
         """Run backtest on historical data.
 
@@ -101,6 +104,10 @@ class BacktestEngine:
             start_date: Backtest start date.
             end_date: Backtest end date.
             initial_capital: Starting capital.
+            markets_override: Optional list of markets to use instead of loading
+                from DB (e.g. for regime-filtered validation).
+            max_markets: Maximum number of markets to load (for testing/quick runs).
+                        Only markets with OHLCV data will be loaded.
 
         Returns:
             BacktestResult with performance metrics.
@@ -111,10 +118,21 @@ class BacktestEngine:
             end_date=end_date.isoformat(),
             initial_capital=str(initial_capital),
             strategy_count=len(strategies),
+            markets_override=markets_override is not None,
+            max_markets=max_markets,
         )
 
-        # Load markets active in time range
-        markets = self.data_provider.load_markets(start_date, end_date)
+        # Load markets active in time range (or use override)
+        markets = (
+            markets_override
+            if markets_override is not None
+            else self.data_provider.load_markets(
+                start_date, 
+                end_date, 
+                max_markets=max_markets,
+                require_ohlcv_data=max_markets is not None,  # Only filter if limiting
+            )
+        )
         if not markets:
             logger.warning("no_markets_found", start_date=start_date.isoformat(), end_date=end_date.isoformat())
             return self._create_empty_result(initial_capital, start_date, end_date, strategies)
@@ -129,6 +147,7 @@ class BacktestEngine:
         resolved_markets: set[str] = set()  # Track markets that have been resolved
         resolutions_processed: int = 0
         resolution_pnl: Decimal = Decimal("0")
+        consecutive_losses_by_market: dict[str, int] = {}  # Circuit breaker: N consecutive losses -> scale down
 
         # Initialize components
         signal_engine = SignalEngine(database=self.database, enable_caching=False)
@@ -142,18 +161,47 @@ class BacktestEngine:
         kelly_engine = None
         if self.config.kelly_config:
             # Lazy import to avoid circular dependency
+            import dataclasses
             from polytrader.risk.polymarket.kelly.engine import KellyBetSizingEngine
+            from polytrader.risk.polymarket.kelly.config import KellyConfig
+            kelly_cfg = self.config.kelly_config
+            # Enable efficiency-aware sizing when an efficiency strategy is present (Agent 07)
+            if any(
+                "efficiency" in getattr(s, "name", "").lower()
+                for s in strategies
+            ):
+                kelly_cfg = dataclasses.replace(
+                    kelly_cfg, use_efficiency_aware_sizing=True
+                )
             kelly_engine = KellyBetSizingEngine(
-                config=self.config.kelly_config,
+                config=kelly_cfg,
                 risk_manager=risk_manager,
                 performance_tracker=performance_tracker,
             )
         
+        # Integrated strategy evaluator (value-bet filter + Kelly sizing) when Kelly is used
+        integrated_evaluator = None
+        if kelly_engine:
+            from polytrader.risk.polymarket.edge_calculator import EdgeCalculator
+            from polytrader.signals.polymarket.integrated_strategy_evaluator import (
+                IntegratedStrategyEvaluator,
+            )
+            integrated_evaluator = IntegratedStrategyEvaluator(
+                edge_calculator=EdgeCalculator(),
+                kelly_engine=kelly_engine,
+                performance_tracker=performance_tracker,
+                use_config_thresholds=True,
+            )
         # Lazy import to avoid circular dependency
-        from polytrader.signals.polymarket.signal_to_order import SignalToOrderPipeline
+        from polytrader.signals.polymarket.signal_to_order import (
+            SignalToOrderPipeline,
+            get_representative_strategy_result,
+        )
         signal_to_order_pipeline = SignalToOrderPipeline(
             bet_sizing_engine=kelly_engine,
             risk_manager=risk_manager,
+            integrated_evaluator=integrated_evaluator,
+            use_integrated_evaluation=integrated_evaluator is not None,
         )
 
         # Initialize strategy states
@@ -164,6 +212,14 @@ class BacktestEngine:
         # Simulate time progression
         current_time = start_date
         timestep = timedelta(minutes=self.config.timestep_minutes)
+
+        # Agent 08: one timing optimizer per backtest when enabled
+        entry_timing_optimizer = None
+        if self.config.use_entry_timing_optimizer:
+            from polytrader.signals.polymarket.entry_timing_optimizer import (
+                EntryTimingOptimizer,
+            )
+            entry_timing_optimizer = EntryTimingOptimizer()
 
         while current_time <= end_date:
             # Record equity at this timestep
@@ -228,11 +284,36 @@ class BacktestEngine:
                 # Convert signals to orders
                 orders = []
                 kelly_fractions_map = {}  # Track Kelly fractions per order
-                
+
                 for signal in aggregated_signals:
                     # AggregatedSignal is always actionable (non-NEUTRAL)
                     if signal.direction.value == 0:  # NEUTRAL
                         continue
+
+                    # Agent 08: skip or defer if timing says WAIT/SKIP
+                    if entry_timing_optimizer:
+                        timing_decision = entry_timing_optimizer.should_enter_now(
+                            signal=signal,
+                            market=market,
+                            current_positions=positions,
+                            account_equity=account_equity,
+                            market_data=None,
+                            as_of_time=current_time,
+                        )
+                        if timing_decision.action == "WAIT":
+                            logger.debug(
+                                "backtest_signal_deferred",
+                                market_id=market.id,
+                                reason=timing_decision.reason,
+                            )
+                            continue
+                        if timing_decision.action == "SKIP":
+                            logger.debug(
+                                "backtest_signal_skipped_timing",
+                                market_id=market.id,
+                                reason=timing_decision.reason,
+                            )
+                            continue
 
                     # Get outcome for this signal
                     outcome = next(
@@ -258,6 +339,35 @@ class BacktestEngine:
                             from polytrader.core.models import Signal as CoreSignal
                             from polytrader.risk.polymarket.bet_sizing_interface import BetSizingRequest
                             
+                            # Extract priority / efficiency from contributing strategy signals (Agent 07)
+                            priority_val = None
+                            efficiency_score_val = None
+                            market_regime_val = None
+                            for result in strategy_results:
+                                for s in result.signals:
+                                    if (
+                                        (s.market_id or "") == (signal.market_id or "")
+                                        and (s.outcome_id or "") == (signal.outcome_id or "")
+                                        and s.direction == signal.direction
+                                    ):
+                                        meta = getattr(s, "metadata", None) or {}
+                                        if "priority" in meta:
+                                            try:
+                                                priority_val = float(meta["priority"])
+                                            except (TypeError, ValueError):
+                                                pass
+                                        if "efficiency_score" in meta:
+                                            try:
+                                                efficiency_score_val = float(meta["efficiency_score"])
+                                            except (TypeError, ValueError):
+                                                pass
+                                        if "regime" in meta:
+                                            market_regime_val = str(meta["regime"])
+                                        if priority_val is not None:
+                                            break
+                                if priority_val is not None:
+                                    break
+                            
                             core_signal = CoreSignal(
                                 market_id=signal.market_id,
                                 outcome_id=signal.outcome_id,
@@ -273,12 +383,24 @@ class BacktestEngine:
                                 market=market,
                                 current_positions=positions,
                                 entry_price=entry_price,
+                                priority=priority_val,
+                                efficiency_score=efficiency_score_val,
+                                market_regime=market_regime_val,
                             )
                             
                             bet_result = kelly_engine.calculate_position_size(bet_request)
                             # Kelly fraction is the recommended size as fraction of account equity
                             if bet_result.recommended_size > 0 and account_equity > 0:
                                 kelly_fraction = bet_result.recommended_size / account_equity
+                                # Circuit breaker: scale down after 3+ consecutive losses on this market
+                                if consecutive_losses_by_market.get(market.id, 0) >= 3:
+                                    kelly_fraction = kelly_fraction * Decimal("0.5")
+                                    logger.debug(
+                                        "circuit_breaker_sizing_reduction",
+                                        market_id=market.id,
+                                        consecutive_losses=consecutive_losses_by_market[market.id],
+                                        kelly_fraction_after=float(kelly_fraction),
+                                    )
                         except Exception as e:
                             logger.debug(
                                 "kelly_fraction_calculation_failed",
@@ -286,6 +408,10 @@ class BacktestEngine:
                                 market_id=signal.market_id,
                             )
 
+                    # Pass representative strategy result so integrated evaluation (value-bet + Kelly) is used
+                    representative_result = get_representative_strategy_result(
+                        signal, strategy_results
+                    )
                     # Process signal to order
                     order = signal_to_order_pipeline.process_signal(
                         signal=signal,
@@ -293,9 +419,16 @@ class BacktestEngine:
                         current_positions=positions,
                         market=market,
                         entry_price=float(entry_price),
+                        strategy_result=representative_result,
                     )
 
                     if order:
+                        # Circuit breaker: reduce order size after 3+ consecutive losses on this market
+                        if consecutive_losses_by_market.get(market.id, 0) >= 3:
+                            scaled_qty = (order.quantity * Decimal("0.5")).quantize(Decimal("0.01"))
+                            if scaled_qty > 0:
+                                order = order.model_copy(update={"quantity": scaled_qty})
+                            # else: keep original order if scaled would be zero (defensive)
                         orders.append(order)
                         if kelly_fraction is not None:
                             kelly_fractions_map[id(order)] = kelly_fraction
@@ -407,7 +540,18 @@ class BacktestEngine:
                         resolution_pnl += resolution_pnl_delta
                         resolutions_processed += 1
                         resolved_markets.add(market.id)
-                        
+                        # Update circuit breaker: consecutive losses per market
+                        market_trades = [
+                            t for t in trades
+                            if t.market_id == market.id and t.exit_time is not None
+                        ]
+                        market_trades.sort(key=lambda t: t.entry_time)
+                        consecutive = 0
+                        for t in reversed(market_trades):
+                            if getattr(t, "is_winning", True):
+                                break
+                            consecutive += 1
+                        consecutive_losses_by_market[market.id] = consecutive
                         logger.info(
                             "market_resolution_processed",
                             market_id=market.id,
@@ -468,11 +612,13 @@ class BacktestEngine:
         """
         import pandas as pd
 
-        # Convert OHLCV bars to DataFrame
+        # Convert OHLCV bars to DataFrame (skip None or bars with None timestamp)
         ohlcv_df = None
         if ohlcv_bars:
             data = []
             for bar in ohlcv_bars:
+                if bar is None or getattr(bar, "timestamp", None) is None:
+                    continue
                 data.append(
                     {
                         "timestamp": bar.timestamp,
@@ -494,6 +640,7 @@ class BacktestEngine:
             ohlcv=ohlcv_df,
             orderbook=orderbook,
             timestamp=current_time,
+            all_outcomes=outcomes,  # CRITICAL: Required for strategies to generate signals
         )
 
     def _update_position(

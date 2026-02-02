@@ -2,6 +2,17 @@
 Register Sentiment Trader Agent strategies.
 
 This module registers all strategies for the Sentiment Trader Agent (Agent 02).
+
+Competition tuning (maximize Sharpe, limit drawdown, alpha):
+- Category filter: default blocked_categories=("sports",), allowed_categories=() (allow all except blocked).
+  Contrarian works better in politics/entertainment; sports are more efficient.
+- Regime filter: strategies skip TRENDING_UP/TRENDING_DOWN; down-weight HIGH_VOLATILITY.
+  Regime boost: MEAN_REVERTING/CHOPPY=1.0, HIGH_VOLATILITY=0.5, else 0.8.
+- Signal metadata: priority, regime, edge_estimate_for_sizing set for Kelly/efficiency-aware sizing.
+- Risk controls: regime-aware stop/take-profit/max_holding (high_vol: -8%/+25%/5d; mean_reverting: -12%/+35%/7d).
+- Backtest: run Agent 2 backtest with Kelly config use_efficiency_aware_sizing=True so priority scales size.
+- Min trades: ensure >= 10 trades (else 50% Sharpe penalty); relax category/regime if needed.
+- Overfitting: keep walk-forward overfitting_score < 1.5.
 """
 
 from __future__ import annotations
@@ -21,6 +32,12 @@ from polytrader.signals.polymarket.strategies.sentiment_mean_reversion_strategy 
 )
 from polytrader.signals.polymarket.strategies.volatility_sentiment_strategy import (
     VolatilitySentimentStrategy,
+)
+from polytrader.signals.polymarket.strategies.sentiment_mean_reversion_enhanced import (
+    SentimentMeanReversionEnhanced,
+)
+from polytrader.signals.polymarket.strategies.contrarian_strategy_enhanced import (
+    ContrarianStrategyEnhanced,
 )
 
 logger = get_logger(__name__)
@@ -141,6 +158,61 @@ def register_sentiment_strategies(registry: StrategyRegistry) -> int:
     except Exception as e:
         logger.error(
             "volatility_sentiment_strategy_registration_failed",
+            error=str(e),
+        )
+
+    # Register Sentiment Mean Reversion Enhanced
+    try:
+        registry.register(
+            strategy_class=SentimentMeanReversionEnhanced,
+            default_config={
+                "lookback_period": 20,
+                "base_std_multiplier": 1.8,
+                "use_dynamic_bands": True,
+                "min_z_score": 1.0,
+                "require_regime_filter": True,
+                "adx_threshold": 20.0,
+                "require_sentiment_alignment": True,
+                "min_liquidity": 5000,
+                "use_adaptive_parameters": True,
+            },
+            description="Bollinger Bands mean reversion enhanced with dynamic bands and regime filter",
+            tags=["sentiment", "sentiment-trader", "mean-reversion", "technical", "agent02"],
+            min_liquidity=Decimal("5000"),
+            min_volume_24h=Decimal("10000"),
+        )
+        registered += 1
+        logger.info("sentiment_mean_reversion_enhanced_registered")
+    except Exception as e:
+        logger.error(
+            "sentiment_mean_reversion_enhanced_registration_failed",
+            error=str(e),
+        )
+
+    # Register Contrarian Strategy Enhanced
+    try:
+        registry.register(
+            strategy_class=ContrarianStrategyEnhanced,
+            default_config={
+                "base_extreme_threshold_high": 0.75,
+                "base_extreme_threshold_low": 0.25,
+                "use_dynamic_thresholds": True,
+                "require_rsi_confirmation": False,
+                "rsi_period": 14,
+                "require_volume_confirmation": True,
+                "min_liquidity": 5000,
+                "use_adaptive_parameters": True,
+            },
+            description="Trade against sentiment extremes with dynamic thresholds and volume confirmation",
+            tags=["sentiment", "sentiment-trader", "contrarian", "mean-reversion", "agent02"],
+            min_liquidity=Decimal("5000"),
+            min_volume_24h=Decimal("10000"),
+        )
+        registered += 1
+        logger.info("contrarian_strategy_enhanced_registered")
+    except Exception as e:
+        logger.error(
+            "contrarian_strategy_enhanced_registration_failed",
             error=str(e),
         )
     

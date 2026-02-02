@@ -938,7 +938,7 @@ class FactorCalculator:
         """
         Calculate historical accuracy of whale positions.
         
-        Queries whale_position_snapshots (JSONB schema) to analyze
+        Queries whale_position_snapshots (normalized schema) to analyze
         historical PnL trends for these traders.
         
         Args:
@@ -952,20 +952,20 @@ class FactorCalculator:
             if not trader_ids:
                 return 0.5  # Neutral if no traders
             
-            # Query historical snapshots for these whales
-            # Use JSONB positions to calculate historical accuracy
+            # Query historical snapshots for these whales (normalized: aggregate by trader, timestamp)
             query = text("""
                 WITH whale_snapshots AS (
                     SELECT 
-                        whale_address,
+                        trader_address AS whale_address,
                         snapshot_timestamp,
-                        total_pnl,
-                        position_count
+                        SUM(unrealized_pnl) AS total_pnl,
+                        COUNT(*) AS position_count
                     FROM whale_position_snapshots
-                    WHERE whale_address = ANY(:trader_ids)
+                    WHERE trader_address = ANY(:trader_ids)
                       AND snapshot_timestamp >= NOW() - INTERVAL '30 days'
-                      AND position_count > 0
-                    ORDER BY whale_address, snapshot_timestamp
+                    GROUP BY trader_address, snapshot_timestamp
+                    HAVING COUNT(*) > 0
+                    ORDER BY trader_address, snapshot_timestamp
                 ),
                 pnl_changes AS (
                     SELECT 

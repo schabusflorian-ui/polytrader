@@ -3,6 +3,11 @@ Time Decay Value Strategy for Agent 01.
 
 As markets approach close, uncertainty reduces and true probability becomes clearer.
 Finds markets where price hasn't adjusted to the new certainty level.
+
+Enhanced with category-specific time windows:
+- Sports: Enter 1-6 hours before event (fast convergence)
+- Crypto: Enter 0.5-4 hours before (volatile, tight window)
+- Politics: Enter 6-48 hours before (slow convergence)
 """
 
 from __future__ import annotations
@@ -24,6 +29,11 @@ from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
 from polytrader.signals.polymarket.strategies.orderbook_integration_mixin import OrderbookIntegrationMixin
+from polytrader.signals.polymarket.strategies.convergence_calibration import (
+    ConvergenceCalibrator,
+    get_calibrator,
+    MarketCategory,
+)
 from polytrader.ml.features import FeatureExtractor
 from polytrader.ml.category_priors import CategoryPriorCalculator
 
@@ -61,18 +71,22 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         min_confidence: float = 0.65,
         min_liquidity: Decimal = Decimal("1000"),
         lookback_period: int = 15,  # Reduced from 20 to allow more markets
+        use_category_windows: bool = True,  # Use category-specific time windows
+        adaptive_lookback: bool = True,  # Adjust lookback based on volatility
     ):
         """Initialize time decay value strategy.
         
         Args:
-            max_time_to_close_hours: Maximum time to close (default 24h).
-            min_time_to_close_hours: Minimum time to close (avoid last-minute).
+            max_time_to_close_hours: Maximum time to close (default 24h, overridden by category).
+            min_time_to_close_hours: Minimum time to close (default 1h, overridden by category).
             min_stability_score: Minimum price stability (0-1).
             min_trend_strength: Minimum trend strength for convergence.
             min_edge_threshold: Minimum edge to generate signal.
             min_confidence: Minimum confidence in estimate.
             min_liquidity: Minimum market liquidity.
             lookback_period: Bars to analyze for convergence.
+            use_category_windows: Whether to use category-specific time windows.
+            adaptive_lookback: Whether to adjust lookback based on volatility.
         """
         self.max_time_to_close_hours = max_time_to_close_hours
         self.min_time_to_close_hours = min_time_to_close_hours
@@ -82,12 +96,22 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         self.min_confidence = min_confidence
         self.min_liquidity = min_liquidity
         self.lookback_period = lookback_period
+        self.use_category_windows = use_category_windows
+        self.adaptive_lookback = adaptive_lookback
         
         self.edge_calculator = EdgeCalculator(min_edge_threshold=min_edge_threshold)
         self.feature_extractor = FeatureExtractor(lookback_period=lookback_period)
         
         # Initialize orderbook analyzer
         self.init_orderbook_analyzer()
+        
+        # Initialize convergence calibrator for category-specific windows
+        try:
+            self.calibrator = get_calibrator()
+        except Exception as e:
+            logger.warning("failed_to_init_calibrator", error=str(e))
+            self.calibrator = None
+            self.use_category_windows = False
         
         # Try to use enhanced edge calculator
         try:
@@ -106,6 +130,48 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         except Exception as e:
             logger.warning("failed_to_initialize_prior_calculator", error=str(e))
             self.prior_calculator = None
+    
+    def _get_time_window_for_category(self, category: Optional[str]) -> tuple[float, float]:
+        """
+        Get category-specific time window for entry.
+        
+        Args:
+            category: Market category.
+        
+        Returns:
+            Tuple of (min_hours, max_hours) for optimal entry.
+        """
+        if not self.use_category_windows or self.calibrator is None:
+            return (self.min_time_to_close_hours, self.max_time_to_close_hours)
+        
+        profile = self.calibrator.get_profile(category)
+        return profile.optimal_entry_window
+    
+    def _get_adaptive_lookback(self, volatility: Optional[float]) -> int:
+        """
+        Get volatility-adjusted lookback period.
+        
+        Higher volatility -> shorter lookback (more recent data matters more)
+        Lower volatility -> longer lookback (more stable, use more history)
+        
+        Args:
+            volatility: Price volatility measure.
+        
+        Returns:
+            Adjusted lookback period.
+        """
+        if not self.adaptive_lookback or volatility is None:
+            return self.lookback_period
+        
+        if volatility > 0.10:
+            # High volatility: short lookback
+            return max(5, self.lookback_period // 3)
+        elif volatility > 0.05:
+            # Medium volatility: slightly shorter lookback
+            return max(8, int(self.lookback_period * 0.7))
+        else:
+            # Low volatility: longer lookback for more data
+            return min(30, int(self.lookback_period * 1.5))
     
     @property
     def name(self) -> str:
@@ -173,49 +239,113 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 message="Market has zero liquidity, proceeding anyway for testing",
             )
         
-        # Check time to close
-        if not market.end_date:
+        # Check time to close - use end_date if available, otherwise estimate from data
+        # IMPORTANT: Use market_data.timestamp (simulation time) instead of datetime.utcnow()
+        # This is critical for backtesting to work correctly with historical data
+        time_to_close = None
+        current_time = market_data.timestamp.replace(tzinfo=None) if market_data.timestamp else datetime.utcnow()
+        
+        if market.end_date:
+            # Use actual end_date relative to simulation time
+            time_to_close = (market.end_date.replace(tzinfo=None) - current_time).total_seconds() / 3600
+        elif market_data.ohlcv is not None and len(market_data.ohlcv) > 0:
+            # Estimate from OHLCV data: assume market closes when data stops updating
+            # Use time since last bar + some buffer
+            if "timestamp" in market_data.ohlcv.columns:
+                last_timestamp = market_data.ohlcv["timestamp"].iloc[-1]
+                if isinstance(last_timestamp, pd.Timestamp):
+                    time_since_last_bar = (current_time - last_timestamp.to_pydatetime().replace(tzinfo=None)).total_seconds() / 3600
+                    # Heuristic: if data is recent (< 6h old), assume market closes in 12-24h
+                    # If data is stale (> 24h old), assume market is closing soon or closed
+                    if time_since_last_bar < 6:
+                        time_to_close = 18.0  # Assume 18 hours remaining
+                    elif time_since_last_bar < 24:
+                        time_to_close = max(1.0, 24.0 - time_since_last_bar)  # Decreasing estimate
+                    else:
+                        time_to_close = 1.0  # Very stale, assume closing soon
+                    logger.debug(
+                        "estimated_time_to_close_from_ohlcv",
+                        market_id=market.id,
+                        time_since_last_bar=time_since_last_bar,
+                        estimated_time_to_close=time_to_close,
+                    )
+        elif market.created_at:
+            # Fallback: use created_at + default duration (7 days for most markets)
+            time_since_created = (current_time - market.created_at.replace(tzinfo=None)).total_seconds() / 3600
+            default_duration = 168.0  # 7 days in hours
+            time_to_close = max(1.0, default_duration - time_since_created)
             logger.debug(
-                "no_end_date",
+                "estimated_time_to_close_from_created",
+                market_id=market.id,
+                time_since_created=time_since_created,
+                estimated_time_to_close=time_to_close,
+            )
+        
+        if time_to_close is None:
+            logger.debug(
+                "no_end_date_and_cannot_estimate",
                 market_id=market.id,
             )
-            return StrategyResult.no_signal("no_end_date")
+            return StrategyResult.no_signal("no_end_date", strategy_name=self.name)
         
-        time_to_close = (market.end_date.replace(tzinfo=None) - datetime.utcnow()).total_seconds() / 3600
+        # Get category-specific time window
+        market_category = market.category if hasattr(market, 'category') else None
+        min_time, max_time = self._get_time_window_for_category(market_category)
+        
+        # Check if we're using category-specific windows
+        using_category_window = (
+            self.use_category_windows and 
+            self.calibrator is not None and
+            market_category is not None
+        )
         
         logger.debug(
             "time_to_close_check",
             market_id=market.id,
             time_to_close_hours=time_to_close,
-            min_time_to_close=self.min_time_to_close_hours,
-            max_time_to_close=self.max_time_to_close_hours,
-            in_range=self.min_time_to_close_hours <= time_to_close <= self.max_time_to_close_hours,
+            min_time_to_close=min_time,
+            max_time_to_close=max_time,
+            category=market_category,
+            using_category_window=using_category_window,
+            in_range=min_time <= time_to_close <= max_time,
         )
         
-        if time_to_close > self.max_time_to_close_hours:
+        if time_to_close > max_time:
             logger.debug(
                 "too_far_from_close",
                 market_id=market.id,
                 time_to_close=time_to_close,
-                max_time_to_close=self.max_time_to_close_hours,
-                excess=time_to_close - self.max_time_to_close_hours,
+                max_time_to_close=max_time,
+                category=market_category,
+                excess=time_to_close - max_time,
             )
             return StrategyResult.no_signal(
                 "too_far_from_close",
-                metadata={"hours_to_close": time_to_close},
+                metadata={
+                    "hours_to_close": time_to_close,
+                    "max_hours": max_time,
+                    "category": market_category,
+                },
+                strategy_name=self.name,
             )
         
-        if time_to_close < self.min_time_to_close_hours:
+        if time_to_close < min_time:
             logger.debug(
                 "too_close_to_close",
                 market_id=market.id,
                 time_to_close=time_to_close,
-                min_time_to_close=self.min_time_to_close_hours,
-                shortfall=self.min_time_to_close_hours - time_to_close,
+                min_time_to_close=min_time,
+                category=market_category,
+                shortfall=min_time - time_to_close,
             )
             return StrategyResult.no_signal(
                 "too_close_to_close",
-                metadata={"hours_to_close": time_to_close},
+                metadata={
+                    "hours_to_close": time_to_close,
+                    "min_hours": min_time,
+                    "category": market_category,
+                },
+                strategy_name=self.name,
             )
         
         # Need OHLCV data
@@ -239,6 +369,7 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             return StrategyResult.no_signal(
                 "insufficient_data",
                 metadata={"bars": ohlcv_bars},
+                strategy_name=self.name,
             )
         
         signals = []
@@ -367,15 +498,15 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 strength=min(1.0, abs(edge_calc.edge) * 5),
                 source=self.name,
                 metadata={
-                    "convergence_target": convergence_target,
-                    "current_price": current_price,
-                    "time_to_close_hours": time_to_close,
-                    "stability_score": stability_score,
-                    "trend_strength": features.momentum_strength,
-                    "edge": edge_calc.edge,
-                    "edge_pct": edge_calc.edge_percentage,
-                    "expected_value": edge_calc.expected_value,
-                    "confidence": confidence,
+                    "convergence_target": str(convergence_target),
+                    "current_price": str(current_price),
+                    "time_to_close_hours": str(time_to_close),
+                    "stability_score": str(stability_score),
+                    "trend_strength": str(features.momentum_strength) if features.momentum_strength is not None else "None",
+                    "edge": str(edge_calc.edge),
+                    "edge_pct": str(edge_calc.edge_percentage),
+                    "expected_value": str(edge_calc.expected_value),
+                    "confidence": str(confidence),
                 },
             )
             
@@ -395,9 +526,9 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             )
         
         if signals:
-            return StrategyResult.with_signals(signals)
+            return StrategyResult.with_signals(signals, strategy_name=self.name)
         
-        return StrategyResult.no_signal("no_time_decay_opportunities")
+        return StrategyResult.no_signal("no_time_decay_opportunities", strategy_name=self.name)
     
     def _calculate_stability_score(self, features) -> float:
         """Calculate price stability score.
@@ -479,6 +610,38 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 )
             except Exception:
                 pass
+        
+        # FIX 2: Apply market fundamentals adjustments
+        # Very low prices tend to regress upward, very high prices downward
+        # This helps convergence estimates be more realistic near expiry
+        if current_price < 0.2:
+            # Very low price - add upward bias to convergence target
+            target = max(target, current_price * 1.08)  # At least 8% upward
+            logger.debug(
+                "convergence_low_price_adjustment",
+                current_price=current_price,
+                convergence_target=target,
+                adjustment="upward_bias",
+            )
+        elif current_price > 0.8:
+            # Very high price - add downward bias to convergence target
+            target = min(target, current_price * 0.96)  # At least 4% downward
+            logger.debug(
+                "convergence_high_price_adjustment",
+                current_price=current_price,
+                convergence_target=target,
+                adjustment="downward_bias",
+            )
+        elif 0.4 < current_price < 0.6:
+            # Near 50/50 - add small mean reversion component
+            mean_reversion = (0.5 - current_price) * 0.02  # 2% pull toward 0.5
+            target = target + mean_reversion
+            logger.debug(
+                "convergence_mean_reversion_adjustment",
+                current_price=current_price,
+                convergence_target=target,
+                adjustment=mean_reversion,
+            )
         
         # Clamp to valid range
         return max(0.01, min(0.99, target))

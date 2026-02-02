@@ -347,15 +347,15 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 strength=min(1.0, abs(edge_calc.edge) * 5),
                 source=self.name,
                 metadata={
-                    "fair_value": fair_value,
-                    "current_price": current_price,
-                    "reversion_target": reversion_target,
-                    "deviation_zscore": features.price_zscore,
-                    "edge": edge_calc.edge,
-                    "edge_pct": edge_calc.edge_percentage,
-                    "expected_value": edge_calc.expected_value,
-                    "confidence": confidence,
-                    "volume_spike": features.volume_spike,
+                    "fair_value": str(fair_value),
+                    "current_price": str(current_price),
+                    "reversion_target": str(reversion_target),
+                    "deviation_zscore": str(features.price_zscore) if features.price_zscore is not None else "None",
+                    "edge": str(edge_calc.edge),
+                    "edge_pct": str(edge_calc.edge_percentage),
+                    "expected_value": str(edge_calc.expected_value),
+                    "confidence": str(confidence),
+                    "volume_spike": str(features.volume_spike) if features.volume_spike is not None else "None",
                 },
             )
             
@@ -375,9 +375,9 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             )
         
         if signals:
-            return StrategyResult.with_signals(signals)
+            return StrategyResult.with_signals(signals, strategy_name=self.name)
         
-        return StrategyResult.no_signal("no_reversion_opportunities")
+        return StrategyResult.no_signal("no_reversion_opportunities", strategy_name=self.name)
     
     def _calculate_fair_value(
         self,
@@ -412,12 +412,23 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 pass
         
         # 3. Longer-term mean (30% weight)
+        # FIX 1: Lower threshold from lookback_period (20) to 5 bars to use available data
         if market_data.ohlcv is not None and "close" in market_data.ohlcv.columns:
             prices = market_data.ohlcv["close"].dropna()
-            if len(prices) >= self.lookback_period:
-                long_term_mean = float(prices.mean())
+            if len(prices) >= 5:  # Lowered from self.lookback_period to 5
+                # Use available prices (up to lookback_period)
+                recent_prices = prices.tail(min(self.lookback_period, len(prices)))
+                long_term_mean = float(recent_prices.mean())
                 fair_values.append(long_term_mean)
-                weights.append(0.3)
+                # Weight based on actual data available
+                data_weight = min(0.3, len(prices) / 100.0)  # Max 30% weight
+                weights.append(data_weight)
+                logger.debug(
+                    "fair_value_long_term_mean",
+                    bars_available=len(prices),
+                    long_term_mean=long_term_mean,
+                    weight=data_weight,
+                )
         
         # Weighted average
         if fair_values:
@@ -473,6 +484,40 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         deviation = current_price - fair_value
         expected_move = deviation * self.mean_reversion_pct
         target = current_price - expected_move
+        
+        # FIX 2: Apply market fundamentals adjustments
+        # Very low prices tend to regress upward, very high prices downward
+        if current_price < 0.2:
+            # Very low price - add upward bias (stronger reversion)
+            target = max(target, current_price * 1.12)  # At least 12% upward
+            logger.debug(
+                "reversion_low_price_adjustment",
+                current_price=current_price,
+                fair_value=fair_value,
+                reversion_target=target,
+                adjustment="upward_bias",
+            )
+        elif current_price > 0.8:
+            # Very high price - add downward bias (stronger reversion)
+            target = min(target, current_price * 0.93)  # At least 7% downward
+            logger.debug(
+                "reversion_high_price_adjustment",
+                current_price=current_price,
+                fair_value=fair_value,
+                reversion_target=target,
+                adjustment="downward_bias",
+            )
+        elif 0.4 < current_price < 0.6:
+            # Near 50/50 - add mean reversion component
+            mean_reversion = (0.5 - current_price) * 0.04  # 4% pull toward 0.5
+            target = target + mean_reversion
+            logger.debug(
+                "reversion_mean_reversion_adjustment",
+                current_price=current_price,
+                fair_value=fair_value,
+                reversion_target=target,
+                adjustment=mean_reversion,
+            )
         
         return max(0.01, min(0.99, target))
     

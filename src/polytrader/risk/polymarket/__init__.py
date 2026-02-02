@@ -28,6 +28,11 @@ from polytrader.risk.polymarket.risk_budgeting import RiskBudgetManager, Strateg
 from polytrader.risk.polymarket.risk_policy import RiskPolicy, RiskPolicyManager
 from polytrader.risk.polymarket.risk_enforcer import RiskEnforcer
 from polytrader.risk.polymarket.risk_limits import LimitSeverity, RiskLimitSet
+from polytrader.risk.polymarket.unified_risk_validator import (
+    UnifiedRiskValidator,
+    UnifiedValidationResult,
+    get_unified_risk_validator,
+)
 
 # Lazy imports to avoid issues during test collection:
 # - tail_risk: avoids numpy segmentation fault
@@ -89,4 +94,8 @@ __all__ = [
     "LiquidityModel",
     "MarketImpact",
     "RiskDashboard",
+    # Unified risk validation (consolidated entry point)
+    "UnifiedRiskValidator",
+    "UnifiedValidationResult",
+    "get_unified_risk_validator",
 ]

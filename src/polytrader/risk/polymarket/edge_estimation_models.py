@@ -189,7 +189,13 @@ class EdgeContext:
     
     volatility: float = 0.0
     """Recent price volatility (std dev of returns)."""
-    
+
+    efficiency_score: Optional[float] = None
+    """Agent 07 market efficiency score (0.0 = inefficient, 1.0 = efficient)."""
+
+    market_regime: Optional[str] = None
+    """Agent 07 MarketRegime (e.g. inefficient, efficient, bot_dominated)."""
+
     def get_time_to_close_hours(self) -> float:
         """Get time to close in hours, computing from market if needed.
         

@@ -2,10 +2,15 @@
 Rate limiting infrastructure for API clients.
 
 Implements token bucket algorithm to prevent API rate limit violations.
+
+Supports both synchronous and asynchronous contexts:
+- acquire() / blocking: Uses time.sleep() for sync code
+- acquire_async(): Uses asyncio.sleep() for async code
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections import deque
 from threading import Lock
@@ -59,7 +64,30 @@ class TokenBucketRateLimiter:
         )
 
     def acquire(self, tokens: int = 1, blocking: bool = False) -> bool:
-        """Attempt to acquire tokens.
+        """Attempt to acquire tokens (synchronous version).
+
+        Args:
+            tokens: Number of tokens to acquire.
+            blocking: If True, wait until tokens are available (uses time.sleep).
+
+        Returns:
+            True if tokens were acquired, False otherwise.
+            
+        Note:
+            For async contexts, use acquire_async() instead to avoid
+            blocking the event loop.
+        """
+        if blocking:
+            while not self._try_acquire(tokens):
+                time.sleep(0.01)  # Short sleep to avoid busy waiting
+            return True
+        return self._try_acquire(tokens)
+
+    async def acquire_async(self, tokens: int = 1, blocking: bool = False) -> bool:
+        """Attempt to acquire tokens (async version).
+
+        Uses asyncio.sleep() instead of time.sleep() to avoid blocking
+        the event loop.
 
         Args:
             tokens: Number of tokens to acquire.
@@ -70,9 +98,32 @@ class TokenBucketRateLimiter:
         """
         if blocking:
             while not self._try_acquire(tokens):
-                time.sleep(0.01)  # Short sleep to avoid busy waiting
+                await asyncio.sleep(0.01)  # Non-blocking sleep
             return True
         return self._try_acquire(tokens)
+
+    async def wait_and_acquire_async(self, tokens: int = 1) -> None:
+        """Wait until tokens are available, then acquire (async version).
+
+        This is a convenience method for the common pattern of waiting
+        for rate limit availability before making an API call.
+
+        Args:
+            tokens: Number of tokens to acquire.
+        """
+        wait_time = self.time_until_ready(tokens)
+        if wait_time > 0:
+            logger.debug(
+                "rate_limiter_waiting",
+                name=self.name,
+                wait_time=wait_time,
+                tokens_requested=tokens,
+            )
+            await asyncio.sleep(wait_time)
+        
+        # Try to acquire (should succeed after waiting)
+        while not self._try_acquire(tokens):
+            await asyncio.sleep(0.01)  # Brief retry sleep
 
     def _try_acquire(self, tokens: int) -> bool:
         """Try to acquire tokens (internal method).
@@ -213,6 +264,27 @@ class SlidingWindowRateLimiter:
                 max_requests=self.max_requests,
             )
             return False
+
+    async def wait_for_slot_async(self) -> None:
+        """Wait until a request slot is available (async version).
+        
+        Uses asyncio.sleep() to avoid blocking the event loop.
+        """
+        while not self.allow_request():
+            # Estimate wait time (oldest request will expire first)
+            with self.lock:
+                if self.requests:
+                    oldest = self.requests[0]
+                    wait_time = max(0.01, (oldest + self.window_seconds) - time.time())
+                else:
+                    wait_time = 0.1  # Default wait time
+            
+            logger.debug(
+                "sliding_window_waiting",
+                name=self.name,
+                wait_time=wait_time,
+            )
+            await asyncio.sleep(wait_time)
 
     def reset(self) -> None:
         """Reset the rate limiter (clear all recorded requests)."""

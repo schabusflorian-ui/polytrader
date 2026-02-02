@@ -32,7 +32,6 @@ class ArbitrageOpportunity:
     polymarket_market_id: str
     platform: str
     platform_market_id: str
-    platform_ticker: Optional[str] = None
     
     # Prices
     polymarket_price: Decimal
@@ -67,6 +66,7 @@ class ArbitrageOpportunity:
     # Metadata
     confidence: float  # 0-1
     expires_at: datetime
+    platform_ticker: Optional[str] = None
     status: str = "active"  # "active", "expired", "executed", "cancelled"
     
     def __post_init__(self):

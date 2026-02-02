@@ -204,22 +204,21 @@ class CrowdingDetector:
                 tma.total_volume,
                 tma.avg_position_value,
                 tma.last_activity,
-                -- Determine direction from latest position snapshot
+                -- Direction from latest snapshot (normalized: sum shares for market)
                 (
                     SELECT 
                         CASE 
-                            WHEN SUM((pos->>'size')::numeric) > 0 THEN 'LONG'
+                            WHEN COALESCE(SUM(wps2.shares), 0) > 0 THEN 'LONG'
                             ELSE 'SHORT'
                         END
-                    FROM jsonb_array_elements(
-                        (SELECT positions_data 
-                         FROM whale_position_snapshots wps2
-                         WHERE wps2.trader_id = tp.trader_id
-                         ORDER BY wps2.timestamp DESC
-                         LIMIT 1)
-                    ) AS pos
-                    WHERE pos->>'condition_id' = :market_id
-                ) as direction
+                    FROM whale_position_snapshots wps2
+                    WHERE wps2.trader_address = tp.trader_id
+                      AND wps2.market_id = :market_id
+                      AND wps2.snapshot_timestamp = (
+                        SELECT MAX(snapshot_timestamp) FROM whale_position_snapshots
+                        WHERE trader_address = tp.trader_id
+                      )
+                ) AS direction
             FROM trader_profiles tp
             JOIN trader_market_activity tma ON tp.trader_id = tma.trader_id
             WHERE tma.market_id = :market_id

@@ -14,11 +14,11 @@ import uuid
 
 from polytrader.core.account_service import AccountService
 from polytrader.core.logging import get_logger, log_trading_decision
-from polytrader.core.models import Order, Position, Trade
+from polytrader.core.models import Order, Position, RiskControl, Trade
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot
-from polytrader.core.types import OrderSide, OrderStatus, OrderType
+from polytrader.core.types import OrderSide, OrderStatus, OrderType, RiskControlStatus, RiskControlType
 from polytrader.data.storage import Database, OrderRepository, PositionRepository, TradeRepository, get_database
-from polytrader.data.storage.repositories import OrderbookSnapshotRepository
+from polytrader.data.storage.repositories import OrderbookSnapshotRepository, RiskControlRepository
 from polytrader.backtest.simulator import Simulator, FillResult
 
 logger = get_logger(__name__)
@@ -143,6 +143,39 @@ class PaperExecutionService:
                         order.outcome_id or "",
                     )
 
+                    # Wire recommend_exit_time: create time-based risk control so monitor will exit before acceleration (Agent 08)
+                    if trade.side == OrderSide.BUY and getattr(order, "metadata", None) and order.metadata.get("recommend_exit_time"):
+                        try:
+                            exit_at_str = order.metadata["recommend_exit_time"]
+                            exit_at = datetime.fromisoformat(exit_at_str.replace("Z", "+00:00"))
+                            db_position = position_repo.get(market_id=market.id, outcome_id=order.outcome_id or "")
+                            if db_position and getattr(db_position, "id", None):
+                                risk_repo = RiskControlRepository(session)
+                                control = RiskControl(
+                                    control_id=str(uuid.uuid4()),
+                                    position_id=db_position.id,
+                                    market_id=market.id,
+                                    outcome_id=order.outcome_id or "",
+                                    control_type=RiskControlType.TIME_BASED_EXIT,
+                                    time_based_exit_at=exit_at,
+                                    status=RiskControlStatus.ACTIVE,
+                                    created_at=datetime.utcnow(),
+                                    metadata={"source": "recommend_exit_time", "reason": order.metadata.get("recommend_exit_reason", "exit_before_acceleration")},
+                                )
+                                risk_repo.create(control)
+                                logger.info(
+                                    "recommend_exit_time_risk_control_created",
+                                    market_id=market.id,
+                                    outcome_id=order.outcome_id,
+                                    time_based_exit_at=exit_at_str,
+                                )
+                        except (ValueError, TypeError) as e:
+                            logger.warning(
+                                "recommend_exit_time_risk_control_skip",
+                                market_id=market.id,
+                                error=str(e),
+                            )
+
                     # Update account cash balance
                     trade_cost = trade.quantity * trade.price + trade.fee
                     if trade.side == OrderSide.BUY:
@@ -213,45 +246,87 @@ class PaperExecutionService:
             outcome_id: Outcome ID.
         """
         # Get existing position
-        existing = position_repo.get_by_market_and_outcome(market_id, outcome_id)
+        existing = position_repo.get(market_id=market_id, outcome_id=outcome_id)
 
         if existing:
             # Update existing position
             if trade.side == OrderSide.BUY:
-                # Increase position
-                existing.quantity += trade.quantity
-                existing.avg_entry_price = (
-                    (existing.avg_entry_price * (existing.quantity - trade.quantity) + trade.price * trade.quantity)
-                    / existing.quantity
-                )
-            else:
-                # Decrease position
-                existing.quantity -= trade.quantity
+                # Increase LONG position or reduce SHORT position
+                if existing.quantity >= 0:
+                    # Adding to LONG position
+                    existing.quantity += trade.quantity
+                    # Update average entry price
+                    if existing.entry_price:
+                        existing.entry_price = (
+                            (existing.entry_price * abs(existing.quantity - trade.quantity) + trade.price * trade.quantity)
+                            / abs(existing.quantity)
+                        )
+                    else:
+                        existing.entry_price = trade.price
+                else:
+                    # Reducing SHORT position (quantity is negative)
+                    existing.quantity += trade.quantity  # Adding positive reduces negative
+                    if existing.quantity >= 0:
+                        # Position flipped to LONG or closed
+                        if existing.quantity == 0:
+                            position_repo.delete(existing.id)
+                            return
+                        else:
+                            # Flipped to LONG
+                            existing.entry_price = trade.price
+            else:  # SELL
+                # Increase SHORT position or reduce LONG position
                 if existing.quantity <= 0:
-                    # Position closed
-                    position_repo.delete(existing.id)
-                    return
+                    # Adding to SHORT position (quantity is negative)
+                    existing.quantity -= trade.quantity  # Subtracting positive makes more negative
+                    # Update average entry price
+                    if existing.entry_price:
+                        existing.entry_price = (
+                            (existing.entry_price * abs(existing.quantity + trade.quantity) + trade.price * trade.quantity)
+                            / abs(existing.quantity)
+                        )
+                    else:
+                        existing.entry_price = trade.price
+                else:
+                    # Reducing LONG position
+                    existing.quantity -= trade.quantity
+                    if existing.quantity <= 0:
+                        # Position flipped to SHORT or closed
+                        if existing.quantity == 0:
+                            position_repo.delete(existing.id)
+                            return
+                        else:
+                            # Flipped to SHORT
+                            existing.entry_price = trade.price
 
-            existing.last_updated = trade.timestamp
+            existing.current_price = trade.price
+            existing.updated_at = trade.timestamp
             position_repo.update(existing)
         else:
-            # Create new position (only for BUY orders)
-            if trade.side == OrderSide.BUY:
-                from polytrader.core.models import Position
-                from polytrader.core.types import PositionDirection
+            # Create new position for both BUY and SELL orders
+            from polytrader.core.models import Position
+            from polytrader.core.types import PositionDirection
 
-                # Propagate strategy_id from trade to position
-                position = Position(
-                    market_id=market_id,
-                    outcome_id=outcome_id,
-                    direction=PositionDirection.LONG,
-                    quantity=trade.quantity,
-                    avg_entry_price=trade.price,
-                    current_price=trade.price,
-                    unrealized_pnl=Decimal("0"),
-                    strategy_id=trade.strategy_id,  # Propagate strategy_id from trade
-                )
-                position_repo.create(position)
+            if trade.side == OrderSide.BUY:
+                # LONG position: positive quantity
+                direction = PositionDirection.LONG
+                quantity = trade.quantity
+            else:  # SELL
+                # SHORT position: negative quantity
+                direction = PositionDirection.SHORT
+                quantity = -trade.quantity  # Negative for SHORT
+
+            # Propagate strategy_id from trade to position
+            position = Position(
+                market_id=market_id,
+                outcome_id=outcome_id,
+                direction=direction,
+                quantity=quantity,
+                entry_price=trade.price,  # Use entry_price instead of avg_entry_price
+                current_price=trade.price,
+                strategy_id=trade.strategy_id,  # Propagate strategy_id from trade
+            )
+            position_repo.create(position)
 
     def cancel_order(self, order_id: str) -> bool:
         """Cancel a paper trading order.

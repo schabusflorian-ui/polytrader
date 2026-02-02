@@ -39,6 +39,17 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+def _float_from_meta(meta: dict, key: str) -> Optional[float]:
+    """Extract optional float from strategy metadata (handles str or number)."""
+    val = meta.get(key)
+    if val is None:
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass
 class IntegratedStrategyEvaluation:
     """Complete evaluation of a strategy signal."""
@@ -224,6 +235,12 @@ class IntegratedStrategyEvaluator:
                 from polytrader.core.models import Signal as CoreSignal
                 from polytrader.risk.polymarket.bet_sizing_interface import BetSizingRequest
                 
+                # Extract sizing/execution metadata from strategy (e.g. MarketEfficiencyStrategy)
+                meta = getattr(strategy_result, "metadata", None) or {}
+                edge_pct_val = _float_from_meta(meta, "edge_pct")
+                regime_mult_val = _float_from_meta(meta, "regime_size_multiplier")
+                max_hold_val = _float_from_meta(meta, "max_hold_hours")
+
                 # Create bet sizing request
                 # CRITICAL FIX: Use estimated_prob (already extracted above) for win_probability
                 bet_request = BetSizingRequest(
@@ -235,6 +252,9 @@ class IntegratedStrategyEvaluator:
                     entry_price=entry_price,
                     win_probability=estimated_prob,  # Use correct estimated probability, not edge-corrected
                     orderbook=orderbook,  # Pass orderbook for liquidity analysis
+                    edge_pct=edge_pct_val,
+                    regime_size_multiplier=regime_mult_val,
+                    max_hold_hours=max_hold_val,
                 )
                 
                 logger.debug(
@@ -303,16 +323,21 @@ class IntegratedStrategyEvaluator:
         # Use final size from recommendation logic
         recommended_size = final_size
 
-        # Build evaluation metadata
+        # Build evaluation metadata (handle None calibrated_prob)
         evaluation_metadata = {
             "edge_percentage": edge_calc.edge_percentage,
             "expected_value": edge_calc.expected_value,
-            "calibration_uncertainty": calibrated_prob.uncertainty,
-            "historical_win_rate": calibrated_prob.historical_win_rate,
-            "sample_size": calibrated_prob.sample_size,
             "kelly_fraction": kelly_fraction,
             "tail_risk_impact": tail_risk_impact,
         }
+        if calibrated_prob is not None:
+            evaluation_metadata["calibration_uncertainty"] = calibrated_prob.uncertainty
+            evaluation_metadata["historical_win_rate"] = calibrated_prob.historical_win_rate
+            evaluation_metadata["sample_size"] = calibrated_prob.sample_size
+        else:
+            evaluation_metadata["calibration_uncertainty"] = None
+            evaluation_metadata["historical_win_rate"] = None
+            evaluation_metadata["sample_size"] = None
 
         evaluation = IntegratedStrategyEvaluation(
             signal=signal,

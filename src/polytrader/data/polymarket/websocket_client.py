@@ -11,7 +11,7 @@ import json
 from typing import Any, Callable, Optional
 
 import websockets
-from websockets.client import WebSocketClientProtocol
+from websockets import ClientConnection
 
 from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerConfig, CircuitBreakerOpenError
 from polytrader.core.config import get_settings
@@ -34,7 +34,7 @@ class WebSocketClient:
         """
         self.base_url = base_url or self.BASE_URL
         self.settings = get_settings()
-        self.websocket: Optional[WebSocketClientProtocol] = None
+        self.websocket: Optional[ClientConnection] = None
         self.subscriptions: dict[str, Callable] = {}
         self.subscription_messages: list[dict[str, Any]] = []  # Store subscription messages for reconnection
         self.order_update_handler: Optional[Callable] = None  # Generic handler for all order updates
@@ -326,7 +326,7 @@ class WebSocketClient:
             data: Message data dictionary.
         """
         channel = data.get("channel")
-        event_type = data.get("type")  # Some messages use "type" instead of "channel"
+        event_type = data.get("type") or data.get("event_type")  # Messages may use "type" or "event_type"
         market_id = data.get("market")
         outcome_id = data.get("asset") or data.get("asset_id")  # Polymarket uses asset_id
         order_id = data.get("orderId")
@@ -410,10 +410,7 @@ class WebSocketClient:
                     callback = self.subscriptions.get(subscription_id)
                     if callback:
                         try:
-                            if asyncio.iscoroutinefunction(callback):
-                                await callback(data)
-                            else:
-                                callback(data)
+                            await callback(data)
                         except Exception as e:
                             logger.error("price_callback_error", error=str(e), subscription=subscription_id)
                     else:
@@ -425,10 +422,10 @@ class WebSocketClient:
                 subscription_id = f"orderbook:{market_id}:{outcome_id}"
                 callback = self.subscriptions.get(subscription_id)
                 if callback:
-                    callback(data)
+                    await callback(data)
             # Also call generic orderbook handler if set
             if self.orderbook_update_handler:
-                self.orderbook_update_handler(data)
+                await self.orderbook_update_handler(data)
 
         elif channel == "trade" or event_type == "trade":
             # Trade execution events
@@ -437,19 +434,19 @@ class WebSocketClient:
                 subscription_id = f"trade:{market_id}:{outcome_id}"
                 callback = self.subscriptions.get(subscription_id)
                 if callback:
-                    callback(data)
+                    await callback(data)
             # Also call generic trade handler if set
             if self.trade_update_handler:
-                self.trade_update_handler(data)
+                await self.trade_update_handler(data)
 
         elif channel == "order" and order_id:
             subscription_id = f"order:{order_id}"
             callback = self.subscriptions.get(subscription_id)
             if callback:
-                callback(data)
+                await callback(data)
             # Also call generic order handler if set
             if self.order_update_handler:
-                self.order_update_handler(data)
+                await self.order_update_handler(data)
 
         else:
             # Log unhandled messages for debugging (but limit frequency)

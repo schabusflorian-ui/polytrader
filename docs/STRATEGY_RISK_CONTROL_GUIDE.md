@@ -530,6 +530,15 @@ RiskControl(
 )
 ```
 
+### 5. Signal Metadata: recommend_exit_at and exit_reason (Execution Layer)
+
+Some strategies (e.g. OrderFlow) attach **recommend_exit_at** and **exit_reason** to signal metadata so the execution layer can enforce or alert on recommended exit.
+
+- **recommend_exit_at**: ISO timestamp (e.g. `(datetime.utcnow() + timedelta(hours=4)).isoformat()`). For **entry** signals this is the time by which the strategy recommends exiting (e.g. before flow turns toxic). For **exit** signals this is the time of the exit signal (now).
+- **exit_reason**: String (e.g. `"imbalance_neutralized"`, `"opposing_flow"`, `"toxicity_spike"`, `"wide_spread"`). Present on exit signals for attribution.
+
+**Execution layer should**: Read `signal.metadata.get("recommend_exit_at")` and `signal.metadata.get("exit_reason")` when processing orders/positions; use `recommend_exit_at` for scheduled exit (limit/TP or time-based exit) or at minimum log/alert when a position is still open past that time; use `exit_reason` for immediate exit when the signal is an exit signal (direction FLAT).
+
 ---
 
 ## Best Practices

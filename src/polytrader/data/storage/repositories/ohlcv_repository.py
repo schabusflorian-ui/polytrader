@@ -301,3 +301,107 @@ class OHLCVBarRepository:
         )
         
         return prices_by_market
+
+    def create_or_update(self, bar: OHLCVBar) -> OHLCVBarModel:
+        """Create or update an OHLCV bar (upsert pattern).
+        
+        Uses the unique constraint (market_id, outcome_id, timestamp, timeframe)
+        to determine if an existing bar should be updated.
+        
+        Args:
+            bar: OHLCVBar model.
+            
+        Returns:
+            Created or updated bar model.
+        """
+        # Check if bar already exists
+        existing = self.session.query(OHLCVBarModel).filter(
+            and_(
+                OHLCVBarModel.market_id == bar.market_id,
+                OHLCVBarModel.outcome_id == bar.outcome_id,
+                OHLCVBarModel.timestamp == bar.timestamp,
+                OHLCVBarModel.timeframe == bar.timeframe.value,
+            )
+        ).first()
+        
+        if existing:
+            # Update existing bar
+            existing.open = bar.open
+            existing.high = bar.high
+            existing.low = bar.low
+            existing.close = bar.close
+            existing.volume = bar.volume
+            self.session.flush()
+            
+            logger.debug(
+                "ohlcv_bar_updated",
+                market_id=bar.market_id[:16] if bar.market_id else None,
+                timestamp=bar.timestamp.isoformat(),
+            )
+            
+            return existing
+        else:
+            # Create new bar
+            return self.create(bar)
+
+    def bulk_create_or_update(self, bars: list[OHLCVBar]) -> tuple[int, int]:
+        """Bulk create or update OHLCV bars using PostgreSQL upsert.
+        
+        Uses ON CONFLICT DO UPDATE for efficient bulk upserts.
+        
+        Args:
+            bars: List of OHLCVBar models.
+            
+        Returns:
+            Tuple of (created_count, updated_count).
+        """
+        if not bars:
+            return (0, 0)
+        
+        from sqlalchemy.dialects.postgresql import insert
+        from sqlalchemy import text
+        
+        # Prepare data for bulk insert
+        values = [
+            {
+                "symbol": bar.symbol,
+                "market_id": bar.market_id,
+                "outcome_id": bar.outcome_id,
+                "timestamp": bar.timestamp,
+                "timeframe": bar.timeframe.value,
+                "open": bar.open,
+                "high": bar.high,
+                "low": bar.low,
+                "close": bar.close,
+                "volume": bar.volume,
+            }
+            for bar in bars
+        ]
+        
+        # Use PostgreSQL INSERT ... ON CONFLICT DO UPDATE
+        stmt = insert(OHLCVBarModel).values(values)
+        stmt = stmt.on_conflict_do_update(
+            constraint="uq_ohlcv_bars_market_outcome_timestamp_timeframe",
+            set_={
+                "open": stmt.excluded.open,
+                "high": stmt.excluded.high,
+                "low": stmt.excluded.low,
+                "close": stmt.excluded.close,
+                "volume": stmt.excluded.volume,
+            }
+        )
+        
+        result = self.session.execute(stmt)
+        self.session.flush()
+        
+        # Note: PostgreSQL doesn't easily distinguish created vs updated in bulk upsert
+        # We return total rows affected
+        affected = result.rowcount
+        
+        logger.info(
+            "bulk_upsert_complete",
+            total_bars=len(bars),
+            rows_affected=affected,
+        )
+        
+        return (affected, 0)  # Can't distinguish created vs updated

@@ -298,8 +298,8 @@ class MarketFilter:
                 return False
 
         # Price spread filter (requires outcome data)
-        if min_price_spread:
-            if not self._check_price_spread(market, min_spread):
+        if min_price_spread is not None:
+            if not self._check_price_spread(market, min_price_spread):
                 return False
 
         return True

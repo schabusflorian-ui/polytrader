@@ -118,6 +118,28 @@ Use **AsyncIO (Option B)** as the primary concurrency model for the orchestratio
 
 ---
 
+### [DECISION-002b] Whale position snapshots: normalized schema
+
+**Date:** 2026-01-21
+**Status:** Accepted
+
+**Context:**
+Agent 04 and factor code need historical whale positions. Two schemas existed: (1) one row per whale per time with a JSON `positions` column (migration 018); (2) one row per position per time (migration 026 / init_trader_tables). The writer (WhalePositionMonitor) used the JSON schema; some readers (e.g. whale_alignment_calculator) expected normalized rows; others expected different column names.
+
+**Decision:**
+Use the **normalized schema** (one row per position per snapshot) as the single canonical form for `whale_position_snapshots`. Columns: `id`, `snapshot_timestamp`, `trader_address`, `market_id`, `outcome_id`, `shares`, `entry_price`, `current_price`, `position_value_usd`, `unrealized_pnl`, `trader_tier`, `market_title`, `outcome_title`, `created_at`, with `UNIQUE (snapshot_timestamp, trader_address, market_id, outcome_id)`.
+
+**Rationale:**
+- Matches init_trader_tables and migration 026; no second table or migration split.
+- Fits whale_alignment_calculator and typical analytics (filter by market, outcome, tier).
+- One writer change (expand API position list into rows in WhalePositionMonitor._save_snapshot); readers that expected JSON/aggregates are updated to query normalized rows (or aggregate in SQL/code).
+
+**Consequences:**
+- WhalePositionMonitor._save_snapshot inserts one row per position; _get_previous_snapshot reconstructs WhaleSnapshot by aggregating rows for that whale and latest snapshot_timestamp.
+- All readers of whale_position_snapshots use the normalized columns (trader_address, market_id, outcome_id, position_value_usd, unrealized_pnl, trader_tier, etc.).
+
+---
+
 ### [DECISION-003] Backtest Engine Design
 
 **Date:** 2025-01-16

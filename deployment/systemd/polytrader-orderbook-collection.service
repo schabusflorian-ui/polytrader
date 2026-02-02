@@ -1,0 +1,46 @@
+[Unit]
+Description=Polytrader Orderbook Data Collection
+Documentation=https://github.com/polytrader/polytrader
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=polytrader
+Group=polytrader
+WorkingDirectory=/opt/polytrader
+Environment="PATH=/opt/polytrader/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PYTHONPATH=/opt/polytrader/src"
+EnvironmentFile=-/opt/polytrader/.env
+
+ExecStart=/opt/polytrader/.venv/bin/python scripts/core/start/start_orderbook_collection.py \
+    --mode snapshot \
+    --interval 300 \
+    --limit 100
+
+ExecReload=/bin/kill -HUP $MAINPID
+
+# Restart configuration - more aggressive for data collection
+Restart=always
+RestartSec=30
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+# Resource limits
+MemoryMax=1G
+CPUQuota=100%
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/polytrader/logs /opt/polytrader/data
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=polytrader-orderbook
+
+[Install]
+WantedBy=multi-user.target

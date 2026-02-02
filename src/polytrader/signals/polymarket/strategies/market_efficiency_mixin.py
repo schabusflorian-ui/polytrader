@@ -76,9 +76,18 @@ class MarketEfficiencyMixin:
         if not self.use_efficiency_filter:
             return (True, "Efficiency filter disabled")
         
-        # Quick filter: Arbitrage-dominated markets
+        # Quick filter: Arbitrage-dominated markets (use orderbook_history for persistence)
         if self.avoid_bot_dominated:
-            is_dominated, reason = self.arbitrage_filter.should_skip_market(market)
+            is_dominated, reason = self.arbitrage_filter.should_skip_market(
+                market,
+                orderbook=market_data.orderbook if market_data else None,
+                orderbook_history=(
+                    market_data.orderbook_history if market_data else None
+                ),
+                min_opportunity_seconds=getattr(
+                    self, "min_opportunity_seconds", 10.0
+                ),
+            )
             if is_dominated:
                 logger.debug(
                     "market_skipped_bots",
@@ -88,10 +97,12 @@ class MarketEfficiencyMixin:
                 )
                 return (False, f"Bot-dominated: {reason}")
         
-        # Calculate full efficiency score
+        # Calculate full efficiency score (pass orderbook, history, OHLCV when available)
         efficiency_score = self.efficiency_scorer.calculate_efficiency_score(
             market=market,
             orderbook=market_data.orderbook if market_data else None,
+            orderbook_history=market_data.orderbook_history if market_data else None,
+            ohlcv=market_data.ohlcv if market_data else None,
         )
         
         # Check efficiency threshold
@@ -176,8 +187,10 @@ class MarketEfficiencyMixin:
         efficiency_score = self.efficiency_scorer.calculate_efficiency_score(
             market=market,
             orderbook=market_data.orderbook if market_data else None,
+            orderbook_history=market_data.orderbook_history if market_data else None,
+            ohlcv=market_data.ohlcv if market_data else None,
         )
-        
+
         # Boost confidence in inefficient markets
         # Reduce confidence in efficient markets
         efficiency_multiplier = 1.0 + (1.0 - efficiency_score.efficiency_score) * 0.5

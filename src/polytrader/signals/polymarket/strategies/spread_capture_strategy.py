@@ -51,15 +51,34 @@ class SpreadCaptureStrategy(BaseStrategy):
     MAX_INVENTORY = Decimal("10000")  # $10k max inventory per market
     MAX_SPREAD_PCT = 0.10  # 10% maximum spread (too wide = illiquid)
 
-    def __init__(self, min_spread_pct: float = 0.01, use_rebate_optimization: bool = True):
+    def __init__(
+        self,
+        min_spread_pct: float = 0.01,
+        use_rebate_optimization: bool = True,
+        min_liquidity: Optional[Decimal] = None,
+        max_inventory: Optional[Decimal] = None,
+        max_spread_pct: float = 0.10,
+        min_bid_depth: Optional[Decimal] = None,
+        min_ask_depth: Optional[Decimal] = None,
+    ):
         """Initialize strategy.
 
         Args:
             min_spread_pct: Minimum spread percentage for entry (default 1%).
             use_rebate_optimization: Enable maker rebate optimization (default: True).
+            min_liquidity: Minimum total orderbook liquidity (default: 50000).
+            max_inventory: Max inventory per market (default: 10000).
+            max_spread_pct: Max spread % - skip if wider (default: 10%).
+            min_bid_depth: Minimum bid-side depth to enter (default: 5000); skip if below.
+            min_ask_depth: Minimum ask-side depth to enter (default: 5000); skip if below.
         """
         self.min_spread_pct = min_spread_pct
-        
+        self.min_liquidity = min_liquidity if min_liquidity is not None else self.MIN_LIQUIDITY
+        self.max_inventory = max_inventory if max_inventory is not None else self.MAX_INVENTORY
+        self.max_spread_pct = max_spread_pct
+        self.min_bid_depth = min_bid_depth if min_bid_depth is not None else Decimal("5000")
+        self.min_ask_depth = min_ask_depth if min_ask_depth is not None else Decimal("5000")
+
         # Maker rebate optimization (Phase 1 enhancement)
         self.use_rebate_optimization = use_rebate_optimization
         self.rebate_tracker = MakerRebateTracker(aggressiveness_factor=Decimal("0.8")) if use_rebate_optimization else None
@@ -137,6 +156,29 @@ class SpreadCaptureStrategy(BaseStrategy):
             metadata["best_bid"] = str(orderbook.best_bid_price)
             metadata["best_ask"] = str(orderbook.best_ask_price)
 
+            # Two-sided depth: require minimum depth on both sides (audit remediation)
+            if orderbook.bids and orderbook.asks and (orderbook.bid_depth is None or orderbook.ask_depth is None):
+                orderbook.calculate_depth_metrics()
+            bid_depth = orderbook.bid_depth or Decimal("0")
+            ask_depth = orderbook.ask_depth or Decimal("0")
+            if bid_depth < self.min_bid_depth or ask_depth < self.min_ask_depth:
+                logger.debug(
+                    "spread_capture_one_sided_depth",
+                    market_id=market.id,
+                    bid_depth=str(bid_depth),
+                    ask_depth=str(ask_depth),
+                    min_bid=str(self.min_bid_depth),
+                    min_ask=str(self.min_ask_depth),
+                )
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"one_sided_depth": True, "bid_depth": str(bid_depth), "ask_depth": str(ask_depth)},
+                    metadata=metadata,
+                    timestamp=datetime.utcnow(),
+                )
+
             # Check spread threshold (with rebate adjustment if enabled)
             min_spread_required = self.min_spread_pct
             if self.rebate_tracker:
@@ -171,7 +213,7 @@ class SpreadCaptureStrategy(BaseStrategy):
                 )
 
             # Check if spread is too wide (illiquid market)
-            if spread_pct > self.MAX_SPREAD_PCT:
+            if spread_pct > self.max_spread_pct:
                 logger.debug(
                     "spread_too_wide",
                     market_id=market.id,
@@ -188,7 +230,7 @@ class SpreadCaptureStrategy(BaseStrategy):
 
             # Check current inventory
             current_inventory = context.get_total_exposure(market.id)
-            if current_inventory >= self.MAX_INVENTORY:
+            if current_inventory >= self.max_inventory:
                 logger.debug(
                     "max_inventory_reached",
                     market_id=market.id,
@@ -244,7 +286,7 @@ class SpreadCaptureStrategy(BaseStrategy):
                     "spread_pct": spread_pct,
                     "mid_price": str(mid_price),
                     "target_profit_pct": 0.02,  # 2% target
-                    "max_inventory": str(self.MAX_INVENTORY),
+                    "max_inventory": str(self.max_inventory),
                     "rebate_optimized": self.use_rebate_optimization,
                     "expected_rebate": str(rebate_value) if rebate_value else None,
                     "effective_spread_pct": effective_spread if self.rebate_tracker else spread_pct,

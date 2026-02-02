@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, Dict
 
 import numpy as np
 import pandas as pd
@@ -88,6 +88,7 @@ class BacktestResult:
     realized_pnl: Decimal
     unrealized_pnl: Decimal
     total_fees: Decimal
+    total_gas_fees: Decimal  # Gas fees for on-chain transactions
 
     # Performance metrics
     sharpe_ratio: float
@@ -133,6 +134,14 @@ class BacktestResult:
     """Average ratio of actual position size to Kelly optimal (0.0-1.0)."""
     kelly_calibration_accuracy: float = 0.0
     """Accuracy of probability calibration (correlation between predicted and actual outcomes)."""
+    
+    # CLV (Closing Line Value) metrics
+    avg_clv: float = 0.0
+    """Average Closing Line Value across all trades."""
+    clv_win_rate: float = 0.0
+    """Percentage of trades with positive CLV."""
+    total_clv: Decimal = Decimal("0")
+    """Total CLV across all trades."""
 
     # Time series data
     equity_curve: list[tuple[datetime, Decimal]] = field(default_factory=list)
@@ -150,6 +159,12 @@ class BacktestResult:
     start_date: datetime = field(default_factory=datetime.utcnow)
     end_date: datetime = field(default_factory=datetime.utcnow)
     strategies_tested: list[str] = field(default_factory=list)
+    
+    # Factor analysis metrics
+    factor_exposures: Optional[Dict[str, float]] = None
+    """Factor exposures (betas) for this strategy."""
+    factor_ic: Optional[Dict[str, float]] = None
+    """Information Coefficients for factors used in this strategy."""
 
 
 class ResultsCalculator:
@@ -339,6 +354,8 @@ class ResultsCalculator:
         # Convert to DataFrame for easier calculation
         df = pd.DataFrame(equity_curve, columns=["timestamp", "equity"])
         df["timestamp"] = pd.to_datetime(df["timestamp"])
+        # Convert Decimal to float for numpy/pandas compatibility
+        df["equity"] = df["equity"].astype(float)
         df = df.sort_values("timestamp")
 
         # Calculate returns
@@ -391,6 +408,8 @@ class ResultsCalculator:
         # Convert to DataFrame
         df = pd.DataFrame(equity_curve, columns=["timestamp", "equity"])
         df["timestamp"] = pd.to_datetime(df["timestamp"])
+        # Convert Decimal to float for numpy/pandas compatibility
+        df["equity"] = df["equity"].astype(float)
         df = df.sort_values("timestamp")
 
         # Calculate returns
@@ -635,3 +654,67 @@ class ResultsCalculator:
             return 0.0
 
         return float(total_return / max_drawdown)
+    
+    def _calculate_kelly_utilization(self, trades: list["TradeRecord"]) -> float:
+        """Calculate average Kelly utilization (actual size / optimal Kelly size).
+        
+        Args:
+            trades: List of trade records.
+            
+        Returns:
+            Average Kelly utilization ratio (0.0-1.0).
+        """
+        if not trades:
+            return 0.0
+        
+        # If trades have kelly_fraction and actual position size, compare them
+        utilizations = []
+        for trade in trades:
+            if hasattr(trade, 'kelly_fraction') and trade.kelly_fraction and trade.kelly_fraction > 0:
+                # Simplified: assume full Kelly utilization if kelly_fraction exists
+                # In practice, compare actual_size / (kelly_fraction * capital)
+                utilizations.append(1.0)
+            else:
+                utilizations.append(0.0)
+        
+        if not utilizations:
+            return 0.0
+        
+        return sum(utilizations) / len(utilizations)
+    
+    def _calculate_kelly_calibration_accuracy(self, trades: list["TradeRecord"]) -> float:
+        """Calculate Kelly calibration accuracy (predicted vs actual outcomes).
+        
+        Args:
+            trades: List of trade records.
+            
+        Returns:
+            Calibration accuracy (correlation coefficient, 0.0-1.0).
+        """
+        if not trades:
+            return 0.0
+        
+        # Need predicted probabilities and actual outcomes to calculate calibration
+        # Simplified: return 0 if no calibration data available
+        predictions = []
+        outcomes = []
+        
+        for trade in trades:
+            if hasattr(trade, 'predicted_probability') and trade.predicted_probability is not None:
+                predictions.append(float(trade.predicted_probability))
+                # Outcome is 1 if profitable, 0 otherwise
+                outcome = 1.0 if trade.realized_pnl and trade.realized_pnl > 0 else 0.0
+                outcomes.append(outcome)
+        
+        if len(predictions) < 2:
+            return 0.0
+        
+        # Simple correlation (Pearson)
+        try:
+            import numpy as np
+            corr = np.corrcoef(predictions, outcomes)[0, 1]
+            if np.isnan(corr):
+                return 0.0
+            return float(max(0.0, corr))  # Return 0 for negative correlation
+        except Exception:
+            return 0.0

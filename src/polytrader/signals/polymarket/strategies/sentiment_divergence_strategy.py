@@ -9,10 +9,14 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, Sequence
 import uuid
 
 from polytrader.core.logging import get_logger
+from polytrader.signals.polymarket.strategies.adaptive_parameters import (
+    AdaptiveParameterOptimizer,
+    MarketRegime,
+)
 from polytrader.core.models import RiskControl, Signal
 from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
@@ -58,6 +62,9 @@ class SentimentDivergenceStrategy(BaseStrategy):
         use_sentiment_engine: bool = False,  # External sentiment (optional)
         use_orderbook_confirmation: bool = True,
         min_liquidity: Decimal = Decimal("5000"),
+        blocked_categories: Optional[Sequence[str]] = ("sports",),
+        allowed_categories: Optional[Sequence[str]] = (),
+        use_regime_filter: bool = True,
     ):
         """Initialize sentiment divergence strategy.
         
@@ -68,6 +75,9 @@ class SentimentDivergenceStrategy(BaseStrategy):
             use_sentiment_engine: Whether to use external sentiment (SentimentEngine).
             use_orderbook_confirmation: Use orderbook pressure as confirmation.
             min_liquidity: Minimum market liquidity to trade.
+            blocked_categories: Market categories to skip (e.g. sports).
+            allowed_categories: If non-empty, only trade these categories.
+            use_regime_filter: Skip or down-weight trending regimes.
         """
         super().__init__()
         
@@ -77,6 +87,10 @@ class SentimentDivergenceStrategy(BaseStrategy):
         self.use_sentiment_engine = use_sentiment_engine
         self.use_orderbook_confirmation = use_orderbook_confirmation
         self.min_liquidity = min_liquidity
+        self.blocked_categories = tuple(blocked_categories or ())
+        self.allowed_categories = tuple(allowed_categories or ())
+        self.use_regime_filter = use_regime_filter
+        self._param_optimizer = AdaptiveParameterOptimizer() if use_regime_filter else None
         
         # Lazy-load sentiment calculator (requires database session)
         self._sentiment_calculator = None
@@ -116,6 +130,28 @@ class SentimentDivergenceStrategy(BaseStrategy):
         # Check minimum liquidity
         if market.liquidity and market.liquidity < self.min_liquidity:
             return self._empty_result("insufficient_liquidity")
+
+        # Category filter (ex-ante)
+        category = getattr(market, "category", None) or ""
+        if self.blocked_categories and category and category.lower() in (c.lower() for c in self.blocked_categories):
+            return self._empty_result("category_excluded", metadata={"category": str(category)})
+        if self.allowed_categories and category and category.lower() not in (c.lower() for c in self.allowed_categories):
+            return self._empty_result("category_excluded", metadata={"category": str(category)})
+
+        # Regime filter when OHLCV available (skip trending)
+        regime = None
+        regime_boost = 1.0
+        if self._param_optimizer and market_data.ohlcv is not None and len(market_data.ohlcv) >= 10:
+            params = self._param_optimizer.get_optimal_parameters_from_df(
+                self.name, market_data.ohlcv, market
+            )
+            regime = params.regime
+            if regime in (MarketRegime.TRENDING_UP, MarketRegime.TRENDING_DOWN):
+                return self._empty_result(
+                    "trending_regime",
+                    metadata={"regime": regime.value if regime else "unknown"},
+                )
+            regime_boost = 1.0 if regime in (MarketRegime.MEAN_REVERTING, MarketRegime.CHOPPY) else (0.5 if regime == MarketRegime.HIGH_VOLATILITY else 0.8)
         
         # Get primary outcome
         outcome = market_data.all_outcomes[0]
@@ -205,6 +241,17 @@ class SentimentDivergenceStrategy(BaseStrategy):
                     # Orderbook disagrees - reduce confidence slightly
                     confidence = confidence * 0.9
                     metadata["orderbook_conflict"] = "True"
+
+        confidence = confidence * regime_boost
+        # Priority and edge for Kelly sizing
+        cat = (category or "").lower()
+        category_boost = 1.0 if cat in ("politics", "entertainment") else 0.8 if cat == "crypto" else 0.6
+        priority = min(1.0, max(0.0, confidence * category_boost * regime_boost))
+        edge_estimate = min(0.25, abs(divergence) * 0.5)
+        regime_str = regime.value if regime else "unknown"
+        metadata["priority"] = str(round(priority, 4))
+        metadata["regime"] = regime_str
+        metadata["edge_estimate_for_sizing"] = str(round(edge_estimate, 4))
         
         # Create signal
         signal = Signal(
@@ -463,67 +510,50 @@ class SentimentDivergenceStrategy(BaseStrategy):
         position_id: str,
         entry_price: Decimal,
     ) -> list[RiskControl]:
-        """Define risk controls for sentiment divergence positions.
-        
-        Sentiment strategies need:
-        - Moderate stop-loss (sentiment takes time to play out)
-        - Wide take-profit (sentiment swings can be large)
-        - Time exit (don't hold forever)
-        
-        Args:
-            signal: Trading signal.
-            position_id: Position ID.
-            entry_price: Entry price.
-        
-        Returns:
-            List of risk controls.
-        """
+        """Define regime-aware risk controls for sentiment divergence."""
+        meta = getattr(signal, "metadata", None) or {}
+        regime_str = meta.get("regime", "unknown")
+        if regime_str == "high_volatility":
+            stop_pct, take_profit_pct, max_days = 0.08, 0.25, 5
+        elif regime_str in ("mean_reverting", "choppy"):
+            stop_pct, take_profit_pct, max_days = 0.12, 0.35, 7
+        elif regime_str in ("trending_up", "trending_down"):
+            stop_pct, take_profit_pct, max_days = 0.10, 0.20, 3
+        else:
+            stop_pct, take_profit_pct, max_days = 0.12, 0.30, 5
+
         return [
-            # 1. Stop-loss at -12% (sentiment needs room to develop)
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.STOP_LOSS,
-                trigger_pnl_pct=-0.12,
+                trigger_pnl_pct=-stop_pct,
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
-                metadata={
-                    "strategy": self.name,
-                    "rationale": "sentiment_takes_time_to_play_out",
-                },
+                metadata={"strategy": self.name, "regime": regime_str},
             ),
-            
-            # 2. Take-profit at +30% (capture sentiment swings)
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TAKE_PROFIT,
-                trigger_pnl_pct=0.30,
+                trigger_pnl_pct=take_profit_pct,
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
-                metadata={
-                    "strategy": self.name,
-                    "rationale": "capture_sentiment_driven_move",
-                },
+                metadata={"strategy": self.name, "regime": regime_str},
             ),
-            
-            # 3. Time-based exit at 5 days (sentiment-driven moves resolve)
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(days=5),
+                time_based_exit_at=datetime.utcnow() + timedelta(days=max_days),
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
-                metadata={
-                    "strategy": self.name,
-                    "rationale": "sentiment_moves_resolve_in_days",
-                },
+                metadata={"strategy": self.name, "regime": regime_str},
             ),
         ]

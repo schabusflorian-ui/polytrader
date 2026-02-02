@@ -52,15 +52,31 @@ class BondingStrategy(BaseStrategy):
     MIN_HOURS_TO_CLOSE = 6  # At least 6 hours
     MAX_HOURS_TO_CLOSE = 24  # At most 24 hours
 
-    def __init__(self, min_probability: float = 0.90, min_edge: float = 0.005):
+    def __init__(
+        self,
+        min_probability: float = 0.90,
+        max_probability: float = 0.10,
+        min_edge: float = 0.005,
+        max_edge: float = 0.02,
+        min_hours_to_close: float = 6.0,
+        max_hours_to_close: float = 24.0,
+    ):
         """Initialize strategy.
 
         Args:
-            min_probability: Minimum probability threshold for entry.
-            min_edge: Minimum edge required (difference between price and true probability).
+            min_probability: Minimum probability for "yes" outcome (default: 0.90).
+            max_probability: Maximum probability for "no" outcome / inverse (default: 0.10).
+            min_edge: Minimum edge required (default: 0.5%).
+            max_edge: Maximum edge to accept (default: 2%).
+            min_hours_to_close: Minimum hours to resolution (default: 6).
+            max_hours_to_close: Maximum hours to resolution (default: 24).
         """
         self.min_probability = min_probability
+        self.max_probability = max_probability
         self.min_edge = min_edge
+        self.max_edge = max_edge
+        self.min_hours_to_close = min_hours_to_close
+        self.max_hours_to_close = max_hours_to_close
 
     @property
     def name(self) -> str:
@@ -115,7 +131,7 @@ class BondingStrategy(BaseStrategy):
             metadata["hours_to_close"] = hours_to_close
 
             # Must be within time window
-            if hours_to_close < self.MIN_HOURS_TO_CLOSE or hours_to_close > self.MAX_HOURS_TO_CLOSE:
+            if hours_to_close < self.min_hours_to_close or hours_to_close > self.max_hours_to_close:
                 logger.debug(
                     "outside_time_window",
                     market_id=market.id,
@@ -199,7 +215,7 @@ class BondingStrategy(BaseStrategy):
                 )
 
             # Check maximum edge (too much edge = suspicious, might reverse)
-            if edge > self.MAX_EDGE:
+            if edge > self.max_edge:
                 logger.debug(
                     "edge_too_large",
                     market_id=market.id,
@@ -222,7 +238,7 @@ class BondingStrategy(BaseStrategy):
                 self.MAX_HOURS_TO_CLOSE - self.MIN_HOURS_TO_CLOSE
             )
             prob_score = max(current_price, 1.0 - current_price)  # 0.9 to 1.0 range
-            edge_score = min(1.0, edge / self.MAX_EDGE)  # Normalized edge
+            edge_score = min(1.0, edge / self.max_edge)  # Normalized edge
 
             confidence = (time_score * 0.4 + prob_score * 0.4 + edge_score * 0.2)
 

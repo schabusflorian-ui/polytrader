@@ -362,6 +362,8 @@ class GammaClient:
             Market model instance.
         """
         # Handle both event and market structures
+        # NOTE: We use numeric 'id' as primary key for backward compatibility
+        # conditionId will be stored separately for OHLCV matching
         market_id = data.get("id") or data.get("event_id") or data.get("market_id")
         if not market_id:
             raise ValueError("Market data missing ID field")
@@ -416,7 +418,10 @@ class GammaClient:
             )
             status = MarketStatus.OPEN
         
-        return Market(
+        # Extract conditionId for OHLCV matching (stored separately in database)
+        condition_id = data.get("conditionId") or data.get("condition_id")
+        
+        market = Market(
             id=market_id,
             slug=data.get("slug"),
             question=data.get("question") or data.get("title") or data.get("name", ""),
@@ -431,7 +436,10 @@ class GammaClient:
             volume_total=self._parse_decimal(data.get("volume", 0) or data.get("volume_total", 0)),
             volume_24h=self._parse_decimal(data.get("volume24h", 0) or data.get("volume_24h", 0)),
             liquidity=self._parse_decimal(data.get("liquidity", 0)),
+            condition_id=condition_id,  # Now a proper field in Market model
         )
+        
+        return market
 
     def parse_outcome(self, data: dict[str, Any], market_id: str) -> Outcome:
         """Parse outcome data from API response into Outcome model.

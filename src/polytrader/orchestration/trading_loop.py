@@ -135,7 +135,30 @@ class TradingOrchestrator:
             else:
                 logger.warning("hrp_config_file_not_found", path=str(config_path), using_defaults=True)
         
-        # Initialize TradePlanner with unified signals and orderbook analyzer
+        # Agent 08: Entry timing optimizer (optional, for paper and live)
+        entry_timing_optimizer = None
+        if self.settings.use_entry_timing_optimizer:
+            try:
+                from polytrader.signals.polymarket.entry_timing_optimizer import (
+                    EntryTimingOptimizer,
+                )
+                kwargs = {}
+                if self.settings.agent_08_weak_signal_threshold is not None:
+                    kwargs["weak_signal_threshold"] = self.settings.agent_08_weak_signal_threshold
+                if self.settings.agent_08_near_expiry_hours is not None:
+                    kwargs["near_expiry_hours"] = self.settings.agent_08_near_expiry_hours
+                if self.settings.agent_08_strong_signal_early_enter is not None:
+                    kwargs["strong_signal_early_enter_threshold"] = self.settings.agent_08_strong_signal_early_enter
+                entry_timing_optimizer = EntryTimingOptimizer(**kwargs)
+                logger.info("entry_timing_optimizer_enabled", agent="agent_08", **kwargs)
+            except Exception as e:
+                logger.warning(
+                    "entry_timing_optimizer_init_failed",
+                    error=str(e),
+                    continuing_without_timing=True,
+                )
+
+        # Initialize TradePlanner with unified signals, orderbook, and entry timing
         self.trade_planner = TradePlanner(
             database=self.database,
             event_bus=self.event_bus,
@@ -143,8 +166,9 @@ class TradingOrchestrator:
             orderbook_analyzer=self.orderbook_analyzer,
             enable_hrp=enable_hrp,
             hrp_config=hrp_config,
+            entry_timing_optimizer=entry_timing_optimizer,
         )
-        
+
         if self.orderbook_analyzer:
             logger.info("trade_planner_initialized_with_orderbook_analyzer")
 

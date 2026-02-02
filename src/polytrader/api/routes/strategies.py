@@ -23,17 +23,16 @@ from polytrader.signals.polymarket.strategies.strategy_registry import StrategyR
 router = APIRouter()
 database: Database = get_database()
 
-# Create a global registry instance
-# In production, this should be initialized with registered strategies
+# Use the default registry so API list matches paper trading and TradePlanner
 _registry: Optional[StrategyRegistry] = None
 
 
 def get_registry() -> StrategyRegistry:
-    """Get or create strategy registry."""
+    """Get strategy registry with all strategies registered (paper trading set)."""
     global _registry
     if _registry is None:
-        _registry = StrategyRegistry()
-        # Note: Strategies should be registered elsewhere (e.g., at startup)
+        from polytrader.signals.polymarket.strategies.auto_register import get_default_registry
+        _registry = get_default_registry()
     return _registry
 
 

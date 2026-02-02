@@ -19,6 +19,9 @@ from polytrader.signals.polymarket.strategies.correlation_arbitrage_strategy imp
 from polytrader.signals.polymarket.strategies.cross_platform_arbitrage_strategy import (
     CrossPlatformArbitrageStrategy,
 )
+from polytrader.signals.polymarket.strategies.triangular_arbitrage_strategy import (
+    TriangularArbitrageStrategy,
+)
 
 logger = get_logger(__name__)
 
@@ -118,6 +121,32 @@ def register_arbitrage_strategies(registry: StrategyRegistry | None = None) -> i
         logger.warning(
             "strategy_registration_failed",
             strategy="cross_platform_arbitrage",
+            error=str(e),
+        )
+
+    # 4. Triangular Arbitrage Strategy
+    try:
+        register_strategy_from_class(
+            registry=registry,
+            strategy_class=TriangularArbitrageStrategy,
+            default_config={
+                "min_edge": 0.03,
+                "min_liquidity": 5000,
+                "max_markets_per_cluster": 5,
+                "min_confidence_for_logical": 0.8,
+            },
+            description=(
+                "Triangular arbitrage strategy that exploits logical relationships "
+                "between related markets. Requires cross-market cluster analysis."
+            ),
+            tags=["arbitrage", "triangular", "cross-market", "agent03"],
+        )
+        registered += 1
+        logger.info("strategy_registered", strategy="triangular_arbitrage")
+    except Exception as e:
+        logger.warning(
+            "strategy_registration_failed",
+            strategy="triangular_arbitrage",
             error=str(e),
         )
     

@@ -389,15 +389,15 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 strength=min(1.0, abs(edge_calc.edge) * 5),  # Scale edge to strength
                 source=self.name,
                 metadata={
-                    "momentum_strength": features.momentum_strength,
-                    "momentum_consistency": features.momentum_consistency,
-                    "target_price": target_price,
-                    "current_price": current_price,
-                    "edge": edge_calc.edge,
-                    "edge_pct": edge_calc.edge_percentage,
-                    "expected_value": edge_calc.expected_value,
-                    "confidence": confidence,
-                    "volume_spike": features.volume_spike,
+                    "momentum_strength": str(features.momentum_strength) if features.momentum_strength is not None else "None",
+                    "momentum_consistency": str(features.momentum_consistency) if features.momentum_consistency is not None else "None",
+                    "target_price": str(target_price),
+                    "current_price": str(current_price),
+                    "edge": str(edge_calc.edge),
+                    "edge_pct": str(edge_calc.edge_percentage),
+                    "expected_value": str(edge_calc.expected_value),
+                    "confidence": str(confidence),
+                    "volume_spike": str(features.volume_spike) if features.volume_spike is not None else "None",
                 },
             )
             
@@ -415,9 +415,9 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             )
         
         if signals:
-            return StrategyResult.with_signals(signals)
+            return StrategyResult.with_signals(signals, strategy_name=self.name)
         
-        return StrategyResult.no_signal("no_momentum_opportunities")
+        return StrategyResult.no_signal("no_momentum_opportunities", strategy_name=self.name)
     
     def _estimate_momentum_target(
         self,
@@ -461,6 +461,38 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 )
             except Exception:
                 pass
+        
+        # FIX 2: Apply market fundamentals adjustments
+        # Very low prices tend to regress upward, very high prices downward
+        # This helps momentum estimates be more realistic
+        if current_price < 0.2:
+            # Very low price - add upward bias to momentum target
+            target = max(target, current_price * 1.10)  # At least 10% upward
+            logger.debug(
+                "momentum_low_price_adjustment",
+                current_price=current_price,
+                momentum_target=target,
+                adjustment="upward_bias",
+            )
+        elif current_price > 0.8:
+            # Very high price - add downward bias to momentum target
+            target = min(target, current_price * 0.95)  # At least 5% downward
+            logger.debug(
+                "momentum_high_price_adjustment",
+                current_price=current_price,
+                momentum_target=target,
+                adjustment="downward_bias",
+            )
+        elif 0.4 < current_price < 0.6:
+            # Near 50/50 - add small mean reversion component
+            mean_reversion = (0.5 - current_price) * 0.03  # 3% pull toward 0.5
+            target = target + mean_reversion
+            logger.debug(
+                "momentum_mean_reversion_adjustment",
+                current_price=current_price,
+                momentum_target=target,
+                adjustment=mean_reversion,
+            )
         
         # Clamp to valid range
         return max(0.01, min(0.99, target))

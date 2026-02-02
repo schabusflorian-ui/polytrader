@@ -3,14 +3,18 @@ Circuit Breaker Pattern.
 
 Implements circuit breakers for external services to prevent cascading failures
 and improve system resilience.
+
+Supports both synchronous and asynchronous operations.
 """
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import Callable, Optional, TypeVar
+from functools import wraps
+from typing import Awaitable, Callable, Optional, TypeVar, Union
 
 from polytrader.core.logging import get_logger
 # Import metrics lazily to avoid circular import with storage/database
@@ -157,30 +161,30 @@ class CircuitBreaker:
     def protect(self, func: Callable[..., T]) -> Callable[..., T]:
         """Decorator to protect a function with circuit breaker.
         
+        Automatically detects async functions and wraps appropriately.
+        
         Args:
             func: Function to protect.
         
         Returns:
             Wrapped function.
         """
-        def wrapper(*args, **kwargs) -> T:
-            return self.call(func, *args, **kwargs)
-        return wrapper
+        if asyncio.iscoroutinefunction(func):
+            @wraps(func)
+            async def async_wrapper(*args, **kwargs) -> T:
+                return await self.call_async(func, *args, **kwargs)
+            return async_wrapper
+        else:
+            @wraps(func)
+            def sync_wrapper(*args, **kwargs) -> T:
+                return self.call(func, *args, **kwargs)
+            return sync_wrapper
 
-    def call(self, func: Callable[..., T], *args, **kwargs) -> T:
-        """Call function with circuit breaker protection.
-        
-        Args:
-            func: Function to call.
-            *args: Function arguments.
-            **kwargs: Function keyword arguments.
-        
-        Returns:
-            Function result.
+    def _check_state_and_prepare(self) -> None:
+        """Check circuit state and prepare for call.
         
         Raises:
-            CircuitBreakerOpenError: If circuit is open.
-            Exception: Original exception from function.
+            CircuitBreakerOpenError: If circuit is open and not ready for recovery.
         """
         _init_circuit_breaker_metrics()
         
@@ -201,9 +205,53 @@ class CircuitBreaker:
         state_value = 0 if self._state.state == CircuitState.CLOSED else (1 if self._state.state == CircuitState.OPEN else 2)
         _circuit_breaker_state_gauge.set(state_value, labels={"service": self.name})
 
+    def call(self, func: Callable[..., T], *args, **kwargs) -> T:
+        """Call function with circuit breaker protection (synchronous).
+        
+        Args:
+            func: Function to call.
+            *args: Function arguments.
+            **kwargs: Function keyword arguments.
+        
+        Returns:
+            Function result.
+        
+        Raises:
+            CircuitBreakerOpenError: If circuit is open.
+            Exception: Original exception from function.
+        """
+        self._check_state_and_prepare()
+
         # Call function
         try:
             result = func(*args, **kwargs)
+            self._on_success()
+            return result
+        except self.config.expected_exception as e:
+            self._on_failure()
+            _circuit_breaker_failures_counter.inc(labels={"service": self.name})
+            raise
+
+    async def call_async(self, func: Callable[..., Awaitable[T]], *args, **kwargs) -> T:
+        """Call async function with circuit breaker protection.
+        
+        Args:
+            func: Async function to call.
+            *args: Function arguments.
+            **kwargs: Function keyword arguments.
+        
+        Returns:
+            Function result.
+        
+        Raises:
+            CircuitBreakerOpenError: If circuit is open.
+            Exception: Original exception from function.
+        """
+        self._check_state_and_prepare()
+
+        # Call async function
+        try:
+            result = await func(*args, **kwargs)
             self._on_success()
             return result
         except self.config.expected_exception as e:

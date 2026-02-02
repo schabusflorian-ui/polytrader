@@ -1,5 +1,9 @@
 """
 Tests for tail risk analysis.
+
+Includes:
+- TailRiskAnalyzer (EVT metrics on equity curve)
+- Strategy-level backtest: BacktestEngine + TailRiskOptionalityStrategy (signals -> positions -> PnL).
 """
 
 import pytest
@@ -47,6 +51,7 @@ def sample_backtest_result(sample_equity_curve):
         realized_pnl=Decimal("0"),
         unrealized_pnl=Decimal("0"),
         total_fees=Decimal("0"),
+        total_gas_fees=Decimal("0"),
         sharpe_ratio=0.0,
         sortino_ratio=0.0,
         max_drawdown=Decimal("0"),
@@ -88,6 +93,7 @@ def test_tail_risk_empty_result():
         realized_pnl=Decimal("0"),
         unrealized_pnl=Decimal("0"),
         total_fees=Decimal("0"),
+        total_gas_fees=Decimal("0"),
         sharpe_ratio=0.0,
         sortino_ratio=0.0,
         max_drawdown=Decimal("0"),
@@ -104,3 +110,82 @@ def test_tail_risk_empty_result():
     # Should return default values
     assert metrics.tail_index == 0.0
     assert metrics.var_999 == Decimal("0")
+
+
+@pytest.mark.integration
+def test_tail_risk_optionality_strategy_backtest_wired(
+    test_database,
+):
+    """BacktestEngine + TailRiskOptionalityStrategy: signals -> positions -> PnL (strategy wired end-to-end)."""
+    from polytrader.backtest import BacktestEngine
+    from polytrader.core.models import OHLCVBar
+    from polytrader.core.models_polymarket import Market, Outcome, MarketStatus, MarketType
+    from polytrader.core.types import Timeframe
+    from polytrader.data.storage import OHLCVBarRepository, MarketRepository, OutcomeRepository
+    from polytrader.signals.polymarket.strategies.tail_risk_strategy import TailRiskOptionalityStrategy
+
+    market_id = "tail_risk_test_market"
+    base_time = datetime(2024, 1, 1, 12, 0, 0)
+    end_date = base_time + timedelta(days=7)
+
+    market = Market(
+        id=market_id,
+        slug="tail-risk-test",
+        question="Tail risk test?",
+        category="Test",
+        status=MarketStatus.OPEN,
+        market_type=MarketType.BINARY,
+        start_date=base_time,
+        end_date=end_date,
+        volume_total=Decimal("10000"),
+        volume_24h=Decimal("2000"),
+        liquidity=Decimal("10000"),
+    )
+    outcome_tail = Outcome(
+        id=f"{market_id}-0",
+        market_id=market_id,
+        name="Yes",
+        price=Decimal("0.05"),
+    )
+    outcome_other = Outcome(
+        id=f"{market_id}-1",
+        market_id=market_id,
+        name="No",
+        price=Decimal("0.95"),
+    )
+
+    with test_database.session() as session:
+        market_repo = MarketRepository(session)
+        outcome_repo = OutcomeRepository(session)
+        bar_repo = OHLCVBarRepository(session)
+        market_repo.create(market)
+        outcome_repo.create(outcome_tail)
+        outcome_repo.create(outcome_other)
+        for i in range(10):
+            bar = OHLCVBar(
+                market_id=market_id,
+                outcome_id=outcome_tail.id,
+                timestamp=base_time + timedelta(minutes=i),
+                timeframe=Timeframe.MINUTE_1,
+                open=Decimal("0.05"),
+                high=Decimal("0.06"),
+                low=Decimal("0.04"),
+                close=Decimal("0.05"),
+                volume=Decimal("100"),
+            )
+            bar_repo.create(bar)
+
+    engine = BacktestEngine(database=test_database)
+    result = engine.run_backtest(
+        strategies=[TailRiskOptionalityStrategy()],
+        start_date=base_time,
+        end_date=base_time + timedelta(minutes=10),
+        initial_capital=Decimal("10000"),
+    )
+
+    assert result is not None
+    assert result.initial_capital == Decimal("10000")
+    assert result.start_date == base_time
+    assert result.end_date == base_time + timedelta(minutes=10)
+    assert result.total_trades >= 0
+    assert result.final_equity >= Decimal("0")

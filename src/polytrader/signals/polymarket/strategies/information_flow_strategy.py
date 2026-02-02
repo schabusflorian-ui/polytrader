@@ -123,7 +123,7 @@ class InformationFlowStrategy(BaseStrategy):
             has_factor_scores=context.factor_scores is not None,
         )
         
-        # Check if factor scores are available
+        # Data-quality gate: require factor scores
         if not context.factor_scores:
             logger.debug(
                 "no_factor_scores_available",
@@ -132,14 +132,38 @@ class InformationFlowStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason="Factor scores not available",
             )
         
         factors = context.factor_scores
         
-        # Filter 1: Check momentum factor (cascade strength) - with fallback
-        momentum = factors.momentum_factor if factors.momentum_factor is not None else 0.5
+        # Data-quality gate: require flow and whale/smart_money (avoid fallback-only signals)
+        if factors.flow_imbalance_factor is None:
+            logger.debug(
+                "data_quality_gate_rejected_no_flow",
+                strategy=self.name,
+                market_id=market.id,
+            )
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                metadata={"market_id": market.id},
+                reason="Flow imbalance not available; require real flow data (market_flow_metrics)",
+            )
+        if factors.smart_money_factor is None or factors.whale_activity_factor is None:
+            logger.debug(
+                "data_quality_gate_rejected",
+                strategy=self.name,
+                market_id=market.id,
+            )
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                metadata={"market_id": market.id},
+                reason="Critical factors missing (smart_money or whale_activity); require real data",
+            )
+        
+        # Filter 1: Check momentum factor (cascade strength)
+        momentum = factors.momentum_factor if factors.momentum_factor is not None else 0.0
         if momentum < self.min_momentum_factor:
             logger.debug(
                 "filter_rejected_momentum",
@@ -150,7 +174,7 @@ class InformationFlowStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason=f"Momentum factor too low: {momentum:.3f} < {self.min_momentum_factor:.3f}",
             )
         
@@ -164,12 +188,12 @@ class InformationFlowStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason="Flow imbalance not available",
             )
         
-        # Filter 3: Require strong directional flow - lowered threshold
-        min_flow_strength = 0.15  # Lowered from 0.25
+        # Filter 3: Require strong directional flow
+        min_flow_strength = 0.25
         if abs(flow_imbalance) < min_flow_strength:
             logger.debug(
                 "filter_rejected_flow_weak",
@@ -180,12 +204,12 @@ class InformationFlowStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason=f"Flow too weak: {flow_imbalance:.3f} < {min_flow_strength:.3f}",
             )
         
-        # Filter 4: Check smart money leadership (informed traders leading) - with fallback
-        smart_money = factors.smart_money_factor if factors.smart_money_factor is not None else 0.5
+        # Filter 4: Check smart money leadership (informed traders leading)
+        smart_money = factors.smart_money_factor
         if smart_money < self.min_leader_win_rate:
             logger.debug(
                 "filter_rejected_smart_money",
@@ -196,13 +220,13 @@ class InformationFlowStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason=f"Smart money leadership too low: {smart_money:.3f} < {self.min_leader_win_rate:.3f}",
             )
         
-        # Filter 5: Check whale activity (capital behind cascade) - with fallback
-        whale_activity = factors.whale_activity_factor if factors.whale_activity_factor is not None else 0.3
-        min_whale_activity = 0.2  # Lowered from 0.3
+        # Filter 5: Check whale activity (capital behind cascade; real data only, gated above)
+        whale_activity = factors.whale_activity_factor
+        min_whale_activity = 0.3
         if whale_activity < min_whale_activity:
             logger.debug(
                 "filter_rejected_whale_activity",
@@ -213,7 +237,7 @@ class InformationFlowStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason=f"Whale activity too low: {whale_activity:.3f} < {min_whale_activity:.3f}",
             )
         
@@ -221,7 +245,7 @@ class InformationFlowStrategy(BaseStrategy):
         if not market_data.all_outcomes or len(market_data.all_outcomes) == 0:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason="No outcomes available",
             )
         
@@ -240,25 +264,24 @@ class InformationFlowStrategy(BaseStrategy):
         flow_strength = min(abs(factors.flow_imbalance_factor) / 0.5, 1.0)
         
         # Check for acceleration signal (rising momentum)
-        # Use momentum_factor as proxy for flow acceleration
-        has_acceleration = factors.momentum_factor > 0.65
+        has_acceleration = momentum > 0.65
         acceleration_boost = 1.15 if has_acceleration else 1.0
         
         confidence = min(
             1.0,
             (
-                factors.momentum_factor * 0.35 +  # Cascade momentum
+                momentum * 0.35 +  # Cascade momentum
                 flow_strength * 0.30 +  # Flow strength
-                factors.smart_money_factor * 0.20 +  # Leader quality
-                factors.whale_activity_factor * 0.15  # Capital backing
+                smart_money * 0.20 +  # Leader quality
+                whale_activity * 0.15  # Capital backing
             ) * self.confidence_multiplier * acceleration_boost
         )
         
         # Ensure minimum confidence
-        if confidence < 0.55:
+        if confidence < 0.5:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason=f"Confidence too low: {confidence:.2f}",
             )
         

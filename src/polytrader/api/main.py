@@ -2,6 +2,8 @@
 FastAPI application for Polytrader frontend API.
 """
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -35,6 +37,7 @@ from polytrader.api.routes import (
     strategy_control,
     strategy_state,
     testing,
+    trader_detection,
     uma,
     unified_signals,
 )
@@ -105,33 +108,56 @@ try:
 except Exception as e:
     logger.warning("opentelemetry_setup_failed", error=str(e))
 
-# Create FastAPI app
-app = FastAPI(
-    title="Polytrader API",
-    description="Internal API for validation, data inspection, and feature testing",
-    version="0.1.0",
-)
-
-# Register startup event to initialize strategies
-@app.on_event("startup")
-async def startup_event():
-    """Initialize strategies and background services on startup."""
+# Lifespan context manager for startup/shutdown events
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Manage application lifecycle events.
+    
+    Startup: Initialize strategies and background services.
+    Shutdown: Cleanup resources.
+    """
     import asyncio
     
+    # --- STARTUP ---
     logger.info("api_startup_initializing_strategies")
     init_strategy_registry()
     logger.info("strategies_initialized")
     
     # Start correlation monitor service (Agent 11)
+    correlation_task = None
     try:
         from polytrader.api.routes.risk import get_correlation_monitor
         monitor = get_correlation_monitor()
-        asyncio.create_task(monitor.start())
+        correlation_task = asyncio.create_task(monitor.start())
         logger.info("correlation_monitor_started", update_interval_seconds=monitor.update_interval)
     except Exception as e:
         logger.error("correlation_monitor_startup_failed", error=str(e))
     
     logger.info("api_startup_complete")
+    
+    yield  # Application runs here
+    
+    # --- SHUTDOWN ---
+    logger.info("api_shutdown_starting")
+    
+    # Cancel correlation monitor if running
+    if correlation_task is not None:
+        correlation_task.cancel()
+        try:
+            await correlation_task
+        except asyncio.CancelledError:
+            pass
+    
+    logger.info("api_shutdown_complete")
+
+
+# Create FastAPI app with lifespan handler
+app = FastAPI(
+    title="Polytrader API",
+    description="Internal API for validation, data inspection, and feature testing",
+    version="0.1.0",
+    lifespan=lifespan,
+)
 
 # Instrument FastAPI with OpenTelemetry
 try:
@@ -202,6 +228,7 @@ app.include_router(clv.router, prefix="/api", tags=["clv"])  # /api/analytics/cl
 app.include_router(calibration.router, prefix="/api", tags=["calibration"])  # /api/analytics/calibration/* endpoints
 app.include_router(bet_results.router, prefix="/api", tags=["bet-results"])  # /api/analytics/bet-results/* endpoints
 app.include_router(portfolio_monitor.router, prefix="/api", tags=["portfolio"])  # /api/analytics/portfolio/* endpoints
+app.include_router(trader_detection.router, prefix="/api", tags=["trader-detection"])  # /api/traders/* endpoints
 app.include_router(health.router)  # /health/* endpoints
 
 

@@ -323,6 +323,16 @@ class EnhancedEdgeCalculator:
         elif context.volatility > 0.1:
             adjustment_factor *= 0.9
             reasons.append("elevated_volatility")
+
+        # Agent 07 efficiency regime: reduce edge in efficient/bot-dominated markets
+        if context.market_regime is not None:
+            regime_lower = context.market_regime.lower()
+            if regime_lower in ("efficient", "bot_dominated"):
+                adjustment_factor *= self.efficient_regime_factor
+                reasons.append(f"efficiency_regime_{regime_lower}")
+            elif regime_lower == "semi_efficient":
+                adjustment_factor *= self.semi_efficient_regime_factor
+                reasons.append("efficiency_regime_semi_efficient")
         
         reasoning = ", ".join(reasons) if reasons else "normal_conditions"
         
@@ -512,3 +522,26 @@ class EnhancedEdgeCalculator:
             Historical metrics or None if not found.
         """
         return self._historical_edges.get(strategy_name)
+
+    def get_efficiency_regime_metrics(
+        self, strategy_name: str
+    ) -> dict[str, dict]:
+        """Get realized edge and sample size by Agent 07 efficiency regime (eff_* keys).
+        
+        Args:
+            strategy_name: Strategy name.
+        
+        Returns:
+            Dict mapping regime key (e.g. eff_inefficient) to {edge, sample_size}.
+        """
+        metrics = self._historical_edges.get(strategy_name)
+        if not metrics:
+            return {}
+        result = {}
+        for regime_key, edge in metrics.edge_by_regime.items():
+            if regime_key.startswith("eff_"):
+                result[regime_key] = {
+                    "realized_edge": edge,
+                    "sample_size": metrics.sample_by_regime.get(regime_key, 0),
+                }
+        return result

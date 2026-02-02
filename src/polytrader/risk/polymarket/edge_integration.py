@@ -60,6 +60,8 @@ class EdgeEstimationIntegration:
         regime: str = "normal",
         recent_bot_activity: float = 0.0,
         volatility: float = 0.0,
+        efficiency_score: Optional[float] = None,
+        market_regime: Optional[str] = None,
     ) -> EdgeEstimate:
         """Estimate edge for a bet with full uncertainty quantification.
         
@@ -87,6 +89,8 @@ class EdgeEstimationIntegration:
             recent_bot_activity=recent_bot_activity,
             volatility=volatility,
             orderbook=orderbook,
+            efficiency_score=efficiency_score,
+            market_regime=market_regime,
         )
         
         # Get edge estimate
@@ -212,17 +216,23 @@ class EdgeEstimationIntegration:
         realized_pnl: float,
         position_size: float,
         regime: str,
+        market_regime: Optional[str] = None,
+        efficiency_score: Optional[float] = None,
     ) -> None:
         """Record bet outcome for edge calibration tracking.
         
         This helps improve future edge estimates by tracking accuracy.
+        When market_regime (Agent 07) is provided, outcomes are also recorded
+        by efficiency regime for threshold/priority recalibration.
         
         Args:
             strategy_name: Strategy that generated the bet.
             estimated_edge: Edge we estimated before trade.
             realized_pnl: Actual P&L from trade.
             position_size: Size of position.
-            regime: Market regime when trade occurred.
+            regime: Market regime when trade occurred (e.g. normal, volatile).
+            market_regime: Agent 07 MarketRegime (inefficient, efficient, bot_dominated).
+            efficiency_score: Agent 07 efficiency score (0.0-1.0) for bucketing.
         """
         # Calculate realized edge from P&L
         if position_size > 0:
@@ -230,13 +240,23 @@ class EdgeEstimationIntegration:
         else:
             realized_edge = 0.0
         
-        # Record for calibration
+        # Record for calibration (existing regime)
         self.edge_calculator.record_realized_edge(
             strategy_name=strategy_name,
             estimated_edge=estimated_edge,
             realized_edge=realized_edge,
             regime=regime,
         )
+
+        # Record by Agent 07 efficiency regime for threshold/priority learning
+        if market_regime is not None:
+            eff_regime_key = f"eff_{market_regime.lower()}"
+            self.edge_calculator.record_realized_edge(
+                strategy_name=strategy_name,
+                estimated_edge=estimated_edge,
+                realized_edge=realized_edge,
+                regime=eff_regime_key,
+            )
         
         logger.debug(
             "bet_outcome_recorded",
@@ -244,6 +264,8 @@ class EdgeEstimationIntegration:
             estimated_edge=f"{estimated_edge:.4f}",
             realized_edge=f"{realized_edge:.4f}",
             regime=regime,
+            market_regime=market_regime,
+            efficiency_score=efficiency_score,
         )
     
     def _build_edge_context(
@@ -254,6 +276,8 @@ class EdgeEstimationIntegration:
         recent_bot_activity: float,
         volatility: float,
         orderbook: Optional[OrderbookSnapshot],
+        efficiency_score: Optional[float] = None,
+        market_regime: Optional[str] = None,
     ) -> EdgeContext:
         """Build EdgeContext from available information.
         
@@ -307,9 +331,75 @@ class EdgeEstimationIntegration:
             bid_price=bid_price,
             ask_price=ask_price,
             volatility=volatility,
+            efficiency_score=efficiency_score,
+            market_regime=market_regime,
         )
         
         return context
+
+    def suggest_efficiency_threshold_recalibration(
+        self, strategy_name: str, min_sample_per_regime: int = 20
+    ) -> dict:
+        """Suggest efficiency threshold/priority recalibration from outcome-by-regime data.
+        
+        Uses realized edge and sample size in eff_inefficient, eff_efficient, eff_bot_dominated
+        to suggest whether to tighten or loosen efficiency_threshold (e.g. 0.7) and
+        bot thresholds (e.g. 0.6).
+        
+        Args:
+            strategy_name: Strategy to analyze.
+            min_sample_per_regime: Minimum samples before suggesting (default 20).
+        
+        Returns:
+            Dict with by_regime stats, suggested_threshold_reasoning, suggested_priority_note.
+        """
+        metrics = self.edge_calculator.get_efficiency_regime_metrics(strategy_name)
+        if not metrics:
+            return {
+                "by_regime": {},
+                "suggested_threshold_reasoning": "No efficiency-regime outcomes recorded yet.",
+                "suggested_priority_note": None,
+            }
+        # Build summary
+        inefficient = metrics.get("eff_inefficient", {})
+        efficient = metrics.get("eff_efficient", {})
+        bot = metrics.get("eff_bot_dominated", {})
+        semi = metrics.get("eff_semi_efficient", {})
+
+        reasoning_parts = []
+        if inefficient.get("sample_size", 0) >= min_sample_per_regime:
+            reasoning_parts.append(
+                f"INEFFICIENT: realized_edge={inefficient.get('realized_edge', 0):.4f} "
+                f"(n={inefficient.get('sample_size', 0)})"
+            )
+        if efficient.get("sample_size", 0) >= min_sample_per_regime:
+            reasoning_parts.append(
+                f"EFFICIENT: realized_edge={efficient.get('realized_edge', 0):.4f} "
+                f"(n={efficient.get('sample_size', 0)})"
+            )
+        if bot.get("sample_size", 0) >= min_sample_per_regime:
+            reasoning_parts.append(
+                f"BOT_DOMINATED: realized_edge={bot.get('realized_edge', 0):.4f} "
+                f"(n={bot.get('sample_size', 0)})"
+            )
+
+        suggested = (
+            "Consider keeping efficiency_threshold 0.6-0.7; lower if INEFFICIENT edge is strong "
+            "and EFFICIENT edge is weak; raise if EFFICIENT outcomes are acceptable."
+            if reasoning_parts
+            else "Insufficient samples per regime for recalibration."
+        )
+        priority_note = (
+            "Weight priority by realized edge in eff_inefficient vs eff_semi_efficient."
+            if (inefficient.get("sample_size", 0) or semi.get("sample_size", 0)) >= min_sample_per_regime
+            else None
+        )
+
+        return {
+            "by_regime": metrics,
+            "suggested_threshold_reasoning": suggested,
+            "suggested_priority_note": priority_note,
+        }
 
 
 def create_edge_integration(

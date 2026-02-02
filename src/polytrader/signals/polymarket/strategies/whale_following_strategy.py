@@ -146,7 +146,7 @@ class WhaleFollowingStrategy(BaseStrategy):
             has_factor_scores=context.factor_scores is not None,
         )
         
-        # Check if factor scores are available
+        # Data-quality gate: require factor scores
         if not context.factor_scores:
             logger.debug(
                 "no_factor_scores_available",
@@ -155,14 +155,29 @@ class WhaleFollowingStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason="Factor scores not available",
             )
         
         factors = context.factor_scores
         
-        # Filter 1: Check smart money factor (whale presence and quality) - with fallback
-        smart_money = factors.smart_money_factor if factors.smart_money_factor is not None else 0.5
+        # Data-quality gate: do not signal when critical factors are missing (avoid fallback-only signals)
+        if factors.smart_money_factor is None or factors.whale_activity_factor is None:
+            logger.debug(
+                "data_quality_gate_rejected",
+                strategy=self.name,
+                market_id=market.id,
+                smart_money_present=factors.smart_money_factor is not None,
+                whale_activity_present=factors.whale_activity_factor is not None,
+            )
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                metadata={"market_id": market.id},
+                reason="Critical factors missing (smart_money or whale_activity); require real data",
+            )
+        
+        # Filter 1: Check smart money factor (whale presence and quality)
+        smart_money = factors.smart_money_factor
         if smart_money < self.min_smart_money:
             logger.debug(
                 "filter_rejected_smart_money",
@@ -173,12 +188,12 @@ class WhaleFollowingStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason=f"Smart money factor too low: {smart_money:.3f} < {self.min_smart_money:.3f}",
             )
         
-        # Filter 2: Check whale activity level - with fallback
-        whale_activity = factors.whale_activity_factor if factors.whale_activity_factor is not None else 0.3
+        # Filter 2: Check whale activity level (real data only, gated above)
+        whale_activity = factors.whale_activity_factor
         if whale_activity < self.min_whale_activity:
             logger.debug(
                 "filter_rejected_whale_activity",
@@ -189,12 +204,12 @@ class WhaleFollowingStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason=f"Whale activity too low: {whale_activity:.3f} < {self.min_whale_activity:.3f}",
             )
         
-        # Filter 3: Check for directional flow (whale positioning) - with fallback
-        flow_imbalance = factors.flow_imbalance_factor if factors.flow_imbalance_factor is not None else None
+        # Filter 3: Check for directional flow (whale positioning); require real flow data
+        flow_imbalance = factors.flow_imbalance_factor
         if flow_imbalance is None:
             logger.debug(
                 "filter_rejected_no_flow",
@@ -203,12 +218,12 @@ class WhaleFollowingStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
-                reason="Flow imbalance not available",
+                metadata={"market_id": market.id},
+                reason="Flow imbalance not available; require real flow data",
             )
         
-        # Filter 4: Require meaningful flow imbalance (whales taking a position) - lowered threshold
-        min_flow_threshold = 0.10  # Lowered from 0.15
+        # Filter 4: Require meaningful flow imbalance (whales taking a position)
+        min_flow_threshold = 0.15
         if abs(flow_imbalance) < min_flow_threshold:
             logger.debug(
                 "filter_rejected_flow_weak",
@@ -219,7 +234,7 @@ class WhaleFollowingStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason=f"Flow imbalance too weak: {flow_imbalance:.3f} < {min_flow_threshold:.3f}",
             )
         
@@ -236,7 +251,7 @@ class WhaleFollowingStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason=f"Market quality too low: {quality:.3f} < {min_quality:.3f}",
             )
         
@@ -244,7 +259,7 @@ class WhaleFollowingStrategy(BaseStrategy):
         if not market_data.all_outcomes or len(market_data.all_outcomes) == 0:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason="No outcomes available",
             )
         
@@ -276,8 +291,7 @@ class WhaleFollowingStrategy(BaseStrategy):
             ) * self.confidence_multiplier
         )
         
-        # Lower minimum confidence threshold
-        min_confidence = 0.3  # Lowered from 0.5
+        min_confidence = 0.5
         if confidence < min_confidence:
             logger.debug(
                 "filter_rejected_confidence",
@@ -288,7 +302,7 @@ class WhaleFollowingStrategy(BaseStrategy):
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
+                metadata={"market_id": market.id},
                 reason=f"Confidence too low: {confidence:.2f} < {min_confidence:.2f}",
             )
         

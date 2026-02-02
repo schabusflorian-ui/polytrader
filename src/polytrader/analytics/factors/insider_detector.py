@@ -363,8 +363,11 @@ class InsiderDetector:
         """
         # Check if we have snapshot data
         snapshot_count_query = text("""
-            SELECT COUNT(*) FROM whale_position_snapshots 
-            WHERE whale_address = :address
+            SELECT COUNT(*) FROM (
+                SELECT 1 FROM whale_position_snapshots
+                WHERE trader_address = :address
+                GROUP BY trader_address, snapshot_timestamp
+            ) t
         """)
         
         try:
@@ -384,28 +387,36 @@ class InsiderDetector:
             return self._estimate_prenews_from_positions(positions)
     
     async def _analyze_prenews_from_snapshots(self, trader_address: str) -> float:
-        """Analyze pre-news positioning using historical snapshots."""
-        # This requires historical position snapshots to detect timing
+        """Analyze pre-news positioning using historical snapshots (normalized schema)."""
         query = text("""
+            WITH agg AS (
+                SELECT 
+                    trader_address,
+                    snapshot_timestamp,
+                    SUM(position_value_usd) AS total_value,
+                    COUNT(*) AS position_count
+                FROM whale_position_snapshots
+                WHERE trader_address = :trader_address
+                GROUP BY trader_address, snapshot_timestamp
+                HAVING COUNT(*) > 0
+            )
             SELECT 
-                COUNT(*) as total_snapshots,
+                COUNT(*) AS total_snapshots,
                 COUNT(CASE 
                     WHEN m.end_date IS NOT NULL
-                    AND wps.snapshot_timestamp > (m.end_date - INTERVAL '48 hours')
-                    AND wps.snapshot_timestamp < m.end_date
-                    AND wps.total_value > 5000  -- Significant position
+                    AND agg.snapshot_timestamp > (m.end_date - INTERVAL '48 hours')
+                    AND agg.snapshot_timestamp < m.end_date
+                    AND agg.total_value > 5000
                     THEN 1 
-                END) as prenews_positions
-            FROM whale_position_snapshots wps
+                END) AS prenews_positions
+            FROM agg
             LEFT JOIN LATERAL (
                 SELECT DISTINCT m.end_date
                 FROM markets m
-                WHERE m.end_date > wps.snapshot_timestamp - INTERVAL '60 days'
-                  AND m.end_date < wps.snapshot_timestamp + INTERVAL '60 days'
+                WHERE m.end_date > agg.snapshot_timestamp - INTERVAL '60 days'
+                  AND m.end_date < agg.snapshot_timestamp + INTERVAL '60 days'
                 LIMIT 1
             ) m ON TRUE
-            WHERE wps.whale_address = :trader_address
-              AND wps.position_count > 0
         """)
         
         try:
@@ -777,17 +788,15 @@ class InsiderDetector:
         if not condition_id:
             return None
         
-        # Try to get from whale position snapshots (best estimate)
+        # Try to get from whale position snapshots (normalized: outcome_id = conditionId)
         try:
             query = text("""
-                SELECT MIN(snapshot_timestamp) as first_seen
+                SELECT MIN(snapshot_timestamp) AS first_seen
                 FROM whale_position_snapshots
-                WHERE positions::text LIKE :condition_pattern
+                WHERE outcome_id = :condition_id
                 LIMIT 1
             """)
-            result = await self.session.execute(query, {
-                "condition_pattern": f"%{condition_id}%"
-            })
+            result = await self.session.execute(query, {"condition_id": condition_id})
             row = result.fetchone()
             if row and row.first_seen:
                 return row.first_seen

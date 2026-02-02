@@ -12,6 +12,7 @@ Integrates all Phase 1 enhancements:
 This is the main entry point for Agent 5's enhanced timing strategies.
 """
 
+from datetime import datetime
 from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -62,7 +63,7 @@ class Agent05Enhanced(BaseStrategy):
     
     def __init__(
         self,
-        session: AsyncSession,
+        session: Optional[AsyncSession] = None,
         enable_smart_money: bool = True,
         enable_quality_filter: bool = True,
         enable_ensemble: bool = True,
@@ -71,45 +72,30 @@ class Agent05Enhanced(BaseStrategy):
     ):
         """
         Initialize the enhanced Agent 5 strategy.
-        
-        Args:
-            session: Database session for data access
-            enable_smart_money: Enable smart money validation
-            enable_quality_filter: Enable market quality filtering
-            enable_ensemble: Enable ensemble signal combination
-            enable_calibration: Enable confidence calibration
-            min_quality_score: Minimum market quality score (0-1)
+
+        When session is None (e.g. registry instantiation), Phase 1 components
+        that require a DB session are not created; analyze() skips those steps.
         """
         super().__init__()
         self.session = session
         self.logger = logger
-        
-        # Feature flags
-        self.enable_smart_money = enable_smart_money
-        self.enable_quality_filter = enable_quality_filter
+
+        # Feature flags; session-dependent features disabled when session is None
+        self.enable_smart_money = enable_smart_money and session is not None
+        self.enable_quality_filter = enable_quality_filter and session is not None
         self.enable_ensemble = enable_ensemble
-        self.enable_calibration = enable_calibration
-        
+        self.enable_calibration = enable_calibration and session is not None
+
         # Initialize sub-strategies
         self.time_decay = TimeDecayStrategy()
         self.temporal_pattern = TemporalPatternStrategy()
         self.optimal_timing = OptimalTimingStrategy()
-        
-        # Initialize Phase 1 components
-        if self.enable_smart_money:
-            self.smart_money_validator = SmartMoneyValidator(session)
-        
-        if self.enable_quality_filter:
-            self.quality_filter = MarketQualityFilter(
-                session,
-                min_quality_score=min_quality_score
-            )
-        
-        if self.enable_ensemble:
-            self.ensemble = Agent05Ensemble()
-        
-        if self.enable_calibration:
-            self.calibrator = ConfidenceCalibrator(session)
+
+        # Phase 1 components (only when session is provided)
+        self.smart_money_validator = SmartMoneyValidator(session) if (self.enable_smart_money and session) else None
+        self.quality_filter = MarketQualityFilter(session, min_quality_score=min_quality_score) if (self.enable_quality_filter and session) else None
+        self.ensemble = Agent05Ensemble() if self.enable_ensemble else None
+        self.calibrator = ConfidenceCalibrator(session) if (self.enable_calibration and session) else None
     
     @property
     def name(self) -> str:
@@ -123,12 +109,13 @@ class Agent05Enhanced(BaseStrategy):
     
     async def analyze(
         self,
-        data: MarketData,
+        market,
+        market_data: MarketData,
         context: StrategyContext,
     ) -> StrategyResult:
         """
         Analyze market with enhanced Agent 5 pipeline.
-        
+
         Pipeline:
         1. Check market quality → Skip if low quality
         2. Run all 3 sub-strategies
@@ -136,14 +123,16 @@ class Agent05Enhanced(BaseStrategy):
         4. Combine signals with ensemble
         5. Calibrate final confidence
         6. Return enhanced signal
-        
+
         Args:
-            data: Market data
+            market: Market being analyzed
+            market_data: Market data
             context: Strategy context
-            
+
         Returns:
             Enhanced strategy result with high-quality signals
         """
+        data = market_data
         market_id = data.market.id
         
         # Step 1: Market Quality Filter
@@ -157,20 +146,22 @@ class Agent05Enhanced(BaseStrategy):
                     reason=quality_score.rejection_reason
                 )
                 return StrategyResult(
+                    strategy_name=self.name,
                     signals=[],
                     confidence=0.0,
                     market_conditions={"quality_filtered": True},
                     metadata={
                         "rejection_reason": quality_score.rejection_reason,
                         "quality_score": quality_score.overall_score,
-                    }
+                    },
+                    timestamp=datetime.utcnow(),
                 )
         
         # Step 2: Run all sub-strategies
         results = {}
         
         try:
-            time_decay_result = await self.time_decay.analyze(data, context)
+            time_decay_result = await self.time_decay.analyze(market, market_data, context)
             if time_decay_result.signals:
                 results["time_decay_strategy"] = time_decay_result
         except Exception as e:
@@ -181,7 +172,7 @@ class Agent05Enhanced(BaseStrategy):
             )
         
         try:
-            temporal_result = await self.temporal_pattern.analyze(data, context)
+            temporal_result = await self.temporal_pattern.analyze(market, market_data, context)
             if temporal_result.signals:
                 results["temporal_pattern_strategy"] = temporal_result
         except Exception as e:
@@ -192,7 +183,7 @@ class Agent05Enhanced(BaseStrategy):
             )
         
         try:
-            optimal_result = await self.optimal_timing.analyze(data, context)
+            optimal_result = await self.optimal_timing.analyze(market, market_data, context)
             if optimal_result.signals:
                 results["optimal_timing_strategy"] = optimal_result
         except Exception as e:
@@ -205,10 +196,12 @@ class Agent05Enhanced(BaseStrategy):
         # Check if we have any signals
         if not results:
             return StrategyResult(
+                strategy_name=self.name,
                 signals=[],
                 confidence=0.0,
                 market_conditions={},
-                metadata={"reason": "no_signals_generated"}
+                metadata={"reason": "no_signals_generated"},
+                timestamp=datetime.utcnow(),
             )
         
         # Step 3: Smart Money Validation
@@ -227,10 +220,12 @@ class Agent05Enhanced(BaseStrategy):
         # Check again after validation
         if not results:
             return StrategyResult(
+                strategy_name=self.name,
                 signals=[],
                 confidence=0.0,
                 market_conditions={},
-                metadata={"reason": "all_signals_rejected_by_smart_money"}
+                metadata={"reason": "all_signals_rejected_by_smart_money"},
+                timestamp=datetime.utcnow(),
             )
         
         # Step 4: Ensemble Combination
@@ -240,13 +235,15 @@ class Agent05Enhanced(BaseStrategy):
             if ensemble_result.combined_signal is None:
                 # Conflicting signals
                 return StrategyResult(
+                    strategy_name=self.name,
                     signals=[],
                     confidence=0.0,
                     market_conditions={},
                     metadata={
                         "reason": "conflicting_signals",
                         "agreement_score": ensemble_result.agreement_score,
-                    }
+                    },
+                    timestamp=datetime.utcnow(),
                 )
             
             # Use combined signal
@@ -281,6 +278,7 @@ class Agent05Enhanced(BaseStrategy):
         
         # Return enhanced result
         return StrategyResult(
+            strategy_name=self.name,
             signals=[final_signal],
             confidence=final_signal.strength,
             market_conditions={
@@ -298,5 +296,6 @@ class Agent05Enhanced(BaseStrategy):
                     "ensemble": self.enable_ensemble,
                     "calibration": self.enable_calibration,
                 }
-            }
+            },
+            timestamp=datetime.utcnow(),
         )

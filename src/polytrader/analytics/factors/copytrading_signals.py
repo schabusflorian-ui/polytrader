@@ -249,24 +249,21 @@ class CopyTradingSignalGenerator:
         if not current_positions:
             return []
         
-        # Get previous snapshot from database
-        query = text("""
-            SELECT positions
+        # Get previous snapshot from database (normalized: fetch rows for latest snapshot)
+        ts_query = text("""
+            SELECT snapshot_timestamp
             FROM whale_position_snapshots
-            WHERE whale_address = :trader_id
+            WHERE trader_address = :trader_id
               AND snapshot_timestamp >= :cutoff_time
             ORDER BY snapshot_timestamp DESC
             LIMIT 1
         """)
-        
-        result = await self.session.execute(query, {
+        ts_result = await self.session.execute(ts_query, {
             "trader_id": trader_id,
             "cutoff_time": cutoff_time
         })
-        row = result.fetchone()
-        
-        if not row:
-            # No previous snapshot - treat all positions as new
+        ts_row = ts_result.fetchone()
+        if not ts_row:
             return [
                 {
                     'condition_id': p.get('conditionId'),
@@ -282,10 +279,30 @@ class CopyTradingSignalGenerator:
                 for p in current_positions
                 if Decimal(str(p.get('currentValue', 0))) >= self.MIN_POSITION_SIZE
             ]
-        
-        # Compare with previous snapshot
-        import json
-        previous_positions = json.loads(row.positions) if isinstance(row.positions, str) else row.positions
+        snapshot_ts = ts_row[0]
+        rows_query = text("""
+            SELECT market_id, outcome_id, shares, position_value_usd, unrealized_pnl,
+                   market_title, outcome_title
+            FROM whale_position_snapshots
+            WHERE trader_address = :trader_id AND snapshot_timestamp = :snapshot_ts
+        """)
+        rows_result = await self.session.execute(rows_query, {
+            "trader_id": trader_id,
+            "snapshot_ts": snapshot_ts
+        })
+        rows = rows_result.fetchall()
+        previous_positions = [
+            {
+                "conditionId": r.outcome_id,
+                "slug": r.market_id,
+                "title": r.market_title or "Unknown",
+                "outcome": r.outcome_title or "Unknown",
+                "size": float(r.shares) if r.shares else 0,
+                "currentValue": float(r.position_value_usd) if r.position_value_usd else 0,
+                "category": "Unknown",
+            }
+            for r in rows
+        ]
         
         # Build position maps
         prev_map = {

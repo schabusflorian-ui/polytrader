@@ -14,6 +14,15 @@ from polytrader.signals.polymarket.strategies.value_based_market_selection impor
 from polytrader.signals.polymarket.strategies.clear_win_detection import (
     ClearWinDetection,
 )
+from polytrader.signals.polymarket.strategies.mean_reversion_value_strategy import (
+    MeanReversionValueStrategy,
+)
+from polytrader.signals.polymarket.strategies.momentum_value_strategy import (
+    MomentumValueStrategy,
+)
+from polytrader.signals.polymarket.strategies.time_decay_value_strategy import (
+    TimeDecayValueStrategy,
+)
 
 logger = get_logger(__name__)
 
@@ -69,6 +78,79 @@ def register_value_hunter_strategies(registry: StrategyRegistry) -> int:
     except Exception as e:
         logger.error(
             "clear_win_detection_registration_failed",
+            error=str(e),
+        )
+
+    # Register Mean Reversion Value Strategy
+    try:
+        registry.register(
+            strategy_class=MeanReversionValueStrategy,
+            default_config={
+                "min_deviation_zscore": 2.0,
+                "max_volume_spike": 2.5,
+                "mean_reversion_pct": 0.8,
+                "min_edge_threshold": 0.05,
+                "min_confidence": 0.65,
+                "min_liquidity": 10000,
+                "lookback_period": 20,
+            },
+            description="Mean reversion value strategy - fade overreactions",
+            tags=["value-based", "value-hunter", "mean-reversion", "agent01"],
+        )
+        registered += 1
+        logger.info("mean_reversion_value_strategy_registered")
+    except Exception as e:
+        logger.error(
+            "mean_reversion_value_strategy_registration_failed",
+            error=str(e),
+        )
+
+    # Register Momentum Value Strategy
+    try:
+        registry.register(
+            strategy_class=MomentumValueStrategy,
+            default_config={
+                "min_momentum_strength": 0.02,
+                "min_momentum_consistency": 0.7,
+                "min_volume_confirmation": 1.5,
+                "min_edge_threshold": 0.05,
+                "min_confidence": 0.65,
+                "min_liquidity": 10000,
+                "lookback_period": 15,
+            },
+            description="Momentum value strategy - ride the trend with positive expected value",
+            tags=["value-based", "value-hunter", "momentum", "agent01"],
+        )
+        registered += 1
+        logger.info("momentum_value_strategy_registered")
+    except Exception as e:
+        logger.error(
+            "momentum_value_strategy_registration_failed",
+            error=str(e),
+        )
+
+    # Register Time Decay Value Strategy
+    try:
+        registry.register(
+            strategy_class=TimeDecayValueStrategy,
+            default_config={
+                "max_time_to_close_hours": 24.0,
+                "min_time_to_close_hours": 1.0,
+                "min_stability_score": 0.7,
+                "min_trend_strength": 0.02,
+                "min_edge_threshold": 0.05,
+                "min_confidence": 0.65,
+                "min_liquidity": 10000,
+                "lookback_period": 15,
+            },
+            description="Time decay value strategy - exploit uncertainty reduction near expiry",
+            tags=["value-based", "value-hunter", "time-decay", "agent01"],
+        )
+        registered += 1
+        logger.info("time_decay_value_strategy_registered")
+    except Exception as e:
+        logger.error(
+            "time_decay_value_strategy_registration_failed",
             error=str(e),
         )
     

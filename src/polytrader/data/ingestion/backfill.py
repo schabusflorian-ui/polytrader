@@ -209,6 +209,7 @@ class BackfillService:
                     max_date_range_days=max_safe_days,
                     rate_limit_delay=rate_limit_delay,
                     skip_existing=skip_existing,
+                    db_outcome_id=db_outcome_id,
                 )
 
             start_ts = int(start_date.timestamp())
@@ -330,11 +331,11 @@ class BackfillService:
                 )
                 bars.append(bar)
 
-            # Bulk insert bars
+            # Bulk upsert bars (prevents duplicates)
             if bars:
                 with self.database.session() as session:
                     bar_repo = OHLCVBarRepository(session)
-                    bar_repo.bulk_create(bars)
+                    bar_repo.bulk_create_or_update(bars)
                     session.commit()
 
                 logger.info(
@@ -555,6 +556,7 @@ class BackfillService:
         max_date_range_days: int = 7,
         rate_limit_delay: float = 0.5,
         skip_existing: bool = True,
+        db_outcome_id: Optional[str] = None,
     ) -> int:
         """Backfill OHLCV bars with automatic date range splitting.
 
@@ -569,6 +571,7 @@ class BackfillService:
             max_date_range_days: Maximum days per API call (adjusts if API rejects).
             rate_limit_delay: Delay between API calls (seconds).
             skip_existing: Skip bars that already exist in database.
+            db_outcome_id: Database outcome.id (if different from token_id).
 
         Returns:
             Total number of bars backfilled.
@@ -727,9 +730,9 @@ class BackfillService:
             # Group snapshots by timeframe and create bars
             bars = self._create_bars_from_snapshots(snapshots, market_id, outcome_id, timeframe)
 
-            # Bulk insert bars
+            # Bulk upsert bars (prevents duplicates)
             if bars:
-                bar_repo.bulk_create(bars)
+                bar_repo.bulk_create_or_update(bars)
                 logger.info("backfill_ohlcv_completed", count=len(bars))
                 return len(bars)
 
@@ -908,6 +911,32 @@ class BackfillService:
             if not db_outcome_id:
                 db_outcome_id = outcome_id
 
+            # CRITICAL FIX: Map market_id to conditionId if market_id is numeric
+            # OHLCV bars use conditionId, but market_id might be numeric from Gamma API
+            # We need to find the conditionId for this market
+            condition_id_for_market = None
+            if market_id and not market_id.startswith("0x"):
+                # Market ID is numeric, need to find conditionId
+                with self.database.session() as session:
+                    from polytrader.data.storage.models import MarketModel
+                    market = session.query(MarketModel).filter(
+                        MarketModel.id == market_id
+                    ).first()
+                    if market:
+                        # Check if market has condition_id column
+                        try:
+                            condition_id_for_market = getattr(market, 'condition_id', None)
+                        except AttributeError:
+                            # Column doesn't exist yet, try to get from Gamma API
+                            try:
+                                market_data = self.gamma_client.get_market(market_id)
+                                condition_id_for_market = market_data.get("conditionId")
+                            except:
+                                pass
+            
+            # Use conditionId if we found it, otherwise use market_id as-is
+            effective_condition_id = condition_id_for_market or market_id
+
             # Fetch trades from Data API
             trades = []
             offset = 0
@@ -919,11 +948,13 @@ class BackfillService:
                     break
 
                 # Filter trades for this market/token
+                # Match by conditionId (from trades) == effective_condition_id (for this market)
                 for trade in batch:
                     trade_condition_id = trade.get("conditionId")
                     trade_asset = trade.get("asset") or trade.get("token_id")
 
-                    if trade_condition_id == market_id or trade_asset == outcome_id:
+                    # Match if conditionId matches OR asset matches outcome_id
+                    if trade_condition_id == effective_condition_id or trade_asset == outcome_id:
                         # Convert timestamp
                         ts = trade.get("timestamp")
                         if isinstance(ts, (int, float)):
@@ -959,7 +990,7 @@ class BackfillService:
             if bars:
                 with self.database.session() as session:
                     bar_repo = OHLCVBarRepository(session)
-                    bar_repo.bulk_create(bars)
+                    bar_repo.bulk_create_or_update(bars)
                     session.commit()
 
                 logger.info(

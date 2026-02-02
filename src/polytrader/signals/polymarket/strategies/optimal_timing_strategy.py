@@ -56,6 +56,10 @@ class OptimalTimingStrategy(BaseStrategy):
             min_timing_quality: Minimum timing quality score (0-1)
             min_expected_return: Minimum expected return threshold
             max_hold_days: Maximum hold period in days
+            
+        Note:
+            This strategy requires end_date to function - timing optimization IS the core strategy.
+            Markets without end_date will be skipped.
         """
         super().__init__()
         self.min_signal_strength = min_signal_strength
@@ -221,7 +225,7 @@ class OptimalTimingStrategy(BaseStrategy):
             StrategyResult with signals or empty
         """
         try:
-            # Check if market has end_date
+            # This strategy requires end_date - timing optimization IS the core strategy
             if not market.end_date:
                 return StrategyResult(
                     strategy_name=self.name,
@@ -229,7 +233,11 @@ class OptimalTimingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
-                    metadata={"error": "No end_date available"}
+                    metadata={
+                        "reason": "no_end_date",
+                        "market_id": market.id,
+                        "note": "Optimal timing strategy requires end_date - timing is the core signal",
+                    }
                 )
             
             # Calculate time to close

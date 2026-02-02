@@ -28,6 +28,8 @@ class RealtimeIngestionService:
         self.database = database or get_database()
         self.websocket_client: Optional[WebSocketClient] = None
         self.running = False
+        self._external_price_callback = None
+        self._external_orderbook_callback = None
 
     async def start(
         self,
@@ -48,6 +50,10 @@ class RealtimeIngestionService:
         # Use "market" channel for price and orderbook updates
         # "user" channel is only needed for authenticated order status updates
         await self.websocket_client.connect(channel="market")
+        
+        # Store external callbacks for forwarding
+        self._external_price_callback = on_price_update
+        self._external_orderbook_callback = on_orderbook_update
 
         # Set generic order update handler
         if on_order_update:
@@ -140,6 +146,20 @@ class RealtimeIngestionService:
                             )
 
             logger.debug("price_updated", market_id=market_id, outcome_id=outcome_id, price=price)
+            
+            # Call external callback if set
+            if self._external_price_callback:
+                try:
+                    # Pass the data with normalized fields
+                    callback_data = {
+                        "market": market_id,
+                        "outcome_id": outcome_id, 
+                        "price": float(price),
+                        "timestamp": data.get("timestamp"),
+                    }
+                    await self._external_price_callback(callback_data)
+                except Exception as callback_error:
+                    logger.debug("external_price_callback_error", error=str(callback_error))
 
         except Exception as e:
             logger.error(
@@ -241,6 +261,8 @@ class RealtimeIngestionService:
     async def stop(self) -> None:
         """Stop real-time ingestion service."""
         self.running = False
+        self._external_price_callback = None
+        self._external_orderbook_callback = None
         if self.websocket_client:
             await self.websocket_client.disconnect()
         logger.info("realtime_ingestion_stopped")

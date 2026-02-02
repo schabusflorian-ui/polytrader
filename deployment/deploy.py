@@ -82,7 +82,7 @@ class DeploymentOrchestrator:
                 logger.warning("baseline_planner_init_failed", error=str(e))
                 self.baseline_planner = None
         
-        # Initialize HRP planner
+        # Initialize HRP planner (with Agent 08 entry timing when enabled)
         if self.config['hrp']['enabled']:
             hrp_config_path = self.config['hrp']['config_path']
             try:
@@ -91,10 +91,29 @@ class DeploymentOrchestrator:
                 with open(hrp_config_path, 'r') as f:
                     hrp_config = yaml.safe_load(f)
                 
+                entry_timing_optimizer = None
+                try:
+                    from polytrader.core.config import get_settings
+                    settings = get_settings()
+                    if getattr(settings, 'use_entry_timing_optimizer', False):
+                        from polytrader.signals.polymarket.entry_timing_optimizer import EntryTimingOptimizer
+                        kwargs = {}
+                        if getattr(settings, 'agent_08_weak_signal_threshold', None) is not None:
+                            kwargs['weak_signal_threshold'] = settings.agent_08_weak_signal_threshold
+                        if getattr(settings, 'agent_08_near_expiry_hours', None) is not None:
+                            kwargs['near_expiry_hours'] = settings.agent_08_near_expiry_hours
+                        if getattr(settings, 'agent_08_strong_signal_early_enter', None) is not None:
+                            kwargs['strong_signal_early_enter_threshold'] = settings.agent_08_strong_signal_early_enter
+                        entry_timing_optimizer = EntryTimingOptimizer(**kwargs)
+                        logger.info("agent_08_entry_timing_enabled_for_paper_trading")
+                except Exception as e:
+                    logger.debug("agent_08_entry_timing_skip", error=str(e))
+                
                 self.hrp_planner = HRPTradePlanner(
                     database=self.database,
                     enable_hrp=True,
                     hrp_config=hrp_config.get('portfolio_optimization', {}),
+                    entry_timing_optimizer=entry_timing_optimizer,
                 )
                 logger.info("hrp_planner_initialized", config=hrp_config_path)
             except Exception as e:

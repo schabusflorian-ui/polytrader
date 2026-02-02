@@ -8,6 +8,7 @@ from decimal import Decimal
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import MarketType
+from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
 from polytrader.signals.polymarket.strategies.bonding_strategy import BondingStrategy
 from polytrader.signals.polymarket.strategies.liquidity_farming_strategy import LiquidityFarmingStrategy
 from polytrader.signals.polymarket.strategies.orderflow_strategy import OrderFlowStrategy
@@ -35,17 +36,29 @@ def register_agent06_strategies(registry: StrategyRegistry) -> int:
     registered = 0
 
     try:
-        # 1. Order Flow Strategy
+        # 1. Order Flow Strategy (production: min_liquidity 50k, toxicity filter)
         registry.register(
             strategy_class=OrderFlowStrategy,
             default_config={
                 "use_rebate_optimization": True,
+                "max_toxicity_for_entry": 0.4,
+                "toxicity_exit_threshold": 0.6,
+                "treat_none_toxicity_as_toxic": True,
+                "min_imbalance_ratio": 2.0,
+                "strong_imbalance_ratio": 3.0,
+                "min_informed_score": 0.6,
+                "min_signal_strength": 0.3,
+                "min_confidence": 0.5,
+                "max_spread_pct": 5.0,
+                "target_profit_min": 0.01,
+                "target_profit_max": 0.03,
+                "stop_loss_pct": 0.01,
             },
             description="Order book microstructure - trades on imbalances, informed flow, and whale activity",
             tags=["orderbook", "microstructure", "flow", "market-making", "agent06"],
             categories_preferred=["crypto", "sports"],
             market_types_preferred=[MarketType.BINARY],
-            min_liquidity=Decimal("1"),  # $1 minimum (TESTING - ultra-permissive)
+            min_liquidity=Decimal("50000"),
             min_time_to_close_hours=2.0,
             max_time_to_close_hours=24.0,
         )
@@ -56,19 +69,21 @@ def register_agent06_strategies(registry: StrategyRegistry) -> int:
         logger.error("orderflow_strategy_registration_failed", error=str(e))
 
     try:
-        # 2. Spread Capture Strategy
+        # 2. Spread Capture Strategy (production: min_liquidity 50k, min_spread 1%)
         registry.register(
             strategy_class=SpreadCaptureStrategy,
             default_config={
-                "min_spread_pct": 0.0005,  # 0.05% spread (TESTING - very tight)
+                "min_spread_pct": 0.01,
+                "max_spread_pct": 0.10,
+                "max_inventory": Decimal("10000"),
             },
             description="Pure market making through spread capture - provides liquidity and captures bid-ask spread",
             tags=["spread", "market-making", "liquidity", "agent06"],
             categories_preferred=["crypto", "sports", "politics"],
             market_types_preferred=[MarketType.BINARY],
-            min_liquidity=Decimal("1"),  # $1 minimum (TESTING)
-            min_time_to_close_hours=0.5,  # 30 minutes (TESTING)
-            max_time_to_close_hours=720.0,  # 30 days (TESTING)
+            min_liquidity=Decimal("50000"),
+            min_time_to_close_hours=0.5,
+            max_time_to_close_hours=720.0,
         )
         logger.info("spread_capture_strategy_registered")
         registered += 1
@@ -77,18 +92,20 @@ def register_agent06_strategies(registry: StrategyRegistry) -> int:
         logger.error("spread_capture_strategy_registration_failed", error=str(e))
 
     try:
-        # 3. Liquidity Farming Strategy
+        # 3. Liquidity Farming Strategy (production: min_liquidity 25k, toxicity filter)
         registry.register(
             strategy_class=LiquidityFarmingStrategy,
             default_config={
                 "target_markets": 10,
                 "min_volume_24h": Decimal("10000"),
+                "orderbook_analyzer": OrderbookAnalyzer(),
+                "max_toxicity_for_entry": 0.5,
             },
             description="Liquidity farming - provide liquidity across multiple markets to earn spreads",
             tags=["liquidity", "farming", "diversification", "market-making", "agent06"],
             categories_preferred=["crypto", "sports", "politics"],
             market_types_preferred=[MarketType.BINARY],
-            min_liquidity=Decimal("100"),  # $100 minimum
+            min_liquidity=Decimal("25000"),
             min_volume_24h=Decimal("10000"),
             min_time_to_close_hours=4.0,
             max_time_to_close_hours=168.0,  # 1 week
@@ -100,20 +117,24 @@ def register_agent06_strategies(registry: StrategyRegistry) -> int:
         logger.error("liquidity_farming_strategy_registration_failed", error=str(e))
 
     try:
-        # 4. Bonding Strategy
+        # 4. Bonding Strategy (production: min_probability 0.90, 3-12h window per audit)
         registry.register(
             strategy_class=BondingStrategy,
             default_config={
-                "min_probability": 0.65,  # 65% confidence (TESTING - lower threshold)
-                "min_edge": 0.001,  # 0.1% edge (TESTING - smaller edge)
+                "min_probability": 0.90,
+                "max_probability": 0.10,
+                "min_edge": 0.005,
+                "max_edge": 0.02,
+                "min_hours_to_close": 3.0,
+                "max_hours_to_close": 12.0,
             },
             description="Bonding strategy - high-probability near-settlement plays for consistent small returns",
             tags=["bonding", "near-settlement", "low-risk", "market-making", "agent06"],
             categories_preferred=["sports", "politics", "crypto"],
             market_types_preferred=[MarketType.BINARY],
-            min_liquidity=Decimal("1"),  # $1 minimum (TESTING)
-            min_time_to_close_hours=0.5,  # 30 minutes (TESTING)
-            max_time_to_close_hours=720.0,  # 30 days (TESTING)
+            min_liquidity=Decimal("10000"),
+            min_time_to_close_hours=3.0,
+            max_time_to_close_hours=12.0,
         )
         logger.info("bonding_strategy_registered")
         registered += 1

@@ -1,0 +1,459 @@
+"""
+Trader Detection API endpoints.
+
+Provides endpoints for:
+- New trader detection status and statistics
+- Recently discovered traders
+- Trader profiling results
+- Detection configuration
+"""
+
+from typing import Optional, List, Dict, Any
+from datetime import datetime
+
+from fastapi import APIRouter, HTTPException, Query, Depends
+from pydantic import BaseModel
+
+from polytrader.core.logging import get_logger
+from polytrader.data.storage import get_database
+
+logger = get_logger(__name__)
+router = APIRouter(prefix="/traders", tags=["Trader Detection"])
+
+
+# Response models
+
+class DetectorStats(BaseModel):
+    """Statistics from the new trader detector."""
+    polls_completed: int
+    trades_processed: int
+    new_addresses_found: int
+    profiles_completed: int
+    traders_added_to_tracking: int
+    known_addresses: int
+    pending_candidates: int
+    last_poll_time: Optional[str]
+    is_running: bool
+
+
+class DiscoveredTrader(BaseModel):
+    """A newly discovered trader."""
+    address: str
+    first_seen: Optional[str]
+    trade_count: int
+    total_volume: float
+    largest_trade: float
+    win_rate: Optional[float]
+    total_pnl: Optional[float]
+    tier: Optional[str]
+
+
+class TraderProfile(BaseModel):
+    """Full trader profile."""
+    address: str
+    total_trades: int
+    total_volume: float
+    total_pnl: float
+    win_rate: float
+    tier: str
+    first_seen: Optional[str]
+    last_updated: Optional[str]
+    is_fresh_wallet: bool
+    wallet_age_hours: Optional[float]
+
+
+class InsiderAlert(BaseModel):
+    """An insider trading alert."""
+    id: int
+    trader_address: str
+    alert_type: str
+    market_id: Optional[str]
+    description: str
+    score: float
+    created_at: str
+
+
+# Global detector instance (set by runner script)
+_detector = None
+
+
+def set_detector(detector):
+    """Set the global detector instance."""
+    global _detector
+    _detector = detector
+
+
+def get_detector():
+    """Get the global detector instance."""
+    if _detector is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Trader detector not initialized. Start the detector service first."
+        )
+    return _detector
+
+
+# Endpoints
+
+@router.get("/detection/status", response_model=DetectorStats)
+async def get_detection_status():
+    """
+    Get current status of the trader detection service.
+    
+    Returns detector statistics including:
+    - Number of addresses tracked
+    - Trades processed
+    - New discoveries
+    - Profiling stats
+    """
+    try:
+        detector = get_detector()
+        stats = detector.get_stats()
+        return DetectorStats(**stats)
+    except HTTPException:
+        # Detector not running - return empty stats
+        return DetectorStats(
+            polls_completed=0,
+            trades_processed=0,
+            new_addresses_found=0,
+            profiles_completed=0,
+            traders_added_to_tracking=0,
+            known_addresses=0,
+            pending_candidates=0,
+            last_poll_time=None,
+            is_running=False,
+        )
+
+
+@router.get("/detection/recent", response_model=List[DiscoveredTrader])
+async def get_recent_discoveries(
+    hours: int = Query(24, ge=1, le=168, description="Hours to look back"),
+    limit: int = Query(50, ge=1, le=500, description="Maximum results"),
+):
+    """
+    Get recently discovered traders.
+    
+    Returns traders discovered within the specified time window,
+    ordered by total volume.
+    """
+    try:
+        detector = get_detector()
+        discoveries = await detector.get_recent_discoveries(hours=hours, limit=limit)
+        return [DiscoveredTrader(**d) for d in discoveries]
+    except HTTPException:
+        # Detector not running - query database directly
+        return await _get_recent_from_db(hours, limit)
+
+
+async def _get_recent_from_db(hours: int, limit: int) -> List[DiscoveredTrader]:
+    """Get recent discoveries directly from database."""
+    from sqlalchemy import text
+    
+    try:
+        database = get_database()
+        async with database.get_session() as session:
+            query = text("""
+                SELECT 
+                    wt.trader_address,
+                    MIN(wt.timestamp) as first_seen,
+                    COUNT(*) as trade_count,
+                    COALESCE(SUM(wt.size_usd), 0) as total_volume,
+                    COALESCE(MAX(wt.size_usd), 0) as largest_trade,
+                    tp.win_rate,
+                    tp.total_pnl,
+                    tp.trader_tier
+                FROM wallet_trades wt
+                LEFT JOIN trader_profiles tp ON wt.trader_address = tp.trader_id
+                WHERE wt.is_first_trade = TRUE
+                  AND wt.timestamp > NOW() - INTERVAL :hours_text
+                GROUP BY wt.trader_address, tp.win_rate, tp.total_pnl, tp.trader_tier
+                ORDER BY total_volume DESC
+                LIMIT :limit
+            """)
+            
+            result = await session.execute(query, {
+                "hours_text": f"{hours} hours",
+                "limit": limit
+            })
+            
+            discoveries = []
+            for row in result.fetchall():
+                discoveries.append(DiscoveredTrader(
+                    address=row.trader_address,
+                    first_seen=row.first_seen.isoformat() if row.first_seen else None,
+                    trade_count=row.trade_count,
+                    total_volume=float(row.total_volume) if row.total_volume else 0,
+                    largest_trade=float(row.largest_trade) if row.largest_trade else 0,
+                    win_rate=float(row.win_rate) if row.win_rate else None,
+                    total_pnl=float(row.total_pnl) if row.total_pnl else None,
+                    tier=row.trader_tier,
+                ))
+            
+            return discoveries
+            
+    except Exception as e:
+        logger.error("get_recent_from_db_failed", error=str(e))
+        return []
+
+
+@router.get("/profiles", response_model=List[TraderProfile])
+async def get_trader_profiles(
+    tier: Optional[str] = Query(None, description="Filter by tier (whale, profitable, active, casual)"),
+    min_win_rate: float = Query(0.0, ge=0.0, le=1.0, description="Minimum win rate"),
+    min_pnl: float = Query(0.0, description="Minimum total P&L"),
+    fresh_only: bool = Query(False, description="Only fresh wallets (< 7 days)"),
+    limit: int = Query(50, ge=1, le=500, description="Maximum results"),
+):
+    """
+    Get trader profiles matching criteria.
+    
+    Filter by performance metrics to find:
+    - High-performing traders (win_rate > 0.6)
+    - Whale accounts (tier = 'whale')
+    - Fresh wallets (fresh_only = true)
+    """
+    from sqlalchemy import text
+    
+    try:
+        database = get_database()
+        async with database.get_session() as session:
+            # Build query with filters
+            conditions = ["1=1"]
+            params = {"limit": limit}
+            
+            if tier:
+                conditions.append("trader_tier = :tier")
+                params["tier"] = tier
+            
+            if min_win_rate > 0:
+                conditions.append("win_rate >= :min_win_rate")
+                params["min_win_rate"] = min_win_rate
+            
+            if min_pnl > 0:
+                conditions.append("total_pnl >= :min_pnl")
+                params["min_pnl"] = min_pnl
+            
+            if fresh_only:
+                conditions.append("is_fresh_wallet = TRUE")
+            
+            where_clause = " AND ".join(conditions)
+            
+            query = text(f"""
+                SELECT 
+                    trader_id as address,
+                    total_trades,
+                    COALESCE(total_volume_traded, 0) as total_volume,
+                    COALESCE(total_pnl, 0) as total_pnl,
+                    COALESCE(win_rate, 0) as win_rate,
+                    trader_tier as tier,
+                    first_seen_timestamp as first_seen,
+                    api_last_updated as last_updated,
+                    COALESCE(is_fresh_wallet, FALSE) as is_fresh_wallet,
+                    wallet_age_hours
+                FROM trader_profiles
+                WHERE {where_clause}
+                ORDER BY total_pnl DESC, win_rate DESC
+                LIMIT :limit
+            """)
+            
+            result = await session.execute(query, params)
+            
+            profiles = []
+            for row in result.fetchall():
+                profiles.append(TraderProfile(
+                    address=row.address,
+                    total_trades=row.total_trades or 0,
+                    total_volume=float(row.total_volume),
+                    total_pnl=float(row.total_pnl),
+                    win_rate=float(row.win_rate),
+                    tier=row.tier or "unknown",
+                    first_seen=row.first_seen.isoformat() if row.first_seen else None,
+                    last_updated=row.last_updated.isoformat() if row.last_updated else None,
+                    is_fresh_wallet=row.is_fresh_wallet,
+                    wallet_age_hours=float(row.wallet_age_hours) if row.wallet_age_hours else None,
+                ))
+            
+            return profiles
+            
+    except Exception as e:
+        logger.error("get_trader_profiles_failed", error=str(e))
+        raise HTTPException(status_code=500, detail=f"Failed to get profiles: {str(e)}")
+
+
+@router.get("/profiles/{address}", response_model=TraderProfile)
+async def get_trader_profile(address: str):
+    """
+    Get profile for a specific trader address.
+    
+    Args:
+        address: Wallet address (0x-prefixed)
+    """
+    from sqlalchemy import text
+    
+    if not address.startswith("0x") or len(address) != 42:
+        raise HTTPException(status_code=400, detail="Invalid address format")
+    
+    try:
+        database = get_database()
+        async with database.get_session() as session:
+            query = text("""
+                SELECT 
+                    trader_id as address,
+                    total_trades,
+                    COALESCE(total_volume_traded, 0) as total_volume,
+                    COALESCE(total_pnl, 0) as total_pnl,
+                    COALESCE(win_rate, 0) as win_rate,
+                    trader_tier as tier,
+                    first_seen_timestamp as first_seen,
+                    api_last_updated as last_updated,
+                    COALESCE(is_fresh_wallet, FALSE) as is_fresh_wallet,
+                    wallet_age_hours
+                FROM trader_profiles
+                WHERE trader_id = :address
+            """)
+            
+            result = await session.execute(query, {"address": address.lower()})
+            row = result.fetchone()
+            
+            if not row:
+                raise HTTPException(status_code=404, detail=f"Trader {address} not found")
+            
+            return TraderProfile(
+                address=row.address,
+                total_trades=row.total_trades or 0,
+                total_volume=float(row.total_volume),
+                total_pnl=float(row.total_pnl),
+                win_rate=float(row.win_rate),
+                tier=row.tier or "unknown",
+                first_seen=row.first_seen.isoformat() if row.first_seen else None,
+                last_updated=row.last_updated.isoformat() if row.last_updated else None,
+                is_fresh_wallet=row.is_fresh_wallet,
+                wallet_age_hours=float(row.wallet_age_hours) if row.wallet_age_hours else None,
+            )
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("get_trader_profile_failed", error=str(e))
+        raise HTTPException(status_code=500, detail=f"Failed to get profile: {str(e)}")
+
+
+@router.get("/alerts/insider", response_model=List[InsiderAlert])
+async def get_insider_alerts(
+    min_score: float = Query(0.7, ge=0.0, le=1.0, description="Minimum suspicion score"),
+    unprocessed_only: bool = Query(True, description="Only unprocessed alerts"),
+    limit: int = Query(50, ge=1, le=500, description="Maximum results"),
+):
+    """
+    Get insider trading alerts.
+    
+    Returns alerts for traders with high suspicion scores.
+    """
+    from sqlalchemy import text
+    
+    try:
+        database = get_database()
+        async with database.get_session() as session:
+            conditions = ["suspicion_score >= :min_score"]
+            params = {"min_score": min_score, "limit": limit}
+            
+            if unprocessed_only:
+                conditions.append("processed = FALSE")
+            
+            where_clause = " AND ".join(conditions)
+            
+            query = text(f"""
+                SELECT 
+                    id,
+                    trader_address,
+                    alert_type,
+                    market_id,
+                    market_question as description,
+                    suspicion_score as score,
+                    created_at
+                FROM fresh_wallet_alerts
+                WHERE {where_clause}
+                ORDER BY suspicion_score DESC, created_at DESC
+                LIMIT :limit
+            """)
+            
+            result = await session.execute(query, params)
+            
+            alerts = []
+            for row in result.fetchall():
+                alerts.append(InsiderAlert(
+                    id=row.id,
+                    trader_address=row.trader_address,
+                    alert_type=row.alert_type,
+                    market_id=row.market_id,
+                    description=row.description or "",
+                    score=float(row.score),
+                    created_at=row.created_at.isoformat(),
+                ))
+            
+            return alerts
+            
+    except Exception as e:
+        logger.error("get_insider_alerts_failed", error=str(e))
+        raise HTTPException(status_code=500, detail=f"Failed to get alerts: {str(e)}")
+
+
+@router.get("/fresh-wallets")
+async def get_fresh_wallets(
+    min_volume: float = Query(1000, ge=0, description="Minimum total volume"),
+    max_age_hours: float = Query(168, ge=1, description="Maximum wallet age in hours"),
+    limit: int = Query(50, ge=1, le=500, description="Maximum results"),
+):
+    """
+    Get fresh wallet activity.
+    
+    Returns wallets that are less than 7 days old with significant activity.
+    These are prime candidates for insider detection.
+    """
+    from sqlalchemy import text
+    
+    try:
+        database = get_database()
+        async with database.get_session() as session:
+            query = text("""
+                SELECT 
+                    tp.trader_id as address,
+                    tp.wallet_age_hours,
+                    tp.first_seen_timestamp,
+                    tp.total_trades as trade_count,
+                    tp.total_volume_traded as total_volume,
+                    tp.largest_single_trade as largest_trade,
+                    tp.win_rate,
+                    tp.total_pnl
+                FROM trader_profiles tp
+                WHERE tp.is_fresh_wallet = TRUE
+                  AND tp.wallet_age_hours <= :max_age_hours
+                  AND tp.total_volume_traded >= :min_volume
+                ORDER BY tp.total_volume_traded DESC
+                LIMIT :limit
+            """)
+            
+            result = await session.execute(query, {
+                "max_age_hours": max_age_hours,
+                "min_volume": min_volume,
+                "limit": limit,
+            })
+            
+            wallets = []
+            for row in result.fetchall():
+                wallets.append({
+                    "address": row.address,
+                    "wallet_age_hours": float(row.wallet_age_hours) if row.wallet_age_hours else None,
+                    "first_seen": row.first_seen_timestamp.isoformat() if row.first_seen_timestamp else None,
+                    "trade_count": row.trade_count or 0,
+                    "total_volume": float(row.total_volume) if row.total_volume else 0,
+                    "largest_trade": float(row.largest_trade) if row.largest_trade else 0,
+                    "win_rate": float(row.win_rate) if row.win_rate else None,
+                    "total_pnl": float(row.total_pnl) if row.total_pnl else None,
+                })
+            
+            return wallets
+            
+    except Exception as e:
+        logger.error("get_fresh_wallets_failed", error=str(e))
+        raise HTTPException(status_code=500, detail=f"Failed to get fresh wallets: {str(e)}")

@@ -1,0 +1,12 @@
+edge_discoveries:
+- date: '2026-01-26'
+  discovery: ValueBasedMarketSelection CAN generate signals when MarketData.all_outcomes
+    is properly populated
+  edge_type: information_flow
+  exploitability: high
+  evidence:
+    test_markets: 5
+    signals_generated: 1
+    blocking_issue: MarketData.all_outcomes was None in backtest engine
+  recommended_action: Fix BacktestEngine DataProvider to populate all_outcomes field
+  implemented: false

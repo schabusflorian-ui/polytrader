@@ -66,6 +66,24 @@ class BetSizingRequest:
     If None, engine will use conservative estimates.
     """
 
+    priority: Optional[float] = None
+    """Agent 07 market priority (0.0 = avoid, 1.0 = target). Scales Kelly when use_efficiency_aware_sizing."""
+
+    efficiency_score: Optional[float] = None
+    """Agent 07 efficiency score (0.0 = inefficient, 1.0 = efficient). Optional for sizing."""
+
+    market_regime: Optional[str] = None
+    """Agent 07 MarketRegime (e.g. inefficient, efficient, bot_dominated). For edge context."""
+
+    edge_pct: Optional[float] = None
+    """Strategy-reported edge as percentage (e.g. 5.0 = 5%). Used for sizing when present."""
+
+    regime_size_multiplier: Optional[float] = None
+    """Strategy-reported regime size multiplier (0–1). Scales Kelly when present (e.g. SEMI_EFFICIENT)."""
+
+    max_hold_hours: Optional[float] = None
+    """Suggested max hold in hours for time-based exit. Propagated to order metadata for execution."""
+
 
 @dataclass
 class BetSizingResult:

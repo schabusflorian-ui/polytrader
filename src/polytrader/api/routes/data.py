@@ -1,7 +1,11 @@
 """
 Data inspection API endpoints.
+
+NOTE: Database operations use asyncio.to_thread() to prevent blocking the event loop.
+This is a pragmatic approach until async repository support is fully implemented.
 """
 
+import asyncio
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -25,7 +29,48 @@ from polytrader.data.storage import (
 )
 
 router = APIRouter()
-database: Database = get_database()
+
+
+def _get_db() -> Database:
+    """Get database instance (deferred to avoid import-time initialization)."""
+    return get_database()
+
+
+def _list_markets_sync(status: Optional[str], category: Optional[str], limit: int) -> list[MarketResponse]:
+    """Synchronous helper for listing markets (runs in thread pool)."""
+    from sqlalchemy import desc
+    from polytrader.data.storage.models import MarketModel
+    
+    database = _get_db()
+    with database.session() as session:
+        query = session.query(MarketModel)
+
+        if status:
+            query = query.filter(MarketModel.status == status)
+        if category:
+            query = query.filter(MarketModel.category == category)
+
+        markets = query.order_by(desc(MarketModel.volume_24h)).limit(limit).all()
+
+        return [
+            MarketResponse(
+                id=market.id,
+                slug=market.slug,
+                question=market.question,
+                description=market.description,
+                category=market.category,
+                status=market.status,
+                market_type=market.market_type,
+                start_date=market.start_date,
+                end_date=market.end_date,
+                resolution_date=market.resolution_date,
+                resolved_outcome_id=market.resolved_outcome_id,
+                volume_total=float(market.volume_total) if market.volume_total is not None else None,
+                volume_24h=float(market.volume_24h) if market.volume_24h is not None else None,
+                liquidity=float(market.liquidity) if market.liquidity is not None else None,
+            )
+            for market in markets
+        ]
 
 
 @router.get("/markets", response_model=list[MarketResponse])
@@ -36,42 +81,7 @@ async def list_markets(
 ):
     """List markets with optional filters."""
     try:
-        with database.session() as session:
-            repo = MarketRepository(session)
-            from sqlalchemy import desc
-            from polytrader.data.storage.models import MarketModel
-
-            query = session.query(MarketModel)
-
-            if status:
-                query = query.filter(MarketModel.status == status)
-            if category:
-                query = query.filter(MarketModel.category == category)
-
-            markets = query.order_by(desc(MarketModel.volume_24h)).limit(limit).all()
-
-            results = []
-            for market in markets:
-                results.append(
-                    MarketResponse(
-                        id=market.id,
-                        slug=market.slug,
-                        question=market.question,
-                        description=market.description,
-                        category=market.category,
-                        status=market.status,
-                        market_type=market.market_type,
-                        start_date=market.start_date,
-                        end_date=market.end_date,
-                        resolution_date=market.resolution_date,
-                        resolved_outcome_id=market.resolved_outcome_id,
-                        volume_total=float(market.volume_total) if market.volume_total is not None else None,
-                        volume_24h=float(market.volume_24h) if market.volume_24h is not None else None,
-                        liquidity=float(market.liquidity) if market.liquidity is not None else None,
-                    )
-                )
-
-            return results
+        return await asyncio.to_thread(_list_markets_sync, status, category, limit)
     except Exception as e:
         from polytrader.core.logging import get_logger
         logger = get_logger(__name__)
@@ -79,15 +89,15 @@ async def list_markets(
         raise HTTPException(status_code=500, detail=f"Failed to list markets: {str(e)}")
 
 
-@router.get("/markets/{market_id}", response_model=MarketResponse)
-async def get_market(market_id: str):
-    """Get market details."""
+def _get_market_sync(market_id: str) -> Optional[MarketResponse]:
+    """Synchronous helper for getting a market (runs in thread pool)."""
+    database = _get_db()
     with database.session() as session:
         repo = MarketRepository(session)
         market = repo.get(market_id)
 
         if not market:
-            raise HTTPException(status_code=404, detail=f"Market '{market_id}' not found")
+            return None
 
         return MarketResponse(
             id=market.id,
@@ -107,19 +117,26 @@ async def get_market(market_id: str):
         )
 
 
-@router.get("/signals", response_model=list[SignalResponse])
-async def list_signals(
-    market_id: Optional[str] = Query(None, description="Filter by market ID"),
-    source: Optional[str] = Query(None, description="Filter by signal source (strategy name)"),
-    limit: int = Query(100, ge=1, le=1000, description="Maximum number of results"),
-    since: Optional[datetime] = Query(None, description="Get signals since this time"),
-):
-    """List signals with optional filters."""
+@router.get("/markets/{market_id}", response_model=MarketResponse)
+async def get_market(market_id: str):
+    """Get market details."""
+    result = await asyncio.to_thread(_get_market_sync, market_id)
+    
+    if not result:
+        raise HTTPException(status_code=404, detail=f"Market '{market_id}' not found")
+
+    return result
+
+
+def _list_signals_sync(
+    market_id: Optional[str], source: Optional[str], limit: int, since_time: datetime
+) -> list[SignalResponse]:
+    """Synchronous helper for listing signals (runs in thread pool)."""
+    import json
+    
+    database = _get_db()
     with database.session() as session:
         repo = SignalRepository(session)
-
-        # Use since parameter or default to last 24 hours
-        since_time = since or (datetime.utcnow() - timedelta(days=1))
 
         signals = repo.get_recent(
             market_id=market_id,
@@ -129,11 +146,9 @@ async def list_signals(
 
         results = []
         for signal in signals:
-            # Filter by source if provided
+            # Filter by source if provided (should be in SQL but repo doesn't support it)
             if source and signal.source != source:
                 continue
-
-            import json
 
             metadata = None
             if signal.signal_metadata:
@@ -158,20 +173,25 @@ async def list_signals(
         return results
 
 
-@router.get("/orders", response_model=list[OrderResponse])
-async def list_orders(
+@router.get("/signals", response_model=list[SignalResponse])
+async def list_signals(
     market_id: Optional[str] = Query(None, description="Filter by market ID"),
-    status: Optional[str] = Query(None, description="Filter by order status"),
+    source: Optional[str] = Query(None, description="Filter by signal source (strategy name)"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum number of results"),
+    since: Optional[datetime] = Query(None, description="Get signals since this time"),
 ):
-    """List orders with optional filters."""
+    """List signals with optional filters."""
+    since_time = since or (datetime.utcnow() - timedelta(days=1))
+    return await asyncio.to_thread(_list_signals_sync, market_id, source, limit, since_time)
+
+
+def _list_orders_sync(market_id: Optional[str], status: Optional[str], limit: int) -> list[OrderResponse]:
+    """Synchronous helper for listing orders (runs in thread pool)."""
+    from sqlalchemy import desc
+    from polytrader.data.storage.models import OrderModel
+
+    database = _get_db()
     with database.session() as session:
-        repo = OrderRepository(session)
-
-        # Get all orders (simplified - in production, add proper query methods)
-        from sqlalchemy import desc
-        from polytrader.data.storage.models import OrderModel
-
         query = session.query(OrderModel)
 
         if market_id:
@@ -181,41 +201,41 @@ async def list_orders(
 
         orders = query.order_by(desc(OrderModel.created_at)).limit(limit).all()
 
-        results = []
-        for order in orders:
-            results.append(
-                OrderResponse(
-                    id=order.id,
-                    market_id=order.market_id or "",
-                    outcome_id=order.outcome_id,
-                    side=order.side,
-                    order_type=order.order_type,
-                    quantity=order.quantity,
-                    price=order.price,
-                    status=order.status,
-                    filled_quantity=order.filled_quantity or 0,
-                    timestamp=order.created_at,
-                    filled_at=order.filled_at,
-                )
+        return [
+            OrderResponse(
+                id=order.id,
+                market_id=order.market_id or "",
+                outcome_id=order.outcome_id,
+                side=order.side,
+                order_type=order.order_type,
+                quantity=order.quantity,
+                price=order.price,
+                status=order.status,
+                filled_quantity=order.filled_quantity or 0,
+                timestamp=order.created_at,
+                filled_at=order.filled_at,
             )
+            for order in orders
+        ]
 
-        return results
 
-
-@router.get("/trades", response_model=list[TradeResponse])
-async def list_trades(
+@router.get("/orders", response_model=list[OrderResponse])
+async def list_orders(
     market_id: Optional[str] = Query(None, description="Filter by market ID"),
+    status: Optional[str] = Query(None, description="Filter by order status"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum number of results"),
-    since: Optional[datetime] = Query(None, description="Get trades since this time"),
 ):
-    """List trades with optional filters."""
+    """List orders with optional filters."""
+    return await asyncio.to_thread(_list_orders_sync, market_id, status, limit)
+
+
+def _list_trades_sync(market_id: Optional[str], limit: int, since: Optional[datetime]) -> list[TradeResponse]:
+    """Synchronous helper for listing trades (runs in thread pool)."""
+    from sqlalchemy import desc
+    from polytrader.data.storage.models import TradeModel
+
+    database = _get_db()
     with database.session() as session:
-        repo = TradeRepository(session)
-
-        # Get recent trades
-        from sqlalchemy import desc
-        from polytrader.data.storage.models import TradeModel
-
         query = session.query(TradeModel)
 
         if market_id:
@@ -225,66 +245,76 @@ async def list_trades(
 
         trades = query.order_by(desc(TradeModel.timestamp)).limit(limit).all()
 
-        results = []
-        for trade in trades:
-            results.append(
-                TradeResponse(
-                    id=trade.id,
-                    order_id=trade.order_id,
-                    market_id=trade.market_id or "",
-                    outcome_id=trade.outcome_id,
-                    side=trade.side,
-                    quantity=trade.quantity,
-                    price=trade.price,
-                    fee=trade.fee or 0,
-                    timestamp=trade.timestamp,
-                )
+        return [
+            TradeResponse(
+                id=trade.id,
+                order_id=trade.order_id,
+                market_id=trade.market_id or "",
+                outcome_id=trade.outcome_id,
+                side=trade.side,
+                quantity=trade.quantity,
+                price=trade.price,
+                fee=trade.fee or 0,
+                timestamp=trade.timestamp,
             )
+            for trade in trades
+        ]
 
-        return results
+
+@router.get("/trades", response_model=list[TradeResponse])
+async def list_trades(
+    market_id: Optional[str] = Query(None, description="Filter by market ID"),
+    limit: int = Query(100, ge=1, le=1000, description="Maximum number of results"),
+    since: Optional[datetime] = Query(None, description="Get trades since this time"),
+):
+    """List trades with optional filters."""
+    return await asyncio.to_thread(_list_trades_sync, market_id, limit, since)
+
+
+def _list_positions_sync(limit: int = 1000) -> list[PositionResponse]:
+    """Synchronous helper for listing positions (runs in thread pool)."""
+    from polytrader.data.storage.models import PositionModel
+
+    database = _get_db()
+    with database.session() as session:
+        # Add limit to prevent loading all positions
+        positions = session.query(PositionModel).limit(limit).all()
+
+        return [
+            PositionResponse(
+                id=position.id,
+                market_id=position.market_id or "",
+                outcome_id=position.outcome_id,
+                quantity=position.quantity,
+                entry_price=position.entry_price,
+                current_price=position.current_price,
+                unrealized_pnl=position.unrealized_pnl,
+                realized_pnl=position.realized_pnl,
+                timestamp=position.created_at,
+                updated_at=position.updated_at,
+            )
+            for position in positions
+        ]
 
 
 @router.get("/positions", response_model=list[PositionResponse])
-async def list_positions():
-    """List all positions."""
+async def list_positions(
+    limit: int = Query(100, ge=1, le=1000, description="Maximum number of results"),
+):
+    """List all positions with pagination."""
+    return await asyncio.to_thread(_list_positions_sync, limit)
+
+
+def _get_position_sync(position_id: str) -> Optional[PositionResponse]:
+    """Synchronous helper for getting a position (runs in thread pool)."""
+    from polytrader.data.storage.models import PositionModel
+
+    database = _get_db()
     with database.session() as session:
-        repo = PositionRepository(session)
-        from polytrader.data.storage.models import PositionModel
-
-        positions = session.query(PositionModel).all()
-
-        results = []
-        for position in positions:
-            results.append(
-                PositionResponse(
-                    id=position.id,
-                    market_id=position.market_id or "",
-                    outcome_id=position.outcome_id,
-                    quantity=position.quantity,
-                    entry_price=position.entry_price,
-                    current_price=position.current_price,
-                    unrealized_pnl=position.unrealized_pnl,
-                    realized_pnl=position.realized_pnl,
-                    timestamp=position.created_at,
-                    updated_at=position.updated_at,
-                )
-            )
-
-        return results
-
-
-@router.get("/positions/{position_id}", response_model=PositionResponse)
-async def get_position(position_id: str):
-    """Get position details."""
-    with database.session() as session:
-        from polytrader.data.storage.models import PositionModel
-
         position = session.query(PositionModel).filter(PositionModel.id == position_id).first()
 
         if not position:
-            raise HTTPException(
-                status_code=404, detail=f"Position '{position_id}' not found"
-            )
+            return None
 
         return PositionResponse(
             id=position.id,
@@ -298,3 +328,16 @@ async def get_position(position_id: str):
             timestamp=position.created_at,
             updated_at=position.updated_at,
         )
+
+
+@router.get("/positions/{position_id}", response_model=PositionResponse)
+async def get_position(position_id: str):
+    """Get position details."""
+    result = await asyncio.to_thread(_get_position_sync, position_id)
+    
+    if not result:
+        raise HTTPException(
+            status_code=404, detail=f"Position '{position_id}' not found"
+        )
+
+    return result

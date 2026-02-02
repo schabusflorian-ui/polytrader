@@ -18,6 +18,13 @@ from polytrader.core.models_polymarket import Market
 from polytrader.data.storage.database import Database
 from polytrader.signals.polymarket.trade_planner import TradePlanner
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 
 class TestHRPPortfolioOptimization:
     """Test HRP integration in TradePlanner."""

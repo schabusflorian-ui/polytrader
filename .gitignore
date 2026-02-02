@@ -82,6 +82,25 @@ tmp/
 temp/
 *.tmp
 
+# PID files
+*.pid
+pids/
+
+# JSONL data files
+*.jsonl
+
+# Archive folder (contains archived reports)
+archive/
+
+# Virtual environment variations
+venv*/
+
 # OS
 .DS_Store
 Thumbs.db
+
+# Project-specific
+signals_detected.jsonl
+paper_trades.jsonl
+htmlcov/
+.progress/

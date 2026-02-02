@@ -1,0 +1,291 @@
+"""
+Systematic Risk Parity Strategy for Agent 09 (Systematic Portfolio Agent).
+
+Competition-grade: multi-horizon momentum, ex-ante Sharpe-based strength,
+asymmetric risk controls (tighter stop, wider target), high-edge uncap,
+context-aware skip when capital/positions constrained. All ex-ante, bias-safe.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+import uuid
+
+from polytrader.core.logging import get_logger
+from polytrader.core.models import Signal, RiskControl
+from polytrader.core.models_polymarket import Market
+from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
+from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
+from polytrader.signals.polymarket.strategies.market_data import MarketData
+from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
+from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
+
+logger = get_logger(__name__)
+
+
+class SystematicRiskParityStrategy(BaseStrategy):
+    """Agent 09: Risk-parity-style with multi-horizon, ex-ante Sharpe, asymmetric bands, high-edge uncap."""
+
+    def __init__(
+        self,
+        lookback_bars: int = 20,
+        lookback_short: Optional[int] = None,
+        lookback_medium: Optional[int] = None,
+        min_bars: int = 10,
+        min_vol_for_strength: float = 0.01,
+        max_strength: float = 0.85,
+        max_strength_high_edge: float = 0.95,
+        max_sharpe_for_strength: float = 2.0,
+        min_abs_return_for_signal: float = 0.015,
+        min_sharpe_for_signal: float = 0.0,
+        require_medium_alignment: bool = True,
+        stop_loss_pct: float = -0.10,
+        take_profit_pct: float = 0.40,
+        time_exit_hours: float = 24.0,
+        use_trailing_stop: bool = True,
+        trailing_distance_pct: float = 0.08,
+        min_capital_pct: float = 0.0,
+        max_positions_for_signal: Optional[int] = None,
+        use_vol_scaled_stop: bool = False,
+        vol_stop_multiplier: float = 2.0,
+        vol_stop_floor_pct: float = -0.30,
+    ):
+        super().__init__()
+        self.lookback_bars = lookback_bars
+        self.lookback_short = lookback_short if lookback_short is not None else lookback_bars
+        self.lookback_medium = lookback_medium if lookback_medium is not None else lookback_bars
+        self.min_bars = max(min_bars, self.lookback_medium, self.lookback_short, 1)
+        self.min_vol_for_strength = min_vol_for_strength
+        self.max_strength = max_strength
+        self.max_strength_high_edge = max_strength_high_edge
+        self.max_sharpe_for_strength = max_sharpe_for_strength
+        self.min_abs_return_for_signal = min_abs_return_for_signal
+        self.min_sharpe_for_signal = min_sharpe_for_signal
+        self.require_medium_alignment = require_medium_alignment
+        self.stop_loss_pct = stop_loss_pct
+        self.take_profit_pct = take_profit_pct
+        self.time_exit_hours = time_exit_hours
+        self.use_trailing_stop = use_trailing_stop
+        self.trailing_distance_pct = trailing_distance_pct
+        self.min_capital_pct = min_capital_pct
+        self.max_positions_for_signal = max_positions_for_signal
+        self.use_vol_scaled_stop = use_vol_scaled_stop
+        self.vol_stop_multiplier = vol_stop_multiplier
+        self.vol_stop_floor_pct = vol_stop_floor_pct
+
+    @property
+    def name(self) -> str:
+        return "systematic_risk_parity"
+
+    @property
+    def version(self) -> str:
+        return "1.2.0"
+
+    def get_risk_controls_for_signal(
+        self,
+        signal: Signal,
+        position_id: str,
+        entry_price: Decimal,
+    ) -> list[RiskControl]:
+        controls = []
+        stop_pnl_pct = self.stop_loss_pct
+        if self.use_vol_scaled_stop and signal.metadata:
+            vol_str = signal.metadata.get("volatility")
+            if vol_str is not None:
+                try:
+                    vol = float(vol_str)
+                    if vol > 0:
+                        vol_stop_pct = -self.vol_stop_multiplier * vol
+                        stop_pnl_pct = max(
+                            self.vol_stop_floor_pct,
+                            min(self.stop_loss_pct, vol_stop_pct),
+                        )
+                except (TypeError, ValueError):
+                    pass
+        controls.append(
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.STOP_LOSS,
+                trigger_pnl_pct=Decimal(str(stop_pnl_pct)),
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={"strategy": self.name, "strategy_version": self.version},
+            )
+        )
+        controls.append(
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TAKE_PROFIT,
+                trigger_pnl_pct=Decimal(str(self.take_profit_pct)),
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={"strategy": self.name, "strategy_version": self.version},
+            )
+        )
+        controls.append(
+            RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TIME_BASED_EXIT,
+                time_based_exit_at=datetime.utcnow() + timedelta(hours=self.time_exit_hours),
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={"strategy": self.name, "strategy_version": self.version},
+            )
+        )
+        if self.use_trailing_stop:
+            controls.append(
+                RiskControl(
+                    control_id=str(uuid.uuid4()),
+                    position_id=position_id,
+                    market_id=signal.market_id,
+                    outcome_id=signal.outcome_id,
+                    control_type=RiskControlType.TRAILING_STOP,
+                    trigger_price=entry_price * Decimal(str(1.0 + self.stop_loss_pct)),
+                    trailing_distance=entry_price * Decimal(str(self.trailing_distance_pct)),
+                    status=RiskControlStatus.ACTIVE,
+                    created_at=datetime.utcnow(),
+                    metadata={"strategy": self.name, "strategy_version": self.version},
+                )
+            )
+        return controls
+
+    def analyze(
+        self,
+        market: Market,
+        market_data: MarketData,
+        context: StrategyContext,
+    ) -> StrategyResult:
+        if market_data.ohlcv is None or len(market_data.ohlcv) == 0:
+            return _empty_result(self.name, market.id, "no_ohlcv_data")
+        if context.account_equity and context.account_equity > 0 and self.min_capital_pct > 0 and context.available_capital is not None:
+            pct = float(context.available_capital / context.account_equity)
+            if pct < self.min_capital_pct:
+                return _empty_result(self.name, market.id, "low_available_capital")
+        if self.max_positions_for_signal is not None and len(context.current_positions) >= self.max_positions_for_signal:
+            return _empty_result(self.name, market.id, "max_positions_reached")
+        df = market_data.ohlcv
+        if "close" not in df.columns:
+            return _empty_result(self.name, market.id, "missing_close_column")
+        close = df["close"].dropna()
+        if len(close) < self.min_bars:
+            return StrategyResult(
+                strategy_name=self.name,
+                signals=[],
+                confidence=0.0,
+                market_conditions={"error": "insufficient_bars", "n_bars": len(close)},
+                metadata={"market_id": market.id},
+                timestamp=datetime.utcnow(),
+            )
+        if not market_data.all_outcomes or len(market_data.all_outcomes) == 0:
+            return _empty_result(self.name, market.id, "no_outcomes")
+        outcome = market_data.all_outcomes[0]
+        outcome_id = outcome.id
+
+        # Multi-horizon: short and medium windows (ex-ante only)
+        window_short = close.iloc[-self.lookback_short :]
+        window_medium = close.iloc[-self.lookback_medium :]
+        ret_short = (window_short.iloc[-1] / window_short.iloc[0]) - 1.0 if window_short.iloc[0] else 0.0
+        ret_medium = (window_medium.iloc[-1] / window_medium.iloc[0]) - 1.0 if window_medium.iloc[0] else 0.0
+        returns_medium = window_medium.pct_change().dropna()
+        if len(returns_medium) < 2:
+            return _empty_result(self.name, market.id, "insufficient_returns")
+        vol = float(returns_medium.std())
+        vol = max(vol, self.min_vol_for_strength)
+
+        # Direction from short-term momentum; optional medium alignment
+        if ret_short >= self.min_abs_return_for_signal:
+            direction = SignalDirection.LONG
+        elif ret_short <= -self.min_abs_return_for_signal:
+            direction = SignalDirection.SHORT
+        else:
+            return StrategyResult(
+                strategy_name=self.name,
+                signals=[],
+                confidence=0.0,
+                market_conditions={"volatility": vol, "recent_return": ret_short, "reason": "momentum_below_threshold"},
+                metadata={"market_id": market.id},
+                timestamp=datetime.utcnow(),
+            )
+        if self.require_medium_alignment:
+            if direction == SignalDirection.LONG and ret_medium < -0.005:
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"reason": "medium_horizon_against"},
+                    metadata={"market_id": market.id},
+                    timestamp=datetime.utcnow(),
+                )
+            if direction == SignalDirection.SHORT and ret_medium > 0.005:
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"reason": "medium_horizon_against"},
+                    metadata={"market_id": market.id},
+                    timestamp=datetime.utcnow(),
+                )
+
+        # Ex-ante Sharpe = return / vol (use medium for stability)
+        use_return = ret_medium if self.require_medium_alignment else ret_short
+        sharpe = use_return / vol if vol else 0.0
+        if self.min_sharpe_for_signal > 0 and abs(sharpe) < self.min_sharpe_for_signal:
+            return StrategyResult(
+                strategy_name=self.name,
+                signals=[],
+                confidence=0.0,
+                market_conditions={"reason": "sharpe_below_min", "sharpe_ex_ante": sharpe},
+                metadata={"market_id": market.id},
+                timestamp=datetime.utcnow(),
+            )
+        sharpe = max(-self.max_sharpe_for_strength, min(self.max_sharpe_for_strength, sharpe))
+        strength = (abs(sharpe) / self.max_sharpe_for_strength) * self.max_strength
+        effective_cap = self.max_strength
+        if abs(sharpe) >= 1.0 and vol < 2.0 * self.min_vol_for_strength:
+            effective_cap = self.max_strength_high_edge
+        strength = min(strength, effective_cap)
+
+        signal = Signal(
+            market_id=market.id,
+            outcome_id=outcome_id,
+            direction=direction,
+            strength=strength,
+            source=self.name,
+            metadata={
+                "volatility": str(vol),
+                "recent_return": str(ret_short),
+                "sharpe_ex_ante": str(sharpe),
+                "lookback_short": str(self.lookback_short),
+                "lookback_medium": str(self.lookback_medium),
+            },
+        )
+        return StrategyResult(
+            strategy_name=self.name,
+            signals=[signal],
+            confidence=strength,
+            market_conditions={"volatility": vol, "recent_return": ret_short, "sharpe_ex_ante": sharpe},
+            metadata={"market_id": market.id, "outcome_id": outcome_id},
+            timestamp=datetime.utcnow(),
+        )
+
+
+def _empty_result(strategy_name: str, market_id: str, error: str) -> StrategyResult:
+    return StrategyResult(
+        strategy_name=strategy_name,
+        signals=[],
+        confidence=0.0,
+        market_conditions={"error": error},
+        metadata={"market_id": market_id},
+        timestamp=datetime.utcnow(),
+    )

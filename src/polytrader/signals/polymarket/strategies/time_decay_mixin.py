@@ -285,13 +285,16 @@ class TimeDecayMixin:
             if not market.end_date:
                 return None
             
-            # Get optimal timing
-            timing = self.timing_analyzer.estimate_optimal_entry_time(market)
+            # Get optimal timing (signal_strength default for exit-only use)
+            timing = self.timing_analyzer.estimate_optimal_entry_time(
+                market=market,
+                signal_strength=0.5,
+                market_data=None,
+            )
             
-            # Exit window is typically before the market expires
-            # We want to exit when most edge is captured but before final convergence
-            if timing.exit_window_end:
-                return timing.exit_window_end
+            # Use recommended_exit from OptimalTiming (exit before acceleration)
+            if timing.recommended_exit:
+                return timing.recommended_exit
             
             # Fallback: exit 1 hour before expiry
             return market.end_date - timedelta(hours=1)
@@ -380,8 +383,12 @@ class TimeDecayMixin:
             # Get convergence model
             model = self.timing_analyzer.calculate_convergence_rate(market)
             
-            # Get timing decision
-            timing = self.timing_analyzer.estimate_optimal_entry_time(market)
+            # Get optimal timing (signal_strength default for metadata)
+            timing = self.timing_analyzer.estimate_optimal_entry_time(
+                market=market,
+                signal_strength=0.5,
+                market_data=None,
+            )
             
             # Get optimal exit
             exit_time = self.get_optimal_exit_time(market_data)
@@ -393,10 +400,10 @@ class TimeDecayMixin:
                 "convergence_rate": round(model.convergence_rate, 4),
                 "half_life_hours": round(model.half_life.total_seconds() / 3600, 2),
                 "volatility": round(model.volatility, 3),
-                "timing_decision": timing.decision.value,
-                "timing_quality": round(timing.timing_quality, 3),
-                "optimal_entry_start": timing.entry_window_start.isoformat() if timing.entry_window_start else None,
-                "optimal_entry_end": timing.entry_window_end.isoformat() if timing.entry_window_end else None,
+                "timing_decision": timing.entry_rationale[:50] if timing.entry_rationale else "optimal",
+                "timing_quality": round(timing.confidence, 3),
+                "optimal_entry_start": timing.recommended_entry.isoformat() if timing.recommended_entry else None,
+                "optimal_entry_end": timing.recommended_exit.isoformat() if timing.recommended_exit else None,
                 "optimal_exit": exit_time.isoformat() if exit_time else None,
                 "hours_to_exit": round(time_to_exit.total_seconds() / 3600, 2) if time_to_exit else None,
                 "should_enter": self.should_enter_now(market_data),

@@ -1,0 +1,47 @@
+# Cursor Ignore File
+# Excludes files/folders from Cursor AI indexing for better performance
+
+# Archive folders (historical reports, not needed for coding)
+archive/
+docs/archive/
+PROMPTS/AGENTS/archive/
+scripts/archive/
+
+# Virtual environments
+.venv/
+venv*/
+
+# Data files
+data/
+*.db
+*.sqlite
+*.jsonl
+*.json
+
+# Logs
+logs/
+*.log
+
+# Build artifacts
+htmlcov/
+.coverage
+.pytest_cache/
+__pycache__/
+*.pyc
+
+# Large binary files
+*.parquet
+*.h5
+*.hdf5
+
+# Frontend build output (if exists)
+frontend/node_modules/
+frontend/dist/
+frontend/.next/
+
+# IDE
+.vscode/
+.idea/
+
+# OS files
+.DS_Store

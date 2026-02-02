@@ -1,8 +1,8 @@
 """
-Time Decay Strategy for Agent 5 (Timing Master).
+Time Decay Strategy for Agent 08 (Time Decay & Convergence Modeling).
 
-Event-driven timing strategy that optimizes entry timing based on convergence 
-patterns and market expiry. This is Agent 5's primary strategy.
+Event-driven timing strategy that optimizes entry timing based on convergence
+patterns and market expiry.
 
 Features:
 - Resolution proximity trading (enter early, exit before settlement)
@@ -37,8 +37,8 @@ logger = get_logger(__name__)
 
 
 class TimeDecayStrategy(BaseStrategy):
-    """Agent 5: Event-Driven Time-Decay Strategy.
-    
+    """Agent 08: Event-Driven Time-Decay Strategy.
+
     Optimizes entry/exit timing based on convergence patterns and resolution proximity.
     Exits before settlement to avoid final convergence phase.
     """
@@ -60,6 +60,10 @@ class TimeDecayStrategy(BaseStrategy):
             early_entry_days: Maximum days before resolution to enter
             exit_before_hours: Hours before settlement to exit
             time_decay_threshold: Minimum time-decay signal strength
+            
+        Note:
+            This strategy requires end_date to function - timing IS the core strategy.
+            Markets without end_date will be skipped.
         """
         super().__init__()
         
@@ -97,7 +101,7 @@ class TimeDecayStrategy(BaseStrategy):
         return {
             "name": self.name,
             "version": self.version,
-            "description": "Agent 5: Event-driven time-decay strategy with resolution proximity trading",
+            "description": "Agent 08: Event-driven time-decay strategy with resolution proximity trading",
             "categories_preferred": ["sports", "crypto", "entertainment"],  # Fast-moving markets
             "categories_excluded": None,
             "min_volume_24h": str(Decimal("2000")),
@@ -241,7 +245,7 @@ class TimeDecayStrategy(BaseStrategy):
             StrategyResult with signals or None
         """
         try:
-            # Check if market is close to expiry
+            # This strategy requires end_date - timing IS the core strategy
             if not market.end_date:
                 return StrategyResult(
                     strategy_name=self.name,
@@ -249,7 +253,11 @@ class TimeDecayStrategy(BaseStrategy):
                     signals=[],
                     confidence=0.0,
                     market_conditions={},
-                    metadata={"error": "No end_date available", "market_id": market.id},
+                    metadata={
+                        "reason": "no_end_date",
+                        "market_id": market.id,
+                        "note": "Time decay strategy requires end_date - timing is the core signal",
+                    },
                 )
             
             # Handle both datetime objects and ISO format strings

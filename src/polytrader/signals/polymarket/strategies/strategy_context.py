@@ -7,6 +7,7 @@ Provides context information to strategies about account state, positions, and r
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
 
@@ -118,7 +119,15 @@ class StrategyContext:
     - Win rate
     - Sharpe ratio
     """
-    
+
+    # Agent 08 time decay / convergence (optional)
+    convergence_rate: Optional[float] = None
+    """Expected price convergence rate (price change per hour). Set when entry timing is used."""
+    optimal_entry_window: Optional[tuple[datetime, datetime]] = None
+    """(earliest, latest) recommended entry window. Set when entry timing is used."""
+    expected_hold_time: Optional[timedelta] = None
+    """Expected hold time for positions in this market. Set when entry timing is used."""
+
     def get_position(self, market_id: str) -> Optional[Position]:
         """Get position for a specific market.
         
