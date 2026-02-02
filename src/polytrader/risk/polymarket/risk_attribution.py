@@ -226,6 +226,89 @@ class RiskAttribution:
 
         return strategy_map
 
+    def _calculate_realized_pnl_from_trades(self, trades: list) -> Decimal:
+        """Calculate realized P&L from matched BUY/SELL trade pairs.
+        
+        Groups trades by market_id + outcome_id, then calculates:
+        - Total entry cost (BUY trades)
+        - Total exit value (SELL trades)
+        - Realized P&L = exit value - entry cost - fees
+        
+        For prediction markets, this works because:
+        - BUY trades represent entering a position (cost basis)
+        - SELL trades represent exiting a position (exit value)
+        - The difference minus fees is the realized P&L
+        
+        Args:
+            trades: List of Trade objects.
+            
+        Returns:
+            Total realized P&L from closed positions.
+        """
+        from polytrader.core.types import OrderSide
+        
+        if not trades:
+            return Decimal("0")
+        
+        # Group trades by (market_id, outcome_id)
+        trade_groups: dict[tuple, list] = {}
+        for trade in trades:
+            if not trade.market_id or not trade.outcome_id:
+                continue
+            key = (trade.market_id, trade.outcome_id)
+            if key not in trade_groups:
+                trade_groups[key] = []
+            trade_groups[key].append(trade)
+        
+        total_realized_pnl = Decimal("0")
+        
+        for (market_id, outcome_id), group_trades in trade_groups.items():
+            # Separate BUY and SELL trades
+            buy_trades = [t for t in group_trades if t.side == OrderSide.BUY]
+            sell_trades = [t for t in group_trades if t.side == OrderSide.SELL]
+            
+            # Calculate totals
+            total_buy_quantity = sum(t.quantity for t in buy_trades)
+            total_sell_quantity = sum(t.quantity for t in sell_trades)
+            
+            # Calculate entry cost (what we paid to buy)
+            entry_cost = sum(t.quantity * t.price for t in buy_trades)
+            
+            # Calculate exit value (what we received from selling)
+            exit_value = sum(t.quantity * t.price for t in sell_trades)
+            
+            # Calculate fees
+            total_fees = sum(t.fee for t in buy_trades) + sum(t.fee for t in sell_trades)
+            
+            # Realized P&L for closed portion
+            # If we bought 100 and sold 80, only 80 are "realized"
+            closed_quantity = min(total_buy_quantity, total_sell_quantity)
+            
+            if closed_quantity > 0 and total_buy_quantity > 0 and total_sell_quantity > 0:
+                # Calculate average entry and exit prices
+                avg_entry_price = entry_cost / total_buy_quantity
+                avg_exit_price = exit_value / total_sell_quantity
+                
+                # Realized P&L = (exit_price - entry_price) * closed_quantity - fees (proportional)
+                realized_pnl = (avg_exit_price - avg_entry_price) * closed_quantity
+                
+                # Subtract proportional fees
+                fee_proportion = closed_quantity / max(total_buy_quantity, total_sell_quantity)
+                realized_pnl -= total_fees * fee_proportion
+                
+                total_realized_pnl += realized_pnl
+                
+                logger.debug(
+                    "realized_pnl_calculated",
+                    market_id=market_id[:16] if market_id else None,
+                    outcome_id=outcome_id[:16] if outcome_id else None,
+                    entry_cost=str(entry_cost),
+                    exit_value=str(exit_value),
+                    realized_pnl=str(realized_pnl),
+                )
+        
+        return total_realized_pnl
+
     def _calculate_strategy_attribution(
         self,
         positions: list,
@@ -281,12 +364,9 @@ class RiskAttribution:
                 if position.current_price and position.quantity:
                     exposure += abs(position.current_price * position.quantity)
 
-            # Calculate realized P&L (simplified - sum trade P&L)
-            realized_pnl = Decimal("0")
-            for trade in strategy_trades_list:
-                # For realized P&L, we'd need entry price vs exit price
-                # This is simplified - in production, would track entry/exit pairs
-                pass  # TODO: Implement proper realized P&L tracking
+            # Calculate realized P&L from closed trades
+            # Group trades by market_id + outcome_id, then compute P&L from matched BUY/SELL pairs
+            realized_pnl = self._calculate_realized_pnl_from_trades(strategy_trades_list)
 
             total_pnl = realized_pnl + unrealized_pnl
 
@@ -324,19 +404,43 @@ class RiskAttribution:
         market_repo = MarketRepository(session)
         attributions: dict[str, CategoryAttribution] = {}
 
+        # Cache market categories to avoid repeated lookups
+        market_categories: dict[str, str] = {}
+        
+        def get_market_category(market_id: str) -> Optional[str]:
+            if market_id not in market_categories:
+                market = market_repo.get(market_id)
+                market_categories[market_id] = market.category if market else None
+            return market_categories[market_id]
+
         # Group positions by category
         category_positions: dict[str, list] = {}
         for position in positions:
             if position.market_id:
-                market = market_repo.get(position.market_id)
-                if market and market.category:
-                    category = market.category
+                category = get_market_category(position.market_id)
+                if category:
                     if category not in category_positions:
                         category_positions[category] = []
                     category_positions[category].append(position)
 
+        # Group trades by category
+        category_trades: dict[str, list] = {}
+        for trade in trades:
+            if trade.market_id:
+                category = get_market_category(trade.market_id)
+                if category:
+                    if category not in category_trades:
+                        category_trades[category] = []
+                    category_trades[category].append(trade)
+
         # Calculate attribution for each category
-        for category, category_positions_list in category_positions.items():
+        all_categories = set(list(category_positions.keys()) + list(category_trades.keys()))
+        
+        for category in all_categories:
+            category_positions_list = category_positions.get(category, [])
+            category_trades_list = category_trades.get(category, [])
+            
+            # Calculate unrealized P&L
             unrealized_pnl = Decimal("0")
             exposure = Decimal("0")
             for position in category_positions_list:
@@ -346,11 +450,15 @@ class RiskAttribution:
                 if position.current_price and position.quantity:
                     exposure += abs(position.current_price * position.quantity)
 
+            # Calculate realized P&L from trades
+            realized_pnl = self._calculate_realized_pnl_from_trades(category_trades_list)
+            total_pnl = realized_pnl + unrealized_pnl
+
             attributions[category] = CategoryAttribution(
                 category=category,
-                realized_pnl=Decimal("0"),  # TODO: Calculate from trades
+                realized_pnl=realized_pnl,
                 unrealized_pnl=unrealized_pnl,
-                total_pnl=unrealized_pnl,  # Simplified
+                total_pnl=total_pnl,
                 exposure=exposure,
                 position_count=len(category_positions_list),
             )

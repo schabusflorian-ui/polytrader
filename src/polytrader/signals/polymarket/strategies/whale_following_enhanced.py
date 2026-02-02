@@ -331,9 +331,11 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             whale_address = position["whale_address"]
             
             # Calculate quality score (cached for 1 hour)
+            # Get market category from market metadata for category-specific expertise weighting
+            market_category = market_data.market.category if market_data.market else None
             quality = self.quality_scorer.get_quality_score(
                 whale_address,
-                market_category=None  # TODO: Get from market metadata
+                market_category=market_category
             )
             
             qualities.append(quality)
@@ -403,12 +405,35 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         # Get best whale quality (we size based on best whale, not average)
         best_whale = max(whale_qualities, key=lambda q: q.overall_quality_score)
         
-        # Estimate market liquidity (would be from market data in production)
-        estimated_liquidity = Decimal("100000")  # $100k default
+        # Get market liquidity from market data, or use default
+        if market_data.market and market_data.market.liquidity:
+            estimated_liquidity = market_data.market.liquidity
+        else:
+            estimated_liquidity = Decimal("100000")  # $100k default
         
         # Get portfolio info from context
         portfolio_value = Decimal(str(context.portfolio.total_value)) if context.portfolio else Decimal("50000")
-        current_exposure = 0.15  # TODO: Calculate from open positions
+        
+        # Calculate current exposure from open positions
+        current_exposure = 0.0
+        if context.current_positions and portfolio_value > 0:
+            total_position_value = sum(
+                abs(pos.current_price * pos.quantity) if pos.current_price and pos.quantity else Decimal("0")
+                for pos in context.current_positions.values()
+            )
+            current_exposure = float(total_position_value / portfolio_value)
+        
+        # Calculate market correlation to existing positions
+        # Use simple heuristic: if we have positions in the same category, assume higher correlation
+        market_correlation = 0.0
+        if market_data.market and market_data.market.category and context.current_positions:
+            same_category_count = sum(
+                1 for pos in context.current_positions.values()
+                if hasattr(pos, 'category') and pos.category == market_data.market.category
+            )
+            if same_category_count > 0:
+                # Assume moderate correlation with same-category positions
+                market_correlation = min(0.4 + 0.1 * same_category_count, 0.8)
         
         # Calculate position size
         position_size_calc = self.position_sizer.calculate_position_size(
@@ -417,7 +442,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             market_liquidity=estimated_liquidity,
             current_portfolio_value=portfolio_value,
             current_exposure=current_exposure,
-            market_correlation=0.0  # TODO: Calculate from existing positions
+            market_correlation=market_correlation
         )
         
         return position_size_calc
@@ -429,6 +454,8 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         context: StrategyContext
     ):
         """Calculate optimal entry timing using timing engine."""
+        import numpy as np
+        
         # Get best whale (we time based on best whale)
         best_whale_pos, best_whale_quality = max(
             quality_whales,
@@ -437,9 +464,36 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         
         # Estimate parameters
         whale_trade_size = Decimal(str(best_whale_pos["position_size"]))
-        market_liquidity = Decimal("100000")  # TODO: Get from market data
+        
+        # Get market liquidity from market data, or use default
+        if market_data.market and market_data.market.liquidity:
+            market_liquidity = market_data.market.liquidity
+        else:
+            market_liquidity = Decimal("100000")  # $100k default
+        
         current_price = market_data.current_price
-        market_volatility = 0.05  # TODO: Calculate from price history
+        
+        # Calculate market volatility from price history if available
+        market_volatility = 0.05  # Default
+        if market_data.ohlcv is not None and len(market_data.ohlcv) >= 10:
+            try:
+                closes = market_data.ohlcv['close'].values
+                # Calculate log returns
+                returns = np.diff(np.log(closes.astype(float)))
+                if len(returns) > 0:
+                    # Annualized volatility (assuming hourly data -> sqrt(24 * 365))
+                    market_volatility = float(np.std(returns) * np.sqrt(24 * 365))
+                    # Clamp to reasonable range
+                    market_volatility = max(0.01, min(market_volatility, 2.0))
+            except Exception:
+                pass  # Keep default on error
+        
+        # Calculate time to resolution from market end_date
+        time_to_resolution_days = None
+        if market_data.market:
+            seconds_until_close = market_data.market.seconds_until_close()
+            if seconds_until_close is not None and seconds_until_close > 0:
+                time_to_resolution_days = seconds_until_close / (24 * 60 * 60)
         
         # Calculate timing
         timing_decision = self.timing_engine.calculate_optimal_timing(
@@ -448,7 +502,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             market_liquidity=market_liquidity,
             current_price=current_price,
             market_volatility=market_volatility,
-            time_to_resolution_days=None  # TODO: Get from market
+            time_to_resolution_days=time_to_resolution_days
         )
         
         return timing_decision

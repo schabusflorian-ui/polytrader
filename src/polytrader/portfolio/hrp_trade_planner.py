@@ -45,6 +45,8 @@ class HRPTradePlanner:
         database: Optional[Database] = None,
         enable_hrp: bool = True,
         hrp_config: Optional[dict] = None,
+        entry_timing_optimizer=None,
+        **trade_planner_kwargs,
     ):
         """Initialize HRP-enhanced trade planner.
         
@@ -52,12 +54,17 @@ class HRPTradePlanner:
             database: Database instance.
             enable_hrp: Whether to use HRP optimization (default: True).
             hrp_config: HRP configuration dict (uses defaults if None).
+            entry_timing_optimizer: Optional EntryTimingOptimizer for Agent 08 (ENTER/WAIT/SKIP).
+            **trade_planner_kwargs: Passed to TradePlanner (e.g. enable_unified_signals, orderbook_analyzer).
         """
         self.database = database or get_database()
         self.enable_hrp = enable_hrp
         
-        # Initialize base trade planner
-        self.base_planner = TradePlanner(database=self.database)
+        # Initialize base trade planner (with Agent 08 timing when provided)
+        planner_kwargs = dict(database=self.database, **trade_planner_kwargs)
+        if entry_timing_optimizer is not None:
+            planner_kwargs["entry_timing_optimizer"] = entry_timing_optimizer
+        self.base_planner = TradePlanner(**planner_kwargs)
         
         # Initialize HRP components if enabled
         if self.enable_hrp:
@@ -170,11 +177,14 @@ class HRPTradePlanner:
         # Get current positions
         current_positions = self._get_current_positions()
         
+        # Calculate current portfolio variance for rebalancing decision
+        current_variance = self._calculate_portfolio_variance(current_positions)
+        
         # Step 1: Check if rebalancing is needed
         should_rebalance, rebalance_reason = self.rebalancing_manager.should_rebalance(
             current_positions=current_positions,
             target_allocation=self._last_allocation,
-            current_portfolio_variance=None,  # TODO: Calculate from positions
+            current_portfolio_variance=current_variance,
         )
         
         if not should_rebalance:
@@ -255,9 +265,11 @@ class HRPTradePlanner:
         )
         
         # Step 6: Record rebalance
+        # Use the current variance calculated earlier (post-rebalance variance would need
+        # to simulate the new positions, so we use current as baseline)
         self.rebalancing_manager.record_rebalance(
             allocation=filtered_allocation,
-            portfolio_variance=None,  # TODO: Calculate
+            portfolio_variance=current_variance,
         )
         self._last_allocation = filtered_allocation
         
@@ -279,6 +291,121 @@ class HRPTradePlanner:
         with self.database.session() as session:
             position_repo = PositionRepository(session)
             return position_repo.get_all_active_positions()
+    
+    def _calculate_portfolio_variance(
+        self,
+        positions: list[Position],
+        lookback_days: int = 30,
+    ) -> Optional[float]:
+        """Calculate portfolio variance from position returns.
+        
+        Computes weighted portfolio returns based on position values and
+        their historical price movements, then calculates variance.
+        
+        Args:
+            positions: List of current positions.
+            lookback_days: Number of days of history to use.
+            
+        Returns:
+            Portfolio variance as float, or None if insufficient data.
+        """
+        import numpy as np
+        
+        if not positions:
+            return None
+        
+        # Get market IDs from positions
+        market_ids = [p.market_id for p in positions if p.market_id]
+        if not market_ids:
+            return None
+        
+        # Load price history for position markets
+        price_history = self._get_price_history(market_ids, lookback_days)
+        
+        if not price_history:
+            logger.debug("portfolio_variance_no_price_history")
+            return None
+        
+        # Calculate portfolio weights based on position values
+        portfolio_weights: dict[str, float] = {}
+        total_value = Decimal("0")
+        
+        for position in positions:
+            if position.market_id and position.current_price and position.quantity:
+                value = abs(position.current_price * position.quantity)
+                total_value += value
+        
+        if total_value == 0:
+            return None
+        
+        for position in positions:
+            if position.market_id and position.current_price and position.quantity:
+                value = abs(position.current_price * position.quantity)
+                portfolio_weights[position.market_id] = float(value / total_value)
+        
+        # Calculate returns for each market
+        market_returns: dict[str, list[float]] = {}
+        
+        for market_id, prices in price_history.items():
+            if market_id not in portfolio_weights:
+                continue
+            
+            if len(prices) < 2:
+                continue
+            
+            # Calculate log returns
+            returns = []
+            for i in range(1, len(prices)):
+                prev_price = prices[i - 1][1]
+                curr_price = prices[i][1]
+                if prev_price > 0:
+                    returns.append(np.log(curr_price / prev_price))
+            
+            if returns:
+                market_returns[market_id] = returns
+        
+        if not market_returns:
+            return None
+        
+        # Find common time range (use shortest return series)
+        min_length = min(len(r) for r in market_returns.values())
+        if min_length < 10:
+            return None
+        
+        # Truncate all return series to same length
+        for market_id in market_returns:
+            market_returns[market_id] = market_returns[market_id][-min_length:]
+        
+        # Calculate weighted portfolio returns
+        portfolio_returns = []
+        
+        for t in range(min_length):
+            portfolio_return = 0.0
+            total_weight = 0.0
+            
+            for market_id, weight in portfolio_weights.items():
+                if market_id in market_returns:
+                    portfolio_return += weight * market_returns[market_id][t]
+                    total_weight += weight
+            
+            if total_weight > 0:
+                portfolio_returns.append(portfolio_return / total_weight)
+        
+        if len(portfolio_returns) < 10:
+            return None
+        
+        # Calculate variance
+        variance = float(np.var(portfolio_returns))
+        
+        logger.debug(
+            "portfolio_variance_calculated",
+            n_positions=len(positions),
+            n_markets_with_data=len(market_returns),
+            n_observations=len(portfolio_returns),
+            variance=variance,
+        )
+        
+        return variance
     
     def _days_since_last_rebalance(self) -> Optional[int]:
         """Get days since last rebalance."""
@@ -340,6 +467,63 @@ class HRPTradePlanner:
             market_repo = MarketRepository(session)
             return market_repo.get_by_id(market_id)
     
+    def _get_price_history(
+        self,
+        market_ids: list[str],
+        lookback_days: int = 30,
+    ) -> dict[str, list[tuple[datetime, float]]]:
+        """Load price history from database for volatility/correlation estimation.
+        
+        Args:
+            market_ids: List of market IDs to load.
+            lookback_days: Number of days of history to load.
+            
+        Returns:
+            Dictionary mapping market_id to list of (timestamp, price) tuples.
+        """
+        from datetime import timedelta
+        from polytrader.data.storage.repositories.ohlcv_repository import OHLCVBarRepository
+        
+        price_history: dict[str, list[tuple[datetime, float]]] = {}
+        
+        try:
+            with self.database.session() as session:
+                bar_repo = OHLCVBarRepository(session)
+                cutoff = datetime.utcnow() - timedelta(days=lookback_days)
+                
+                for market_id in market_ids:
+                    # Get OHLCV bars for this market
+                    bars = bar_repo.get_recent(
+                        market_id=market_id,
+                        timeframe="1h",  # Hourly bars
+                        since=cutoff,
+                        limit=lookback_days * 24,  # Approximate max hourly bars
+                    )
+                    
+                    if bars:
+                        # Convert to (timestamp, price) tuples, sorted by time
+                        prices = [
+                            (bar.timestamp, float(bar.close))
+                            for bar in sorted(bars, key=lambda b: b.timestamp)
+                        ]
+                        if len(prices) >= 10:  # Minimum data requirement
+                            price_history[market_id] = prices
+                            
+            logger.debug(
+                "price_history_loaded",
+                markets_requested=len(market_ids),
+                markets_with_data=len(price_history),
+            )
+            
+        except Exception as e:
+            logger.warning(
+                "price_history_load_failed",
+                error=str(e),
+                market_count=len(market_ids),
+            )
+        
+        return price_history
+
     def _optimize_portfolio_async_wrapper(
         self,
         signals: list[Signal],
@@ -360,6 +544,10 @@ class HRPTradePlanner:
         """
         import asyncio
         
+        # Load price history for volatility/correlation estimation
+        market_ids = [sig.market_id for sig in signals if sig.market_id]
+        price_history = self._get_price_history(market_ids)
+        
         # Run async optimization in sync context
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -370,7 +558,7 @@ class HRPTradePlanner:
                     markets=markets,
                     current_positions=current_positions,
                     bankroll=bankroll,
-                    price_history=None,  # TODO: Get from database
+                    price_history=price_history,
                 )
             )
             return allocation

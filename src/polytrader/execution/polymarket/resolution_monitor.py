@@ -11,13 +11,15 @@ from typing import Optional, TYPE_CHECKING
 
 from polytrader.core.account_service import AccountService
 from polytrader.core.logging import get_logger, log_state_change
-from polytrader.core.models import Account, Position, Trade
+from polytrader.core.models import Account, Position, Signal, Trade
 from polytrader.core.models_polymarket import Market, MarketStatus, Outcome
+from polytrader.core.types import SignalDirection
 from polytrader.data.polymarket import GammaClient
 from polytrader.data.storage import Database, MarketRepository, OutcomeRepository, PositionRepository, get_database
-from polytrader.data.storage.models import PositionModel
+from polytrader.data.storage.models import PositionModel, SignalModel
+from polytrader.data.storage.repositories.signal_repository import SignalRepository
 from polytrader.orchestration.outcome_tracker import get_outcome_tracker
-from datetime import datetime
+from datetime import datetime, timedelta
 
 if TYPE_CHECKING:
     from polytrader.risk.polymarket.bet_sizing_interface import BetSizingEngine
@@ -45,6 +47,84 @@ class ResolutionMonitor:
         self.gamma_client = gamma_client or GammaClient()
         self.account_service = AccountService(database=self.database)
         self.kelly_engine = kelly_engine
+
+    def _get_original_signal(
+        self,
+        market_id: str,
+        outcome_id: str,
+        position_entry_time: Optional[datetime] = None,
+        tolerance_seconds: int = 3600,
+    ) -> Optional[Signal]:
+        """Retrieve original signal that led to a position.
+        
+        Searches for signals within a time window around position entry.
+        Used for IC (Information Coefficient) analysis.
+        
+        Args:
+            market_id: Market ID to search for.
+            outcome_id: Outcome ID to search for.
+            position_entry_time: When the position was entered (optional).
+            tolerance_seconds: Time window to search (default: 1 hour).
+            
+        Returns:
+            The original Signal if found, None otherwise.
+        """
+        try:
+            with self.database.session() as session:
+                signal_repo = SignalRepository(session)
+                
+                # Determine search window
+                if position_entry_time:
+                    since = position_entry_time - timedelta(seconds=tolerance_seconds)
+                else:
+                    # Fall back to last 24 hours
+                    since = datetime.utcnow() - timedelta(hours=24)
+                
+                # Get recent signals for this market/outcome
+                signal_models = signal_repo.get_recent(
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    since=since,
+                    limit=20,
+                )
+                
+                if not signal_models:
+                    logger.debug(
+                        "no_signals_found_for_position",
+                        market_id=market_id,
+                        outcome_id=outcome_id,
+                    )
+                    return None
+                
+                # Find the signal closest to position entry (before entry)
+                best_signal: Optional[SignalModel] = None
+                for sig_model in signal_models:
+                    if position_entry_time is None or sig_model.timestamp <= position_entry_time:
+                        if best_signal is None or sig_model.timestamp > best_signal.timestamp:
+                            best_signal = sig_model
+                
+                if best_signal is None:
+                    # Fall back to most recent signal
+                    best_signal = signal_models[0]
+                
+                # Convert SignalModel to Signal
+                return Signal(
+                    market_id=best_signal.market_id,
+                    outcome_id=best_signal.outcome_id,
+                    direction=SignalDirection(best_signal.direction) if best_signal.direction else SignalDirection.LONG,
+                    strength=float(best_signal.strength) if best_signal.strength else 0.5,
+                    timestamp=best_signal.timestamp,
+                    source=best_signal.source or "unknown",
+                )
+                
+        except Exception as e:
+            logger.warning(
+                "failed_to_retrieve_original_signal",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                error=str(e),
+            )
+            return None
 
     def check_market_resolution(self, market_id: str) -> bool:
         """Check if a market has resolved and process settlement.
@@ -301,10 +381,21 @@ class ResolutionMonitor:
                             strategy_name=getattr(position, 'strategy_name', 'unknown'),
                         )
                         
+                        # Retrieve original signal for IC analysis
+                        position_entry_time = getattr(position, 'entry_timestamp', None)
+                        if position_entry_time is None:
+                            position_entry_time = getattr(position, 'created_at', None)
+                        
+                        original_signal = self._get_original_signal(
+                            market_id=market_id,
+                            outcome_id=position.outcome_id or "",
+                            position_entry_time=position_entry_time,
+                        )
+                        
                         # Record outcome (for both Agent 10 edge learning and Agent 12 IC)
                         outcome_tracker.record_trade_outcome(
                             trade=trade,
-                            original_signal=None,  # TODO: Fetch from signal store
+                            original_signal=original_signal,
                             position=position,
                             edge_estimate=edge_estimate,  # Retrieved from Kelly engine
                         )

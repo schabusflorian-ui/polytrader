@@ -32,18 +32,17 @@ def calculator(mock_session):
 async def test_calculate_divergence_whales_buying_retail_selling(calculator, mock_session):
     """Test divergence when whales buy and retail sells (bullish signal)."""
     # Arrange: Mock whale flow (buying) and retail flow (selling)
-    mock_result = AsyncMock()
-    mock_result.fetchall.return_value = [
+    mock_result_whale = MagicMock()  # fetchall is sync, so use MagicMock
+    mock_result_whale.fetchall.return_value = [
         MagicMock(trader_id="whale1", net_change=Decimal("5000")),  # Whale buying $5k
         MagicMock(trader_id="whale2", net_change=Decimal("3000")),  # Whale buying $3k
     ]
-    mock_session.execute.side_effect = [
-        mock_result,  # Whale trades
-        AsyncMock(fetchall=lambda: [
-            MagicMock(trader_id="retail1", net_change=Decimal("-4000")),  # Retail selling $4k
-            MagicMock(trader_id="retail2", net_change=Decimal("-2000")),  # Retail selling $2k
-        ])  # Retail trades
+    mock_result_retail = MagicMock()  # fetchall is sync, so use MagicMock
+    mock_result_retail.fetchall.return_value = [
+        MagicMock(trader_id="retail1", net_change=Decimal("-4000")),  # Retail selling $4k
+        MagicMock(trader_id="retail2", net_change=Decimal("-2000")),  # Retail selling $2k
     ]
+    mock_session.execute = AsyncMock(side_effect=[mock_result_whale, mock_result_retail])
     
     # Act
     divergence = await calculator.calculate_divergence(
@@ -62,15 +61,15 @@ async def test_calculate_divergence_whales_buying_retail_selling(calculator, moc
 async def test_calculate_divergence_whales_selling_retail_buying(calculator, mock_session):
     """Test divergence when whales sell and retail buys (bearish signal)."""
     # Arrange: Mock whale flow (selling) and retail flow (buying)
-    mock_result_whale = AsyncMock()
+    mock_result_whale = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result_whale.fetchall.return_value = [
         MagicMock(trader_id="whale1", net_change=Decimal("-6000")),  # Whale selling
     ]
-    mock_result_retail = AsyncMock()
+    mock_result_retail = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result_retail.fetchall.return_value = [
         MagicMock(trader_id="retail1", net_change=Decimal("5000")),  # Retail buying
     ]
-    mock_session.execute.side_effect = [mock_result_whale, mock_result_retail]
+    mock_session.execute = AsyncMock(side_effect=[mock_result_whale, mock_result_retail])
     
     # Act
     divergence = await calculator.calculate_divergence("test_market")
@@ -83,9 +82,9 @@ async def test_calculate_divergence_whales_selling_retail_buying(calculator, moc
 async def test_calculate_divergence_no_volume(calculator, mock_session):
     """Test divergence with no trading volume."""
     # Arrange: No trades
-    mock_result = AsyncMock()
+    mock_result = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result.fetchall.return_value = []
-    mock_session.execute.side_effect = [mock_result, mock_result]
+    mock_session.execute = AsyncMock(side_effect=[mock_result, mock_result])
     
     # Act
     divergence = await calculator.calculate_divergence("test_market")
@@ -100,15 +99,15 @@ async def test_calculate_divergence_no_volume(calculator, mock_session):
 async def test_calculate_divergence_agreement(calculator, mock_session):
     """Test when whales and retail agree (no edge)."""
     # Arrange: Both buying
-    mock_result_whale = AsyncMock()
+    mock_result_whale = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result_whale.fetchall.return_value = [
         MagicMock(trader_id="whale1", net_change=Decimal("5000")),
     ]
-    mock_result_retail = AsyncMock()
+    mock_result_retail = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result_retail.fetchall.return_value = [
         MagicMock(trader_id="retail1", net_change=Decimal("5000")),
     ]
-    mock_session.execute.side_effect = [mock_result_whale, mock_result_retail]
+    mock_session.execute = AsyncMock(side_effect=[mock_result_whale, mock_result_retail])
     
     # Act
     divergence = await calculator.calculate_divergence("test_market")
@@ -121,15 +120,15 @@ async def test_calculate_divergence_agreement(calculator, mock_session):
 async def test_get_divergence_factor(calculator, mock_session):
     """Test factor calculation for FactorCalculator integration."""
     # Arrange
-    mock_result_whale = AsyncMock()
+    mock_result_whale = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result_whale.fetchall.return_value = [
         MagicMock(trader_id="whale1", net_change=Decimal("10000")),
     ]
-    mock_result_retail = AsyncMock()
+    mock_result_retail = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result_retail.fetchall.return_value = [
         MagicMock(trader_id="retail1", net_change=Decimal("-8000")),
     ]
-    mock_session.execute.side_effect = [mock_result_whale, mock_result_retail]
+    mock_session.execute = AsyncMock(side_effect=[mock_result_whale, mock_result_retail])
     
     # Act
     factor = await calculator.get_divergence_factor("test_market")

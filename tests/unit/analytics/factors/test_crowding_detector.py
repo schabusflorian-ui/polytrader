@@ -32,7 +32,7 @@ def detector(mock_session):
 async def test_calculate_crowding_high_concentration(detector, mock_session):
     """Test crowding when 5 whales all go long (high risk)."""
     # Arrange: All whales on same side with high concentration
-    mock_result = AsyncMock()
+    mock_result = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result.fetchall.return_value = [
         MagicMock(
             trader_id=f"whale{i}",
@@ -43,7 +43,7 @@ async def test_calculate_crowding_high_concentration(detector, mock_session):
         )
         for i in range(5)
     ]
-    mock_session.execute.return_value = mock_result
+    mock_session.execute = AsyncMock(return_value=mock_result)
     
     # Act
     crowding = await detector.calculate_crowding_score("test_market")
@@ -59,7 +59,7 @@ async def test_calculate_crowding_high_concentration(detector, mock_session):
 async def test_calculate_crowding_well_distributed(detector, mock_session):
     """Test low crowding with well-distributed positions."""
     # Arrange: Many whales, mixed directions, balanced sizes
-    mock_result = AsyncMock()
+    mock_result = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result.fetchall.return_value = [
         MagicMock(
             trader_id=f"whale{i}",
@@ -70,7 +70,7 @@ async def test_calculate_crowding_well_distributed(detector, mock_session):
         )
         for i in range(10)
     ]
-    mock_session.execute.return_value = mock_result
+    mock_session.execute = AsyncMock(return_value=mock_result)
     
     # Act
     crowding = await detector.calculate_crowding_score("test_market")
@@ -85,7 +85,7 @@ async def test_calculate_crowding_well_distributed(detector, mock_session):
 async def test_calculate_crowding_insufficient_whales(detector, mock_session):
     """Test with insufficient whales (< 3)."""
     # Arrange: Only 2 whales
-    mock_result = AsyncMock()
+    mock_result = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result.fetchall.return_value = [
         MagicMock(
             trader_id="whale1",
@@ -102,7 +102,7 @@ async def test_calculate_crowding_insufficient_whales(detector, mock_session):
             direction="LONG"
         )
     ]
-    mock_session.execute.return_value = mock_result
+    mock_session.execute = AsyncMock(return_value=mock_result)
     
     # Act
     crowding = await detector.calculate_crowding_score("test_market", min_whale_count=3)
@@ -117,7 +117,7 @@ async def test_calculate_crowding_insufficient_whales(detector, mock_session):
 async def test_get_crowding_factor(detector, mock_session):
     """Test factor calculation for FactorCalculator integration."""
     # Arrange
-    mock_result = AsyncMock()
+    mock_result = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result.fetchall.return_value = [
         MagicMock(
             trader_id=f"whale{i}",
@@ -128,7 +128,7 @@ async def test_get_crowding_factor(detector, mock_session):
         )
         for i in range(5)
     ]
-    mock_session.execute.return_value = mock_result
+    mock_session.execute = AsyncMock(return_value=mock_result)
     
     # Act
     factor = await detector.get_crowding_factor("test_market")
@@ -142,7 +142,7 @@ async def test_get_crowding_factor(detector, mock_session):
 async def test_should_reduce_position_high_crowding(detector, mock_session):
     """Test risk management recommendation."""
     # Arrange: High crowding
-    mock_result = AsyncMock()
+    mock_result = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result.fetchall.return_value = [
         MagicMock(
             trader_id=f"whale{i}",
@@ -153,7 +153,7 @@ async def test_should_reduce_position_high_crowding(detector, mock_session):
         )
         for i in range(5)
     ]
-    mock_session.execute.return_value = mock_result
+    mock_session.execute = AsyncMock(return_value=mock_result)
     
     # Act
     should_reduce, reason = await detector.should_reduce_position("test_market", threshold=0.6)

@@ -44,7 +44,6 @@ def sample_local_position():
         outcome_token_quantity=Decimal("10.0"),
         entry_price=Decimal("0.50"),
         current_price=Decimal("0.55"),
-        created_at=datetime.utcnow(),
         updated_at=datetime.utcnow(),
     )
 
