@@ -3,6 +3,13 @@ Integration tests for data ingestion workflow.
 """
 
 import pytest
+
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
 from datetime import datetime
 from decimal import Decimal
 

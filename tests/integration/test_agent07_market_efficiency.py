@@ -12,6 +12,13 @@ Requires: TEST_DATABASE_URL (default sqlite), and data.storage dependencies.
 
 from __future__ import annotations
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 import pytest
 
 # Skip entire module if DB driver unavailable (e.g. aiosqlite for async)
