@@ -3,6 +3,13 @@ Integration tests for alternative data pipeline.
 """
 
 import pytest
+
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
 from datetime import datetime
 
 from polytrader.core.models_polymarket import Market

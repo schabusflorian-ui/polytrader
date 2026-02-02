@@ -6,6 +6,13 @@ Tests account updates during trade execution, resolution settlement, and reconci
 
 from __future__ import annotations
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 from decimal import Decimal
 
 import pytest
