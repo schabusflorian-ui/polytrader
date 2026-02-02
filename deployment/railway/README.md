@@ -30,7 +30,7 @@ The first service (from your repo) will be the API:
 3. Find **"Service Name"** and rename to: `api`
 4. Find **"Start Command"** and set:
    ```
-   python deployment/railway/run-migrations.py && uvicorn polytrader.api.main:app --host 0.0.0.0 --port $PORT --workers 1
+   python deployment/railway/bootstrap-database.py && uvicorn polytrader.api.main:app --host 0.0.0.0 --port $PORT --workers 1
    ```
 5. Go to **"Variables"** tab, click **"+ Add Variable"**:
    - `PYTHONPATH` = `/app/src`
@@ -52,10 +52,9 @@ The first service (from your repo) will be the API:
    - `PYTHONPATH` = `/app/src`
    - `PAPER_TRADING` = `true`
    - `ENABLE_LIVE_TRADING` = `false`
-   - `POLYMARKET_API_KEY` = `your-api-key`
-   - `POLYMARKET_API_SECRET` = `your-api-secret`
-   - `POLYMARKET_API_PASSPHRASE` = `your-passphrase`
-   - `POLYMARKET_FUNDER_ADDRESS` = `your-wallet-address`
+   - `BROKER_API_KEY` = `your-polymarket-api-key`
+   - `BROKER_API_SECRET` = `your-polymarket-api-secret`
+   - `BROKER_API_PASSPHRASE` = `your-polymarket-passphrase`
 
 ### Step 5: Create Data Collection Service
 
@@ -85,10 +84,9 @@ All services will auto-deploy when you push to GitHub. For initial deployment:
 | DATABASE_URL | Ref | Ref | Ref | Reference to PostgreSQL |
 | PAPER_TRADING | Yes | Yes | No | `true` |
 | ENABLE_LIVE_TRADING | Yes | Yes | No | `false` |
-| POLYMARKET_API_KEY | No | Yes | No | Your key |
-| POLYMARKET_API_SECRET | No | Yes | No | Your secret |
-| POLYMARKET_API_PASSPHRASE | No | Yes | No | Your passphrase |
-| POLYMARKET_FUNDER_ADDRESS | No | Yes | No | Your wallet |
+| BROKER_API_KEY | No | Yes | No | Your Polymarket API key |
+| BROKER_API_SECRET | No | Yes | No | Your Polymarket API secret |
+| BROKER_API_PASSPHRASE | No | Yes | No | Your Polymarket passphrase |
 
 ## Architecture
 
