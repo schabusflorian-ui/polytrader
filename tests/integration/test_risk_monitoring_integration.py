@@ -18,6 +18,13 @@ from polytrader.data.storage.models import PositionModel
 from polytrader.data.storage.repositories import PositionRepository, RiskControlRepository
 from polytrader.execution.risk_monitoring import PositionMonitoringService
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 
 @pytest.fixture
 def test_database():

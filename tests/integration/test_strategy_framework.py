@@ -51,6 +51,13 @@ from polytrader.signals.polymarket.strategies.strategy_context import (
 from polytrader.signals.polymarket.strategies.strategy_registry import StrategyRegistry
 from polytrader.signals.polymarket.signal_generator import PolymarketSignalGenerator
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 
 @pytest.fixture
 def test_database():

@@ -21,6 +21,15 @@ from polytrader.core.models_polymarket import Market, Outcome
 
 
 @pytest.fixture
+def test_outcomes():
+    """Create test outcomes (stored separately from market)."""
+    return [
+        Outcome(id="yes", market_id="test_market_123", name="Yes", price=Decimal("0.6")),
+        Outcome(id="no", market_id="test_market_123", name="No", price=Decimal("0.4")),
+    ]
+
+
+@pytest.fixture
 def test_market():
     """Create a test market."""
     return Market(
@@ -29,10 +38,6 @@ def test_market():
         description="Test market",
         category="weather",
         market_type="binary",
-        outcomes=[
-            Outcome(id="yes", title="Yes", price=0.6),
-            Outcome(id="no", title="No", price=0.4),
-        ],
         volume_24h=Decimal("10000"),
         liquidity=Decimal("50000"),
         start_date=datetime.utcnow() - timedelta(days=1),

@@ -11,6 +11,13 @@ from polytrader.signals.polymarket.strategies.examples import TrendFollowingStra
 from polytrader.signals.polymarket.strategies.strategy_context import RiskLimits, StrategyContext
 from polytrader.signals.polymarket.trade_planner import TradePlanner
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 
 @pytest.fixture
 def test_database():

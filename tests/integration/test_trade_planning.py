@@ -13,6 +13,13 @@ from polytrader.data.storage import Database, get_database
 from polytrader.risk.polymarket import PolymarketRiskManager
 from polytrader.signals.polymarket import MarketFilter, PolymarketSignalGenerator
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 
 @pytest.fixture
 def test_database():

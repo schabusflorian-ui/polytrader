@@ -20,6 +20,13 @@ from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.orderflow_strategy import OrderFlowStrategy
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 
 @pytest.fixture
 def test_database():
