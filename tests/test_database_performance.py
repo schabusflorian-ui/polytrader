@@ -3,6 +3,12 @@ Database performance benchmark tests.
 
 Tests database performance under various load scenarios to ensure
 scalability targets are met.
+
+NOTE: These tests require:
+- pytest-benchmark plugin
+- A running PostgreSQL database
+
+They are skipped if these requirements are not met.
 """
 
 import time
@@ -17,6 +23,39 @@ from polytrader.core.models_polymarket import Market, MarketStatus, MarketType, 
 from polytrader.core.types import Timeframe
 from polytrader.data.storage import get_database
 from polytrader.data.storage.repositories import MarketRepository, OutcomeRepository, OHLCVBarRepository
+
+
+def _can_connect_to_database() -> bool:
+    """Check if we can connect to the database."""
+    try:
+        db = get_database()
+        with db.session() as session:
+            session.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
+
+
+def _has_benchmark_fixture() -> bool:
+    """Check if pytest-benchmark is installed."""
+    try:
+        import pytest_benchmark
+        return True
+    except ImportError:
+        return False
+
+
+# Skip all tests if database is not available or benchmark plugin is missing
+pytestmark = [
+    pytest.mark.skipif(
+        not _can_connect_to_database(),
+        reason="PostgreSQL database not available"
+    ),
+    pytest.mark.skipif(
+        not _has_benchmark_fixture(),
+        reason="pytest-benchmark not installed"
+    ),
+]
 
 
 @pytest.fixture

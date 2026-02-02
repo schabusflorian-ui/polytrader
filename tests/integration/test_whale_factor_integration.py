@@ -29,6 +29,16 @@ def mock_session():
 
 
 @pytest.fixture
+def sample_outcomes():
+    """Create sample outcomes for testing (stored separately from markets)."""
+    return {
+        "market1": [Outcome(id="out1", market_id="market1", name="Yes", price=Decimal("0.5"))],
+        "market2": [Outcome(id="out2", market_id="market2", name="Yes", price=Decimal("0.6"))],
+        "market3": [Outcome(id="out3", market_id="market3", name="Yes", price=Decimal("0.7"))],
+    }
+
+
+@pytest.fixture
 def sample_markets():
     """Create sample markets for testing."""
     return [
@@ -36,7 +46,6 @@ def sample_markets():
             id="market1",
             condition_id="cond1",
             question="Test Market 1",
-            outcomes=[Outcome(id="out1", title="Yes", price=Decimal("0.5"))],
             status=MarketStatus.OPEN,
             volume_24h=Decimal("10000"),
             liquidity=Decimal("50000"),
@@ -46,7 +55,6 @@ def sample_markets():
             id="market2",
             condition_id="cond2",
             question="Test Market 2",
-            outcomes=[Outcome(id="out2", title="Yes", price=Decimal("0.6"))],
             status=MarketStatus.OPEN,
             volume_24h=Decimal("20000"),
             liquidity=Decimal("80000"),
@@ -56,7 +64,6 @@ def sample_markets():
             id="market3",
             condition_id="cond3",
             question="Test Market 3",
-            outcomes=[Outcome(id="out3", title="Yes", price=Decimal("0.7"))],
             status=MarketStatus.OPEN,
             volume_24h=Decimal("5000"),
             liquidity=Decimal("30000"),

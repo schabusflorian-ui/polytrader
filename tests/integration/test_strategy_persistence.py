@@ -22,6 +22,13 @@ from polytrader.signals.polymarket.strategy_health import StrategyHealthMonitor,
 from polytrader.signals.polymarket.strategy_performance import StrategyPerformanceTracker
 from polytrader.signals.polymarket.signal_engine import SignalEngine
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 
 @pytest.fixture
 def test_database():

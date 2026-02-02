@@ -19,7 +19,22 @@ from polytrader.signals.polymarket.strategies.examples.trend_strategy import (
     TrendFollowingStrategy,
 )
 from polytrader.signals.polymarket.strategies.market_data import MarketData
-from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
+from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext, RiskLimits
+
+
+def make_strategy_context() -> StrategyContext:
+    """Helper to create a StrategyContext with required fields."""
+    risk_limits = RiskLimits(
+        max_position_size=Decimal("1000"),
+        max_category_exposure=Decimal("5000"),
+        risk_per_trade=Decimal("0.02"),
+        max_drawdown=Decimal("0.20"),
+    )
+    return StrategyContext(
+        account_equity=Decimal("10000"),
+        current_positions={},
+        risk_limits=risk_limits,
+    )
 
 
 @pytest.fixture
@@ -70,15 +85,8 @@ def market_data_complete(market_with_expiry, ohlcv_data):
 
 @pytest.fixture
 def context():
-    """Create strategy context."""
-    return StrategyContext(
-        market_conditions={},
-        risk_limits={
-            'max_position_size': Decimal("1000"),
-            'max_total_exposure': Decimal("10000"),
-        },
-        current_positions={},
-    )
+    """Create strategy context with required fields."""
+    return make_strategy_context()
 
 
 class TestMeanReversionStrategyEnhanced:
@@ -269,11 +277,7 @@ class TestMixinInteraction:
             lookback_period=20,  # Needs 20 bars
         )
         
-        context = StrategyContext(
-            market_conditions={},
-            risk_limits={},
-            current_positions={},
-        )
+        context = make_strategy_context()
         
         result = strategy.analyze(
             market_data.market,

@@ -27,14 +27,20 @@ def create_test_market(market_id: str = "test_market") -> Market:
         description="Performance test market",
         category="test",
         market_type="binary",
-        outcomes=[
-            Outcome(id="yes", title="Yes", price=0.6),
-            Outcome(id="no", title="No", price=0.4),
-        ],
         volume_24h=Decimal("10000"),
         liquidity=Decimal("50000"),
         start_date=datetime.utcnow() - timedelta(days=1),
         end_date=datetime.utcnow() + timedelta(days=1),
+    )
+
+
+def create_test_outcome(outcome_id: str, market_id: str, name: str = "Yes", price: Decimal = Decimal("0.6")) -> Outcome:
+    """Create a test outcome for performance testing."""
+    return Outcome(
+        id=outcome_id,
+        market_id=market_id,
+        name=name,
+        price=price,
     )
 
 
@@ -147,13 +153,14 @@ class TestParallelSignalGeneration:
             min_sources=2,
         )
         
-        markets = [create_test_market(f"market_{i}") for i in range(10)]
+        # Create markets and their default outcome IDs
+        market_data = [(f"market_{i}", "yes") for i in range(10)]
         
         start = time.time()
         
         signals = await asyncio.gather(*[
-            fusion_engine.generate_unified_signal(m.id, m.outcomes[0].id)
-            for m in markets
+            fusion_engine.generate_unified_signal(market_id, outcome_id)
+            for market_id, outcome_id in market_data
         ])
         
         duration_seconds = time.time() - start
@@ -162,8 +169,8 @@ class TestParallelSignalGeneration:
         
         print(f"\nParallel generation (10 markets):")
         print(f"  Duration: {duration_seconds:.2f}s")
-        print(f"  Successful: {len(successful_signals)}/{len(markets)}")
-        print(f"  Per-market: {(duration_seconds / len(markets)) * 1000:.1f}ms avg")
+        print(f"  Successful: {len(successful_signals)}/{len(market_data)}")
+        print(f"  Per-market: {(duration_seconds / len(market_data)) * 1000:.1f}ms avg")
         
         # Should complete 10 markets in reasonable time (< 5 seconds)
         assert duration_seconds < 5
@@ -179,13 +186,14 @@ class TestParallelSignalGeneration:
             min_sources=2,
         )
         
-        markets = [create_test_market(f"market_{i}") for i in range(100)]
+        # Create markets and their default outcome IDs
+        market_data = [(f"market_{i}", "yes") for i in range(100)]
         
         start = time.time()
         
         signals = await asyncio.gather(*[
-            fusion_engine.generate_unified_signal(m.id, m.outcomes[0].id)
-            for m in markets
+            fusion_engine.generate_unified_signal(market_id, outcome_id)
+            for market_id, outcome_id in market_data
         ])
         
         duration_seconds = time.time() - start
@@ -194,8 +202,8 @@ class TestParallelSignalGeneration:
         
         print(f"\nParallel generation (100 markets):")
         print(f"  Duration: {duration_seconds:.2f}s")
-        print(f"  Successful: {len(successful_signals)}/{len(markets)}")
-        print(f"  Throughput: {len(markets) / duration_seconds:.1f} markets/sec")
+        print(f"  Successful: {len(successful_signals)}/{len(market_data)}")
+        print(f"  Throughput: {len(market_data) / duration_seconds:.1f} markets/sec")
         
         # Should handle 100 markets in < 30 seconds
         assert duration_seconds < 30
