@@ -1,0 +1,542 @@
+#!/usr/bin/env python3
+"""
+Bootstrap database schema for Railway deployment.
+
+This creates all essential tables in the correct order, handling dependencies.
+Run this INSTEAD of run-migrations.py for fresh Railway deployments.
+
+Usage:
+    railway run python deployment/railway/bootstrap-database.py
+"""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / 'src'))
+
+
+BOOTSTRAP_SQL = """
+-- ============================================================================
+-- POLYTRADER BOOTSTRAP SCHEMA
+-- Creates all essential tables in dependency order for PostgreSQL
+-- ============================================================================
+
+-- Migration tracking
+CREATE TABLE IF NOT EXISTS _migrations (
+    id SERIAL PRIMARY KEY,
+    filename VARCHAR(255) NOT NULL UNIQUE,
+    applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    status VARCHAR(50) DEFAULT 'applied'
+);
+
+-- ============================================================================
+-- CORE TABLES
+-- ============================================================================
+
+-- Markets (core entity)
+CREATE TABLE IF NOT EXISTS markets (
+    id VARCHAR(255) PRIMARY KEY,
+    question TEXT NOT NULL,
+    description TEXT,
+    category VARCHAR(255),
+    status VARCHAR(50) DEFAULT 'active',
+    market_type VARCHAR(50) DEFAULT 'binary',
+    volume NUMERIC(20,8) DEFAULT 0,
+    liquidity NUMERIC(20,8) DEFAULT 0,
+    start_date TIMESTAMP,
+    end_date TIMESTAMP,
+    resolution_date TIMESTAMP,
+    resolved_outcome VARCHAR(255),
+    condition_id VARCHAR(255),
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    metadata JSONB DEFAULT '{}'::jsonb
+);
+
+-- Outcomes (depends on markets)
+CREATE TABLE IF NOT EXISTS outcomes (
+    id VARCHAR(255) PRIMARY KEY,
+    market_id VARCHAR(255) NOT NULL REFERENCES markets(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    price NUMERIC(10,6) DEFAULT 0.5,
+    clob_token_id VARCHAR(255),
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- OHLCV bars (price data)
+CREATE TABLE IF NOT EXISTS ohlcv_bars (
+    id SERIAL PRIMARY KEY,
+    outcome_id VARCHAR(255) REFERENCES outcomes(id) ON DELETE CASCADE,
+    market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
+    timestamp TIMESTAMP NOT NULL,
+    timeframe VARCHAR(10) DEFAULT '1h',
+    open NUMERIC(10,6),
+    high NUMERIC(10,6),
+    low NUMERIC(10,6),
+    close NUMERIC(10,6),
+    volume NUMERIC(20,8) DEFAULT 0,
+    created_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE(outcome_id, timestamp, timeframe)
+);
+
+-- Orderbook snapshots
+CREATE TABLE IF NOT EXISTS orderbook_snapshots (
+    id SERIAL PRIMARY KEY,
+    outcome_id VARCHAR(255) REFERENCES outcomes(id) ON DELETE CASCADE,
+    market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
+    timestamp TIMESTAMP NOT NULL,
+    bids JSONB DEFAULT '[]'::jsonb,
+    asks JSONB DEFAULT '[]'::jsonb,
+    best_bid NUMERIC(10,6),
+    best_ask NUMERIC(10,6),
+    spread NUMERIC(10,6),
+    mid_price NUMERIC(10,6),
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- ============================================================================
+-- ACCOUNT & TRADING TABLES
+-- ============================================================================
+
+-- Accounts
+CREATE TABLE IF NOT EXISTS accounts (
+    account_id VARCHAR(255) PRIMARY KEY DEFAULT 'default',
+    cash NUMERIC(20,8) DEFAULT 10000,
+    equity NUMERIC(20,8) DEFAULT 10000,
+    margin_used NUMERIC(20,8) DEFAULT 0,
+    unrealized_pnl NUMERIC(20,8) DEFAULT 0,
+    realized_pnl NUMERIC(20,8) DEFAULT 0,
+    initial_balance NUMERIC(20,8) DEFAULT 10000,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Insert default account
+INSERT INTO accounts (account_id, cash, equity, initial_balance) 
+VALUES ('default', 10000, 10000, 10000)
+ON CONFLICT (account_id) DO NOTHING;
+
+-- Account transactions
+CREATE TABLE IF NOT EXISTS account_transactions (
+    id SERIAL PRIMARY KEY,
+    account_id VARCHAR(255) REFERENCES accounts(account_id) ON DELETE CASCADE,
+    transaction_type VARCHAR(50) NOT NULL,
+    amount NUMERIC(20,8) NOT NULL,
+    balance_after NUMERIC(20,8),
+    description TEXT,
+    reference_id VARCHAR(255),
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Orders
+CREATE TABLE IF NOT EXISTS orders (
+    id VARCHAR(255) PRIMARY KEY,
+    market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
+    outcome_id VARCHAR(255) REFERENCES outcomes(id) ON DELETE CASCADE,
+    side VARCHAR(10) NOT NULL,
+    order_type VARCHAR(20) DEFAULT 'limit',
+    status VARCHAR(20) DEFAULT 'pending',
+    size NUMERIC(20,8) NOT NULL,
+    price NUMERIC(10,6),
+    filled_size NUMERIC(20,8) DEFAULT 0,
+    average_fill_price NUMERIC(10,6),
+    strategy_id VARCHAR(255),
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    metadata JSONB DEFAULT '{}'::jsonb
+);
+
+-- Positions
+CREATE TABLE IF NOT EXISTS positions (
+    id SERIAL PRIMARY KEY,
+    market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
+    outcome_id VARCHAR(255) REFERENCES outcomes(id) ON DELETE CASCADE,
+    side VARCHAR(10) NOT NULL,
+    size NUMERIC(20,8) NOT NULL,
+    entry_price NUMERIC(10,6) NOT NULL,
+    current_price NUMERIC(10,6),
+    unrealized_pnl NUMERIC(20,8) DEFAULT 0,
+    realized_pnl NUMERIC(20,8) DEFAULT 0,
+    strategy_id VARCHAR(255),
+    opened_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    closed_at TIMESTAMP,
+    UNIQUE(market_id, outcome_id, side)
+);
+
+-- Trades
+CREATE TABLE IF NOT EXISTS trades (
+    id VARCHAR(255) PRIMARY KEY,
+    order_id VARCHAR(255) REFERENCES orders(id) ON DELETE CASCADE,
+    market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
+    outcome_id VARCHAR(255) REFERENCES outcomes(id) ON DELETE CASCADE,
+    side VARCHAR(10) NOT NULL,
+    size NUMERIC(20,8) NOT NULL,
+    price NUMERIC(10,6) NOT NULL,
+    fee NUMERIC(20,8) DEFAULT 0,
+    pnl NUMERIC(20,8),
+    strategy_id VARCHAR(255),
+    executed_at TIMESTAMP DEFAULT NOW(),
+    metadata JSONB DEFAULT '{}'::jsonb
+);
+
+-- ============================================================================
+-- STRATEGY & SIGNALS TABLES
+-- ============================================================================
+
+-- Strategy state
+CREATE TABLE IF NOT EXISTS strategy_state (
+    id SERIAL PRIMARY KEY,
+    strategy_name VARCHAR(255) NOT NULL UNIQUE,
+    state JSONB DEFAULT '{}'::jsonb,
+    last_signal_at TIMESTAMP,
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Strategy performance
+CREATE TABLE IF NOT EXISTS strategy_performance (
+    id SERIAL PRIMARY KEY,
+    strategy_name VARCHAR(255) NOT NULL,
+    timestamp TIMESTAMP NOT NULL,
+    total_trades INTEGER DEFAULT 0,
+    winning_trades INTEGER DEFAULT 0,
+    pnl NUMERIC(20,8) DEFAULT 0,
+    sharpe_ratio NUMERIC(10,4),
+    win_rate NUMERIC(5,4),
+    max_drawdown NUMERIC(5,4),
+    created_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE(strategy_name, timestamp)
+);
+
+-- Unified signals
+CREATE TABLE IF NOT EXISTS unified_signals (
+    id SERIAL PRIMARY KEY,
+    market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
+    outcome_id VARCHAR(255),
+    timestamp TIMESTAMP NOT NULL,
+    direction VARCHAR(10) NOT NULL,
+    strength NUMERIC(5,4) NOT NULL,
+    confidence NUMERIC(5,4),
+    edge NUMERIC(10,6),
+    sources JSONB DEFAULT '[]'::jsonb,
+    metadata JSONB DEFAULT '{}'::jsonb,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- ============================================================================
+-- ANALYTICS TABLES
+-- ============================================================================
+
+-- Trader profiles
+CREATE TABLE IF NOT EXISTS trader_profiles (
+    trader_id VARCHAR(255) PRIMARY KEY,
+    wallet_address VARCHAR(255),
+    total_volume NUMERIC(20,8) DEFAULT 0,
+    total_pnl NUMERIC(20,8) DEFAULT 0,
+    win_rate NUMERIC(5,4),
+    trade_count INTEGER DEFAULT 0,
+    tier VARCHAR(50),
+    quality_score NUMERIC(3,2),
+    first_seen_at TIMESTAMP DEFAULT NOW(),
+    last_active_at TIMESTAMP DEFAULT NOW(),
+    metadata JSONB DEFAULT '{}'::jsonb
+);
+
+-- Whale positions
+CREATE TABLE IF NOT EXISTS whale_position_snapshots (
+    id SERIAL PRIMARY KEY,
+    trader_id VARCHAR(255) REFERENCES trader_profiles(trader_id) ON DELETE CASCADE,
+    market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
+    outcome_id VARCHAR(255),
+    timestamp TIMESTAMP NOT NULL,
+    position_size NUMERIC(20,8),
+    position_value NUMERIC(20,8),
+    entry_price NUMERIC(10,6),
+    current_price NUMERIC(10,6),
+    unrealized_pnl NUMERIC(20,8),
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Factor metrics
+CREATE TABLE IF NOT EXISTS factor_metrics (
+    id SERIAL PRIMARY KEY,
+    factor_name VARCHAR(255) NOT NULL,
+    timestamp TIMESTAMP NOT NULL,
+    ic NUMERIC(10,6),
+    ic_pvalue NUMERIC(10,6),
+    turnover NUMERIC(10,6),
+    coverage NUMERIC(5,4),
+    metadata JSONB DEFAULT '{}'::jsonb,
+    created_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE(factor_name, timestamp)
+);
+
+-- IC metrics
+CREATE TABLE IF NOT EXISTS ic_metrics (
+    id SERIAL PRIMARY KEY,
+    factor_name VARCHAR(255) NOT NULL,
+    timeframe VARCHAR(20) NOT NULL,
+    timestamp TIMESTAMP NOT NULL,
+    ic NUMERIC(10,6),
+    rank_ic NUMERIC(10,6),
+    ic_ir NUMERIC(10,6),
+    sample_size INTEGER,
+    created_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE(factor_name, timeframe, timestamp)
+);
+
+-- ============================================================================
+-- RISK & MONITORING TABLES
+-- ============================================================================
+
+-- Risk controls
+CREATE TABLE IF NOT EXISTS risk_controls (
+    id SERIAL PRIMARY KEY,
+    control_type VARCHAR(50) NOT NULL,
+    market_id VARCHAR(255),
+    status VARCHAR(20) DEFAULT 'active',
+    trigger_price NUMERIC(10,6),
+    trigger_pct NUMERIC(5,4),
+    current_value NUMERIC(20,8),
+    created_at TIMESTAMP DEFAULT NOW(),
+    triggered_at TIMESTAMP,
+    metadata JSONB DEFAULT '{}'::jsonb
+);
+
+-- Alerts
+CREATE TABLE IF NOT EXISTS alerts (
+    id SERIAL PRIMARY KEY,
+    alert_type VARCHAR(50) NOT NULL,
+    severity VARCHAR(20) DEFAULT 'info',
+    title VARCHAR(255) NOT NULL,
+    message TEXT,
+    market_id VARCHAR(255),
+    acknowledged BOOLEAN DEFAULT false,
+    created_at TIMESTAMP DEFAULT NOW(),
+    acknowledged_at TIMESTAMP,
+    metadata JSONB DEFAULT '{}'::jsonb
+);
+
+-- CLV tracking
+CREATE TABLE IF NOT EXISTS clv_observations (
+    id SERIAL PRIMARY KEY,
+    market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
+    outcome_id VARCHAR(255),
+    timestamp TIMESTAMP NOT NULL,
+    entry_price NUMERIC(10,6),
+    current_price NUMERIC(10,6),
+    closing_price NUMERIC(10,6),
+    clv NUMERIC(10,6),
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Calibration tracking
+CREATE TABLE IF NOT EXISTS calibration_buckets (
+    id SERIAL PRIMARY KEY,
+    bucket_start NUMERIC(5,4) NOT NULL,
+    bucket_end NUMERIC(5,4) NOT NULL,
+    predicted_count INTEGER DEFAULT 0,
+    actual_yes_count INTEGER DEFAULT 0,
+    mean_predicted NUMERIC(10,6),
+    mean_actual NUMERIC(10,6),
+    brier_contribution NUMERIC(10,6),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE(bucket_start, bucket_end)
+);
+
+-- ============================================================================
+-- ALTERNATIVE DATA TABLES
+-- ============================================================================
+
+-- News events
+CREATE TABLE IF NOT EXISTS news_events (
+    id SERIAL PRIMARY KEY,
+    market_id VARCHAR(255) REFERENCES markets(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    source VARCHAR(255) NOT NULL,
+    url TEXT,
+    published_at TIMESTAMP NOT NULL,
+    sentiment_score NUMERIC(5,4),
+    sentiment_label VARCHAR(20),
+    confidence NUMERIC(5,4),
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Social sentiment
+CREATE TABLE IF NOT EXISTS social_sentiment (
+    id SERIAL PRIMARY KEY,
+    market_id VARCHAR(255) REFERENCES markets(id) ON DELETE SET NULL,
+    platform VARCHAR(50) NOT NULL,
+    content TEXT,
+    author VARCHAR(255),
+    sentiment_score NUMERIC(5,4),
+    engagement_score NUMERIC(10,2),
+    created_at TIMESTAMP DEFAULT NOW(),
+    collected_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Cross-platform markets
+CREATE TABLE IF NOT EXISTS cross_platform_markets (
+    id SERIAL PRIMARY KEY,
+    polymarket_market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
+    platform VARCHAR(50) NOT NULL,
+    platform_market_id VARCHAR(255) NOT NULL,
+    platform_ticker VARCHAR(255),
+    question_similarity NUMERIC(5,4),
+    verification_status VARCHAR(50) DEFAULT 'pending',
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE(platform, platform_market_id)
+);
+
+-- Cross-platform prices
+CREATE TABLE IF NOT EXISTS cross_platform_prices (
+    id SERIAL PRIMARY KEY,
+    cross_platform_market_id INTEGER REFERENCES cross_platform_markets(id) ON DELETE CASCADE,
+    timestamp TIMESTAMP NOT NULL,
+    poly_bid NUMERIC(10,6),
+    poly_ask NUMERIC(10,6),
+    poly_mid NUMERIC(10,6),
+    platform_bid NUMERIC(10,6),
+    platform_ask NUMERIC(10,6),
+    platform_mid NUMERIC(10,6),
+    price_differential NUMERIC(10,6),
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- ============================================================================
+-- INDEXES
+-- ============================================================================
+
+CREATE INDEX IF NOT EXISTS idx_markets_status ON markets(status);
+CREATE INDEX IF NOT EXISTS idx_markets_category ON markets(category);
+CREATE INDEX IF NOT EXISTS idx_markets_end_date ON markets(end_date);
+CREATE INDEX IF NOT EXISTS idx_outcomes_market_id ON outcomes(market_id);
+CREATE INDEX IF NOT EXISTS idx_ohlcv_outcome_timestamp ON ohlcv_bars(outcome_id, timestamp);
+CREATE INDEX IF NOT EXISTS idx_ohlcv_market_timestamp ON ohlcv_bars(market_id, timestamp);
+CREATE INDEX IF NOT EXISTS idx_orders_market ON orders(market_id);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+CREATE INDEX IF NOT EXISTS idx_positions_market ON positions(market_id);
+CREATE INDEX IF NOT EXISTS idx_trades_market ON trades(market_id);
+CREATE INDEX IF NOT EXISTS idx_trades_executed ON trades(executed_at);
+CREATE INDEX IF NOT EXISTS idx_unified_signals_market ON unified_signals(market_id, timestamp);
+CREATE INDEX IF NOT EXISTS idx_whale_snapshots_trader ON whale_position_snapshots(trader_id);
+CREATE INDEX IF NOT EXISTS idx_whale_snapshots_market ON whale_position_snapshots(market_id);
+CREATE INDEX IF NOT EXISTS idx_alerts_created ON alerts(created_at);
+CREATE INDEX IF NOT EXISTS idx_news_market ON news_events(market_id);
+CREATE INDEX IF NOT EXISTS idx_news_published ON news_events(published_at);
+
+-- ============================================================================
+-- MARK BOOTSTRAP COMPLETE
+-- ============================================================================
+
+INSERT INTO _migrations (filename, status) VALUES ('_bootstrap_complete', 'applied')
+ON CONFLICT (filename) DO UPDATE SET applied_at = NOW();
+
+"""
+
+
+def run_bootstrap():
+    """Bootstrap the database schema."""
+    print("=" * 60)
+    print("POLYTRADER DATABASE BOOTSTRAP")
+    print("=" * 60)
+    print()
+    
+    database_url = os.environ.get('DATABASE_URL')
+    if not database_url:
+        print("ERROR: DATABASE_URL environment variable not set")
+        return 1
+    
+    # Handle Railway's postgres:// vs postgresql://
+    if database_url.startswith('postgres://'):
+        database_url = database_url.replace('postgres://', 'postgresql://', 1)
+    
+    display_url = database_url.split('@')[-1] if '@' in database_url else 'local'
+    print(f"Database: {display_url}")
+    print()
+    
+    try:
+        from sqlalchemy import create_engine, text
+        
+        engine = create_engine(database_url)
+        
+        # Check if already bootstrapped
+        with engine.connect() as conn:
+            try:
+                result = conn.execute(text(
+                    "SELECT 1 FROM _migrations WHERE filename = '_bootstrap_complete'"
+                ))
+                if result.fetchone():
+                    print("Database already bootstrapped!")
+                    print("Run run-migrations.py for incremental updates.")
+                    return 0
+            except Exception:
+                pass  # Table doesn't exist yet, continue
+        
+        print("Creating schema...")
+        print()
+        
+        # Execute bootstrap SQL
+        with engine.connect() as conn:
+            # Split by double newline to get logical blocks
+            # but execute each CREATE TABLE separately
+            statements = []
+            current = []
+            
+            for line in BOOTSTRAP_SQL.split('\n'):
+                current.append(line)
+                if line.strip().endswith(';'):
+                    stmt = '\n'.join(current).strip()
+                    if stmt and not all(l.strip().startswith('--') or not l.strip() for l in stmt.split('\n')):
+                        statements.append(stmt)
+                    current = []
+            
+            success = 0
+            errors = 0
+            
+            for stmt in statements:
+                # Skip comment-only statements
+                lines = [l for l in stmt.split('\n') if l.strip() and not l.strip().startswith('--')]
+                if not lines:
+                    continue
+                
+                try:
+                    conn.execute(text(stmt))
+                    conn.commit()
+                    success += 1
+                except Exception as e:
+                    error_msg = str(e).lower()
+                    if 'already exists' in error_msg or 'duplicate' in error_msg:
+                        success += 1  # Idempotent success
+                    else:
+                        errors += 1
+                        # Print only for real errors
+                        first_line = lines[0][:60] if lines else "unknown"
+                        print(f"  Warning: {first_line}...")
+            
+            conn.commit()
+        
+        print()
+        print("=" * 60)
+        print("BOOTSTRAP COMPLETE")
+        print(f"  Statements executed: {success}")
+        print(f"  Warnings: {errors}")
+        print("=" * 60)
+        
+        return 0
+        
+    except Exception as e:
+        print(f"ERROR: {e}")
+        import traceback
+        traceback.print_exc()
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(run_bootstrap())

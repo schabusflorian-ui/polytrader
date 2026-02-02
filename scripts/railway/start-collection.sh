@@ -1,6 +1,6 @@
 #!/bin/bash
 # Start script for data-collection service on Railway
-# Runs migrations first, then starts data collection
+# Bootstraps database, then starts data collection
 
 set -e
 
@@ -8,10 +8,10 @@ echo "=== Starting Polytrader Data Collection ==="
 echo "Timestamp: $(date)"
 echo ""
 
-# Run migrations first (idempotent)
-echo "Running database migrations..."
-python deployment/railway/run-migrations.py || {
-    echo "Warning: Some migrations may have failed, but continuing..."
+# Bootstrap database (idempotent)
+echo "Bootstrapping database..."
+python deployment/railway/bootstrap-database.py || {
+    echo "Warning: Bootstrap may have had issues, but continuing..."
 }
 echo ""
 
