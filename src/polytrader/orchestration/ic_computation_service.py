@@ -242,31 +242,115 @@ class ICComputationService:
     async def _get_signals_for_outcomes(self, outcomes: list) -> list:
         """Get signals corresponding to outcomes.
         
-        This is a placeholder - actual implementation depends on signal storage.
+        Retrieves signals from SignalRepository matching each outcome's
+        market_id and signal_timestamp.
         
         Args:
             outcomes: List of TradeOutcome objects.
         
         Returns:
-            List of Signal objects.
+            List of Signal objects matching the outcomes.
         """
-        # TODO: Implement based on your signal storage schema
-        # Example approach:
-        # signals = []
-        # for outcome in outcomes:
-        #     signal = self.signal_repo.get_by_market_and_time(
-        #         market_id=outcome.market_id,
-        #         timestamp=outcome.signal_timestamp,
-        #     )
-        #     if signal:
-        #         signals.append(signal)
-        # return signals
+        from datetime import timedelta
+        from polytrader.core.models import Signal
+        from polytrader.core.types import SignalDirection
+        from polytrader.data.storage.repositories.signal_repository import SignalRepository
         
-        logger.warning(
-            "signal_retrieval_not_implemented",
-            hint="implement _get_signals_for_outcomes based on your signal storage",
-        )
-        return []
+        signals = []
+        
+        # Group outcomes by market_id to reduce database queries
+        outcomes_by_market: dict[str, list] = {}
+        for outcome in outcomes:
+            if outcome.market_id not in outcomes_by_market:
+                outcomes_by_market[outcome.market_id] = []
+            outcomes_by_market[outcome.market_id].append(outcome)
+        
+        try:
+            with self.database.session() as session:
+                signal_repo = SignalRepository(session)
+                
+                for market_id, market_outcomes in outcomes_by_market.items():
+                    # Get time range for this market's outcomes
+                    timestamps = [o.signal_timestamp for o in market_outcomes if o.signal_timestamp]
+                    if not timestamps:
+                        continue
+                    
+                    min_time = min(timestamps) - timedelta(hours=1)  # Buffer for matching
+                    
+                    # Fetch signals for this market
+                    signal_models = signal_repo.get_recent(
+                        market_id=market_id,
+                        since=min_time,
+                        limit=500,  # Reasonable limit per market
+                    )
+                    
+                    if not signal_models:
+                        continue
+                    
+                    # Create index for faster lookup
+                    signal_index = {}
+                    for sig in signal_models:
+                        # Index by timestamp (rounded to minute)
+                        key = (sig.market_id, sig.timestamp.replace(second=0, microsecond=0))
+                        if key not in signal_index:
+                            signal_index[key] = sig
+                    
+                    # Match outcomes to signals
+                    for outcome in market_outcomes:
+                        if not outcome.signal_timestamp:
+                            continue
+                        
+                        # Try exact match first
+                        lookup_key = (outcome.market_id, outcome.signal_timestamp.replace(second=0, microsecond=0))
+                        sig_model = signal_index.get(lookup_key)
+                        
+                        # If no exact match, find closest signal
+                        if sig_model is None:
+                            closest_sig = None
+                            closest_diff = timedelta(hours=1)  # Max tolerance
+                            
+                            for sig in signal_models:
+                                diff = abs(sig.timestamp - outcome.signal_timestamp)
+                                if diff < closest_diff:
+                                    closest_diff = diff
+                                    closest_sig = sig
+                            
+                            sig_model = closest_sig
+                        
+                        if sig_model:
+                            # Convert to Signal object
+                            try:
+                                signal = Signal(
+                                    market_id=sig_model.market_id,
+                                    outcome_id=sig_model.outcome_id,
+                                    direction=SignalDirection(sig_model.direction) if sig_model.direction else SignalDirection.LONG,
+                                    strength=float(sig_model.strength) if sig_model.strength else 0.5,
+                                    timestamp=sig_model.timestamp,
+                                    source=sig_model.source or "unknown",
+                                )
+                                signals.append(signal)
+                            except Exception as e:
+                                logger.debug(
+                                    "signal_conversion_failed",
+                                    market_id=market_id,
+                                    error=str(e),
+                                )
+            
+            logger.info(
+                "signals_retrieved_for_ic",
+                outcome_count=len(outcomes),
+                signal_count=len(signals),
+                match_rate=f"{len(signals)/max(len(outcomes), 1)*100:.1f}%",
+            )
+            
+        except Exception as e:
+            logger.error(
+                "signal_retrieval_failed",
+                error=str(e),
+                outcome_count=len(outcomes),
+            )
+        
+        return signals
     
     def _pair_signals_outcomes(self, signals: list, outcomes: list) -> list[SignalOutcomePair]:
         """Pair signals with their corresponding outcomes.

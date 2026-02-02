@@ -124,14 +124,13 @@ class LeaderboardVerifier:
                 self.logger.warning("trader_not_found", trader_id=trader_id)
                 raise ValueError(f"Trader {trader_id} not found in profiles")
             
-            # Calculate verified performance from resolved markets
-            # We track positions via whale_position_snapshots
+            # Calculate verified performance from resolved markets (normalized whale_position_snapshots)
             verified_query = text("""
                 WITH trader_markets AS (
-                    -- Get all markets this trader was active in
                     SELECT DISTINCT 
                         tma.market_id,
-                        m.resolved_outcome_id
+                        m.resolved_outcome_id,
+                        m.resolution_date
                     FROM trader_market_activity tma
                     JOIN markets m ON tma.market_id = m.id
                     WHERE tma.trader_id = :trader_id
@@ -140,36 +139,33 @@ class LeaderboardVerifier:
                       AND m.resolution_date IS NOT NULL
                 ),
                 position_outcomes AS (
-                    -- Check if trader's positions won or lost
                     SELECT 
                         tm.market_id,
                         tm.resolved_outcome_id,
-                        -- Extract trader position from latest snapshot before resolution
-                        (
-                            SELECT 
-                                CASE 
-                                    WHEN SUM((pos->>'size')::numeric) > 0 THEN 'WIN'
-                                    ELSE 'LOSS'
-                                END
-                            FROM jsonb_array_elements(
-                                (SELECT positions_data 
-                                 FROM whale_position_snapshots
-                                 WHERE trader_id = :trader_id
-                                   AND timestamp <= (SELECT resolution_date FROM markets WHERE id = tm.market_id)
-                                 ORDER BY timestamp DESC
-                                 LIMIT 1)
-                            ) AS pos
-                            WHERE pos->>'condition_id' = tm.resolved_outcome_id
-                        ) as outcome
+                        CASE 
+                            WHEN COALESCE((
+                                SELECT SUM(wps.shares) FROM whale_position_snapshots wps
+                                WHERE wps.trader_address = :trader_id
+                                  AND wps.market_id = tm.market_id
+                                  AND wps.outcome_id = tm.resolved_outcome_id
+                                  AND wps.snapshot_timestamp <= tm.resolution_date
+                                  AND wps.snapshot_timestamp = (
+                                    SELECT MAX(w2.snapshot_timestamp) FROM whale_position_snapshots w2
+                                    WHERE w2.trader_address = :trader_id AND w2.market_id = tm.market_id
+                                      AND w2.snapshot_timestamp <= tm.resolution_date
+                                  )
+                            ), 0) > 0 THEN 'WIN'
+                            ELSE 'LOSS'
+                        END AS outcome
                     FROM trader_markets tm
                 )
                 SELECT 
-                    COUNT(*) as total_markets,
-                    COUNT(*) FILTER (WHERE outcome = 'WIN') as winning_markets,
+                    COUNT(*) AS total_markets,
+                    COUNT(*) FILTER (WHERE outcome = 'WIN') AS winning_markets,
                     COALESCE(
                         COUNT(*) FILTER (WHERE outcome = 'WIN')::numeric / NULLIF(COUNT(*), 0),
                         0
-                    ) as verified_win_rate
+                    ) AS verified_win_rate
                 FROM position_outcomes
                 WHERE outcome IS NOT NULL
             """)
@@ -186,9 +182,52 @@ class LeaderboardVerifier:
             win_rate_divergence = abs(claimed_win_rate - verified_win_rate)
             
             claimed_total_pnl = Decimal(str(claimed_row.claimed_total_pnl))
-            # For verified P&L, we'd need actual trade data - use placeholder for now
-            verified_total_pnl = Decimal("0")  # TODO: Calculate from resolved trades
-            pnl_divergence_pct = 0.0  # TODO: Calculate when we have verified P&L
+            
+            # Calculate verified P&L from resolved positions
+            # For each resolved market: P&L = shares * (resolved_price - avg_entry_price)
+            pnl_query = text("""
+                WITH trader_positions AS (
+                    SELECT DISTINCT 
+                        wps.market_id,
+                        wps.outcome_id,
+                        wps.shares,
+                        wps.avg_price,
+                        m.resolved_outcome_id
+                    FROM whale_position_snapshots wps
+                    JOIN markets m ON wps.market_id = m.id
+                    WHERE wps.trader_address = :trader_id
+                      AND m.resolved_outcome_id IS NOT NULL
+                      AND m.resolution_date >= :cutoff_date
+                      AND wps.snapshot_timestamp = (
+                          SELECT MAX(w2.snapshot_timestamp) FROM whale_position_snapshots w2
+                          WHERE w2.trader_address = :trader_id 
+                            AND w2.market_id = wps.market_id
+                            AND w2.outcome_id = wps.outcome_id
+                            AND w2.snapshot_timestamp <= m.resolution_date
+                      )
+                )
+                SELECT COALESCE(SUM(
+                    CASE 
+                        WHEN outcome_id = resolved_outcome_id 
+                        THEN shares * (1.0 - avg_price)  -- Won: payout - cost
+                        ELSE shares * (0.0 - avg_price)  -- Lost: -cost (outcome worth $0)
+                    END
+                ), 0) AS verified_pnl
+                FROM trader_positions
+            """)
+            
+            pnl_result = await self.session.execute(pnl_query, {
+                "trader_id": trader_id,
+                "cutoff_date": cutoff_date
+            })
+            pnl_row = pnl_result.fetchone()
+            verified_total_pnl = Decimal(str(pnl_row.verified_pnl)) if pnl_row else Decimal("0")
+            
+            # Calculate P&L divergence percentage
+            if claimed_total_pnl != 0:
+                pnl_divergence_pct = float(abs(claimed_total_pnl - verified_total_pnl) / abs(claimed_total_pnl))
+            else:
+                pnl_divergence_pct = 0.0 if verified_total_pnl == 0 else 1.0
             
             # Accuracy scoring
             # Perfect match = 1.0, each 10% divergence = -0.2

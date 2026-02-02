@@ -36,7 +36,6 @@ def sample_position_model():
         outcome_token_quantity=Decimal("10.0"),
         entry_price=Decimal("0.50"),
         current_price=Decimal("0.50"),
-        created_at=datetime.utcnow(),
         updated_at=datetime.utcnow(),
     )
 
@@ -299,7 +298,6 @@ class TestPositionPriceUpdateService:
             outcome_token_quantity=Decimal("5.0"),
             entry_price=Decimal("0.60"),
             current_price=Decimal("0.60"),
-            created_at=datetime.utcnow(),
             updated_at=datetime.utcnow(),
         )
 

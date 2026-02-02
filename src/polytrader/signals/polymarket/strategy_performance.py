@@ -318,20 +318,80 @@ class StrategyPerformanceTracker:
             Decay rate (negative = improving, positive = degrading).
             Returns None if insufficient data.
         """
-        # This is a simplified implementation
-        # In production, would filter by timestamp
+        from datetime import timedelta
+        
         perf = self._performances.get(strategy_name)
         if not perf or perf.total_trades < 20:
             return None
         
-        # For now, return 0.0 (no decay detected)
-        # TODO: Implement proper time-windowed analysis
+        now = datetime.utcnow()
+        recent_cutoff = now - timedelta(days=recent_window_days)
+        baseline_cutoff = now - timedelta(days=baseline_window_days)
+        
+        # Filter outcomes by strategy name and time windows
+        strategy_outcomes = [
+            (name, outcome, ts) for name, outcome, ts in self._outcomes
+            if name == strategy_name
+        ]
+        
+        if len(strategy_outcomes) < 10:
+            return None
+        
+        # Split into recent and baseline (excluding recent) periods
+        recent_outcomes = [
+            (outcome, ts) for name, outcome, ts in strategy_outcomes
+            if ts >= recent_cutoff
+        ]
+        
+        baseline_only_outcomes = [
+            (outcome, ts) for name, outcome, ts in strategy_outcomes
+            if baseline_cutoff <= ts < recent_cutoff
+        ]
+        
+        # Need minimum samples in both windows
+        if len(recent_outcomes) < 5 or len(baseline_only_outcomes) < 5:
+            logger.debug(
+                "edge_decay_insufficient_data",
+                strategy=strategy_name,
+                recent_count=len(recent_outcomes),
+                baseline_count=len(baseline_only_outcomes),
+            )
+            return None
+        
+        # Calculate win rates for each period
+        recent_wins = sum(1 for o, _ in recent_outcomes if o.pnl > 0)
+        baseline_wins = sum(1 for o, _ in baseline_only_outcomes if o.pnl > 0)
+        
+        recent_win_rate = recent_wins / len(recent_outcomes)
+        baseline_win_rate = baseline_wins / len(baseline_only_outcomes)
+        
+        # Calculate average P&L for each period
+        recent_avg_pnl = sum(o.pnl for o, _ in recent_outcomes) / len(recent_outcomes)
+        baseline_avg_pnl = sum(o.pnl for o, _ in baseline_only_outcomes) / len(baseline_only_outcomes)
+        
+        # Calculate decay rate: positive = decaying, negative = improving
+        # Use a combination of win rate and P&L changes
+        win_rate_decay = baseline_win_rate - recent_win_rate  # Higher baseline = decay
+        
+        pnl_decay = 0.0
+        if baseline_avg_pnl != 0:
+            pnl_decay = (baseline_avg_pnl - recent_avg_pnl) / abs(baseline_avg_pnl)
+        
+        # Combine metrics (weighted average: 60% P&L, 40% win rate)
+        decay_rate = 0.6 * pnl_decay + 0.4 * win_rate_decay
+        
         logger.debug(
-            "edge_decay_check",
+            "edge_decay_calculated",
             strategy=strategy_name,
-            note="time_windowed_analysis_not_yet_implemented",
+            recent_win_rate=f"{recent_win_rate:.3f}",
+            baseline_win_rate=f"{baseline_win_rate:.3f}",
+            recent_avg_pnl=f"{recent_avg_pnl:.4f}",
+            baseline_avg_pnl=f"{baseline_avg_pnl:.4f}",
+            decay_rate=f"{decay_rate:.4f}",
+            interpretation="improving" if decay_rate < 0 else "decaying",
         )
-        return 0.0
+        
+        return decay_rate
     
     def calculate_confidence_intervals(
         self,
