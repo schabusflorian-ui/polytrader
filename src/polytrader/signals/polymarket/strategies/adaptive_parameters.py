@@ -14,12 +14,35 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
 import statistics
 
 from polytrader.core.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def ohlcv_df_to_bars(df: Any) -> List[Any]:
+    """Convert OHLCV DataFrame to list of bar-like objects for RegimeClassifier.
+
+    Expects df with columns 'close' and optionally 'volume'.
+    Each row becomes an object with .close and .volume attributes.
+    """
+    if df is None or len(df) == 0:
+        return []
+    try:
+        import pandas as pd
+        if not isinstance(df, pd.DataFrame):
+            return []
+    except ImportError:
+        return []
+    bars = []
+    for _, row in df.iterrows():
+        close = float(row["close"]) if "close" in df.columns else 0.0
+        volume = float(row.get("volume", 0)) if "volume" in df.columns else 0.0
+        bar = type("Bar", (), {"close": close, "volume": volume})()
+        bars.append(bar)
+    return bars
 
 
 class MarketRegime(Enum):
@@ -471,10 +494,10 @@ class AdaptiveParameterOptimizer:
         """
         # Classify current regime
         regime = self.regime_classifier.classify_regime(ohlcv_bars, market)
-        
+
         # Get parameters for regime
         parameters = self._regime_parameters[regime]
-        
+
         logger.info(
             "adaptive_parameters_selected",
             strategy=strategy_name,
@@ -483,8 +506,23 @@ class AdaptiveParameterOptimizer:
             std_multiplier=parameters.std_multiplier,
             divergence_threshold=parameters.divergence_threshold
         )
-        
+
         return parameters
+
+    def get_optimal_parameters_from_df(
+        self,
+        strategy_name: str,
+        ohlcv_df: Any,
+        market: Optional[Any] = None,
+    ) -> RegimeParameters:
+        """Get optimal parameters from OHLCV DataFrame (e.g. market_data.ohlcv).
+
+        Converts DataFrame to bar list and calls get_optimal_parameters.
+        """
+        bars = ohlcv_df_to_bars(ohlcv_df)
+        if not bars:
+            return self._regime_parameters[MarketRegime.QUIET]
+        return self.get_optimal_parameters(strategy_name, bars, market)
     
     def update_performance(
         self,

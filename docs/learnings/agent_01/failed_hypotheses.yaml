@@ -1,0 +1,13 @@
+failed_hypotheses:
+- date: '2026-01-26'
+  hypothesis: Strategies will generate signals on historical data with default parameters
+  result: All 5 strategies generated 0 trades across 180,231 resolved markets
+  evidence:
+    total_markets: 246552
+    resolved_markets: 180231
+    strategies_tested: 5
+    signals_generated: 0
+    trades_executed: 0
+  lesson: Strategies have blocking conditions that prevent signal generation even
+    with ample resolved markets. Need to investigate signal generation pipeline.
+  time_spent_hours: 0.5

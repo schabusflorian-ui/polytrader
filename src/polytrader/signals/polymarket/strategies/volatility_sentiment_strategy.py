@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, Sequence
 import uuid
 
 import pandas as pd
@@ -21,6 +21,10 @@ from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
+from polytrader.signals.polymarket.strategies.adaptive_parameters import (
+    AdaptiveParameterOptimizer,
+    MarketRegime,
+)
 
 logger = get_logger(__name__)
 
@@ -61,6 +65,9 @@ class VolatilitySentimentStrategy(BaseStrategy):
         spread_threshold_wide: float = 0.10,   # 10% spread = wide
         sentiment_uncertainty_threshold: float = 0.3,
         min_liquidity: Decimal = Decimal("5000"),
+        blocked_categories: Optional[Sequence[str]] = ("sports",),
+        allowed_categories: Optional[Sequence[str]] = (),
+        use_regime_filter: bool = True,
     ):
         """Initialize volatility-sentiment strategy.
         
@@ -71,6 +78,9 @@ class VolatilitySentimentStrategy(BaseStrategy):
             spread_threshold_wide: Threshold for wide spread.
             sentiment_uncertainty_threshold: Sentiment uncertainty threshold.
             min_liquidity: Minimum market liquidity.
+            blocked_categories: Market categories to skip (e.g. sports).
+            allowed_categories: If non-empty, only trade these categories.
+            use_regime_filter: Skip or down-weight trending regimes.
         """
         super().__init__()
         
@@ -80,6 +90,10 @@ class VolatilitySentimentStrategy(BaseStrategy):
         self.spread_threshold_wide = spread_threshold_wide
         self.sentiment_uncertainty_threshold = sentiment_uncertainty_threshold
         self.min_liquidity = min_liquidity
+        self.blocked_categories = tuple(blocked_categories or ())
+        self.allowed_categories = tuple(allowed_categories or ())
+        self.use_regime_filter = use_regime_filter
+        self._param_optimizer = AdaptiveParameterOptimizer() if use_regime_filter else None
 
     @property
     def name(self) -> str:
@@ -114,6 +128,13 @@ class VolatilitySentimentStrategy(BaseStrategy):
         # Check minimum liquidity
         if market.liquidity and market.liquidity < self.min_liquidity:
             return self._empty_result("insufficient_liquidity")
+
+        # Category filter (ex-ante)
+        category = getattr(market, "category", None) or ""
+        if self.blocked_categories and category and category.lower() in (c.lower() for c in self.blocked_categories):
+            return self._empty_result("category_excluded", metadata={"category": str(category)})
+        if self.allowed_categories and category and category.lower() not in (c.lower() for c in self.allowed_categories):
+            return self._empty_result("category_excluded", metadata={"category": str(category)})
         
         # Need orderbook for implied volatility (spread)
         # Fallback: Estimate spread from OHLCV if orderbook unavailable
@@ -127,6 +148,21 @@ class VolatilitySentimentStrategy(BaseStrategy):
         # Need OHLCV for historical volatility
         if market_data.ohlcv is None or len(market_data.ohlcv) == 0:
             return self._empty_result("no_ohlcv_data")
+
+        # Regime filter: skip trending when OHLCV available
+        regime = None
+        regime_boost = 1.0
+        if self._param_optimizer and market_data.ohlcv is not None and len(market_data.ohlcv) >= 10:
+            params = self._param_optimizer.get_optimal_parameters_from_df(
+                self.name, market_data.ohlcv, market
+            )
+            regime = params.regime
+            if regime in (MarketRegime.TRENDING_UP, MarketRegime.TRENDING_DOWN):
+                return self._empty_result(
+                    "trending_regime",
+                    metadata={"regime": regime.value if regime else "unknown"},
+                )
+            regime_boost = 1.0 if regime in (MarketRegime.MEAN_REVERTING, MarketRegime.CHOPPY) else (0.5 if regime == MarketRegime.HIGH_VOLATILITY else 0.8)
         
         if "close" not in market_data.ohlcv.columns:
             return self._empty_result("no_close_prices")
@@ -223,7 +259,14 @@ class VolatilitySentimentStrategy(BaseStrategy):
             if implied_vol > self.spread_threshold_wide * 1.5:
                 base_confidence += 0.15
         
-        confidence = min(1.0, base_confidence)
+        confidence = min(1.0, base_confidence) * regime_boost
+        
+        # Priority and edge for Kelly sizing
+        cat = (category or "").lower()
+        category_boost = 1.0 if cat in ("politics", "entertainment") else 0.8 if cat == "crypto" else 0.6
+        priority = min(1.0, max(0.0, confidence * category_boost * regime_boost))
+        edge_estimate = min(0.25, abs(vol_divergence) * 0.5)
+        regime_str = regime.value if regime else "unknown"
         
         # Build metadata (convert all to strings for Pydantic)
         metadata = {
@@ -232,8 +275,11 @@ class VolatilitySentimentStrategy(BaseStrategy):
             "volatility_divergence": str(vol_divergence),
             "sentiment_uncertainty": str(sentiment_uncertainty),
             "signal_type": str(signal_type),
-            "spread": str(float(market_data.orderbook.spread)) if use_orderbook and market_data.orderbook.spread else "estimated_from_ohlcv",
+            "spread": str(float(market_data.orderbook.spread)) if use_orderbook and market_data.orderbook and getattr(market_data.orderbook, "spread", None) else "estimated_from_ohlcv",
             "data_source": "orderbook" if use_orderbook else "ohlcv_estimate",
+            "priority": str(round(priority, 4)),
+            "regime": regime_str,
+            "edge_estimate_for_sizing": str(round(edge_estimate, 4)),
         }
         
         # Create signal
@@ -475,68 +521,50 @@ class VolatilitySentimentStrategy(BaseStrategy):
         position_id: str,
         entry_price: Decimal,
     ) -> list[RiskControl]:
-        """Define risk controls for volatility-sentiment positions.
-        
-        Volatility strategies need:
-        - Moderate stop-loss
-        - Moderate take-profit
-        - Time exit (volatility patterns change)
-        - Dynamic sizing based on spread (implemented via confidence)
-        
-        Args:
-            signal: Trading signal.
-            position_id: Position ID.
-            entry_price: Entry price.
-        
-        Returns:
-            List of risk controls.
-        """
+        """Define regime-aware risk controls for volatility-sentiment."""
+        meta = getattr(signal, "metadata", None) or {}
+        regime_str = meta.get("regime", "unknown")
+        if regime_str == "high_volatility":
+            stop_pct, take_profit_pct, max_days = 0.08, 0.25, 5
+        elif regime_str in ("mean_reverting", "choppy"):
+            stop_pct, take_profit_pct, max_days = 0.12, 0.35, 7
+        elif regime_str in ("trending_up", "trending_down"):
+            stop_pct, take_profit_pct, max_days = 0.10, 0.20, 3
+        else:
+            stop_pct, take_profit_pct, max_days = 0.10, 0.25, 5
+
         return [
-            # 1. Stop-loss at -10%
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.STOP_LOSS,
-                trigger_pnl_pct=-0.10,
+                trigger_pnl_pct=-stop_pct,
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
-                metadata={
-                    "strategy": self.name,
-                    "rationale": "volatility_mispricing_correction",
-                },
+                metadata={"strategy": self.name, "regime": regime_str},
             ),
-            
-            # 2. Take-profit at +25%
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TAKE_PROFIT,
-                trigger_pnl_pct=0.25,
+                trigger_pnl_pct=take_profit_pct,
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
-                metadata={
-                    "strategy": self.name,
-                    "rationale": "capture_volatility_correction",
-                },
+                metadata={"strategy": self.name, "regime": regime_str},
             ),
-            
-            # 3. Time-based exit at 4 days
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(days=4),
+                time_based_exit_at=datetime.utcnow() + timedelta(days=max_days),
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
-                metadata={
-                    "strategy": self.name,
-                    "rationale": "volatility_patterns_change_quickly",
-                },
+                metadata={"strategy": self.name, "regime": regime_str},
             ),
         ]

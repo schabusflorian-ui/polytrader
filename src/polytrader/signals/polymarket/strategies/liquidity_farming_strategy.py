@@ -17,6 +17,7 @@ from polytrader.core.models import RiskControl, Signal
 from polytrader.core.models_polymarket import Market, MarketType
 from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
 from polytrader.revenue.liquidity_rewards import LiquidityRewardTracker
+from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
@@ -55,10 +56,16 @@ class LiquidityFarmingStrategy(BaseStrategy):
     MAX_INVENTORY_PER_MARKET = Decimal("2000")  # $2k max per market
 
     def __init__(
-        self, 
-        target_markets: int = 10, 
+        self,
+        target_markets: int = 10,
         min_volume_24h: Optional[Decimal] = None,
         use_reward_optimization: bool = True,
+        min_spread_pct: float = 0.005,
+        max_spread_pct: float = 0.05,
+        min_liquidity: Optional[Decimal] = None,
+        max_inventory_per_market: Optional[Decimal] = None,
+        orderbook_analyzer: Optional[OrderbookAnalyzer] = None,
+        max_toxicity_for_entry: float = 0.5,
     ):
         """Initialize strategy.
 
@@ -66,10 +73,24 @@ class LiquidityFarmingStrategy(BaseStrategy):
             target_markets: Target number of markets to provide liquidity to.
             min_volume_24h: Minimum 24h volume (optional override).
             use_reward_optimization: Enable liquidity reward optimization (default: True).
+            min_spread_pct: Minimum spread for entry (default: 0.5%).
+            max_spread_pct: Maximum spread - skip if wider (default: 5%).
+            min_liquidity: Minimum orderbook liquidity (default: 25000).
+            max_inventory_per_market: Max inventory per market (default: 2000).
+            orderbook_analyzer: Optional analyzer for flow toxicity; if set, skip when toxicity > max_toxicity.
+            max_toxicity_for_entry: Skip market when flow toxicity > this (default: 0.5); used if orderbook_analyzer set.
         """
         self.target_markets = target_markets
         self.min_volume_24h = min_volume_24h or self.MIN_VOLUME_24H
-        
+        self.min_spread_pct = min_spread_pct
+        self.max_spread_pct = max_spread_pct
+        self.min_liquidity = min_liquidity if min_liquidity is not None else self.MIN_LIQUIDITY
+        self.max_inventory_per_market = (
+            max_inventory_per_market if max_inventory_per_market is not None else self.MAX_INVENTORY_PER_MARKET
+        )
+        self.orderbook_analyzer = orderbook_analyzer
+        self.max_toxicity_for_entry = max_toxicity_for_entry
+
         # Liquidity reward optimization (Phase 1 enhancement)
         self.use_reward_optimization = use_reward_optimization
         self.reward_tracker = LiquidityRewardTracker() if use_reward_optimization else None
@@ -147,7 +168,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
             metadata["total_depth"] = str(orderbook.total_depth) if orderbook.total_depth else "0"
 
             # Check spread is in acceptable range (not too narrow, not too wide)
-            if spread_pct < self.MIN_SPREAD_PCT:
+            if spread_pct < self.min_spread_pct:
                 logger.debug(
                     "spread_too_narrow_liquidity_farming",
                     market_id=market.id,
@@ -162,7 +183,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                     timestamp=datetime.utcnow(),
                 )
 
-            if spread_pct > self.MAX_SPREAD_PCT:
+            if spread_pct > self.max_spread_pct:
                 logger.debug(
                     "spread_too_wide_liquidity_farming",
                     market_id=market.id,
@@ -176,6 +197,26 @@ class LiquidityFarmingStrategy(BaseStrategy):
                     metadata=metadata,
                     timestamp=datetime.utcnow(),
                 )
+
+            # Flow toxicity filter (audit remediation): skip toxic venues when analyzer available
+            outcome = market_data.all_outcomes[0] if market_data.all_outcomes else None
+            if outcome and self.orderbook_analyzer is not None:
+                toxicity = self.orderbook_analyzer.calculate_flow_toxicity(market.id, outcome.id)
+                if toxicity is not None and toxicity.toxicity_score > self.max_toxicity_for_entry:
+                    logger.debug(
+                        "liquidity_farming_toxic_skip",
+                        market_id=market.id,
+                        toxicity_score=toxicity.toxicity_score,
+                        max_allowed=self.max_toxicity_for_entry,
+                    )
+                    return StrategyResult(
+                        strategy_name=self.name,
+                        signals=[],
+                        confidence=0.0,
+                        market_conditions={"flow_toxic": True, "toxicity_score": toxicity.toxicity_score},
+                        metadata=metadata,
+                        timestamp=datetime.utcnow(),
+                    )
 
             # Check current inventory for this market
             current_inventory = context.get_total_exposure(market.id)
@@ -227,7 +268,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                 # Calculate expected reward ROI
                 expected_reward_roi = self.reward_tracker.get_reward_roi(
                     market.id,
-                    capital_deployed=self.MAX_INVENTORY_PER_MARKET,
+                    capital_deployed=self.max_inventory_per_market,
                     duration_hours=24,
                 )
                 # Boost confidence by up to 20% for high-reward markets

@@ -32,6 +32,7 @@ from polytrader.data.storage.repositories.strategy_repository import (
 )
 from polytrader.data.storage.repositories.trade_repository import TradeRepository
 from polytrader.data.storage.repositories.risk_control_repository import RiskControlRepository
+from polytrader.data.storage.repositories.backtest_repository import BacktestResultRepository
 
 # UMA repositories are in the old monolithic repositories.py file
 # We'll create stub classes that can be implemented later
@@ -78,4 +79,6 @@ __all__ = [
     "UMADisputeRepository",
     "UMAVoterRepository",
     "ResolutionRiskRepository",
+    # Backtesting
+    "BacktestResultRepository",
 ]

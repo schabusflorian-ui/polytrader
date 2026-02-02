@@ -19,6 +19,13 @@ from polytrader.data.storage.repositories import (
 )
 from polytrader.data.storage.repositories.metrics_repository import MarketMetricsRepository
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 
 @pytest.fixture
 def test_market():

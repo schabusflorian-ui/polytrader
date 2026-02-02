@@ -396,10 +396,10 @@ class SignalEngine:
             return context
         
         try:
-            # Get primary outcome ID
+            # Get primary outcome ID from market_data (not market.outcomes which doesn't exist)
             outcome_id = None
-            if market.outcomes and len(market.outcomes) > 0:
-                outcome_id = market.outcomes[0].id
+            if market_data.all_outcomes and len(market_data.all_outcomes) > 0:
+                outcome_id = market_data.all_outcomes[0].id
             
             if not outcome_id:
                 return context
@@ -600,6 +600,34 @@ class SignalEngine:
                 timeframe=timeframe,
                 limit=self.ohlcv_config.limit,
             )
+            
+            # FIX: If no bars found for requested timeframe, try other timeframes
+            if not bars:
+                # Try alternative timeframes in order of preference
+                alternative_timeframes = [
+                    Timeframe.MINUTE_5,
+                    Timeframe.MINUTE_15,
+                    Timeframe.HOUR_1,
+                    Timeframe.MINUTE_1,  # Try 1m as fallback
+                ]
+                for alt_timeframe in alternative_timeframes:
+                    if alt_timeframe == timeframe:
+                        continue  # Skip the one we already tried
+                    bars = bar_repo.get_recent(
+                        market_id=market.id,
+                        outcome_id=primary_outcome.id,
+                        timeframe=alt_timeframe,
+                        limit=self.ohlcv_config.limit,
+                    )
+                    if bars:
+                        logger.debug(
+                            "using_alternative_timeframe",
+                            market_id=market.id,
+                            requested=timeframe.value,
+                            found=alt_timeframe.value,
+                            bar_count=len(bars),
+                        )
+                        break
 
             if bars:
                 data = []

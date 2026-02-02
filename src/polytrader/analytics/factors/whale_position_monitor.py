@@ -10,6 +10,7 @@ Monitors whale position changes in real-time by:
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -474,12 +475,10 @@ class WhalePositionMonitor:
         
         # Query from database (JSONB schema)
         try:
-            import json
-            
             query = text("""
-                SELECT 
-                    whale_address,
+                SELECT
                     snapshot_timestamp,
+                    whale_address,
                     positions,
                     total_value,
                     total_pnl,
@@ -489,49 +488,41 @@ class WhalePositionMonitor:
                 ORDER BY snapshot_timestamp DESC
                 LIMIT 1
             """)
-            
             result = await self.session.execute(query, {"whale_address": whale_address})
             row = result.fetchone()
-            
             if not row:
                 return None
             
             # Parse JSONB positions
-            positions = json.loads(row.positions) if isinstance(row.positions, str) else row.positions
+            positions = row.positions if row.positions else []
             
             snapshot = WhaleSnapshot(
-                whale_address=row.whale_address,
+                whale_address=whale_address,
                 timestamp=row.snapshot_timestamp,
                 positions=positions,
                 total_value=Decimal(str(row.total_value)) if row.total_value else Decimal("0"),
                 total_pnl=Decimal(str(row.total_pnl)) if row.total_pnl else Decimal("0"),
-                position_count=row.position_count or 0
+                position_count=row.position_count or len(positions),
             )
-            
-            # Cache for next comparison
             self._snapshot_cache[whale_address] = snapshot
-            
             return snapshot
-            
         except Exception as e:
             self.logger.warning(
                 "previous_snapshot_query_failed",
                 address=whale_address[:10],
-                error=str(e)
+                error=str(e),
             )
             return None
     
     async def _save_snapshot(self, snapshot: WhaleSnapshot) -> None:
-        """Save a whale position snapshot to database.
+        """Save a whale position snapshot to database (JSONB schema).
         
         Args:
             snapshot: Snapshot to save
         """
+        import json
         try:
-            import json
-            
             # Round timestamp to nearest 6-hour interval for consistent snapshots
-            # This groups snapshots into 00:00, 06:00, 12:00, 18:00 UTC
             rounded_hour = (snapshot.timestamp.hour // 6) * 6
             snapshot_timestamp = snapshot.timestamp.replace(
                 hour=rounded_hour,
@@ -540,7 +531,9 @@ class WhalePositionMonitor:
                 microsecond=0
             )
             
-            # Insert snapshot with JSONB positions (matches existing schema)
+            # Convert positions to JSON-serializable format
+            positions_json = json.dumps(snapshot.positions)
+            
             insert_query = text("""
                 INSERT INTO whale_position_snapshots (
                     whale_address,
@@ -548,45 +541,42 @@ class WhalePositionMonitor:
                     positions,
                     total_value,
                     total_pnl,
-                    position_count
+                    position_count,
+                    created_at
                 ) VALUES (
                     :whale_address,
                     :snapshot_timestamp,
                     :positions,
                     :total_value,
                     :total_pnl,
-                    :position_count
+                    :position_count,
+                    :created_at
                 )
-                ON CONFLICT DO NOTHING
             """)
             
             await self.session.execute(insert_query, {
                 "whale_address": snapshot.whale_address,
                 "snapshot_timestamp": snapshot_timestamp,
-                "positions": json.dumps(snapshot.positions),
+                "positions": positions_json,
                 "total_value": float(snapshot.total_value),
                 "total_pnl": float(snapshot.total_pnl),
-                "position_count": snapshot.position_count
+                "position_count": snapshot.position_count,
+                "created_at": snapshot.timestamp,
             })
-            
             await self.session.commit()
-            
-            # Cache in memory
             self._snapshot_cache[snapshot.whale_address] = snapshot
-            
             self.logger.debug(
                 "snapshot_saved",
                 address=snapshot.whale_address[:10],
                 positions=snapshot.position_count,
                 total_value=float(snapshot.total_value),
-                snapshot_time=snapshot_timestamp.isoformat()
+                snapshot_time=snapshot_timestamp.isoformat(),
             )
-            
         except Exception as e:
             self.logger.error(
                 "snapshot_save_failed",
                 address=snapshot.whale_address[:10],
-                error=str(e)
+                error=str(e),
             )
             await self.session.rollback()
     

@@ -1,0 +1,15 @@
+# Agent 01 (Value Hunter) Regime Learnings
+# Document regime-specific behaviors
+
+regime_learnings: []
+
+# Example format:
+# - date: "2026-01-21"
+#   regime: "high_volatility" | "calm" | "crisis"
+#   finding: "Description of regime-specific behavior"
+#   affected_strategies:
+#     - "ValueBasedMarketSelection"
+#   evidence:
+#     calm_sharpe: 1.2
+#     volatile_sharpe: 0.6
+#   recommended_action: "What to do in this regime"

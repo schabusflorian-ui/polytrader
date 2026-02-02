@@ -1,0 +1,56 @@
+strategy_learnings:
+- date: '2026-01-26'
+  strategy: BacktestEngine
+  finding: Fixed missing all_outcomes in MarketData construction - strategies now
+    receive outcome data for signal generation
+  evidence:
+    file: src/polytrader/backtest/engine.py
+    method: _build_market_data
+    fix: Added all_outcomes=outcomes to MarketData constructor
+  confidence: high
+  action_taken: Added all_outcomes parameter to MarketData in _build_market_data method
+- date: '2026-01-26'
+  strategy: All Agent 01 Strategies
+  finding: Backtesting produces 0 trades because only 4.2% of markets have liquidity
+    > $10. Strategy liquidity checks correctly filter out markets without liquidity
+    data.
+  evidence:
+    outcomes_with_price_pct: 48.7
+    markets_with_liquidity_pct: 4.2
+    total_markets: 246552
+    markets_with_liquidity: 10233
+  confidence: high
+  action_taken: Need to focus backtests on markets with complete data (liquidity,
+    outcome prices)
+- date: '2026-01-26'
+  strategy: BacktestEngine
+  finding: OHLCV data was not loading because default timeframe was '1m' but data
+    is stored as '1h' (hourly)
+  evidence:
+    file: src/polytrader/backtest/engine.py
+    issue: BacktestConfig defaulted to Timeframe.MINUTE_1 but DB has hourly data
+    db_timeframes: ['1h', '5m']
+    db_bar_count_1h: 18961076
+  confidence: high
+  action_taken: Changed default timeframe to Timeframe.HOUR_1 in BacktestConfig
+- date: '2026-01-26'
+  strategy: SignalToOrderPipeline
+  finding: _process_signal_original returned float (position size) instead of Order
+    object, causing AttributeError in simulator
+  evidence:
+    file: src/polytrader/signals/polymarket/signal_to_order.py
+    method: _process_signal_original
+    error: "'float' object has no attribute 'order_type'"
+    fix: Now creates Order object from position size and validates with risk manager
+  confidence: high
+  action_taken: Fixed _process_signal_original to create and return Order objects
+- date: '2026-01-26'
+  strategy: BacktestEngine
+  finding: Backtest performance is very slow due to DB queries for thousands of
+    markets at each timestep, even with large timestep intervals
+  evidence:
+    12_hour_backtest_6h_steps: '>120 seconds (timeout)'
+    bottleneck: DataProvider.get_market_state_at_timestamp queries DB for each market
+  confidence: high
+  action_taken: Performance optimization needed - consider market pre-filtering
+    or caching

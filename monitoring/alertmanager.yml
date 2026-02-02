@@ -1,121 +1,157 @@
 # AlertManager configuration for Polytrader
+#
+# SETUP INSTRUCTIONS:
+# 1. Copy monitoring/alertmanager.env.example to monitoring/alertmanager.env
+# 2. Add your Slack webhook URL and other credentials
+# 3. Run: docker-compose -f monitoring/docker-compose.yml up -d
+#
+# To get a Slack webhook URL:
+# 1. Go to https://api.slack.com/apps
+# 2. Create a new app or use an existing one
+# 3. Enable "Incoming Webhooks"
+# 4. Create a new webhook for your channel
+# 5. Copy the webhook URL
 
 global:
   resolve_timeout: 5m
-  # Slack webhook URL (replace with your own)
-  slack_api_url: 'YOUR_SLACK_WEBHOOK_URL'
 
 # Route configuration
 route:
   group_by: ['alertname', 'severity', 'component']
-  group_wait: 10s
-  group_interval: 10s
-  repeat_interval: 12h
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
   receiver: 'default'
   
   routes:
-    # Critical alerts go to PagerDuty and Slack
+    # Critical alerts - immediate notification
     - match:
         severity: critical
       receiver: 'critical'
+      group_wait: 10s
+      repeat_interval: 1h
       continue: true
     
-    # Warning alerts go to Slack only
+    # Warning alerts - standard notification
     - match:
         severity: warning
       receiver: 'warning'
+      repeat_interval: 4h
       continue: false
     
-    # Info alerts (low priority)
+    # Info alerts - daily digest
     - match:
         severity: info
       receiver: 'info'
       repeat_interval: 24h
 
-# Inhibition rules - suppress warnings if critical alert is firing
+# Inhibition rules - suppress lower severity if higher is firing
 inhibit_rules:
   - source_match:
       severity: 'critical'
     target_match:
       severity: 'warning'
     equal: ['alertname', 'component']
+  
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'info'
+    equal: ['alertname', 'component']
+  
+  - source_match:
+      severity: 'warning'
+    target_match:
+      severity: 'info'
+    equal: ['alertname', 'component']
 
 # Receivers configuration
 receivers:
-  # Default receiver
+  # Default receiver (Slack)
   - name: 'default'
     slack_configs:
-      - channel: '#polytrader-alerts'
-        title: 'Polytrader Alert'
+      - api_url: 'https://hooks.slack.com/services/REPLACE_WITH_YOUR_WEBHOOK'
+        channel: '#polytrader-alerts'
+        username: 'Polytrader AlertManager'
+        icon_emoji: ':chart_with_upwards_trend:'
+        title: '{{ .Status | toUpper }}: {{ .CommonLabels.alertname }}'
         text: |
           {{ range .Alerts }}
-          **Alert:** {{ .Labels.alertname }}
-          **Severity:** {{ .Labels.severity }}
-          **Component:** {{ .Labels.component }}
-          **Summary:** {{ .Annotations.summary }}
-          **Description:** {{ .Annotations.description }}
+          *Alert:* {{ .Labels.alertname }}
+          *Severity:* {{ .Labels.severity }}
+          *Component:* {{ .Labels.component | default "unknown" }}
+          *Summary:* {{ .Annotations.summary }}
+          {{ if .Annotations.description }}*Description:* {{ .Annotations.description }}{{ end }}
+          {{ if .Annotations.runbook_url }}*Runbook:* {{ .Annotations.runbook_url }}{{ end }}
           {{ end }}
         send_resolved: true
 
-  # Critical alerts
+  # Critical alerts - urgent notifications
   - name: 'critical'
     slack_configs:
-      - channel: '#polytrader-critical'
-        title: '🚨 CRITICAL: Polytrader Alert'
+      - api_url: 'https://hooks.slack.com/services/REPLACE_WITH_YOUR_WEBHOOK'
+        channel: '#polytrader-critical'
+        username: 'Polytrader CRITICAL'
+        icon_emoji: ':rotating_light:'
+        title: ':rotating_light: CRITICAL: {{ .CommonLabels.alertname }}'
         text: |
           {{ range .Alerts }}
-          **Alert:** {{ .Labels.alertname }}
-          **Component:** {{ .Labels.component }}
-          **Summary:** {{ .Annotations.summary }}
-          **Description:** {{ .Annotations.description }}
-          **Action Required:** {{ .Annotations.action }}
-          **Instance:** {{ .Labels.instance }}
+          *Alert:* {{ .Labels.alertname }}
+          *Component:* {{ .Labels.component | default "unknown" }}
+          *Instance:* {{ .Labels.instance | default "N/A" }}
+          
+          *Summary:* {{ .Annotations.summary }}
+          {{ if .Annotations.description }}*Description:* {{ .Annotations.description }}{{ end }}
+          {{ if .Annotations.action }}*Action Required:* {{ .Annotations.action }}{{ end }}
+          {{ if .Annotations.runbook_url }}*Runbook:* {{ .Annotations.runbook_url }}{{ end }}
           {{ end }}
         send_resolved: true
         color: 'danger'
     
-    # Uncomment to enable PagerDuty
+    # Uncomment to enable PagerDuty for critical alerts
     # pagerduty_configs:
-    #   - service_key: 'YOUR_PAGERDUTY_INTEGRATION_KEY'
-    #     description: '{{ .GroupLabels.alertname }} - {{ .GroupLabels.severity }}'
-    
-    # Uncomment to enable email
-    # email_configs:
-    #   - to: 'oncall@yourcompany.com'
-    #     from: 'polytrader-alerts@yourcompany.com'
-    #     smarthost: 'smtp.gmail.com:587'
-    #     auth_username: 'your-email@gmail.com'
-    #     auth_password: 'your-app-password'
-    #     headers:
-    #       Subject: 'CRITICAL: Polytrader Alert - {{ .GroupLabels.alertname }}'
+    #   - routing_key: 'YOUR_PAGERDUTY_ROUTING_KEY'
+    #     severity: critical
+    #     description: '{{ .CommonLabels.alertname }}: {{ .CommonAnnotations.summary }}'
+    #     details:
+    #       firing: '{{ .Alerts.Firing | len }}'
+    #       resolved: '{{ .Alerts.Resolved | len }}'
 
   # Warning alerts
   - name: 'warning'
     slack_configs:
-      - channel: '#polytrader-alerts'
-        title: '⚠️ WARNING: Polytrader Alert'
+      - api_url: 'https://hooks.slack.com/services/REPLACE_WITH_YOUR_WEBHOOK'
+        channel: '#polytrader-alerts'
+        username: 'Polytrader Warning'
+        icon_emoji: ':warning:'
+        title: ':warning: WARNING: {{ .CommonLabels.alertname }}'
         text: |
           {{ range .Alerts }}
-          **Alert:** {{ .Labels.alertname }}
-          **Component:** {{ .Labels.component }}
-          **Summary:** {{ .Annotations.summary }}
-          **Action:** {{ .Annotations.action }}
+          *Alert:* {{ .Labels.alertname }}
+          *Component:* {{ .Labels.component | default "unknown" }}
+          *Summary:* {{ .Annotations.summary }}
+          {{ if .Annotations.action }}*Recommended Action:* {{ .Annotations.action }}{{ end }}
           {{ end }}
         send_resolved: true
         color: 'warning'
 
-  # Info alerts
+  # Info alerts (low priority)
   - name: 'info'
     slack_configs:
-      - channel: '#polytrader-info'
-        title: 'ℹ️ INFO: Polytrader Alert'
+      - api_url: 'https://hooks.slack.com/services/REPLACE_WITH_YOUR_WEBHOOK'
+        channel: '#polytrader-info'
+        username: 'Polytrader Info'
+        icon_emoji: ':information_source:'
+        title: ':information_source: INFO: {{ .CommonLabels.alertname }}'
         text: |
           {{ range .Alerts }}
-          **Alert:** {{ .Labels.alertname }}
-          **Summary:** {{ .Annotations.summary }}
+          *Alert:* {{ .Labels.alertname }}
+          *Summary:* {{ .Annotations.summary }}
           {{ end }}
         send_resolved: false
 
-# Templates (optional - for advanced customization)
-templates:
-  - '/etc/alertmanager/templates/*.tmpl'
+  # Null receiver for silencing
+  - name: 'null'
+
+# Templates
+templates: []

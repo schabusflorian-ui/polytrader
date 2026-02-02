@@ -5,6 +5,8 @@ Identifies markets where one outcome is heavily favored:
 - Low margin between outcomes (one outcome clearly winning)
 - High probability, low price (market inefficiency)
 - Exploits clear mispricing opportunities
+
+Enhanced with category-specific convergence calibration for improved edge estimation.
 """
 
 from __future__ import annotations
@@ -21,6 +23,10 @@ from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
+from polytrader.signals.polymarket.strategies.convergence_calibration import (
+    ConvergenceCalibrator,
+    get_calibrator,
+)
 
 logger = get_logger(__name__)
 
@@ -59,6 +65,7 @@ class ClearWinDetection(BaseStrategy):
         min_probability: float = 0.75,
         min_edge_threshold: float = 0.05,
         min_liquidity: Decimal = Decimal("10"),  # Lowered from 10000 for testing
+        use_calibration: bool = True,  # Use category-specific calibration
     ):
         """Initialize clear win detection strategy.
         
@@ -68,12 +75,22 @@ class ClearWinDetection(BaseStrategy):
             min_probability: Minimum probability for favored outcome (default 0.75).
             min_edge_threshold: Minimum edge percentage to consider (default 5%).
             min_liquidity: Minimum market liquidity in USD (default $10k).
+            use_calibration: Whether to use category-specific calibration (default True).
         """
         self.max_margin = max_margin
         self.min_probability = min_probability
         self.min_edge_threshold = min_edge_threshold
         self.min_liquidity = min_liquidity
+        self.use_calibration = use_calibration
         self.edge_calculator = EdgeCalculator(min_edge_threshold=min_edge_threshold)
+        
+        # Initialize calibrator for category-specific probability adjustment
+        try:
+            self.calibrator = get_calibrator()
+        except Exception as e:
+            logger.warning("failed_to_init_calibrator", error=str(e))
+            self.calibrator = None
+            self.use_calibration = False
 
     @property
     def name(self) -> str:
@@ -226,28 +243,19 @@ class ClearWinDetection(BaseStrategy):
             valid_prices=len(outcome_prices),
         )
 
-        if len(outcome_prices) < 2:
-            # Need at least 2 outcomes to calculate margin
-            # Note: Most markets currently have only 1 outcome, so this strategy
-            # will not work until we have multi-outcome markets
+        # Handle single-outcome vs multi-outcome markets
+        if len(outcome_prices) < 1:
             logger.debug(
-                "insufficient_outcomes",
+                "no_valid_prices",
                 market_id=market.id,
-                valid_prices=len(outcome_prices),
                 total_outcomes=len(market_data.all_outcomes),
-                required=2,
-                note="Strategy requires 2+ outcomes to calculate margin between outcomes",
             )
             return StrategyResult(
                 strategy_name=self.name,
                 signals=[],
                 confidence=0.0,
-                market_conditions={"error": "insufficient_outcomes"},
-                metadata={
-                    "total_outcomes": len(market_data.all_outcomes),
-                    "valid_prices": len(outcome_prices),
-                    "note": "Requires 2+ outcomes to calculate margin",
-                },
+                market_conditions={"error": "no_valid_prices"},
+                metadata={},
                 timestamp=datetime.utcnow(),
             )
 
@@ -256,81 +264,175 @@ class ClearWinDetection(BaseStrategy):
         
         # Get top outcome (favored outcome)
         top_outcome, top_price = outcome_prices[0]
-        second_price = outcome_prices[1][1] if len(outcome_prices) > 1 else 0.0
         
-        # Calculate margin
-        margin = top_price - second_price
-
-        logger.debug(
-            "margin_calculated",
-            market_id=market.id,
-            top_price=top_price,
-            second_price=second_price,
-            margin=margin,
-            max_margin=self.max_margin,
-            passes=margin <= self.max_margin,
-        )
-
-        # Check if margin is low enough (clear winner)
-        if margin > self.max_margin:
+        # For single-outcome markets, use different logic
+        if len(outcome_prices) == 1:
+            # Single outcome: Check if price is extreme enough to indicate clear direction
+            # Lowered thresholds: >0.80 (high) or <0.20 (low) to catch more opportunities
+            is_extreme_high = top_price > 0.80
+            is_extreme_low = top_price < 0.20
+            
+            if not (is_extreme_high or is_extreme_low):
+                logger.debug(
+                    "single_outcome_not_extreme",
+                    market_id=market.id,
+                    price=top_price,
+                    note="Single outcome price not extreme enough for clear win",
+                )
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"error": "price_not_extreme"},
+                    metadata={"price": str(top_price)},
+                    timestamp=datetime.utcnow(),
+                )
+            
+            # For single outcomes, we'll skip margin check and go straight to edge calculation
+            margin = 1.0  # Maximum margin for single outcome (no competition)
+            second_price = 0.0
+            
             logger.debug(
-                "margin_too_high",
+                "single_outcome_extreme_price",
                 market_id=market.id,
+                price=top_price,
+                is_extreme_high=is_extreme_high,
+                is_extreme_low=is_extreme_low,
+            )
+        else:
+            # Multi-outcome: Calculate margin between top two
+            second_price = outcome_prices[1][1] if len(outcome_prices) > 1 else 0.0
+            margin = top_price - second_price
+
+            logger.debug(
+                "margin_calculated",
+                market_id=market.id,
+                top_price=top_price,
+                second_price=second_price,
                 margin=margin,
                 max_margin=self.max_margin,
-                excess=margin - self.max_margin,
-            )
-            return StrategyResult(
-                strategy_name=self.name,
-                signals=[],
-                confidence=0.0,
-                market_conditions={"margin": "too_high"},
-                metadata={
-                    "margin": str(margin),
-                    "top_price": str(top_price),
-                },
-                timestamp=datetime.utcnow(),
+                passes=margin <= self.max_margin,
             )
 
-        # Check if top outcome has sufficient probability
-        logger.debug(
-            "probability_check",
-            market_id=market.id,
-            top_price=top_price,
-            min_probability=self.min_probability,
-            passes=top_price >= self.min_probability,
-        )
+            # Check if margin is low enough (clear winner)
+            if margin > self.max_margin:
+                logger.debug(
+                    "margin_too_high",
+                    market_id=market.id,
+                    margin=margin,
+                    max_margin=self.max_margin,
+                    excess=margin - self.max_margin,
+                )
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"margin": "too_high"},
+                    metadata={
+                        "margin": str(margin),
+                        "top_price": str(top_price),
+                    },
+                    timestamp=datetime.utcnow(),
+                )
+
+        # For single outcomes, adjust probability check
+        # For very low prices (<0.20), we might want to SHORT instead of LONG
+        # For very high prices (>0.80), we want LONG
+        is_single_outcome = len(outcome_prices) == 1
+        is_extreme_low = top_price < 0.20
         
-        if top_price < self.min_probability:
+        # Check if top outcome has sufficient probability
+        # For single outcomes with low price, skip probability check (we'll SHORT)
+        # For high prices, still check min_probability
+        if not (is_single_outcome and is_extreme_low):
             logger.debug(
-                "probability_too_low",
+                "probability_check",
                 market_id=market.id,
                 top_price=top_price,
                 min_probability=self.min_probability,
-                shortfall=self.min_probability - top_price,
+                passes=top_price >= self.min_probability,
             )
-            return StrategyResult(
-                strategy_name=self.name,
-                signals=[],
-                confidence=0.0,
-                market_conditions={"probability": "too_low"},
-                metadata={
-                    "top_price": str(top_price),
-                    "min_probability": str(self.min_probability),
-                },
-                timestamp=datetime.utcnow(),
-            )
+            
+            if top_price < self.min_probability:
+                logger.debug(
+                    "probability_too_low",
+                    market_id=market.id,
+                    top_price=top_price,
+                    min_probability=self.min_probability,
+                    shortfall=self.min_probability - top_price,
+                )
+                return StrategyResult(
+                    strategy_name=self.name,
+                    signals=[],
+                    confidence=0.0,
+                    market_conditions={"probability": "too_low"},
+                    metadata={
+                        "top_price": str(top_price),
+                        "min_probability": str(self.min_probability),
+                    },
+                    timestamp=datetime.utcnow(),
+                )
 
-        # Estimate true probability (for binary markets, if top outcome is >75%,
-        # it's likely even higher in reality due to market inefficiency)
-        # Use a conservative estimate: true_prob = top_price * 1.1 (max 0.95)
-        estimated_true_prob = min(0.95, top_price * 1.1)
+        # Estimate true probability using category-specific calibration
+        # This uses historical resolution data to improve edge estimation
+        
+        # Get market category for calibration
+        market_category = market.category if hasattr(market, 'category') else None
+        
+        # Calculate time to close if available
+        time_to_close_hours = None
+        if market.end_date:
+            current_time = market_data.timestamp if market_data.timestamp else datetime.utcnow()
+            if hasattr(current_time, 'replace'):
+                current_time = current_time.replace(tzinfo=None)
+            if hasattr(market.end_date, 'replace'):
+                end_date = market.end_date.replace(tzinfo=None)
+            else:
+                end_date = market.end_date
+            time_to_close_hours = (end_date - current_time).total_seconds() / 3600
+        
+        # Use calibrator if available and enabled
+        if self.use_calibration and self.calibrator is not None:
+            calibration_result = self.calibrator.calculate_edge(
+                market_probability=top_price,
+                category=market_category,
+                time_to_close_hours=time_to_close_hours,
+            )
+            estimated_true_prob = calibration_result["calibrated_probability"]
+            
+            logger.debug(
+                "calibrated_probability",
+                market_id=market.id,
+                market_price=top_price,
+                calibrated_prob=estimated_true_prob,
+                category=market_category,
+                raw_edge=calibration_result["raw_edge"],
+                in_optimal_window=calibration_result["in_optimal_window"],
+            )
+        else:
+            # Fallback to original logic
+            # For high prices: true_prob = top_price * 1.1 (max 0.95) - market inefficiency
+            # For low prices: true_prob = top_price * 1.15 (min 0.20) - might be underpriced
+            # For "clear win" scenarios, we expect price to converge toward certainty
+            if is_single_outcome and is_extreme_low:
+                # Very low price - might be underpriced, true prob could be higher
+                estimated_true_prob = min(0.90, top_price * 1.15)
+            else:
+                # High price - likely even higher in reality
+                estimated_true_prob = min(0.95, top_price * 1.1)
+        
+        # Determine signal direction
+        if is_single_outcome and is_extreme_low:
+            signal_direction = SignalDirection.LONG  # LONG for low prices (expecting rise)
+        else:
+            signal_direction = SignalDirection.LONG  # LONG for high prices
         
         logger.debug(
             "calculating_edge",
             market_id=market.id,
             estimated_true_prob=estimated_true_prob,
             market_price=top_price,
+            direction=signal_direction.value,
             min_edge_threshold=self.min_edge_threshold,
         )
         
@@ -338,7 +440,7 @@ class ClearWinDetection(BaseStrategy):
         edge_calc = self.edge_calculator.calculate_edge(
             strategy_probability=estimated_true_prob,
             market_price=Decimal(str(top_price)),
-            direction=SignalDirection.LONG,
+            direction=signal_direction,
             min_edge_threshold=self.min_edge_threshold,
         )
 
@@ -369,21 +471,50 @@ class ClearWinDetection(BaseStrategy):
         edge_factor = min(1.0, abs(edge_calc.edge_percentage) / 20.0)  # Scale edge
         signal_strength = (margin_factor * 0.5 + edge_factor * 0.5)
         confidence = min(1.0, signal_strength)
+        
+        # Apply calibration-based confidence multiplier if in optimal window
+        if self.use_calibration and self.calibrator is not None and time_to_close_hours is not None:
+            confidence_multiplier = self.calibrator.get_confidence_multiplier(
+                category=market_category,
+                time_to_close_hours=time_to_close_hours,
+            )
+            confidence = min(1.0, confidence * confidence_multiplier)
+            
+            logger.debug(
+                "confidence_adjusted_by_calibration",
+                market_id=market.id,
+                base_confidence=signal_strength,
+                multiplier=confidence_multiplier,
+                final_confidence=confidence,
+            )
 
+        # Build signal metadata
+        signal_metadata = {
+            "estimated_prob": str(estimated_true_prob),
+            "market_price": str(top_price),
+            "margin": str(margin),
+            "edge": str(edge_calc.edge),
+            "edge_pct": str(edge_calc.edge_percentage),
+            "expected_value": str(edge_calc.expected_value),
+        }
+        
+        # Add calibration info if available
+        if self.use_calibration and self.calibrator is not None:
+            signal_metadata["calibration_used"] = True
+            signal_metadata["category"] = market_category or "general"
+            if time_to_close_hours is not None:
+                signal_metadata["time_to_close_hours"] = str(time_to_close_hours)
+                signal_metadata["in_optimal_window"] = str(
+                    self.calibrator.is_in_optimal_window(market_category, time_to_close_hours)
+                )
+        
         signal = Signal(
             market_id=market.id,
             outcome_id=top_outcome.id,  # Use actual outcome ID!
-            direction=SignalDirection.LONG,
+            direction=signal_direction,
             strength=signal_strength,
             source=self.name,
-            metadata={
-                "estimated_prob": str(estimated_true_prob),
-                "market_price": str(top_price),
-                "margin": str(margin),
-                "edge": str(edge_calc.edge),
-                "edge_pct": str(edge_calc.edge_percentage),
-                "expected_value": str(edge_calc.expected_value),
-            },
+            metadata=signal_metadata,
         )
 
         signals.append(signal)
@@ -404,9 +535,9 @@ class ClearWinDetection(BaseStrategy):
             confidence=confidence,
             market_conditions={
                 "condition": "clear_win",
-                "margin": margin,
-                "top_probability": top_price,
-                "edge_pct": edge_calc.edge_percentage,
+                "margin": str(margin),
+                "top_probability": str(top_price),
+                "edge_pct": str(edge_calc.edge_percentage),
             },
             metadata={
                 "estimated_prob": str(estimated_true_prob),

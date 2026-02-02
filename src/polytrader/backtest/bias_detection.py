@@ -202,7 +202,12 @@ class BiasDetector:
             result.metrics["min_trade_count"] = self.min_trades
             return True
         
-        # Check backtest duration
+        # Check backtest duration (guard against None start/end from empty or malformed result)
+        if backtest_result.start_date is None or backtest_result.end_date is None:
+            result.warnings.append(
+                "WARNING: Backtest result has no start_date or end_date. Duration check skipped."
+            )
+            return True
         duration_days = (backtest_result.end_date - backtest_result.start_date).days
         if duration_days < self.min_days:
             result.warnings.append(

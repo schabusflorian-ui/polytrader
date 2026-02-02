@@ -15,6 +15,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 from decimal import Decimal
 
+import pandas as pd
+
 from polytrader.core.logging import get_logger
 from polytrader.core.models import OHLCVBar
 from polytrader.core.models_polymarket import Market
@@ -94,7 +96,7 @@ class BatchMarketDataLoader:
             ohlcv_by_market = {}
             if load_ohlcv:
                 ohlcv_by_market = self._batch_load_ohlcv(
-                    ohlcv_repo, market_ids
+                    ohlcv_repo, outcomes_by_market, self.ohlcv_config
                 )
             
             # BATCH QUERY 3: Load all orderbook data (1 query instead of N)
@@ -107,7 +109,7 @@ class BatchMarketDataLoader:
             # Assemble MarketData for each market
             for market in markets:
                 outcomes = outcomes_by_market.get(market.id, [])
-                ohlcv = ohlcv_by_market.get(market.id, [])
+                ohlcv_df = ohlcv_by_market.get(market.id)
                 orderbook = orderbook_by_market.get(market.id)
                 
                 # Convert DB models to domain objects
@@ -128,7 +130,7 @@ class BatchMarketDataLoader:
                 market_data = MarketData(
                     market=market,
                     all_outcomes=outcome_objects if outcome_objects else None,
-                    ohlcv=ohlcv if ohlcv else None,
+                    ohlcv=ohlcv_df,  # Now a DataFrame, not a list
                     latest_orderbook=orderbook,
                 )
                 
@@ -148,29 +150,108 @@ class BatchMarketDataLoader:
     def _batch_load_ohlcv(
         self,
         ohlcv_repo: OHLCVBarRepository,
-        market_ids: list[str],
-    ) -> dict[str, list[OHLCVBar]]:
-        """Batch load OHLCV data for multiple markets.
+        outcomes_by_market: dict[str, list],
+        ohlcv_config: OHLCVConfig,
+    ) -> dict[str, Optional[pd.DataFrame]]:
+        """Batch load OHLCV data for multiple markets and convert to DataFrame.
         
         Args:
             ohlcv_repo: OHLCV repository.
-            market_ids: List of market IDs.
+            outcomes_by_market: Dict mapping market_id → list of outcomes.
+            ohlcv_config: OHLCV configuration.
             
         Returns:
-            Dict mapping market_id → list of OHLCV bars.
+            Dict mapping market_id → pandas DataFrame (or None if no data).
         """
+        import pandas as pd
+        from polytrader.core.types import Timeframe
+        
         result = {}
         
-        # Query all markets at once
-        # Note: OHLCVBarRepository doesn't have batch method yet, 
-        # so we'll query individually for now but can optimize later
-        for market_id in market_ids:
-            bars = ohlcv_repo.get_recent_bars(
+        # Map timeframe string to enum
+        timeframe_map = {
+            "1m": Timeframe.MINUTE_1,
+            "5m": Timeframe.MINUTE_5,
+            "15m": Timeframe.MINUTE_15,
+            "1h": Timeframe.HOUR_1,
+            "1d": Timeframe.DAY_1,
+        }
+        timeframe = timeframe_map.get(ohlcv_config.timeframe, Timeframe.MINUTE_1)
+        
+        # Query each market (can be optimized with batch query later)
+        for market_id, outcomes in outcomes_by_market.items():
+            if not outcomes:
+                result[market_id] = None
+                continue
+            
+            # Get primary outcome (first one, or use config)
+            primary_outcome = outcomes[0]
+            if ohlcv_config.outcome_id:
+                primary_outcome = next(
+                    (o for o in outcomes if o.id == ohlcv_config.outcome_id),
+                    primary_outcome,
+                )
+            
+            # Load OHLCV bars for primary outcome
+            bars = ohlcv_repo.get_recent(
                 market_id=market_id,
-                limit=self.ohlcv_config.lookback_bars,
+                outcome_id=primary_outcome.id,
+                timeframe=timeframe,
+                limit=ohlcv_config.limit or 100,
             )
+            
+            # FIX: If no bars found for requested timeframe, try other timeframes
+            if not bars:
+                # Try alternative timeframes in order of preference
+                alternative_timeframes = [
+                    Timeframe.MINUTE_5,
+                    Timeframe.MINUTE_15,
+                    Timeframe.HOUR_1,
+                    Timeframe.MINUTE_1,  # Try 1m as fallback
+                ]
+                for alt_timeframe in alternative_timeframes:
+                    if alt_timeframe == timeframe:
+                        continue  # Skip the one we already tried
+                    bars = ohlcv_repo.get_recent(
+                        market_id=market_id,
+                        outcome_id=primary_outcome.id,
+                        timeframe=alt_timeframe,
+                        limit=ohlcv_config.limit or 100,
+                    )
+                    if bars:
+                        logger.debug(
+                            "using_alternative_timeframe",
+                            market_id=market_id,
+                            requested=timeframe.value,
+                            found=alt_timeframe.value,
+                            bar_count=len(bars),
+                        )
+                        break
+            
             if bars:
-                result[market_id] = bars
+                # Convert to DataFrame (same format as _load_market_data)
+                data = []
+                for bar in bars:
+                    data.append(
+                        {
+                            "timestamp": bar.timestamp,
+                            "open": float(bar.open),
+                            "high": float(bar.high),
+                            "low": float(bar.low),
+                            "close": float(bar.close),
+                            "volume": float(bar.volume),
+                        }
+                    )
+                
+                if data:
+                    ohlcv_df = pd.DataFrame(data)
+                    ohlcv_df = ohlcv_df.sort_values("timestamp")
+                    ohlcv_df = ohlcv_df.set_index("timestamp")
+                    result[market_id] = ohlcv_df
+                else:
+                    result[market_id] = None
+            else:
+                result[market_id] = None
         
         return result
     

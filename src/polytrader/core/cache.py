@@ -132,6 +132,13 @@ class RedisCache(Cache):
     """Redis cache implementation.
 
     Suitable for multi-instance deployments. Requires Redis server.
+    
+    Features:
+    - Connection pooling for performance
+    - Distributed locking for multi-instance coordination
+    - Health checking
+    - Key prefixing for namespace isolation
+    - Graceful degradation on connection failures
     """
 
     def __init__(
@@ -141,8 +148,12 @@ class RedisCache(Cache):
         db: int = 0,
         password: Optional[str] = None,
         default_ttl: int = 60,
+        key_prefix: str = "polytrader:",
+        max_connections: int = 10,
+        socket_timeout: float = 5.0,
+        socket_connect_timeout: float = 5.0,
     ) -> None:
-        """Initialize Redis cache.
+        """Initialize Redis cache with connection pooling.
 
         Args:
             host: Redis host
@@ -150,26 +161,42 @@ class RedisCache(Cache):
             db: Redis database number
             password: Redis password (if required)
             default_ttl: Default time to live in seconds
+            key_prefix: Prefix for all keys (namespace isolation)
+            max_connections: Maximum connections in pool
+            socket_timeout: Socket timeout in seconds
+            socket_connect_timeout: Connection timeout in seconds
         """
         try:
             import redis
+            from redis import ConnectionPool
 
-            self.client = redis.Redis(
+            # Create connection pool for better performance
+            self.pool = ConnectionPool(
                 host=host,
                 port=port,
                 db=db,
                 password=password,
-                decode_responses=False,  # We'll handle encoding/decoding
+                max_connections=max_connections,
+                socket_timeout=socket_timeout,
+                socket_connect_timeout=socket_connect_timeout,
+                decode_responses=False,
             )
+            self.client = redis.Redis(connection_pool=self.pool)
+            
             # Test connection
             self.client.ping()
+            
             self.default_ttl = default_ttl
+            self.key_prefix = key_prefix
+            self._healthy = True
+            
             logger.info(
                 "redis_cache_initialized",
                 host=host,
                 port=port,
                 db=db,
                 default_ttl=default_ttl,
+                max_connections=max_connections,
             )
         except ImportError:
             raise ImportError(
@@ -179,56 +206,236 @@ class RedisCache(Cache):
             logger.error("redis_connection_failed", error=str(e))
             raise
 
+    def _make_key(self, key: str) -> str:
+        """Create prefixed key for namespace isolation."""
+        return f"{self.key_prefix}{key}"
+
     def get(self, key: str, default: Any = None) -> Any:
         """Get value from cache."""
         try:
-            value = self.client.get(key)
+            value = self.client.get(self._make_key(key))
             if value is None:
                 logger.debug("cache_miss", key=key)
                 return default
             # Deserialize JSON
             decoded = json.loads(value.decode("utf-8"))
             logger.debug("cache_hit", key=key)
+            self._healthy = True
             return decoded
         except Exception as e:
             logger.warning("redis_get_error", key=key, error=str(e))
+            self._healthy = False
             return default
 
     def set(self, key: str, value: Any, ttl: Optional[int] = None) -> None:
         """Set value in cache."""
         try:
             # Serialize to JSON
-            serialized = json.dumps(value).encode("utf-8")
+            serialized = json.dumps(value, default=str).encode("utf-8")
             ttl_seconds = ttl if ttl is not None else self.default_ttl
-            self.client.setex(key, ttl_seconds, serialized)
+            self.client.setex(self._make_key(key), ttl_seconds, serialized)
             logger.debug("cache_set", key=key, ttl=ttl_seconds)
+            self._healthy = True
         except Exception as e:
             logger.warning("redis_set_error", key=key, error=str(e))
+            self._healthy = False
             # Don't raise - cache failures shouldn't break the app
 
     def delete(self, key: str) -> None:
         """Delete key from cache."""
         try:
-            self.client.delete(key)
+            self.client.delete(self._make_key(key))
             logger.debug("cache_delete", key=key)
         except Exception as e:
             logger.warning("redis_delete_error", key=key, error=str(e))
 
     def clear(self) -> None:
-        """Clear all entries from cache."""
+        """Clear all entries from cache (within prefix namespace)."""
         try:
-            self.client.flushdb()
-            logger.info("cache_cleared")
+            # Only clear keys with our prefix
+            pattern = f"{self.key_prefix}*"
+            cursor = 0
+            while True:
+                cursor, keys = self.client.scan(cursor=cursor, match=pattern, count=100)
+                if keys:
+                    self.client.delete(*keys)
+                if cursor == 0:
+                    break
+            logger.info("cache_cleared", prefix=self.key_prefix)
         except Exception as e:
             logger.warning("redis_clear_error", error=str(e))
 
     def exists(self, key: str) -> bool:
         """Check if key exists in cache."""
         try:
-            return bool(self.client.exists(key))
+            return bool(self.client.exists(self._make_key(key)))
         except Exception as e:
             logger.warning("redis_exists_error", key=key, error=str(e))
             return False
+
+    def get_many(self, keys: list[str]) -> dict[str, Any]:
+        """Get multiple values from cache efficiently.
+        
+        Args:
+            keys: List of cache keys
+            
+        Returns:
+            Dictionary of key -> value for found keys
+        """
+        try:
+            prefixed_keys = [self._make_key(k) for k in keys]
+            values = self.client.mget(prefixed_keys)
+            
+            result = {}
+            for key, value in zip(keys, values):
+                if value is not None:
+                    try:
+                        result[key] = json.loads(value.decode("utf-8"))
+                    except (json.JSONDecodeError, AttributeError):
+                        pass
+            return result
+        except Exception as e:
+            logger.warning("redis_get_many_error", error=str(e))
+            return {}
+
+    def set_many(self, items: dict[str, Any], ttl: Optional[int] = None) -> None:
+        """Set multiple values in cache efficiently.
+        
+        Args:
+            items: Dictionary of key -> value to cache
+            ttl: Time to live in seconds
+        """
+        try:
+            ttl_seconds = ttl if ttl is not None else self.default_ttl
+            pipe = self.client.pipeline()
+            
+            for key, value in items.items():
+                serialized = json.dumps(value, default=str).encode("utf-8")
+                pipe.setex(self._make_key(key), ttl_seconds, serialized)
+            
+            pipe.execute()
+            logger.debug("cache_set_many", count=len(items))
+        except Exception as e:
+            logger.warning("redis_set_many_error", error=str(e))
+
+    def acquire_lock(
+        self,
+        lock_name: str,
+        timeout: int = 10,
+        blocking: bool = True,
+        blocking_timeout: float = 5.0,
+    ) -> Optional["RedisLock"]:
+        """Acquire a distributed lock.
+        
+        Useful for coordinating operations across multiple instances.
+        
+        Args:
+            lock_name: Name of the lock
+            timeout: Lock auto-release timeout in seconds
+            blocking: Whether to wait for lock
+            blocking_timeout: How long to wait for lock
+            
+        Returns:
+            RedisLock context manager if acquired, None otherwise
+        """
+        try:
+            lock = self.client.lock(
+                self._make_key(f"lock:{lock_name}"),
+                timeout=timeout,
+                blocking=blocking,
+                blocking_timeout=blocking_timeout,
+            )
+            if lock.acquire():
+                return RedisLock(lock)
+            return None
+        except Exception as e:
+            logger.warning("redis_lock_error", lock_name=lock_name, error=str(e))
+            return None
+
+    def is_healthy(self) -> bool:
+        """Check if Redis connection is healthy.
+        
+        Returns:
+            True if Redis is reachable
+        """
+        try:
+            self.client.ping()
+            self._healthy = True
+            return True
+        except Exception:
+            self._healthy = False
+            return False
+
+    def get_stats(self) -> dict:
+        """Get cache statistics.
+        
+        Returns:
+            Dictionary with cache stats
+        """
+        try:
+            info = self.client.info()
+            pool_info = self.pool.connection_kwargs
+            
+            return {
+                "healthy": self._healthy,
+                "connected_clients": info.get("connected_clients", 0),
+                "used_memory": info.get("used_memory_human", "unknown"),
+                "keyspace_hits": info.get("keyspace_hits", 0),
+                "keyspace_misses": info.get("keyspace_misses", 0),
+                "total_keys": sum(
+                    int(v.get("keys", 0)) 
+                    for k, v in info.items() 
+                    if k.startswith("db") and isinstance(v, dict)
+                ),
+                "pool_max_connections": pool_info.get("max_connections", 0),
+            }
+        except Exception as e:
+            logger.warning("redis_stats_error", error=str(e))
+            return {"healthy": False, "error": str(e)}
+
+    def publish(self, channel: str, message: Any) -> int:
+        """Publish message to Redis channel (for cache invalidation).
+        
+        Args:
+            channel: Channel name
+            message: Message to publish
+            
+        Returns:
+            Number of subscribers that received the message
+        """
+        try:
+            serialized = json.dumps(message, default=str)
+            return self.client.publish(self._make_key(channel), serialized)
+        except Exception as e:
+            logger.warning("redis_publish_error", channel=channel, error=str(e))
+            return 0
+
+
+class RedisLock:
+    """Context manager for Redis distributed locks."""
+    
+    def __init__(self, lock):
+        """Initialize with Redis lock object."""
+        self._lock = lock
+    
+    def __enter__(self):
+        """Enter context."""
+        return self
+    
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Exit context and release lock."""
+        try:
+            self._lock.release()
+        except Exception:
+            pass
+        return False
+    
+    def release(self):
+        """Manually release the lock."""
+        try:
+            self._lock.release()
+        except Exception:
+            pass
 
 
 # Global cache instance
@@ -257,13 +464,25 @@ def get_cache() -> Cache:
         settings = get_settings()
         # Use Redis if configured, otherwise in-memory
         if settings.cache_type == "redis" and settings.redis_host:
-            _cache = RedisCache(
-                host=settings.redis_host,
-                port=settings.redis_port,
-                db=settings.redis_db,
-                password=settings.redis_password if settings.redis_password else None,
-                default_ttl=settings.cache_default_ttl,
-            )
+            try:
+                _cache = RedisCache(
+                    host=settings.redis_host,
+                    port=settings.redis_port,
+                    db=settings.redis_db,
+                    password=settings.redis_password if settings.redis_password else None,
+                    default_ttl=settings.cache_default_ttl,
+                    key_prefix=f"polytrader:{settings.environment}:",
+                )
+            except Exception as e:
+                logger.warning(
+                    "redis_fallback_to_memory",
+                    error=str(e),
+                    message="Redis unavailable, falling back to in-memory cache",
+                )
+                _cache = InMemoryCache(
+                    maxsize=settings.cache_maxsize,
+                    default_ttl=settings.cache_default_ttl,
+                )
         else:
             _cache = InMemoryCache(
                 maxsize=settings.cache_maxsize,
@@ -276,3 +495,76 @@ def reset_cache() -> None:
     """Reset the global cache instance (useful for testing)."""
     global _cache
     _cache = None
+
+
+def is_redis_cache() -> bool:
+    """Check if the current cache is Redis-backed.
+    
+    Returns:
+        True if using RedisCache, False otherwise
+    """
+    cache = get_cache()
+    return isinstance(cache, RedisCache)
+
+
+def get_cache_stats() -> dict:
+    """Get cache statistics.
+    
+    Returns:
+        Dictionary with cache stats
+    """
+    cache = get_cache()
+    if isinstance(cache, RedisCache):
+        return cache.get_stats()
+    elif isinstance(cache, InMemoryCache):
+        return {
+            "type": "memory",
+            "size": len(cache.cache),
+            "maxsize": cache.cache.maxsize,
+            "default_ttl": cache.default_ttl,
+        }
+    return {"type": "unknown"}
+
+
+class CacheHealthCheck:
+    """Health check for cache with detailed status."""
+    
+    def __init__(self):
+        """Initialize cache health check."""
+        pass
+    
+    def is_healthy(self) -> bool:
+        """Check if cache is healthy.
+        
+        Returns:
+            True if cache is operational
+        """
+        try:
+            cache = get_cache()
+            if isinstance(cache, RedisCache):
+                return cache.is_healthy()
+            # In-memory cache is always "healthy"
+            return True
+        except Exception:
+            return False
+    
+    def get_status(self) -> dict:
+        """Get detailed cache status.
+        
+        Returns:
+            Dictionary with health status
+        """
+        try:
+            cache = get_cache()
+            stats = get_cache_stats()
+            
+            return {
+                "healthy": self.is_healthy(),
+                "type": "redis" if isinstance(cache, RedisCache) else "memory",
+                "stats": stats,
+            }
+        except Exception as e:
+            return {
+                "healthy": False,
+                "error": str(e),
+            }

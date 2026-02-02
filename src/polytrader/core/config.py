@@ -80,9 +80,10 @@ class Settings(BaseSettings):
                 raise
 
     # Database Configuration
+    # SECURITY: No default - must be set via environment variable DATABASE_URL
     database_url: str = Field(
-        default="postgresql://polytrader:fuz64AUp64x5rAK0c12FLLz5UiqKPnsu74bJTeXK0B8=@localhost:5432/polytrader",
-        description="Database connection URL",
+        default="",
+        description="Database connection URL (required, set via DATABASE_URL env var)",
     )
 
     # Broker API Configuration
@@ -495,6 +496,31 @@ class Settings(BaseSettings):
         description="Signal staleness threshold in seconds (5 minutes default)",
     )
 
+    # Agent 08: Entry timing optimizer (ENTER/WAIT/SKIP) for paper and live trading
+    use_entry_timing_optimizer: bool = Field(
+        default=True,
+        description="Use EntryTimingOptimizer for timing decisions (Agent 08 time decay)",
+    )
+    # Agent 08: Optional threshold overrides (None = use EntryTimingOptimizer defaults)
+    agent_08_weak_signal_threshold: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Agent 08: weak signal cutoff (below this + near expiry -> SKIP)",
+    )
+    agent_08_near_expiry_hours: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=24.0,
+        description="Agent 08: hours to close below which near-expiry rules apply",
+    )
+    agent_08_strong_signal_early_enter: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Agent 08: signal >= this -> ENTER even before optimal window",
+    )
+
     circuit_breaker_failure_threshold: int = Field(
         default=5,
         description="Number of failures before circuit breaker opens",
@@ -539,6 +565,55 @@ class Settings(BaseSettings):
         ge=0.0,
         le=1.0,
         description="Minimum informed trading score for orderflow signals",
+    )
+
+    # New Trader Detection Configuration (Real-time via Polygon RPC)
+    trader_detection_enabled: bool = Field(
+        default=False,
+        description="Enable real-time new trader detection via Polygon WebSocket",
+    )
+    trader_detection_mode: str = Field(
+        default="polling",
+        description="Detection mode: 'polling' (MVP) or 'websocket' (real-time)",
+    )
+    polygon_wss_url: str = Field(
+        default="",
+        description="Polygon WebSocket RPC URL (e.g., wss://polygon-mainnet.g.alchemy.com/v2/YOUR_KEY)",
+    )
+    polygon_http_url: str = Field(
+        default="https://polygon-rpc.com",
+        description="Polygon HTTP RPC URL for fallback queries",
+    )
+    trader_detection_poll_interval_seconds: int = Field(
+        default=60,
+        ge=10,
+        le=300,
+        description="Poll interval for MVP mode (seconds)",
+    )
+    trader_detection_min_trade_usd: Decimal = Field(
+        default=Decimal("1000"),
+        ge=Decimal("100"),
+        description="Minimum trade size (USD) to detect",
+    )
+    trader_detection_high_value_usd: Decimal = Field(
+        default=Decimal("10000"),
+        ge=Decimal("1000"),
+        description="High-value threshold for immediate profiling (USD)",
+    )
+    trader_detection_min_win_rate: float = Field(
+        default=0.55,
+        ge=0.0,
+        le=1.0,
+        description="Minimum win rate to add trader to whale tracking",
+    )
+    # CTF Exchange contract addresses (Polymarket)
+    ctf_exchange_current: str = Field(
+        default="0xC5d563A36AE78145C45a50134d48A1215220f80a",
+        description="Current CTF Exchange contract (NegRisk multi-outcome)",
+    )
+    ctf_exchange_legacy: str = Field(
+        default="0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E",
+        description="Legacy CTF Exchange contract (binary markets)",
     )
 
     # Risk Management & Automation Configuration
@@ -756,6 +831,13 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_settings(self) -> "Settings":
         """Validate settings after initialization."""
+        # Validate database URL is provided (required)
+        if not self.database_url:
+            raise ConfigurationError(
+                "DATABASE_URL environment variable is required. "
+                "See .env.example for configuration template.",
+            )
+        
         # Validate broker credentials if live trading is enabled
         if self.enable_live_trading and not self.paper_trading:
             if not self.broker_api_key:

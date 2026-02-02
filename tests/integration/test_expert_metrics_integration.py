@@ -28,6 +28,13 @@ from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEs
 from polytrader.risk.polymarket.kelly.config import KellyConfig
 from polytrader.risk.polymarket.kelly.models import ActiveBet
 
+from tests.integration.conftest import requires_postgres_compatible_db
+
+
+# Skip all tests in this module if SQLite cannot handle the schema
+pytestmark = requires_postgres_compatible_db
+
+
 
 @pytest.fixture
 def database():

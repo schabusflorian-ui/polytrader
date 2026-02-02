@@ -10,7 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class MarketMetrics(BaseModel):
@@ -64,10 +64,4 @@ class MarketMetrics(BaseModel):
     resolution_confidence: Optional[Decimal] = Field(None, description="Confidence in predicted outcome")
     days_to_resolution: Optional[int] = Field(None, description="Days until market resolves")
 
-    class Config:
-        """Pydantic configuration."""
-        frozen = False  # Mutable for calculation updates
-        json_encoders = {
-            Decimal: str,
-            datetime: lambda v: v.isoformat(),
-        }
+    model_config = ConfigDict(frozen=False)

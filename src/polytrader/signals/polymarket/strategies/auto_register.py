@@ -180,8 +180,8 @@ def get_default_registry() -> StrategyRegistry:
     
     if _default_registry_instance is None:
         _default_registry_instance = StrategyRegistry()
-    
-    # Auto-register example strategies
+        
+        # Auto-register example strategies
         auto_register_strategies(_default_registry_instance, "polytrader.signals.polymarket.strategies.examples")
         
         # Auto-register Agent 5 strategies
@@ -189,7 +189,8 @@ def get_default_registry() -> StrategyRegistry:
             from polytrader.signals.polymarket.strategies.time_decay_strategy import TimeDecayStrategy
             from polytrader.signals.polymarket.strategies.temporal_pattern_strategy import TemporalPatternStrategy
             from polytrader.signals.polymarket.strategies.optimal_timing_strategy import OptimalTimingStrategy
-            
+            from polytrader.signals.polymarket.strategies.agent_05_enhanced import Agent05Enhanced
+
             _default_registry_instance.register(
                 TimeDecayStrategy,
                 default_config={
@@ -224,7 +225,187 @@ def get_default_registry() -> StrategyRegistry:
                 description="Optimal timing strategy using convergence models for entry/exit optimization",
                 tags=["timing", "optimization", "convergence", "agent05"],
             )
+
+            _default_registry_instance.register(
+                Agent05Enhanced,
+                default_config={
+                    "enable_smart_money": True,
+                    "enable_quality_filter": True,
+                    "enable_ensemble": True,
+                    "enable_calibration": True,
+                    "min_quality_score": 0.4,
+                },
+                description="Enhanced Agent 5 meta-strategy with smart money, quality filter, ensemble, and calibration",
+                tags=["timing", "agent05", "enhanced"],
+            )
         except Exception as e:
             logger.warning("agent05_registration_failed", error=str(e))
-    
+
+        # Auto-register Universa Tail Risk strategy (Agent 8)
+        try:
+            from polytrader.signals.polymarket.strategies.tail_risk_strategy import TailRiskOptionalityStrategy
+
+            _default_registry_instance.register(
+                TailRiskOptionalityStrategy,
+                default_config={
+                    "tail_probability_threshold": 0.10,
+                    "optionality_multiplier": 10.0,
+                    "min_time_to_close_hours": 24.0,
+                    "max_time_to_close_days": 90.0,
+                    "require_high_vol_regime": False,
+                    "max_time_exit_days": 60.0,
+                },
+                description="Universa-style tail risk optionality: small bets on low-probability outcomes with large payoffs",
+                tags=["tail-risk", "optionality", "universa", "agent08"],
+            )
+            # Conservative preset: only signal in high-vol regime (concentrate when optionality more likely mispriced)
+            _default_registry_instance.register(
+                TailRiskOptionalityStrategy,
+                name="tail_risk_optionality_conservative",
+                default_config={
+                    "name": "tail_risk_optionality_conservative",
+                    "tail_probability_threshold": 0.10,
+                    "optionality_multiplier": 10.0,
+                    "min_time_to_close_hours": 24.0,
+                    "max_time_to_close_days": 90.0,
+                    "require_high_vol_regime": True,
+                    "max_time_exit_days": 60.0,
+                },
+                description="Universa tail risk optionality (conservative): only in high-vol regime",
+                tags=["tail-risk", "optionality", "universa", "agent08", "conservative"],
+            )
+        except Exception as e:
+            logger.warning("tail_risk_registration_failed", error=str(e))
+
+        # Tail risk variants for paper trading comparison (Universa financing approaches)
+        try:
+            from polytrader.signals.polymarket.strategies.tail_risk_variants import (
+                TailRiskVolScaledStrategy,
+                FavoriteOverpricingStrategy,
+                TailRiskFinancedStrategy,
+            )
+
+            # Variant 1: Vol-scaled tail risk (reduce in calm, increase in stress)
+            _default_registry_instance.register(
+                TailRiskVolScaledStrategy,
+                default_config={
+                    "tail_probability_threshold": 0.10,
+                    "optionality_multiplier": 10.0,
+                    "low_vol_scale": 0.5,
+                    "high_vol_scale": 1.5,
+                    "max_time_exit_days": 60.0,
+                },
+                description="Tail risk with vol-regime position scaling (reduce bleed in calm, concentrate in stress)",
+                tags=["tail-risk", "optionality", "universa", "agent08", "vol-scaled", "paper-trading"],
+            )
+
+            # Variant 2: Favorite overpricing (income leg - buy underdog when favorite overpriced)
+            _default_registry_instance.register(
+                FavoriteOverpricingStrategy,
+                default_config={
+                    "favorite_overpricing_threshold": 0.88,
+                    "min_underdog_price": 0.05,
+                    "max_underdog_price": 0.20,
+                    "max_time_exit_days": 30.0,
+                },
+                description="Income strategy: buy underdog when favorite is overpriced (financing leg)",
+                tags=["income", "financing", "universa", "agent08", "favorite-overpricing", "paper-trading"],
+            )
+
+            # Variant 3: Financed tail risk (combined tail + financing)
+            _default_registry_instance.register(
+                TailRiskFinancedStrategy,
+                default_config={
+                    "tail_probability_threshold": 0.10,
+                    "optionality_multiplier": 10.0,
+                    "favorite_overpricing_threshold": 0.88,
+                    "min_underdog_price": 0.05,
+                    "max_underdog_price": 0.25,
+                    "max_time_exit_days_tail": 60.0,
+                    "max_time_exit_days_financing": 30.0,
+                },
+                description="Universa-style financed tail risk: tail bets + income from overpriced favorites",
+                tags=["tail-risk", "financing", "universa", "agent08", "self-financing", "paper-trading"],
+            )
+
+            logger.info("tail_risk_variants_registered", count=3)
+        except Exception as e:
+            logger.warning("tail_risk_variants_registration_failed", error=str(e))
+
+        # Technical Execution (Agent 10) - for paper trading and CLI
+        try:
+            from polytrader.signals.polymarket.strategies.register_technical_execution_strategies import (
+                register_technical_execution_strategies,
+            )
+            register_technical_execution_strategies(_default_registry_instance)
+        except Exception as e:
+            logger.warning("technical_execution_registration_failed", error=str(e))
+
+        # Market Efficiency (Agent 07) - paper trading and deploy_all_agents
+        try:
+            from polytrader.signals.polymarket.strategies.register_agent07_strategies import (
+                register_agent07_strategies,
+            )
+            register_agent07_strategies(_default_registry_instance)
+        except Exception as e:
+            logger.warning("agent07_registration_failed", error=str(e))
+
+        # Align with TradePlanner: register all agent strategy bundles for paper trading
+        try:
+            from polytrader.signals.polymarket.strategies.register_orderflow_strategy import (
+                register_orderflow_strategy,
+            )
+            register_orderflow_strategy(_default_registry_instance)
+        except Exception as e:
+            logger.warning("orderflow_registration_failed", error=str(e))
+        try:
+            from polytrader.signals.polymarket.strategies.register_value_hunter_strategies import (
+                register_value_hunter_strategies,
+            )
+            register_value_hunter_strategies(_default_registry_instance)
+        except Exception as e:
+            logger.warning("value_hunter_registration_failed", error=str(e))
+        try:
+            from polytrader.signals.polymarket.strategies.register_sentiment_strategies import (
+                register_sentiment_strategies,
+            )
+            register_sentiment_strategies(_default_registry_instance)
+        except Exception as e:
+            logger.warning("sentiment_registration_failed", error=str(e))
+        try:
+            from polytrader.signals.polymarket.strategies.register_arbitrage_strategies import (
+                register_arbitrage_strategies,
+            )
+            register_arbitrage_strategies(_default_registry_instance)
+        except Exception as e:
+            logger.warning("arbitrage_registration_failed", error=str(e))
+        try:
+            from polytrader.signals.polymarket.strategies.register_agent04_strategies import (
+                register_agent04_strategies,
+            )
+            register_agent04_strategies(_default_registry_instance)
+        except Exception as e:
+            logger.warning("agent04_registration_failed", error=str(e))
+        try:
+            from polytrader.signals.polymarket.strategies.register_agent06_strategies import (
+                register_agent06_strategies,
+            )
+            register_agent06_strategies(_default_registry_instance)
+        except Exception as e:
+            logger.warning("agent06_registration_failed", error=str(e))
+        try:
+            from polytrader.signals.polymarket.strategies.register_agent09_strategies import (
+                register_agent09_strategies,
+            )
+            register_agent09_strategies(_default_registry_instance)
+        except Exception as e:
+            logger.warning("agent09_registration_failed", error=str(e))
+        try:
+            from polytrader.signals.polymarket.strategies.register_microstructure_strategies import (
+                register_microstructure_strategies,
+            )
+            register_microstructure_strategies(_default_registry_instance)
+        except Exception as e:
+            logger.warning("microstructure_registration_failed", error=str(e))
+
     return _default_registry_instance

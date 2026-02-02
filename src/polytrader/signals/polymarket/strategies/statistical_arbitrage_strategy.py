@@ -35,6 +35,7 @@ from polytrader.signals.polymarket.strategies.volatility_regime_detector import 
 from polytrader.signals.polymarket.strategies.dynamic_arbitrage_detector import (
     DynamicArbitrageDetector,
 )
+from polytrader.risk.polymarket.edge_decay_model import EdgeDecayModel
 
 # Professional enhancement: Microstructure signals
 try:
@@ -105,6 +106,8 @@ class StatisticalArbitrageStrategy(BaseStrategy):
         
         # Professional enhancement: Microstructure signals integration
         self.orderbook_analyzer = OrderbookAnalyzer() if ORDERBOOK_AVAILABLE else None
+        # Centralized edge-decay risk controls (single source of truth)
+        self._edge_decay_model = EdgeDecayModel()
 
     @property
     def name(self) -> str:
@@ -496,87 +499,77 @@ class StatisticalArbitrageStrategy(BaseStrategy):
         entry_price: Decimal,
     ) -> list[RiskControl]:
         """Define risk controls for statistical arbitrage positions.
-        
-        PROFESSIONAL ENHANCEMENT: Dynamic risk controls based on urgency and edge decay.
-        
-        Args:
-            signal: Trading signal that opened the position.
-            position_id: Position ID.
-            entry_price: Entry price.
-        
-        Returns:
-            List of risk controls for this position.
+
+        Uses EdgeDecayModel for type-consistent, volatility-adjusted stops and exits.
         """
-        # Get urgency from signal metadata
-        urgency = signal.metadata.get("urgency", "MEDIUM") if signal.metadata else "MEDIUM"
-        
-        # Get entry edge (deviation) from signal metadata
-        deviation = Decimal(signal.metadata.get("deviation", "0.02")) if signal.metadata else Decimal("0.02")
-        
-        # PROFESSIONAL ENHANCEMENT: Dynamic stops based on edge and urgency
-        # Fast-decaying opportunities = tight stops, quick exit
-        # Stable opportunities = wider stops, longer hold
-        
-        if urgency == "HIGH":
-            # Fast-decaying edge (microstructure-driven)
-            stop_loss_pct = max(deviation * Decimal("0.2"), Decimal("0.003"))  # 20% of edge or 0.3% min
-            take_profit_pct = deviation * Decimal("0.8")  # 80% of edge
-            time_exit_minutes = 2  # 2 minutes
-            
-        elif urgency == "MEDIUM":
-            # Medium-decaying edge (statistical arbitrage)
-            stop_loss_pct = max(deviation * Decimal("0.4"), Decimal("0.010"))  # 40% of edge or 1.0% min
-            take_profit_pct = deviation * Decimal("1.2")  # 120% of edge
-            time_exit_minutes = 10  # 10 minutes
-            
-        else:  # LOW
-            # Slow-decaying edge (correlation arbitrage)
-            stop_loss_pct = max(deviation * Decimal("0.6"), Decimal("0.025"))  # 60% of edge or 2.5% min
-            take_profit_pct = deviation * Decimal("1.5")  # 150% of edge
-            time_exit_minutes = 60  # 1 hour
-        
-        logger.debug(
-            "dynamic_risk_controls_calculated",
-            market_id=signal.market_id,
-            urgency=urgency,
-            entry_edge=str(deviation),
-            stop_loss_pct=str(stop_loss_pct),
-            take_profit_pct=str(take_profit_pct),
-            time_exit_minutes=time_exit_minutes,
+        entry_edge = (
+            Decimal(str(signal.metadata.get("deviation", "0.02")))
+            if signal.metadata
+            else Decimal("0.02")
         )
-        
-        return [
-            # Dynamic stop-loss
+        market_volatility = None
+        if signal.metadata and signal.metadata.get("market_volatility") is not None:
+            market_volatility = Decimal(str(signal.metadata["market_volatility"]))
+
+        controls = self._edge_decay_model.calculate_optimal_risk_controls(
+            arbitrage_type="statistical",
+            entry_edge=entry_edge,
+            market_volatility=market_volatility,
+            signal_metadata=signal.metadata,
+        )
+
+        result = [
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.STOP_LOSS,
-                trigger_pnl_pct=-stop_loss_pct,
+                trigger_pnl_pct=-float(controls.stop_loss_pct),
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
             ),
-            # Dynamic take profit
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TAKE_PROFIT,
-                trigger_pnl_pct=take_profit_pct,
+                trigger_pnl_pct=float(controls.take_profit_pct),
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
             ),
-            # Dynamic time-based exit
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(minutes=time_exit_minutes),
+                time_based_exit_at=controls.time_exit_at,
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
             ),
         ]
+        if controls.trailing_stop_pct is not None:
+            result.append(
+                RiskControl(
+                    control_id=str(uuid.uuid4()),
+                    position_id=position_id,
+                    market_id=signal.market_id,
+                    outcome_id=signal.outcome_id,
+                    control_type=RiskControlType.TRAILING_STOP,
+                    trigger_pnl_pct=-float(controls.trailing_stop_pct),
+                    status=RiskControlStatus.ACTIVE,
+                    created_at=datetime.utcnow(),
+                )
+            )
+        logger.debug(
+            "edge_decay_risk_controls_applied",
+            market_id=signal.market_id,
+            arbitrage_type="statistical",
+            entry_edge=str(entry_edge),
+            stop_loss_pct=str(controls.stop_loss_pct),
+            take_profit_pct=str(controls.take_profit_pct),
+            urgency=controls.urgency,
+        )
+        return result

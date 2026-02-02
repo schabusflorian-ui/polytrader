@@ -189,3 +189,14 @@ class KellyConfig:
     
     high_correlation_threshold: float = 0.7
     """Threshold for considering positions highly correlated."""
+
+    use_efficiency_aware_sizing: bool = False
+    """Scale Kelly (or max fraction) by Agent 07 priority when present. Toggle for experiments."""
+
+    # Universa tail-risk strategy caps (B1/B2): limit capital and count for tail_risk_optionality*
+    max_tail_capital_pct: float = 0.10
+    """Max fraction of equity in tail-risk optionality strategies (default 10%). 0 = no cap."""
+    max_tail_positions: int = 20
+    """Max number of open positions from tail-risk optionality strategies (default 20). 0 = no cap."""
+    max_tail_position_pct: float = 0.02
+    """Max fraction of equity per single tail position (default 2%). 0 = no per-position cap."""

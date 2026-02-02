@@ -1,0 +1,75 @@
+{
+  "tournament_id": "20260202_182506",
+  "run_date": "2026-02-02T18:27:22.484971",
+  "start_date": "2026-01-24T00:00:00",
+  "end_date": "2026-01-25T00:00:00",
+  "initial_capital": 10000,
+  "strategies_entered": 5,
+  "strategies_completed": 4,
+  "strategies_failed": 1,
+  "total_run_time_seconds": 135.6,
+  "leaderboard": [
+    {
+      "strategy_name": "orderflow_strategy",
+      "sharpe_ratio": 0.0,
+      "total_return_pct": 0.0,
+      "max_drawdown_pct": 0.0,
+      "win_rate": 0.0,
+      "total_trades": 0,
+      "profit_factor": 0.0,
+      "sortino_ratio": 0.0,
+      "composite_score": 0.2,
+      "run_time_seconds": 27.7,
+      "error": null
+    },
+    {
+      "strategy_name": "spread_capture_strategy",
+      "sharpe_ratio": 0.0,
+      "total_return_pct": 0.0,
+      "max_drawdown_pct": 0.0,
+      "win_rate": 0.0,
+      "total_trades": 0,
+      "profit_factor": 0.0,
+      "sortino_ratio": 0.0,
+      "composite_score": 0.2,
+      "run_time_seconds": 33.8,
+      "error": null
+    },
+    {
+      "strategy_name": "value_based_market_selection",
+      "sharpe_ratio": 0.0,
+      "total_return_pct": 0.0,
+      "max_drawdown_pct": 0.0,
+      "win_rate": 0.0,
+      "total_trades": 0,
+      "profit_factor": 0.0,
+      "sortino_ratio": 0.0,
+      "composite_score": 0.2,
+      "run_time_seconds": 43.3,
+      "error": null
+    },
+    {
+      "strategy_name": "statistical_arbitrage",
+      "sharpe_ratio": 0.0,
+      "total_return_pct": 0.0,
+      "max_drawdown_pct": 0.0,
+      "win_rate": 0.0,
+      "total_trades": 0,
+      "profit_factor": 0.0,
+      "sortino_ratio": 0.0,
+      "composite_score": 0.2,
+      "run_time_seconds": 30.7,
+      "error": null
+    }
+  ],
+  "top_3": [
+    "orderflow_strategy",
+    "spread_capture_strategy",
+    "value_based_market_selection"
+  ],
+  "bottom_3": [
+    "spread_capture_strategy",
+    "value_based_market_selection",
+    "statistical_arbitrage"
+  ]
+}

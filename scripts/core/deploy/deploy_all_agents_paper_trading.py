@@ -355,17 +355,27 @@ class PaperTradingOrchestrator:
                         if not getattr(market_data, "latest_price", None) and mock_market.outcomes:
                             market_data.latest_price = float(mock_market.outcomes[0].get("price", 0.5))
                         
-                        # PHASE 1 FIX: Load OHLCV for timing (Agent 05) and technical (Agent 10) strategies
+                        # PHASE 1 FIX: Load OHLCV for timing (Agent 05) and technical (Agent 10) strategies.
+                        # Repository requires both market_id and outcome_id to return bars.
                         try:
                             import pandas as pd
                             from polytrader.data.storage.repositories.ohlcv_repository import OHLCVBarRepository
-                            
+                            from polytrader.core.types import Timeframe
+
+                            primary_outcome_id = None
+                            if mock_market.outcomes:
+                                # Use first outcome's id (CLOB token id / outcome id in DB)
+                                primary_outcome_id = str(mock_market.outcomes[0].get("id", "")) if isinstance(mock_market.outcomes[0], dict) else str(getattr(mock_market.outcomes[0], "id", ""))
                             with self.database.session() as session:
                                 ohlcv_repo = OHLCVBarRepository(session)
-                                recent_bars = ohlcv_repo.get_recent(
-                                    market_id=mock_market.id,
-                                    limit=100
-                                )
+                                recent_bars = []
+                                if primary_outcome_id:
+                                    recent_bars = ohlcv_repo.get_recent(
+                                        market_id=mock_market.id,
+                                        outcome_id=primary_outcome_id,
+                                        timeframe=Timeframe.HOUR_1,
+                                        limit=100,
+                                    )
                             if recent_bars:
                                 # Strategies expect a DataFrame with timestamp, open, high, low, close, volume
                                 rows = []
@@ -386,6 +396,15 @@ class PaperTradingOrchestrator:
                                     market_data.ohlcv = pd.DataFrame(rows).sort_values("timestamp").reset_index(drop=True)
                                     market_data.ohlcv_bars = ohlcv_bars_list
                                     market_data.latest_price = float(rows[-1]["close"])
+                            else:
+                                # Fallback: minimal OHLCV from current outcome price so strategies see "some" data.
+                                # Strategies that need many bars will still no_signal; avoids all failing on None.
+                                latest = float(getattr(market_data, "latest_price", 0.5) or 0.5)
+                                ts = datetime.utcnow()
+                                bar = type("Bar", (), {"timestamp": ts, "open": latest, "high": latest, "low": latest, "close": latest, "volume": 0.0})()
+                                market_data.ohlcv = pd.DataFrame([{"timestamp": ts, "open": latest, "high": latest, "low": latest, "close": latest, "volume": 0.0}])
+                                market_data.ohlcv_bars = [bar]
+                                market_data.latest_price = latest
                         except Exception as e:
                             pass
                         

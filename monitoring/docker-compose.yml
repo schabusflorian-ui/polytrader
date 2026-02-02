@@ -50,6 +50,8 @@ services:
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml
+      - ../grafana/provisioning/dashboards/dashboard.yml:/etc/grafana/provisioning/dashboards/dashboard.yml
+      - ../grafana/dashboards:/etc/grafana/provisioning/dashboards
     restart: unless-stopped
     networks:
       - polytrader-monitoring

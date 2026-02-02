@@ -1,0 +1,11 @@
+parameter_insights:
+- date: '2026-01-26'
+  strategy: ValueBasedMarketSelection
+  parameter: min_liquidity
+  insight: Default min_liquidity=10 filters out 95.8% of historical markets. For backtesting
+    with sparse data, may need to lower threshold or filter markets beforehand.
+  evidence:
+    markets_passing_liquidity_check: 10233
+    markets_failing_liquidity_check: 236319
+  recommendation: Either lower min_liquidity for backtesting or pre-filter to markets
+    with complete data

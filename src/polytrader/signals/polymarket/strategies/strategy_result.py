@@ -106,3 +106,41 @@ class StrategyResult:
             metadata=metadata or {},
             timestamp=datetime.utcnow(),
         )
+    
+    @classmethod
+    def with_signals(
+        cls,
+        signals: list[Signal],
+        confidence: Optional[float] = None,
+        market_conditions: Optional[dict[str, Any]] = None,
+        metadata: Optional[dict[str, Any]] = None,
+        strategy_name: str = "unknown",
+    ) -> "StrategyResult":
+        """Create a StrategyResult with signals.
+        
+        Convenience method for strategies to return a result with signals.
+        
+        Args:
+            signals: List of signals generated.
+            confidence: Optional confidence score (defaults to average signal strength).
+            market_conditions: Optional market conditions dict.
+            metadata: Optional metadata to include.
+            strategy_name: Name of the strategy.
+        
+        Returns:
+            StrategyResult with signals.
+        """
+        # Calculate confidence from signal strengths if not provided
+        if confidence is None and signals:
+            confidence = sum(s.strength for s in signals) / len(signals)
+        elif confidence is None:
+            confidence = 0.0
+        
+        return cls(
+            strategy_name=strategy_name,
+            signals=signals,
+            confidence=confidence,
+            market_conditions=market_conditions or {},
+            metadata=metadata or {},
+            timestamp=datetime.utcnow(),
+        )

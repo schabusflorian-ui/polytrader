@@ -19,7 +19,7 @@ Example opportunities:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -34,6 +34,7 @@ from polytrader.signals.polymarket.strategies.strategy_result import StrategyRes
 from polytrader.signals.polymarket.market_relationship_graph import (
     MarketRelationshipGraph,
 )
+from polytrader.risk.polymarket.edge_decay_model import EdgeDecayModel
 
 logger = get_logger(__name__)
 
@@ -92,6 +93,7 @@ class TriangularArbitrageStrategy(BaseStrategy):
         self.max_markets_per_cluster = max_markets_per_cluster
         self.min_confidence_for_logical = min_confidence_for_logical
         self.relationship_graph = MarketRelationshipGraph()
+        self._edge_decay_model = EdgeDecayModel()
     
     @property
     def name(self) -> str:
@@ -336,52 +338,77 @@ class TriangularArbitrageStrategy(BaseStrategy):
     ) -> list[RiskControl]:
         """
         Define risk controls for triangular arbitrage positions.
-        
-        Triangular arbitrage is medium-term with wider stops.
-        
-        Args:
-            signal: Trading signal.
-            position_id: Position ID.
-            entry_price: Entry price.
-        
-        Returns:
-            List of risk controls.
+
+        Uses EdgeDecayModel for type-consistent, volatility-adjusted stops and exits.
         """
-        # Get edge from signal metadata
-        edge = Decimal(str(signal.metadata.get("edge", "0.03"))) if signal.metadata else Decimal("0.03")
-        
-        return [
-            # Wider stop for triangular arbitrage (60% of edge)
+        entry_edge = (
+            Decimal(str(signal.metadata.get("edge", "0.03")))
+            if signal.metadata
+            else Decimal("0.03")
+        )
+        market_volatility = None
+        if signal.metadata and signal.metadata.get("market_volatility") is not None:
+            market_volatility = Decimal(str(signal.metadata["market_volatility"]))
+
+        controls = self._edge_decay_model.calculate_optimal_risk_controls(
+            arbitrage_type="triangular",
+            entry_edge=entry_edge,
+            market_volatility=market_volatility,
+            signal_metadata=signal.metadata,
+        )
+
+        result = [
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.STOP_LOSS,
-                trigger_pnl_pct=max(edge * Decimal("0.6"), Decimal("0.025")),  # 60% of edge or 2.5% min
+                trigger_pnl_pct=-float(controls.stop_loss_pct),
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
             ),
-            # Take profit at 150% of edge
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TAKE_PROFIT,
-                trigger_pnl_pct=edge * Decimal("1.5"),
+                trigger_pnl_pct=float(controls.take_profit_pct),
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
             ),
-            # Longer time exit (24 hours)
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(hours=24),
+                time_based_exit_at=controls.time_exit_at,
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
             ),
         ]
+        if controls.trailing_stop_pct is not None:
+            result.append(
+                RiskControl(
+                    control_id=str(uuid.uuid4()),
+                    position_id=position_id,
+                    market_id=signal.market_id,
+                    outcome_id=signal.outcome_id,
+                    control_type=RiskControlType.TRAILING_STOP,
+                    trigger_pnl_pct=-float(controls.trailing_stop_pct),
+                    status=RiskControlStatus.ACTIVE,
+                    created_at=datetime.utcnow(),
+                )
+            )
+        logger.debug(
+            "edge_decay_risk_controls_applied",
+            market_id=signal.market_id,
+            arbitrage_type="triangular",
+            entry_edge=str(entry_edge),
+            stop_loss_pct=str(controls.stop_loss_pct),
+            take_profit_pct=str(controls.take_profit_pct),
+            urgency=controls.urgency,
+        )
+        return result

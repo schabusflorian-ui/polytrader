@@ -42,6 +42,25 @@ from polytrader.signals.polymarket.strategies.temporal_pattern_strategy import (
 from polytrader.signals.polymarket.strategies.optimal_timing_strategy import (
     OptimalTimingStrategy,
 )
+from polytrader.signals.polymarket.strategies.tail_risk_strategy import (
+    TailRiskOptionalityStrategy,
+)
+from polytrader.signals.polymarket.strategies.technical_pattern_strategy import (
+    TechnicalPatternStrategy,
+)
+from polytrader.signals.polymarket.strategies.register_technical_execution_strategies import (
+    register_technical_execution_strategies,
+)
+from polytrader.signals.polymarket.strategies.sum_of_prob_arbitrage_strategy import (
+    SumOfProbArbitrageStrategy,
+    SumOfProbArbitrageScanner,
+)
+from polytrader.signals.polymarket.strategies.convergence_calibration import (
+    ConvergenceCalibrator,
+    ConvergenceProfile,
+    MarketCategory,
+    get_calibrator,
+)
 
 __all__ = [
     "BaseStrategy",
@@ -58,10 +77,20 @@ __all__ = [
     "TimeDecayStrategy",
     "TemporalPatternStrategy",
     "OptimalTimingStrategy",
+    "TailRiskOptionalityStrategy",
+    "TechnicalPatternStrategy",
     "register_agent04_strategies",
+    "register_technical_execution_strategies",
     "auto_register_strategies",
     "register_strategy_from_class",
     "get_default_registry",
+    # New strategy enhancements
+    "SumOfProbArbitrageStrategy",
+    "SumOfProbArbitrageScanner",
+    "ConvergenceCalibrator",
+    "ConvergenceProfile",
+    "MarketCategory",
+    "get_calibrator",
 ]
 
 # Auto-register Agent 5 strategies on module import

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, Sequence
 import uuid
 
 import pandas as pd
@@ -21,6 +21,10 @@ from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
+from polytrader.signals.polymarket.strategies.adaptive_parameters import (
+    AdaptiveParameterOptimizer,
+    MarketRegime,
+)
 
 logger = get_logger(__name__)
 
@@ -62,9 +66,12 @@ class ContrarianStrategy(BaseStrategy):
         require_rsi_confirmation: bool = True,
         min_liquidity: Decimal = Decimal("5000"),
         lookback_bars: int = 50,  # Need history for RSI
+        blocked_categories: Optional[Sequence[str]] = ("sports",),
+        allowed_categories: Optional[Sequence[str]] = (),
+        use_regime_filter: bool = True,
     ):
         """Initialize contrarian strategy.
-        
+
         Args:
             extreme_threshold_high: High probability threshold (0-1).
             extreme_threshold_low: Low probability threshold (0-1).
@@ -74,9 +81,12 @@ class ContrarianStrategy(BaseStrategy):
             require_rsi_confirmation: Require RSI to confirm extreme.
             min_liquidity: Minimum market liquidity.
             lookback_bars: Minimum bars needed for RSI.
+            blocked_categories: Market categories to skip (e.g. sports).
+            allowed_categories: If non-empty, only trade these categories.
+            use_regime_filter: Skip or down-weight trending regimes.
         """
         super().__init__()
-        
+
         self.extreme_threshold_high = extreme_threshold_high
         self.extreme_threshold_low = extreme_threshold_low
         self.rsi_period = rsi_period
@@ -85,6 +95,10 @@ class ContrarianStrategy(BaseStrategy):
         self.require_rsi_confirmation = require_rsi_confirmation
         self.min_liquidity = min_liquidity
         self.lookback_bars = lookback_bars
+        self.blocked_categories = tuple(blocked_categories or ())
+        self.allowed_categories = tuple(allowed_categories or ())
+        self.use_regime_filter = use_regime_filter
+        self._param_optimizer = AdaptiveParameterOptimizer() if use_regime_filter else None
 
     @property
     def name(self) -> str:
@@ -119,14 +133,41 @@ class ContrarianStrategy(BaseStrategy):
         # Check minimum liquidity
         if market.liquidity and market.liquidity < self.min_liquidity:
             return self._empty_result("insufficient_liquidity")
-        
+
+        # Category filter (ex-ante: contrarian works better in politics/entertainment)
+        category = getattr(market, "category", None) or ""
+        if self.blocked_categories and category and category.lower() in (c.lower() for c in self.blocked_categories):
+            return self._empty_result("category_excluded", metadata={"category": str(category)})
+        if self.allowed_categories and category and category.lower() not in (c.lower() for c in self.allowed_categories):
+            return self._empty_result("category_excluded", metadata={"category": str(category)})
+
         # Need OHLCV data for RSI
         if market_data.ohlcv is None or len(market_data.ohlcv) == 0:
             return self._empty_result("no_ohlcv_data")
         
         if "close" not in market_data.ohlcv.columns:
             return self._empty_result("no_close_prices")
-        
+
+        # Regime filter: skip or down-weight trending (contrarian loses in trends)
+        regime = None
+        regime_boost = 1.0
+        if self._param_optimizer and market_data.ohlcv is not None and len(market_data.ohlcv) >= 10:
+            params = self._param_optimizer.get_optimal_parameters_from_df(
+                self.name, market_data.ohlcv, market
+            )
+            regime = params.regime
+            if regime in (MarketRegime.TRENDING_UP, MarketRegime.TRENDING_DOWN):
+                return self._empty_result(
+                    "trending_regime",
+                    metadata={"regime": regime.value if regime else "unknown"},
+                )
+            if regime == MarketRegime.MEAN_REVERTING or regime == MarketRegime.CHOPPY:
+                regime_boost = 1.0
+            elif regime == MarketRegime.HIGH_VOLATILITY:
+                regime_boost = 0.5
+            else:
+                regime_boost = 0.8
+
         # Get primary outcome
         outcome = market_data.all_outcomes[0]
         
@@ -199,7 +240,8 @@ class ContrarianStrategy(BaseStrategy):
         
         # Boost confidence based on strength
         confidence = min(1.0, confidence + (strength * 0.2))
-        
+        confidence = confidence * regime_boost
+
         # Optional: Check external sentiment for additional confirmation
         external_boost = self._check_external_sentiment(
             market_data,
@@ -207,7 +249,13 @@ class ContrarianStrategy(BaseStrategy):
         )
         if external_boost:
             confidence = min(1.0, confidence * 1.15)
-        
+
+        # Category boost for priority (politics/entertainment = 1.0, crypto = 0.8, other = 0.6)
+        cat = (category or "").lower()
+        category_boost = 1.0 if cat in ("politics", "entertainment") else 0.8 if cat == "crypto" else 0.6
+        priority = min(1.0, max(0.0, confidence * category_boost * regime_boost))
+        edge_estimate = min(0.25, abs(deviation) / 0.20 * 0.5) if deviation else 0.1
+
         # Build metadata (convert all to strings for Pydantic)
         metadata = {
             "current_price": str(current_price),
@@ -217,8 +265,11 @@ class ContrarianStrategy(BaseStrategy):
             "rsi": str(float(rsi_value)) if rsi_value else "None",
             "rsi_confirms": str(rsi_confirms),
             "external_boost": str(external_boost),
+            "priority": str(round(priority, 4)),
+            "regime": regime.value if regime else "unknown",
+            "edge_estimate_for_sizing": str(round(edge_estimate, 4)),
         }
-        
+
         # Create signal
         signal = Signal(
             market_id=market.id,
@@ -356,85 +407,75 @@ class ContrarianStrategy(BaseStrategy):
         position_id: str,
         entry_price: Decimal,
     ) -> list[RiskControl]:
-        """Define risk controls for contrarian positions.
-        
+        """Define risk controls for contrarian positions (regime-aware).
+
         Contrarian strategies need:
         - Wider stop-loss (extremes can extend)
         - Large take-profit (full reversal target)
-        - Trailing stop (protect profits)
-        - Time exit (don't hold forever)
-        
-        Args:
-            signal: Trading signal.
-            position_id: Position ID.
-            entry_price: Entry price.
-        
-        Returns:
-            List of risk controls.
+        - Regime-aware: tighter in high vol, wider in mean-reverting.
         """
+        regime_str = (getattr(signal, "metadata", None) or {}).get("regime", "unknown")
+        if regime_str == "high_volatility":
+            stop_pct = -0.08
+            take_profit_pct = 0.25
+            max_days = 5
+        elif regime_str in ("mean_reverting", "choppy"):
+            stop_pct = -0.12
+            take_profit_pct = 0.35
+            max_days = 7
+        elif regime_str in ("trending_up", "trending_down"):
+            stop_pct = -0.10
+            take_profit_pct = 0.20
+            max_days = 3
+        else:
+            stop_pct = -0.10
+            take_profit_pct = 0.30
+            max_days = 7
+
         return [
-            # 1. Stop-loss at -15% (contrarian needs room for wrong timing)
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.STOP_LOSS,
-                trigger_pnl_pct=-0.15,
+                trigger_pnl_pct=stop_pct,
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
-                metadata={
-                    "strategy": self.name,
-                    "rationale": "contrarian_needs_room_for_timing",
-                },
+                metadata={"strategy": self.name, "regime": regime_str},
             ),
-            
-            # 2. Take-profit at +40% (target full reversal)
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TAKE_PROFIT,
-                trigger_pnl_pct=0.40,
+                trigger_pnl_pct=take_profit_pct,
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
-                metadata={
-                    "strategy": self.name,
-                    "rationale": "capture_full_reversal",
-                },
+                metadata={"strategy": self.name, "regime": regime_str},
             ),
-            
-            # 3. Trailing stop at 20% from peak (protect profits once moving)
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TRAILING_STOP,
-                trigger_price=entry_price * Decimal("0.80"),  # Initial trailing price
-                trailing_distance=entry_price * Decimal("0.20"),  # 20% trailing distance
+                trigger_price=entry_price * Decimal("0.80"),
+                trailing_distance=entry_price * Decimal("0.20"),
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
-                metadata={
-                    "strategy": self.name,
-                    "rationale": "protect_profits_in_reversal",
-                },
+                metadata={"strategy": self.name},
             ),
-            
-            # 4. Time-based exit at 7 days (contrarian can take time)
             RiskControl(
                 control_id=str(uuid.uuid4()),
                 position_id=position_id,
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(days=7),
+                time_based_exit_at=datetime.utcnow() + timedelta(days=max_days),
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
-                metadata={
-                    "strategy": self.name,
-                    "rationale": "reversals_take_time_but_not_forever",
-                },
+                metadata={"strategy": self.name, "regime": regime_str},
             ),
         ]

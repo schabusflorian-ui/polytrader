@@ -59,6 +59,9 @@ class ActiveBet:
     category: Optional[str] = None
     """Market category for correlation estimation."""
     
+    strategy_name: Optional[str] = None
+    """Strategy/source that generated this bet (e.g. tail_risk_optionality). Used for strategy-level caps."""
+    
     edge_estimate: Optional["EdgeEstimate"] = None
     """Edge estimate from Agent 10 (if available)."""
     

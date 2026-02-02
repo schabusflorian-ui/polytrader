@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 @dataclass
@@ -189,10 +189,4 @@ class DisputeOutcomePrediction(BaseModel):
     evidence_quality_for: float = Field(default=0.5, ge=0.0, le=1.0)
     evidence_quality_against: float = Field(default=0.5, ge=0.0, le=1.0)
 
-    class Config:
-        """Pydantic config."""
-
-        json_encoders = {
-            datetime: lambda v: v.isoformat(),
-            Decimal: lambda v: str(v),
-        }
+    model_config = ConfigDict()

@@ -1,0 +1,153 @@
+# Polytrader Central Knowledge Base
+# Aggregates PROVEN learnings across all agents
+# Only add findings with high confidence and replication
+
+last_updated: "2026-01-21"
+
+# =============================================================================
+# Agent 01: Value Hunter
+# =============================================================================
+agent_01_value:
+  status: "active"
+  last_session: null
+  
+  proven_edges: []
+  # Example format:
+  # - edge: "Politics category mispricing"
+  #   confidence: "high"
+  #   sharpe_contribution: 0.3
+  #   validated_on: "2026-01-21"
+  
+  recommended_parameters:
+    ValueBasedMarketSelection:
+      margin_of_safety: 0.15  # Default, update after optimization
+      min_edge_threshold: 0.02
+      min_confidence: 0.2
+      min_liquidity: 500
+    MeanReversionValueStrategy:
+      min_deviation_zscore: 2.0
+      mean_reversion_pct: 0.8
+    MomentumValueStrategy:
+      lookback_period: 15
+    TimeDecayValueStrategy:
+      hours_before_close: 24
+    ClearWinDetection:
+      min_certainty: 0.75
+      
+  category_insights:
+    best_categories: []
+    worst_categories: []
+    category_specific_params: {}
+    
+  regime_insights:
+    regime_sensitive: null  # true/false after testing
+    regime_adjustments: {}
+    
+  current_performance:
+    overall_sharpe: null
+    last_30_day_return: null
+    max_drawdown: null
+    last_updated: null
+    
+  open_questions:
+    - "What is optimal margin_of_safety by regime?"
+    - "Are there time-of-day patterns in mispricing?"
+    - "Which categories have most exploitable edges?"
+
+# =============================================================================
+# Agent 02: Sentiment Trader
+# =============================================================================
+agent_02_sentiment:
+  status: "pending"
+  last_session: null
+  proven_edges: []
+  recommended_parameters: {}
+  current_performance: {}
+  open_questions: []
+
+# =============================================================================
+# Agent 03: Arbitrage Specialist
+# =============================================================================
+agent_03_arbitrage:
+  status: "pending"
+  last_session: null
+  proven_edges: []
+  recommended_parameters: {}
+  current_performance: {}
+  open_questions: []
+
+# =============================================================================
+# Agent 04: Information Edge
+# =============================================================================
+agent_04_information:
+  status: "pending"
+  last_session: null
+  proven_edges: []
+  recommended_parameters: {}
+  current_performance: {}
+  open_questions: []
+
+# =============================================================================
+# Agent 05: Timing Master
+# =============================================================================
+agent_05_timing:
+  status: "pending"
+  last_session: null
+  proven_edges: []
+  recommended_parameters: {}
+  current_performance: {}
+  open_questions: []
+
+# =============================================================================
+# Agent 06: Market Maker
+# =============================================================================
+agent_06_marketmaker:
+  status: "pending"
+  last_session: null
+  proven_edges: []
+  recommended_parameters: {}
+  current_performance: {}
+  open_questions: []
+
+# =============================================================================
+# Cross-Agent Insights
+# =============================================================================
+cross_agent_insights:
+  synergies: []
+  # Example:
+  # - agents: ["agent_01", "agent_04"]
+  #   insight: "Smart money signals improve value strategy entries"
+  #   evidence: "Combining signals increased Sharpe from 1.2 to 1.5"
+  
+  conflicts: []
+  # Example:
+  # - agents: ["agent_01", "agent_02"]
+  #   conflict: "Value and sentiment often give opposite signals"
+  #   resolution: "Use regime to determine which to follow"
+
+# =============================================================================
+# Global Learnings
+# =============================================================================
+global_learnings:
+  market_characteristics:
+    - "Polymarket liquidity is concentrated in top 20% of markets"
+    - "Politics markets have highest prediction accuracy"
+    - "Crypto markets have highest volatility"
+    
+  execution_realities:
+    typical_slippage_pct: 0.5
+    typical_fees_pct: 2.5
+    breakeven_edge_estimate: 3.0  # Minimum edge to overcome costs
+    
+  temporal_patterns: []
+  
+  regime_definitions:
+    calm:
+      volatility_threshold: 0.02
+      description: "Normal market conditions"
+    volatile:
+      volatility_threshold: 0.05
+      description: "Elevated volatility, wider spreads"
+    crisis:
+      volatility_threshold: 0.10
+      description: "Extreme conditions, potential liquidity issues"

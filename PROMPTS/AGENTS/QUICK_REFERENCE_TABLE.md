@@ -2,7 +2,7 @@
 
 **Complete overview of all 11 agent prompts for Polytrader**
 
-Last updated: 2026-01-17
+Last updated: 2026-01-29
 
 ---
 
@@ -18,6 +18,7 @@ Last updated: 2026-01-17
 | 06 | Order Book Intelligence | 🟡 MEDIUM | 1 week | Week 8-11 | 10-20% alpha improvement |
 | 07 | Market Efficiency Scoring | 🟡 MEDIUM | 1 week | Week 8-11 | Avoid bot-dominated markets |
 | 08 | Time Decay Strategy | 🟡 MEDIUM | 1 week | Week 8-11 | Better entry/exit timing |
+| 08 (Universa) | Universa Tail Risk | — | — | — | Agent name in code: `universa_tail_risk` (distinct from `agent_08` = Time Decay) |
 | 09 | Trader Intelligence | 🟢 LOW | 1 week | Week 11+ | Copy informed traders |
 | 14 | Factor Analysis Framework | 🟢 LOW | 1-2 weeks | Optional | Risk attribution (exploratory) |
 | 16 | Adaptive Regime Detection | 🟢 LOW | 1-2 weeks | Optional | Adaptive trading (exploratory) |
@@ -131,7 +132,7 @@ Agent 16 (Regimes) ──→ Adaptive Strategy Selection
 ### Phase 4: Alpha Generation (Weeks 8-11, Optional)
 6. Agent 06: Order Book Intelligence
 7. Agent 07: Market Efficiency Scoring
-8. Agent 08: Time Decay Strategy
+8. ✅ Agent 08: Time Decay Strategy *(EntryTimingOptimizer + TradePlanner integration)*
 9. Agent 09: Trader Intelligence
 
 **Gate**: Only proceed if Phase 1-3 show strong results

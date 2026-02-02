@@ -119,17 +119,23 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
         # Check liquidity
         if market.liquidity < self.min_liquidity:
             return StrategyResult(
+                strategy_name=self.name,
                 signals=[],
                 confidence=0.0,
-                metadata={"reason": "insufficient_liquidity"}
+                market_conditions={},
+                metadata={"reason": "insufficient_liquidity"},
+                timestamp=datetime.utcnow(),
             )
         
         # Require OHLCV data
         if not market_data.ohlcv or len(market_data.ohlcv) < self.lookback_period + 10:
             return StrategyResult(
+                strategy_name=self.name,
                 signals=[],
                 confidence=0.0,
-                metadata={"reason": "insufficient_data"}
+                market_conditions={},
+                metadata={"reason": "insufficient_data"},
+                timestamp=datetime.utcnow(),
             )
         
         # Get adaptive parameters if enabled
@@ -152,9 +158,12 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
             is_range_bound = self._is_range_bound(market_data.ohlcv)
             if not is_range_bound:
                 return StrategyResult(
+                    strategy_name=self.name,
                     signals=[],
                     confidence=0.0,
-                    metadata={"reason": "trending_regime_detected"}
+                    market_conditions={},
+                    metadata={"reason": "trending_regime_detected"},
+                    timestamp=datetime.utcnow(),
                 )
         
         # Calculate Bollinger Bands
@@ -179,9 +188,12 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
         # Calculate z-score
         if std_val == 0:
             return StrategyResult(
+                strategy_name=self.name,
                 signals=[],
                 confidence=0.0,
-                metadata={"reason": "zero_volatility"}
+                market_conditions={},
+                metadata={"reason": "zero_volatility"},
+                timestamp=datetime.utcnow(),
             )
         
         z_score = (current_price - mean_val) / std_val
@@ -189,9 +201,12 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
         # Check if outside bands
         if abs(z_score) < min_z:
             return StrategyResult(
+                strategy_name=self.name,
                 signals=[],
                 confidence=0.0,
-                metadata={"reason": "insufficient_deviation", "z_score": str(z_score)}
+                market_conditions={},
+                metadata={"reason": "insufficient_deviation", "z_score": str(z_score)},
+                timestamp=datetime.utcnow(),
             )
         
         # Determine signal direction
@@ -228,12 +243,15 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 
                 if not sentiment_aligns:
                     return StrategyResult(
+                        strategy_name=self.name,
                         signals=[],
                         confidence=0.0,
+                        market_conditions={},
                         metadata={
                             "reason": "sentiment_not_aligned",
                             "divergence": str(sentiment_divergence)
-                        }
+                        },
+                        timestamp=datetime.utcnow(),
                     )
                 
                 # Boost confidence when sentiment strongly supports
@@ -277,12 +295,15 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
         )
         
         return StrategyResult(
+            strategy_name=self.name,
             signals=[signal],
             confidence=final_confidence,
+            market_conditions={},
             metadata={
                 "strategy_type": "mean_reversion_enhanced",
                 "regime": "range_bound",
-            }
+            },
+            timestamp=datetime.utcnow(),
         )
     
     def _is_range_bound(self, ohlcv_bars: list) -> bool:

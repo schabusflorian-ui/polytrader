@@ -57,9 +57,9 @@ strategies:
 
 # Market filter thresholds
 market_filter:
-  min_liquidity: 1000  # $1k (was $10k)
-  min_volume_24h: 100  # $100 (was higher)
-  max_time_to_close_hours: 720  # 30 days
+  min_liquidity: 100  # $100 (lowered from $1k)
+  min_volume_24h: 100  # $100
+  max_time_to_close_hours: 4320  # 180 days (was 30 days)
   min_time_to_close_hours: 0.5  # 30 minutes
 
 # Edge calculation thresholds

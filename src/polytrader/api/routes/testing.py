@@ -29,15 +29,16 @@ from polytrader.signals.polymarket.trade_planner import TradePlanner
 router = APIRouter()
 database: Database = get_database()
 
-# Create a global registry instance
+# Create a global registry instance (use default registry so all strategies are available)
 _registry: Optional[StrategyRegistry] = None
 
 
 def get_registry() -> StrategyRegistry:
-    """Get or create strategy registry."""
+    """Get strategy registry with all strategies (paper trading set)."""
     global _registry
     if _registry is None:
-        _registry = StrategyRegistry()
+        from polytrader.signals.polymarket.strategies.auto_register import get_default_registry
+        _registry = get_default_registry()
     return _registry
 
 

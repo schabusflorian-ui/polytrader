@@ -135,7 +135,7 @@ class TestMarketFilterPerformance:
         
         for _ in range(50):
             start = time.perf_counter()
-            filtered = market_filter.filter_tradeable_markets(mock_markets)
+            filtered = market_filter.filter_markets(mock_markets)
             elapsed = (time.perf_counter() - start) * 1000
             latencies.append(elapsed)
         
@@ -169,7 +169,7 @@ class TestMarketFilterPerformance:
             latencies = []
             for _ in range(20):
                 start = time.perf_counter()
-                market_filter.filter_tradeable_markets(markets)
+                market_filter.filter_markets(markets)
                 elapsed = (time.perf_counter() - start) * 1000
                 latencies.append(elapsed)
             
@@ -268,7 +268,6 @@ class TestSignalAggregationPerformance:
         for i in range(5):
             result = StrategyResult(
                 strategy_name=f"strategy_{i}",
-                market_id="test-market-1",
                 signals=[
                     Signal(
                         market_id="test-market-1",
@@ -279,6 +278,8 @@ class TestSignalAggregationPerformance:
                     )
                 ],
                 confidence=0.7 + i * 0.02,
+                market_conditions={},
+                metadata={},
             )
             strategy_results.append(result)
         
@@ -317,7 +318,7 @@ class TestEndToEndCyclePerformance:
             start = time.perf_counter()
             
             # Step 1: Filter markets
-            filtered_markets = market_filter.filter_tradeable_markets(markets)
+            filtered_markets = market_filter.filter_markets(markets)
             
             # Step 2: Simulate signal generation (mock)
             time.sleep(0.001)  # Simulate 1ms signal generation

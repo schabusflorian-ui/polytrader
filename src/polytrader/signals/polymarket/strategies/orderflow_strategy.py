@@ -6,6 +6,7 @@ Exploits orderbook imbalances, informed flow, and large order positioning.
 
 from __future__ import annotations
 
+import random
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -69,6 +70,18 @@ class OrderFlowStrategy(BaseStrategy):
         orderbook_analyzer: Optional[OrderbookAnalyzer] = None,
         streaming_service: Optional[OrderbookStreamingService] = None,
         use_rebate_optimization: bool = True,
+        max_toxicity_for_entry: float = 0.4,
+        toxicity_exit_threshold: float = 0.6,
+        treat_none_toxicity_as_toxic: bool = True,
+        min_imbalance_ratio: float = 2.0,
+        strong_imbalance_ratio: float = 3.0,
+        min_informed_score: float = 0.6,
+        min_signal_strength: float = 0.3,
+        min_confidence: float = 0.5,
+        max_spread_pct: float = 5.0,
+        target_profit_min: float = 0.01,
+        target_profit_max: float = 0.03,
+        stop_loss_pct: float = 0.01,
     ):
         """Initialize strategy.
 
@@ -76,6 +89,18 @@ class OrderFlowStrategy(BaseStrategy):
             orderbook_analyzer: Orderbook analyzer instance.
             streaming_service: Streaming service for real-time data.
             use_rebate_optimization: Enable maker rebate optimization (default: True).
+            max_toxicity_for_entry: Do not enter when flow toxicity > this (default: 0.4).
+            toxicity_exit_threshold: Exit when flow toxicity exceeds this (default: 0.6).
+            treat_none_toxicity_as_toxic: When toxicity is None (e.g. < 20 trades), skip entry if True (default: True).
+            min_imbalance_ratio: Minimum bid/ask imbalance for entry (default: 2.0).
+            strong_imbalance_ratio: Strong imbalance when informed score is low (default: 3.0).
+            min_informed_score: Minimum informed trading score (default: 0.6).
+            min_signal_strength: Minimum absolute signal strength (default: 0.3).
+            min_confidence: Minimum confidence (default: 0.5).
+            max_spread_pct: Maximum spread % to enter (default: 5.0).
+            target_profit_min: Take-profit target min (default: 0.01 = 1%).
+            target_profit_max: Take-profit target max (default: 0.03 = 3%).
+            stop_loss_pct: Stop-loss % (default: 0.01 = 1%).
         """
         self.orderbook_analyzer = orderbook_analyzer or OrderbookAnalyzer(streaming_service=streaming_service)
         self.streaming_service = streaming_service
@@ -83,6 +108,22 @@ class OrderFlowStrategy(BaseStrategy):
         # Maker rebate optimization (Phase 1 enhancement)
         self.use_rebate_optimization = use_rebate_optimization
         self.rebate_tracker = MakerRebateTracker(aggressiveness_factor=Decimal("0.8")) if use_rebate_optimization else None
+
+        # Flow toxicity (adverse selection avoidance)
+        self.max_toxicity_for_entry = max_toxicity_for_entry
+        self.toxicity_exit_threshold = toxicity_exit_threshold
+        self.treat_none_toxicity_as_toxic = treat_none_toxicity_as_toxic
+
+        # Configurable thresholds
+        self.min_imbalance_ratio = min_imbalance_ratio
+        self.strong_imbalance_ratio = strong_imbalance_ratio
+        self.min_informed_score = min_informed_score
+        self.min_signal_strength = min_signal_strength
+        self.min_confidence = min_confidence
+        self.max_spread_pct = max_spread_pct
+        self.target_profit_min = target_profit_min
+        self.target_profit_max = target_profit_max
+        self.stop_loss_pct = stop_loss_pct
 
         # Track active signals for exit logic
         self.active_signals: dict[tuple[str, str], Signal] = {}  # (market_id, outcome_id) -> Signal
@@ -229,7 +270,7 @@ class OrderFlowStrategy(BaseStrategy):
             # Adjust max spread based on rebates (can tolerate wider spreads with rebates)
             rebate_rate = self.rebate_tracker.get_rebate_rate(market)
             max_spread_pct = self.rebate_tracker.get_effective_spread_with_rebates(
-                self.MAX_SPREAD_PCT, market
+                self.max_spread_pct, market
             )
             logger.debug(
                 "orderflow_rebate_adjusted_spread",
@@ -249,24 +290,43 @@ class OrderFlowStrategy(BaseStrategy):
             )
             return None
 
+        # Check flow toxicity (adverse selection avoidance)
+        toxicity = self.orderbook_analyzer.calculate_flow_toxicity(market.id, outcome.id)
+        if toxicity is not None and toxicity.toxicity_score > self.max_toxicity_for_entry:
+            logger.debug(
+                "orderflow_toxic_flow_skip",
+                market_id=market.id,
+                outcome_id=outcome.id,
+                toxicity_score=toxicity.toxicity_score,
+                max_allowed=self.max_toxicity_for_entry,
+            )
+            return None
+        if toxicity is None and self.treat_none_toxicity_as_toxic:
+            logger.debug(
+                "orderflow_toxicity_unknown_skip",
+                market_id=market.id,
+                outcome_id=outcome.id,
+            )
+            return None
+
         # Check signal strength
-        if abs(ob_signals.signal_strength) < self.MIN_SIGNAL_STRENGTH:
+        if abs(ob_signals.signal_strength) < self.min_signal_strength:
             return None
 
         # Check confidence
-        if ob_signals.confidence < self.MIN_CONFIDENCE:
+        if ob_signals.confidence < self.min_confidence:
             return None
 
         # BUY signal: Strong bid imbalance + positive flow
         if ob_signals.signal_strength > 0:
             # Check imbalance
-            if ob_signals.imbalance_ratio < self.MIN_IMBALANCE_RATIO:
+            if ob_signals.imbalance_ratio < self.min_imbalance_ratio:
                 return None
 
             # Check informed trading (optional but increases confidence)
-            if ob_signals.informed_score < self.MIN_INFORMED_SCORE:
+            if ob_signals.informed_score < self.min_informed_score:
                 # Require stronger imbalance if not informed
-                if ob_signals.imbalance_ratio < self.STRONG_IMBALANCE_RATIO:
+                if ob_signals.imbalance_ratio < self.strong_imbalance_ratio:
                     return None
 
             # Calculate expected rebate if enabled
@@ -291,10 +351,14 @@ class OrderFlowStrategy(BaseStrategy):
                     "net_flow": ob_signals.net_flow,
                     "informed_score": ob_signals.informed_score,
                     "signal_strength": ob_signals.signal_strength,
-                    "target_profit": self.TARGET_PROFIT_MIN,
-                    "stop_loss": self.STOP_LOSS,
+                    "target_profit": self.target_profit_min,
+                    "stop_loss": self.stop_loss_pct,
                     "rebate_optimized": self.use_rebate_optimization,
                     "expected_rebate": str(rebate_value) if rebate_value else None,
+                    "slippage_100": str(ob_signals.slippage_100) if ob_signals.slippage_100 is not None else None,
+                    "slippage_1000": str(ob_signals.slippage_1000) if ob_signals.slippage_1000 is not None else None,
+                    "recommend_exit_at": (datetime.utcnow() + timedelta(hours=4)).isoformat(),
+                    "recommend_entry_after": (datetime.utcnow() + timedelta(seconds=random.randint(0, 120))).isoformat(),
                 },
             )
 
@@ -313,12 +377,12 @@ class OrderFlowStrategy(BaseStrategy):
         elif ob_signals.signal_strength < 0:
             # Check inverse imbalance (ask > bid)
             inverse_imbalance = 1.0 / ob_signals.imbalance_ratio if ob_signals.imbalance_ratio > 0 else 0.0
-            if inverse_imbalance < self.MIN_IMBALANCE_RATIO:
+            if inverse_imbalance < self.min_imbalance_ratio:
                 return None
 
             # Check informed trading
-            if ob_signals.informed_score < self.MIN_INFORMED_SCORE:
-                if inverse_imbalance < self.STRONG_IMBALANCE_RATIO:
+            if ob_signals.informed_score < self.min_informed_score:
+                if inverse_imbalance < self.strong_imbalance_ratio:
                     return None
 
             # Calculate expected rebate if enabled
@@ -343,10 +407,14 @@ class OrderFlowStrategy(BaseStrategy):
                     "net_flow": ob_signals.net_flow,
                     "informed_score": ob_signals.informed_score,
                     "signal_strength": ob_signals.signal_strength,
-                    "target_profit": self.TARGET_PROFIT_MIN,
-                    "stop_loss": self.STOP_LOSS,
+                    "target_profit": self.target_profit_min,
+                    "stop_loss": self.stop_loss_pct,
                     "rebate_optimized": self.use_rebate_optimization,
                     "expected_rebate": str(rebate_value) if rebate_value else None,
+                    "slippage_100": str(ob_signals.slippage_100) if ob_signals.slippage_100 is not None else None,
+                    "slippage_1000": str(ob_signals.slippage_1000) if ob_signals.slippage_1000 is not None else None,
+                    "recommend_exit_at": (datetime.utcnow() + timedelta(hours=4)).isoformat(),
+                    "recommend_entry_after": (datetime.utcnow() + timedelta(seconds=random.randint(0, 120))).isoformat(),
                 },
             )
 
@@ -398,20 +466,36 @@ class OrderFlowStrategy(BaseStrategy):
 
         if original_direction == SignalDirection.LONG and current_signal_direction == "SELL":
             # Opposing flow for LONG position
-            if ob_signals.signal_strength < -self.MIN_SIGNAL_STRENGTH:
+            if ob_signals.signal_strength < -self.min_signal_strength:
                 exit_reason = "opposing_flow"
 
         elif original_direction == SignalDirection.SHORT and current_signal_direction == "BUY":
             # Opposing flow for SHORT position
-            if ob_signals.signal_strength > self.MIN_SIGNAL_STRENGTH:
+            if ob_signals.signal_strength > self.min_signal_strength:
                 exit_reason = "opposing_flow"
 
         # Check spread widening
-        if ob_signals.spread_pct > self.MAX_SPREAD_PCT * 1.5:
+        if ob_signals.spread_pct > self.max_spread_pct * 1.5:
             exit_reason = "wide_spread"
+
+        # Check flow toxicity spike (adverse selection risk)
+        toxicity = self.orderbook_analyzer.calculate_flow_toxicity(market.id, outcome.id)
+        if toxicity is not None and toxicity.toxicity_score > self.toxicity_exit_threshold:
+            exit_reason = "toxicity_spike"
 
         if not exit_reason:
             return None
+
+        # Build exit metadata (include toxicity when exiting due to toxicity spike; recommend_exit_at for execution)
+        exit_metadata = {
+            "signal_type": "exit",
+            "exit_reason": exit_reason,
+            "imbalance_ratio": ob_signals.imbalance_ratio,
+            "signal_strength": ob_signals.signal_strength,
+            "recommend_exit_at": datetime.utcnow().isoformat(),
+        }
+        if exit_reason == "toxicity_spike" and toxicity is not None:
+            exit_metadata["toxicity_score"] = toxicity.toxicity_score
 
         # Generate exit signal
         exit_signal = Signal(
@@ -422,12 +506,7 @@ class OrderFlowStrategy(BaseStrategy):
             strength=0.0,  # Exit signal
             timestamp=datetime.utcnow(),
             source=self.name,
-            metadata={
-                "signal_type": "exit",
-                "exit_reason": exit_reason,
-                "imbalance_ratio": ob_signals.imbalance_ratio,
-                "signal_strength": ob_signals.signal_strength,
-            },
+            metadata=exit_metadata,
         )
 
         logger.info(
@@ -499,7 +578,7 @@ class OrderFlowStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TAKE_PROFIT,
-                trigger_pnl_pct=0.02,  # +2% target (spread capture)
+                trigger_pnl_pct=float(self.target_profit_min),  # spread capture target
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.utcnow(),
             ),

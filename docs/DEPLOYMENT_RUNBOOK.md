@@ -45,6 +45,14 @@
 - [ ] `pyproject.toml` with dependencies
 - [ ] Database migration scripts ready
 
+### Strategy-specific gates (before enabling paper/live)
+
+- [ ] **Universa tail risk (`universa_tail_risk` / `tail_risk_optionality`):** Before enabling this strategy for paper or live trading, run the walk-forward and bias gate. Only proceed if exit code is 0:
+  ```bash
+  python3 scripts/backtest/run_universa_tail_risk_walk_forward.py
+  ```
+  Requirements: `overfitting_score < 1.5`, `bias_detection.is_valid()`, and (for full validation) ≥50 trades over ≥90 days. See [docs/UNIVERSA_TAIL_RISK_IMPLEMENTATION_PLAN.md](UNIVERSA_TAIL_RISK_IMPLEMENTATION_PLAN.md) and [docs/UNIVERSA_TAIL_RISK_EXPERT_AUDIT_REPORT.md](UNIVERSA_TAIL_RISK_EXPERT_AUDIT_REPORT.md).
+
 ---
 
 ## Environment Setup

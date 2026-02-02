@@ -1,0 +1,164 @@
+# Data Quality Audit Report
+# Generated: 2026-01-26
+# Purpose: Understand why TimeDecayValueStrategy and ClearWinDetection produce 0 signals
+
+audit_timestamp: "2026-01-26T11:44:00Z"
+audit_status: "partial_completion"
+note: "OHLCV query timed out but critical findings captured"
+
+# =============================================================================
+# SUMMARY - ROOT CAUSES IDENTIFIED
+# =============================================================================
+executive_summary:
+  timedecay_root_cause: "0 markets have end_date in the 1-24 hour window required by the strategy"
+  clearwin_root_cause: "Only 73 out of 66,378 open markets have 2+ priced outcomes (0.1%)"
+  
+  key_findings:
+    - "TimeDecayValueStrategy requires end_date within 1-24 hours of NOW - currently 0 markets qualify"
+    - "ClearWinDetection requires 2+ outcomes with valid prices (0 < price < 1) - only 73 markets qualify"
+    - "48.4% of open markets are missing end_date entirely"
+    - "34,321 markets have 2+ outcomes, but only 73 have PRICED outcomes - massive price data gap"
+
+# =============================================================================
+# MARKET COUNTS
+# =============================================================================
+market_counts:
+  total: 246680
+  open: 66378
+  closed: null  # Query interrupted
+  resolved: null  # Query interrupted
+
+# =============================================================================
+# END_DATE ANALYSIS (TimeDecayValueStrategy)
+# =============================================================================
+end_date_analysis:
+  total_open_markets: 66378
+  
+  has_end_date:
+    count: 34267
+    percent: 51.6
+    
+  missing_end_date:
+    count: 32111
+    percent: 48.4
+    
+  in_timedecay_range_1_24h:
+    count: 0
+    percent: 0.0
+    critical_issue: true
+    explanation: |
+      The TimeDecayValueStrategy filters for markets where:
+      - end_date > NOW() + 1 hour
+      - end_date < NOW() + 24 hours
+      
+      ZERO markets currently meet this criteria. This is likely because:
+      1. Most end_dates are far in the future (weeks/months away)
+      2. Or end_dates have already passed (markets should be closed)
+      3. The 1-24h window is too narrow for Polymarket's typical market durations
+
+# =============================================================================
+# OUTCOME ANALYSIS (ClearWinDetection)  
+# =============================================================================
+outcome_analysis:
+  total_outcomes: 461345
+  
+  markets_with_0_outcomes: null  # Part of distribution query
+  markets_with_1_outcome: null
+  markets_with_2plus_outcomes: 34321
+  
+  markets_with_2plus_priced_outcomes:
+    count: 73
+    percent: 0.11
+    critical_issue: true
+    explanation: |
+      ClearWinDetection requires 2+ outcomes with valid prices (0 < price < 1).
+      
+      Out of 66,378 open markets:
+      - 34,321 have 2+ outcomes (52%)
+      - But only 73 have 2+ PRICED outcomes (0.11%)
+      
+      This means ~34,000 markets have outcomes but the outcomes have:
+      - price = 0 (not fetched/updated)
+      - price = 1 (invalid)
+      - price = NULL
+
+# =============================================================================
+# GAP ANALYSIS
+# =============================================================================
+gap_analysis:
+  missing_end_date:
+    count: 32111
+    percent: 48.4
+    
+  missing_2plus_outcomes:
+    count: 32057  # 66378 - 34321
+    percent: 48.3
+    
+  missing_2plus_priced_outcomes:
+    count: 66305  # 66378 - 73
+    percent: 99.9
+    critical: true
+
+# =============================================================================
+# RECOMMENDATIONS - PRIORITIZED
+# =============================================================================
+recommendations:
+  - priority: "CRITICAL"
+    issue: "TimeDecayValueStrategy time window too narrow"
+    action: "Expand the min/max_time_to_close_hours parameters OR use fallback time estimation"
+    impact: "Would allow strategy to evaluate markets with any end_date"
+    implementation: |
+      Option A: Change strategy config from 1-24h to wider range (e.g., 1h-30days)
+      Option B: Use created_at fallback more aggressively
+      Option C: Parse market question text to infer approximate end dates
+      
+  - priority: "CRITICAL" 
+    issue: "Outcome prices not being populated"
+    action: "Re-fetch outcome prices for all open markets from Gamma API"
+    impact: "Would enable ClearWinDetection for ~34,000 markets (from 73)"
+    implementation: |
+      1. Query markets with 2+ outcomes but missing prices
+      2. Call GammaClient.get_market_outcomes() for each
+      3. Update outcomes table with current prices
+      
+  - priority: "HIGH"
+    issue: "Missing end_date for 32,111 markets"
+    action: "Re-fetch market details to populate end_date"
+    impact: "Would improve TimeDecay's ability to estimate time-to-close"
+    implementation: |
+      1. Query markets where end_date IS NULL
+      2. Call Gamma API /markets/{id} to get endDate
+      3. Update markets table
+
+  - priority: "MEDIUM"
+    issue: "TimeDecay fallback logic not working effectively"
+    action: "Improve created_at based time estimation by category"
+    impact: "Better signal generation even without end_date"
+    implementation: |
+      Use category-specific default durations:
+      - Sports: 2-7 days (events are short)
+      - Politics: 30-365 days (elections/terms)
+      - Crypto: 7-30 days
+      - Entertainment: 7-30 days
+
+# =============================================================================
+# IMMEDIATE FIXES RECOMMENDED
+# =============================================================================
+immediate_fixes:
+  fix_1_expand_timedecay_window:
+    file: "src/polytrader/signals/polymarket/strategies/time_decay_value_strategy.py"
+    current: "min_time_to_close_hours=1, max_time_to_close_hours=24"
+    proposed: "min_time_to_close_hours=1, max_time_to_close_hours=720"  # 30 days
+    rationale: "Most Polymarket markets have durations of weeks to months"
+    
+  fix_2_batch_price_refresh:
+    action: "Create script to refresh outcome prices"
+    query: |
+      SELECT DISTINCT m.id 
+      FROM markets m
+      JOIN outcomes o ON o.market_id = m.id
+      WHERE m.status = 'open'
+      GROUP BY m.id
+      HAVING COUNT(o.id) >= 2 
+         AND SUM(CASE WHEN o.price > 0 AND o.price < 1 THEN 1 ELSE 0 END) < 2
+    estimated_count: "~34,000 markets need price refresh"

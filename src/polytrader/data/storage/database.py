@@ -49,10 +49,11 @@ class Database:
         
         if is_postgres:
             # PostgreSQL-specific connection arguments
+            # Increased statement_timeout for backfill operations (5 minutes)
             connect_args = {
                 "connect_timeout": 10,  # Connection timeout in seconds
                 "application_name": "polytrader",  # Identify connections in pg_stat_activity
-                "options": "-c statement_timeout=30000 -c lock_timeout=10000",  # Query timeouts
+                "options": "-c statement_timeout=300000 -c lock_timeout=10000",  # Query timeouts (5 min for backfills)
             }
             engine_kwargs.update({
                 "pool_pre_ping": True,  # Verify connections before using

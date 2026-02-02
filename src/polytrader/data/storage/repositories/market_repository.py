@@ -208,6 +208,18 @@ class OutcomeRepository:
         """
         return self.session.query(OutcomeModel).filter(OutcomeModel.id == outcome_id).first()
 
+    def get_by_clob_token_id(self, clob_token_id: str) -> Optional[OutcomeModel]:
+        """Get outcome by CLOB token ID.
+
+        Args:
+            clob_token_id: CLOB token ID (large decimal number).
+
+        Returns:
+            Outcome model or None if not found.
+        """
+        return self.session.query(OutcomeModel).filter(OutcomeModel.clob_token_id == clob_token_id).first()
+
+
     def get_by_market(self, market_id: str) -> list[OutcomeModel]:
         """Get all outcomes for a market.
 
@@ -275,7 +287,7 @@ class OutcomeRepository:
         Raises:
             DataNotFoundError: If outcome not found.
         """
-        db_outcome = self.get(outcome_id)
+        db_outcome = self.get(outcome_id) or self.get_by_clob_token_id(outcome_id)
         if not db_outcome:
             raise DataNotFoundError(f"Outcome not found: {outcome_id}")
 

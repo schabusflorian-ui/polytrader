@@ -128,7 +128,8 @@ You implement a **merged Spitznagel/Taleb approach** combining:
 
 **From Nassim Taleb (Anti-Fragility)**:
 - "Anti-fragile things benefit from volatility"
-- Optionality: small bets with unlimited upside
+- Optionality: small bet
+s with unlimited upside
 - Barbell strategy: nothing in the middle, everything on extremes
 - Convexity: benefit from large moves in either direction
 

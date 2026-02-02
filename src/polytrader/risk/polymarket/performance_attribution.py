@@ -14,7 +14,7 @@ from typing import Optional
 from sqlalchemy import and_, func, select
 
 from polytrader.data.storage import Database
-from polytrader.data.storage.models import TradeModel
+from polytrader.data.storage.models import TradeModel, PositionModel
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Position, Trade
 

@@ -1,7 +1,8 @@
 """
 Health check and system status endpoints.
 
-Provides comprehensive health checks for all system components.
+Provides comprehensive health checks for all system components,
+including database circuit breaker status.
 """
 
 from typing import Optional
@@ -9,7 +10,12 @@ from typing import Optional
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from polytrader.core.cache import CacheHealthCheck, is_redis_cache
 from polytrader.core.circuit_breaker import get_circuit_breaker
+from polytrader.core.database_circuit_breaker import (
+    DatabaseHealthCheck,
+    get_db_circuit_breaker,
+)
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import get_database
 
@@ -46,18 +52,30 @@ async def health_check():
         HealthStatus with overall status and component details.
     """
     components = {}
+    details = {}
     
-    # Check database
+    # Check database (including circuit breaker)
     try:
         db = get_database()
         pool_status = db.get_pool_status()
-        if pool_status["utilization"] < 0.9:
+        db_health_check = DatabaseHealthCheck(database=db)
+        cb_status = db_health_check.get_status()
+        
+        pool_healthy = pool_status["utilization"] < 0.9
+        cb_healthy = cb_status["healthy"]
+        
+        if pool_healthy and cb_healthy:
             components["database"] = "healthy"
+        elif not cb_healthy:
+            components["database"] = "unhealthy"
+            details["database_circuit_breaker"] = cb_status["circuit_state"]
         else:
             components["database"] = "degraded"
+            details["database_pool_utilization"] = pool_status["utilization"]
     except Exception as e:
         logger.error("database_health_check_failed", error=str(e))
         components["database"] = "unhealthy"
+        details["database_error"] = str(e)
     
     # Check API circuit breakers
     for api_name in ["gamma_api", "clob_api", "data_api", "websocket"]:
@@ -82,6 +100,8 @@ async def health_check():
     else:
         overall_status = "degraded"
     
+    details["message"] = f"System is {overall_status}"
+    
     return HealthStatus(
         status=overall_status,
         database=components["database"],
@@ -89,26 +109,40 @@ async def health_check():
         clob_api=components["clob_api"],
         data_api=components["data_api"],
         websocket=components["websocket"],
-        details={
-            "message": f"System is {overall_status}",
-        }
+        details=details,
     )
 
 
 @router.get("/database")
 async def database_health():
-    """Database health check with connection pool status.
+    """Database health check with connection pool and circuit breaker status.
     
     Returns:
-        Database health details including pool metrics.
+        Database health details including pool metrics and circuit breaker state.
     """
     try:
         db = get_database()
         pool_status = db.get_pool_status()
         
+        # Get circuit breaker status
+        db_health_check = DatabaseHealthCheck(database=db)
+        cb_status = db_health_check.get_status()
+        
+        # Determine overall status based on both pool and circuit breaker
+        pool_healthy = pool_status["utilization"] < 0.9
+        cb_healthy = cb_status["healthy"]
+        
+        if pool_healthy and cb_healthy:
+            status = "healthy"
+        elif not cb_healthy:
+            status = "unhealthy"
+        else:
+            status = "degraded"
+        
         return {
-            "status": "healthy" if pool_status["utilization"] < 0.9 else "degraded",
+            "status": status,
             "pool": pool_status,
+            "circuit_breaker": cb_status,
         }
     except Exception as e:
         logger.error("database_health_check_failed", error=str(e))
@@ -172,3 +206,28 @@ async def liveness_check():
     Returns 200 if application is alive (even if degraded).
     """
     return {"alive": True}
+
+
+@router.get("/cache")
+async def cache_health():
+    """Cache health check with detailed status.
+    
+    Returns:
+        Cache health details including type and stats.
+    """
+    try:
+        cache_health_check = CacheHealthCheck()
+        status = cache_health_check.get_status()
+        
+        return {
+            "status": "healthy" if status["healthy"] else "unhealthy",
+            "type": status.get("type", "unknown"),
+            "is_redis": is_redis_cache(),
+            "stats": status.get("stats", {}),
+        }
+    except Exception as e:
+        logger.error("cache_health_check_failed", error=str(e))
+        return {
+            "status": "unhealthy",
+            "error": str(e),
+        }

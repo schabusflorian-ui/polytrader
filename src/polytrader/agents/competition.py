@@ -96,6 +96,10 @@ class CompetitionConfig:
     min_sharpe: float = 0.5  # Minimum Sharpe to be eligible
     min_trades: int = 10  # Minimum trades for valid backtest
     
+    # Alpha score normalization (alpha_score = (alpha - alpha_min) / (alpha_max - alpha_min) clamped 0-1)
+    alpha_min: float = -0.1  # Lower bound of expected alpha range
+    alpha_max: float = 0.2  # Upper bound of expected alpha range
+    
     # Capital allocation
     total_capital: Decimal = Decimal("10000")
     """Total capital pool to allocate."""
@@ -256,8 +260,13 @@ class AgentCompetition:
             # Normalize metrics to 0-1 scale for scoring
             sharpe_score = max(0.0, min(1.0, sharpe / 3.0))  # Assume max Sharpe ~3.0
             drawdown_score = max(0.0, 1.0 - (result.max_drawdown_pct / 50.0))  # Lower drawdown = better
-            # Alpha can be negative, normalize to 0-1 (assuming range -0.1 to 0.2)
-            alpha_normalized = (result.alpha + 0.1) / 0.3
+            # Alpha: normalize to 0-1 using configurable range (default -0.1 to 0.2)
+            alpha_range = self.config.alpha_max - self.config.alpha_min
+            alpha_normalized = (
+                (result.alpha - self.config.alpha_min) / alpha_range
+                if alpha_range > 0
+                else 0.5
+            )
             alpha_score = max(0.0, min(1.0, alpha_normalized))
             win_rate_score = result.win_rate  # Already 0-1
             profit_factor_score = max(0.0, min(1.0, result.profit_factor / 3.0))  # Assume max ~3.0

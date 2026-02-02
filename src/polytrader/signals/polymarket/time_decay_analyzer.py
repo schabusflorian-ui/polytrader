@@ -97,22 +97,25 @@ class TimeDecayAnalyzer:
         self,
         market: Market,
         market_data: Optional[MarketData] = None,
+        as_of_time: Optional[datetime] = None,
     ) -> ConvergenceModel:
         """Calculate expected convergence rate for a market.
         
         Args:
             market: Market to analyze
             market_data: Historical market data
+            as_of_time: Evaluate as of this time (for backtests); default utcnow()
         
         Returns:
             ConvergenceModel with convergence parameters
         """
+        now = as_of_time or datetime.utcnow()
         # Get category
         category = (market.category or "default").lower()
         
         # Time remaining
         if market.end_date:
-            time_remaining = market.end_date - datetime.utcnow()
+            time_remaining = market.end_date - now
             hours_remaining = time_remaining.total_seconds() / 3600
         else:
             hours_remaining = 24  # Default assumption
@@ -172,6 +175,7 @@ class TimeDecayAnalyzer:
         market: Market,
         signal_strength: float,
         market_data: Optional[MarketData] = None,
+        as_of_time: Optional[datetime] = None,
     ) -> OptimalTiming:
         """Estimate optimal entry time for a position.
         
@@ -179,11 +183,13 @@ class TimeDecayAnalyzer:
             market: Market to trade
             signal_strength: Strength of trading signal (0-1)
             market_data: Market data
+            as_of_time: Evaluate as of this time (for backtests); default utcnow()
         
         Returns:
             OptimalTiming recommendation
         """
-        convergence_model = self.calculate_convergence_rate(market, market_data)
+        now = as_of_time or datetime.utcnow()
+        convergence_model = self.calculate_convergence_rate(market, market_data, as_of_time)
         
         # Get category-specific entry window
         category = (market.category or "default").lower()
@@ -191,17 +197,17 @@ class TimeDecayAnalyzer:
         
         # Calculate time to close
         if market.end_date:
-            time_to_close = market.end_date - datetime.utcnow()
+            time_to_close = market.end_date - now
         else:
             time_to_close = timedelta(days=1)  # Default
         
         # If we're already in the optimal window, enter now
         if time_to_close <= earliest_entry:
-            recommended_entry = datetime.utcnow()
+            recommended_entry = now
             entry_rationale = "Already in optimal entry window"
         else:
             # Wait until we enter the window
-            recommended_entry = market.end_date - earliest_entry if market.end_date else datetime.utcnow() + timedelta(hours=1)
+            recommended_entry = market.end_date - earliest_entry if market.end_date else now + timedelta(hours=1)
             entry_rationale = f"Wait for optimal window ({earliest_entry} before expiry)"
         
         # Exit timing: before acceleration phase
@@ -311,19 +317,21 @@ class TimeDecayAnalyzer:
             volatility=volatility_path,
         )
     
-    def detect_acceleration_phase(self, market: Market) -> bool:
+    def detect_acceleration_phase(
+        self, market: Market, as_of_time: Optional[datetime] = None
+    ) -> bool:
         """Check if market has entered final convergence phase.
         
         Args:
             market: Market to check
+            as_of_time: Evaluate as of this time (for backtests); default utcnow()
         
         Returns:
             True if in acceleration phase
         """
         if not market.end_date:
             return False
-        
-        convergence_model = self.calculate_convergence_rate(market)
-        time_to_close = market.end_date - datetime.utcnow()
-        
+        now = as_of_time or datetime.utcnow()
+        convergence_model = self.calculate_convergence_rate(market, as_of_time=now)
+        time_to_close = market.end_date - now
         return time_to_close < convergence_model.acceleration_threshold

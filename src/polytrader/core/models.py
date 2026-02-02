@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator, ConfigDict
 
 from polytrader.core.exceptions import ValidationError
 from polytrader.core.types import (
@@ -92,14 +92,7 @@ class OHLCVBar(BaseModel):
 
         return self
 
-    class Config:
-        """Pydantic configuration."""
-
-        frozen = True  # Immutable model
-        json_encoders = {
-            Decimal: str,
-            datetime: lambda v: v.isoformat(),
-        }
+    model_config = ConfigDict(frozen=True)
 
 
 class Order(BaseModel):
@@ -130,6 +123,7 @@ class Order(BaseModel):
     error_message: Optional[str] = Field(None, description="Error message if order failed")
     idempotency_key: Optional[str] = Field(None, description="Idempotency key for safe retries")
     strategy_id: Optional[str] = Field(None, description="Strategy/agent that created this order")
+    metadata: dict = Field(default_factory=dict, description="Order metadata (e.g. recommend_exit_time for time-decay)")
 
     @model_validator(mode="after")
     def validate_order(self) -> "Order":
@@ -182,14 +176,7 @@ class Order(BaseModel):
         """
         return self.filled_quantity >= self.quantity
 
-    class Config:
-        """Pydantic configuration."""
-
-        frozen = False  # Orders need to be mutable to update status
-        json_encoders = {
-            Decimal: str,
-            datetime: lambda v: v.isoformat(),
-        }
+    model_config = ConfigDict(frozen=False)
 
 
 class Position(BaseModel):
@@ -272,14 +259,7 @@ class Position(BaseModel):
         # For shorts (negative quantity), this correctly gives profit when price goes down
         return (self.current_price - self.entry_price) * qty
 
-    class Config:
-        """Pydantic configuration."""
-
-        frozen = False  # Positions need to be mutable to update
-        json_encoders = {
-            Decimal: str,
-            datetime: lambda v: v.isoformat(),
-        }
+    model_config = ConfigDict(frozen=False)
 
 
 class Trade(BaseModel):
@@ -345,14 +325,7 @@ class Trade(BaseModel):
 
         return self
 
-    class Config:
-        """Pydantic configuration."""
-
-        frozen = True  # Trades are immutable once created
-        json_encoders = {
-            Decimal: str,
-            datetime: lambda v: v.isoformat(),
-        }
+    model_config = ConfigDict(frozen=True)
 
 
 class Signal(BaseModel):
@@ -407,13 +380,7 @@ class Signal(BaseModel):
 
         return self
 
-    class Config:
-        """Pydantic configuration."""
-
-        frozen = True  # Signals are immutable
-        json_encoders = {
-            datetime: lambda v: v.isoformat(),
-        }
+    model_config = ConfigDict(frozen=True)
 
 
 class Account(BaseModel):
@@ -439,14 +406,7 @@ class Account(BaseModel):
         """
         return self.cash + self.margin_available
 
-    class Config:
-        """Pydantic configuration."""
-
-        frozen = False  # Account state needs to be mutable
-        json_encoders = {
-            Decimal: str,
-            datetime: lambda v: v.isoformat(),
-        }
+    model_config = ConfigDict(frozen=False)
 
 
 class RiskControl(BaseModel):
@@ -574,11 +534,4 @@ class RiskControl(BaseModel):
 
         return current_time >= self.time_based_exit_at
 
-    class Config:
-        """Pydantic configuration."""
-
-        frozen = False  # Allow updates to trailing stops
-        json_encoders = {
-            Decimal: str,
-            datetime: lambda v: v.isoformat(),
-        }
+    model_config = ConfigDict(frozen=False)

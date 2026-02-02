@@ -1,123 +1,235 @@
 {
-  "dashboard": {
-    "title": "System Health",
-    "tags": ["system", "health"],
-    "timezone": "browser",
-    "schemaVersion": 38,
-    "version": 1,
-    "refresh": "30s",
-    "panels": [
-      {
-        "id": 1,
-        "title": "API Latency (P95)",
-        "type": "timeseries",
-        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
-        "targets": [
-          {
-            "expr": "polytrader_latency_seconds{quantile=\"0.95\"}",
-            "refId": "A",
-            "legendFormat": "{{operation}}"
-          }
-        ],
-        "fieldConfig": {
-          "defaults": {
-            "unit": "s"
-          }
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 0},
+      "id": 1,
+      "panels": [],
+      "title": "Overview",
+      "type": "row"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "mappings": [
+            {"options": {"0": {"color": "red", "text": "DOWN"}, "1": {"color": "green", "text": "UP"}}, "type": "value"}
+          ],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
         }
       },
-      {
-        "id": 2,
-        "title": "Error Rate",
-        "type": "timeseries",
-        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
-        "targets": [
-          {
-            "expr": "sum(rate(polytrader_strategy_error_count[5m])) / sum(rate(polytrader_strategy_total_executions[5m]))",
-            "refId": "A"
-          }
-        ],
-        "fieldConfig": {
-          "defaults": {
-            "unit": "percentunit"
-          }
+      "gridPos": {"h": 4, "w": 4, "x": 0, "y": 1},
+      "id": 2,
+      "options": {"colorMode": "background", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "up{job=\"polytrader\"}", "refId": "A"}],
+      "title": "API Status",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"color": "yellow", "value": 500}, {"color": "red", "value": 2000}]},
+          "unit": "ms"
         }
       },
-      {
-        "id": 3,
-        "title": "Circuit Breaker Status",
-        "type": "stat",
-        "gridPos": {"h": 8, "w": 8, "x": 0, "y": 8},
-        "targets": [
-          {
-            "expr": "sum(polytrader_strategy_circuit_breaker_open)",
-            "refId": "A"
-          }
-        ],
-        "fieldConfig": {
-          "defaults": {
-            "thresholds": {
-              "mode": "absolute",
-              "steps": [
-                {"value": 0, "color": "green"},
-                {"value": 1, "color": "red"}
-              ]
-            }
-          }
+      "gridPos": {"h": 4, "w": 4, "x": 4, "y": 1},
+      "id": 3,
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "polytrader_latency_p95{operation=\"api_request\"}", "refId": "A"}],
+      "title": "API Latency (P95)",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"color": "yellow", "value": 1}, {"color": "red", "value": 10}]}
         }
       },
-      {
-        "id": 4,
-        "title": "Database Health",
-        "type": "stat",
-        "gridPos": {"h": 8, "w": 8, "x": 8, "y": 8},
-        "targets": [
-          {
-            "expr": "up{job=\"polytrader\"}",
-            "refId": "A"
-          }
-        ],
-        "fieldConfig": {
-          "defaults": {
-            "thresholds": {
-              "mode": "absolute",
-              "steps": [
-                {"value": 0, "color": "red"},
-                {"value": 1, "color": "green"}
-              ]
-            }
-          }
+      "gridPos": {"h": 4, "w": 4, "x": 8, "y": 1},
+      "id": 4,
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "increase(polytrader_errors_total[1h])", "refId": "A"}],
+      "title": "Errors (1h)",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "mappings": [
+            {"options": {"0": {"color": "green", "text": "CLOSED"}, "1": {"color": "red", "text": "OPEN"}, "2": {"color": "yellow", "text": "HALF-OPEN"}}, "type": "value"}
+          ],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green"}]}
         }
       },
-      {
-        "id": 5,
-        "title": "Active Alerts",
-        "type": "stat",
-        "gridPos": {"h": 8, "w": 8, "x": 16, "y": 8},
-        "targets": [
-          {
-            "expr": "count(ALERTS{alertstate=\"firing\"})",
-            "refId": "A"
-          }
-        ]
+      "gridPos": {"h": 4, "w": 4, "x": 12, "y": 1},
+      "id": 5,
+      "options": {"colorMode": "background", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "polytrader_circuit_breaker_state{service=\"database\"}", "refId": "A"}],
+      "title": "DB Circuit Breaker",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "percentage", "steps": [{"color": "green"}, {"color": "yellow", "value": 70}, {"color": "red", "value": 90}]},
+          "unit": "percent"
+        }
       },
-      {
-        "id": 6,
-        "title": "Strategy Health Status",
-        "type": "table",
-        "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16},
-        "targets": [
-          {
-            "expr": "polytrader_strategy_health_status",
-            "refId": "A",
-            "format": "table",
-            "instant": true
-          }
-        ]
-      }
-    ],
-    "time": {
-      "from": "now-1h",
-      "to": "now"
+      "gridPos": {"h": 4, "w": 4, "x": 16, "y": 1},
+      "id": 6,
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "polytrader_database_pool_utilization * 100", "refId": "A"}],
+      "title": "DB Pool Usage",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green"}]}, "unit": "s"}
+      },
+      "gridPos": {"h": 4, "w": 4, "x": 20, "y": 1},
+      "id": 7,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "time() - process_start_time_seconds{job=\"polytrader\"}", "refId": "A"}],
+      "title": "Uptime",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 5},
+      "id": 8,
+      "panels": [],
+      "title": "API Performance",
+      "type": "row"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "fillOpacity": 10, "lineWidth": 1, "pointSize": 5},
+          "unit": "ms"
+        }
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 6},
+      "id": 9,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom"}},
+      "targets": [
+        {"expr": "polytrader_latency_p50{operation=\"api_request\"}", "legendFormat": "P50", "refId": "A"},
+        {"expr": "polytrader_latency_p95{operation=\"api_request\"}", "legendFormat": "P95", "refId": "B"},
+        {"expr": "polytrader_latency_p99{operation=\"api_request\"}", "legendFormat": "P99", "refId": "C"}
+      ],
+      "title": "API Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "fillOpacity": 10, "lineWidth": 1, "pointSize": 5},
+          "unit": "reqps"
+        }
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 6},
+      "id": 10,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom"}},
+      "targets": [
+        {"expr": "rate(polytrader_http_requests_total[5m])", "legendFormat": "Requests/s", "refId": "A"},
+        {"expr": "rate(polytrader_http_requests_total{status=~\"5..\"}[5m])", "legendFormat": "Errors/s", "refId": "B"}
+      ],
+      "title": "Request Rate",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 14},
+      "id": 11,
+      "panels": [],
+      "title": "Circuit Breakers",
+      "type": "row"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "mappings": [{"options": {"0": {"color": "green", "text": "CLOSED"}, "1": {"color": "red", "text": "OPEN"}, "2": {"color": "yellow", "text": "HALF-OPEN"}}, "type": "value"}],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green"}]}
+        }
+      },
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 15},
+      "id": 12,
+      "options": {"colorMode": "background", "graphMode": "none", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "polytrader_circuit_breaker_state", "legendFormat": "{{service}}", "refId": "A"}],
+      "title": "Circuit Breaker Status",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 21},
+      "id": 13,
+      "panels": [],
+      "title": "Data Collection",
+      "type": "row"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "fillOpacity": 10}}
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 22},
+      "id": 14,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom"}},
+      "targets": [
+        {"expr": "increase(polytrader_ohlcv_bars_collected_total[1h])", "legendFormat": "OHLCV Bars", "refId": "A"},
+        {"expr": "increase(polytrader_orderbook_snapshots_total[1h])", "legendFormat": "Orderbook Snapshots", "refId": "B"}
+      ],
+      "title": "Data Collection (1h)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red"}, {"color": "yellow", "value": 3600}, {"color": "green", "value": 0}]},
+          "unit": "s"
+        }
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 22},
+      "id": 15,
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {"expr": "time() - polytrader_last_ohlcv_timestamp", "legendFormat": "OHLCV Age", "refId": "A"},
+        {"expr": "time() - polytrader_last_orderbook_timestamp", "legendFormat": "Orderbook Age", "refId": "B"}
+      ],
+      "title": "Data Freshness",
+      "type": "stat"
     }
-  }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "tags": ["polytrader", "system"],
+  "time": {"from": "now-1h", "to": "now"},
+  "title": "Polytrader - System Health",
+  "uid": "polytrader-system-health",
+  "version": 1
 }

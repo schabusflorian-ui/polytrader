@@ -1,0 +1,982 @@
+"""
+New Trader Detection Service (MVP).
+
+Polls for recent trades and detects new trader addresses for profiling.
+This is the MVP implementation using polling - can be upgraded to WebSocket-based
+real-time detection via Polygon RPC in a future iteration.
+
+Workflow:
+1. Poll recent trades every 30-60 seconds
+2. Extract maker/taker addresses from trades
+3. Detect new addresses (not seen before)
+4. Queue significant traders for profiling
+5. Profile via Polymarket API
+6. Add to whale tracking if profitable
+
+Integration points:
+- Uses existing WhaleDiscovery for profiling
+- Uses InsiderDetector for insider scoring
+- Stores in wallet_trades and trader_profiles tables
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Dict, List, Optional, Set, Callable, Any
+from collections import defaultdict
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from polytrader.core.logging import get_logger
+from polytrader.core.config import get_settings
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class DetectedTrade:
+    """A trade detected from on-chain or API data."""
+    
+    tx_hash: str
+    trader_address: str
+    market_id: str
+    outcome_id: str
+    side: str  # 'buy' or 'sell'
+    size_usd: Decimal
+    price: float
+    timestamp: datetime
+    is_maker: bool = False  # True if this address is the maker
+    counterparty: Optional[str] = None
+    block_number: Optional[int] = None
+
+
+@dataclass
+class NewTraderCandidate:
+    """A newly discovered trader candidate for profiling."""
+    
+    address: str
+    discovered_at: datetime
+    discovery_trade: DetectedTrade
+    trade_count: int = 1
+    total_volume: Decimal = Decimal("0")
+    markets_traded: Set[str] = field(default_factory=set)
+    
+    # Set after profiling
+    profiled: bool = False
+    is_worth_tracking: bool = False
+    win_rate: Optional[float] = None
+    total_pnl: Optional[Decimal] = None
+
+
+class NewTraderDetector:
+    """
+    MVP service for detecting and profiling new traders.
+    
+    Uses polling-based approach with existing infrastructure:
+    - Polls for recent trades from subgraph/API
+    - Tracks known addresses in memory + database
+    - Profiles new significant traders via Polymarket API
+    - Integrates with whale tracking and insider detection
+    
+    Configuration:
+        poll_interval_seconds: How often to poll for new trades (default: 60)
+        min_trade_size_usd: Minimum trade size to consider (default: 1000)
+        high_value_threshold_usd: Threshold for immediate profiling (default: 10000)
+        min_trades_for_profiling: Trades before profiling (default: 2)
+        lookback_minutes: How far back to look on each poll (default: 5)
+    
+    Example:
+        ```python
+        detector = NewTraderDetector(session)
+        
+        # Start the detection loop
+        await detector.run()
+        
+        # Or process a single batch
+        new_traders = await detector.poll_and_detect()
+        ```
+    """
+    
+    def __init__(
+        self,
+        session: AsyncSession,
+        poll_interval_seconds: int = 60,
+        min_trade_size_usd: Decimal = Decimal("1000"),
+        high_value_threshold_usd: Decimal = Decimal("10000"),
+        min_trades_for_profiling: int = 2,
+        lookback_minutes: int = 5,
+    ):
+        """
+        Initialize the new trader detector.
+        
+        Args:
+            session: Database session
+            poll_interval_seconds: Polling interval
+            min_trade_size_usd: Minimum trade size to consider
+            high_value_threshold_usd: Threshold for immediate profiling
+            min_trades_for_profiling: Min trades before profiling
+            lookback_minutes: How far back to look on each poll
+        """
+        self.session = session
+        self.poll_interval = poll_interval_seconds
+        self.min_trade_size = min_trade_size_usd
+        self.high_value_threshold = high_value_threshold_usd
+        self.min_trades_for_profiling = min_trades_for_profiling
+        self.lookback_minutes = lookback_minutes
+        
+        # Known addresses (loaded from DB on startup)
+        self.known_addresses: Set[str] = set()
+        
+        # Pending profiling queue
+        self.pending_candidates: Dict[str, NewTraderCandidate] = {}
+        
+        # Statistics
+        self.stats = {
+            'polls_completed': 0,
+            'trades_processed': 0,
+            'new_addresses_found': 0,
+            'profiles_completed': 0,
+            'traders_added_to_tracking': 0,
+        }
+        
+        # Event callbacks
+        self._on_new_trader_callbacks: List[Callable] = []
+        self._on_profile_complete_callbacks: List[Callable] = []
+        
+        # Control
+        self._running = False
+        self._last_poll_time: Optional[datetime] = None
+        
+        self.logger = logger
+    
+    async def initialize(self) -> None:
+        """Initialize detector by loading known addresses from database."""
+        await self._load_known_addresses()
+        self.logger.info(
+            "new_trader_detector_initialized",
+            known_addresses=len(self.known_addresses),
+            poll_interval=self.poll_interval,
+            min_trade_size=float(self.min_trade_size),
+        )
+    
+    async def _load_known_addresses(self) -> None:
+        """Load known addresses from trader_profiles and wallet_trades tables."""
+        try:
+            # Load from trader_profiles
+            profiles_query = text("""
+                SELECT DISTINCT trader_id FROM trader_profiles
+            """)
+            result = await self.session.execute(profiles_query)
+            for row in result.fetchall():
+                self.known_addresses.add(row.trader_id.lower())
+            
+            # Load from wallet_trades (recent activity)
+            trades_query = text("""
+                SELECT DISTINCT trader_address 
+                FROM wallet_trades
+                WHERE timestamp > NOW() - INTERVAL '30 days'
+            """)
+            result = await self.session.execute(trades_query)
+            for row in result.fetchall():
+                self.known_addresses.add(row.trader_address.lower())
+            
+            self.logger.info(
+                "known_addresses_loaded",
+                count=len(self.known_addresses)
+            )
+            
+        except Exception as e:
+            self.logger.warning(
+                "load_known_addresses_partial_failure",
+                error=str(e)
+            )
+    
+    async def run(self) -> None:
+        """
+        Run the detection loop continuously.
+        
+        Polls for trades, detects new addresses, and profiles candidates.
+        """
+        self._running = True
+        self.logger.info("new_trader_detector_started")
+        
+        try:
+            while self._running:
+                try:
+                    # Poll and detect new traders
+                    await self.poll_and_detect()
+                    
+                    # Process pending profiling queue
+                    await self.process_profiling_queue()
+                    
+                    # Update stats
+                    self.stats['polls_completed'] += 1
+                    self._last_poll_time = datetime.utcnow()
+                    
+                except Exception as e:
+                    self.logger.error(
+                        "detection_loop_error",
+                        error=str(e),
+                        polls_completed=self.stats['polls_completed']
+                    )
+                
+                # Wait for next poll
+                await asyncio.sleep(self.poll_interval)
+                
+        finally:
+            self._running = False
+            self.logger.info(
+                "new_trader_detector_stopped",
+                stats=self.stats
+            )
+    
+    def stop(self) -> None:
+        """Stop the detection loop."""
+        self._running = False
+    
+    async def poll_and_detect(self) -> List[NewTraderCandidate]:
+        """
+        Poll for recent trades and detect new trader addresses.
+        
+        Returns:
+            List of newly discovered trader candidates
+        """
+        # Fetch recent trades
+        trades = await self._fetch_recent_trades()
+        
+        if not trades:
+            return []
+        
+        new_candidates = []
+        
+        for trade in trades:
+            self.stats['trades_processed'] += 1
+            
+            # Skip if below minimum size
+            if trade.size_usd < self.min_trade_size:
+                continue
+            
+            # Normalize address
+            address = trade.trader_address.lower()
+            
+            # Check if new
+            if address not in self.known_addresses:
+                self.known_addresses.add(address)
+                self.stats['new_addresses_found'] += 1
+                
+                # Create candidate
+                candidate = NewTraderCandidate(
+                    address=address,
+                    discovered_at=datetime.utcnow(),
+                    discovery_trade=trade,
+                    trade_count=1,
+                    total_volume=trade.size_usd,
+                    markets_traded={trade.market_id},
+                )
+                
+                # Add to pending queue
+                self.pending_candidates[address] = candidate
+                new_candidates.append(candidate)
+                
+                # Log discovery
+                self.logger.info(
+                    "new_trader_discovered",
+                    address=address[:10] + "...",
+                    trade_size=float(trade.size_usd),
+                    market_id=trade.market_id[:20] if trade.market_id else None,
+                    side=trade.side,
+                )
+                
+                # Save to database
+                await self._save_wallet_trade(trade, is_first_trade=True)
+                
+                # Trigger callbacks
+                for callback in self._on_new_trader_callbacks:
+                    try:
+                        await callback(candidate)
+                    except Exception as e:
+                        self.logger.error("callback_error", error=str(e))
+                
+                # Immediate profiling for high-value trades
+                if trade.size_usd >= self.high_value_threshold:
+                    self.logger.info(
+                        "high_value_trade_detected",
+                        address=address[:10] + "...",
+                        size=float(trade.size_usd),
+                        queued_for_immediate_profiling=True,
+                    )
+            
+            else:
+                # Known address - update candidate if pending
+                if address in self.pending_candidates:
+                    candidate = self.pending_candidates[address]
+                    candidate.trade_count += 1
+                    candidate.total_volume += trade.size_usd
+                    candidate.markets_traded.add(trade.market_id)
+                
+                # Save trade anyway for tracking
+                await self._save_wallet_trade(trade, is_first_trade=False)
+        
+        return new_candidates
+    
+    async def process_realtime_trade(self, parsed_trade: Any) -> Optional[NewTraderCandidate]:
+        """
+        Process a single trade from real-time WebSocket subscription.
+        
+        This method is called by the PolygonEventSubscriber for each
+        OrderFilled event received via WebSocket.
+        
+        Args:
+            parsed_trade: ParsedTrade from PolygonEventSubscriber
+            
+        Returns:
+            NewTraderCandidate if a new trader was discovered, None otherwise
+        """
+        try:
+            # Convert ParsedTrade to DetectedTrade for both maker and taker
+            # Process both addresses from the trade
+            new_candidate = None
+            
+            for address, is_maker in [(parsed_trade.maker, True), (parsed_trade.taker, False)]:
+                # Skip zero addresses
+                if not address or address == "0x" + "0" * 40:
+                    continue
+                
+                # Normalize
+                address = address.lower()
+                
+                # Determine side based on whether this address is buying or selling
+                if parsed_trade.is_maker_giving_usdc():
+                    # Maker gave USDC = maker is buyer
+                    side = "buy" if is_maker else "sell"
+                elif parsed_trade.is_taker_giving_usdc():
+                    # Taker gave USDC = taker is buyer
+                    side = "sell" if is_maker else "buy"
+                else:
+                    side = "unknown"
+                
+                # Create DetectedTrade
+                trade = DetectedTrade(
+                    tx_hash=parsed_trade.tx_hash,
+                    trader_address=address,
+                    market_id=parsed_trade.get_outcome_token_id(),  # Use token ID as market proxy
+                    outcome_id=parsed_trade.get_outcome_token_id(),
+                    side=side,
+                    size_usd=parsed_trade.usd_value,
+                    price=parsed_trade.price,
+                    timestamp=parsed_trade.timestamp,
+                    is_maker=is_maker,
+                    counterparty=parsed_trade.taker if is_maker else parsed_trade.maker,
+                    block_number=parsed_trade.block_number,
+                )
+                
+                # Process the trade
+                self.stats['trades_processed'] += 1
+                
+                # Skip if below minimum size
+                if trade.size_usd < self.min_trade_size:
+                    continue
+                
+                # Check if new address
+                if address not in self.known_addresses:
+                    self.known_addresses.add(address)
+                    self.stats['new_addresses_found'] += 1
+                    
+                    # Create candidate
+                    candidate = NewTraderCandidate(
+                        address=address,
+                        discovered_at=datetime.utcnow(),
+                        discovery_trade=trade,
+                        trade_count=1,
+                        total_volume=trade.size_usd,
+                        markets_traded={trade.market_id},
+                    )
+                    
+                    # Add to pending queue
+                    self.pending_candidates[address] = candidate
+                    
+                    # Log discovery
+                    self.logger.info(
+                        "new_trader_discovered_realtime",
+                        address=address[:10] + "...",
+                        trade_size=float(trade.size_usd),
+                        side=side,
+                        tx_hash=trade.tx_hash[:20] + "..." if trade.tx_hash else None,
+                        block=trade.block_number,
+                    )
+                    
+                    # Save to database
+                    await self._save_wallet_trade(trade, is_first_trade=True)
+                    
+                    # Trigger callbacks
+                    for callback in self._on_new_trader_callbacks:
+                        try:
+                            result = callback(candidate)
+                            if asyncio.iscoroutine(result):
+                                await result
+                        except Exception as e:
+                            self.logger.error("callback_error", error=str(e))
+                    
+                    new_candidate = candidate
+                    
+                    # Immediate profiling for high-value trades
+                    if trade.size_usd >= self.high_value_threshold:
+                        self.logger.info(
+                            "high_value_realtime_trade",
+                            address=address[:10] + "...",
+                            size=float(trade.size_usd),
+                        )
+                
+                else:
+                    # Known address - update candidate if pending
+                    if address in self.pending_candidates:
+                        candidate = self.pending_candidates[address]
+                        candidate.trade_count += 1
+                        candidate.total_volume += trade.size_usd
+                        candidate.markets_traded.add(trade.market_id)
+                    
+                    # Save trade for tracking
+                    await self._save_wallet_trade(trade, is_first_trade=False)
+            
+            return new_candidate
+            
+        except Exception as e:
+            self.logger.error("process_realtime_trade_error", error=str(e))
+            return None
+    
+    async def run_realtime(
+        self,
+        wss_url: Optional[str] = None,
+    ) -> None:
+        """
+        Run in real-time mode using Polygon WebSocket subscription.
+        
+        This replaces the polling loop with a WebSocket subscription
+        to CTF Exchange OrderFilled events.
+        
+        Args:
+            wss_url: Optional WebSocket URL override
+        """
+        try:
+            from polytrader.data.polygon.event_subscriber import (
+                PolygonEventSubscriber,
+                ParsedTrade,
+            )
+        except ImportError:
+            self.logger.error("polygon_subscriber_not_available")
+            raise ImportError(
+                "Polygon event subscriber not available. "
+                "Ensure web3>=7.0.0 is installed."
+            )
+        
+        self._running = True
+        self.logger.info("new_trader_detector_realtime_mode_started")
+        
+        # Create subscriber
+        subscriber = PolygonEventSubscriber(wss_url=wss_url)
+        
+        # Define trade handler
+        async def on_trade(trade: ParsedTrade):
+            await self.process_realtime_trade(trade)
+            # Periodically process profiling queue
+            if self.stats['trades_processed'] % 10 == 0:
+                await self.process_profiling_queue()
+        
+        # Define error handler
+        async def on_error(e: Exception):
+            self.logger.error("websocket_error", error=str(e))
+        
+        try:
+            # Start background task for periodic profiling
+            profiling_task = asyncio.create_task(self._periodic_profiling())
+            
+            # Run subscription (blocks until stopped)
+            await subscriber.subscribe(on_trade=on_trade, on_error=on_error)
+            
+        except asyncio.CancelledError:
+            self.logger.info("realtime_mode_cancelled")
+        finally:
+            subscriber.stop()
+            self._running = False
+            self.logger.info(
+                "new_trader_detector_realtime_stopped",
+                stats=self.stats
+            )
+    
+    async def _periodic_profiling(self) -> None:
+        """Background task for periodic profiling of candidates."""
+        while self._running:
+            try:
+                await self.process_profiling_queue()
+            except Exception as e:
+                self.logger.error("periodic_profiling_error", error=str(e))
+            await asyncio.sleep(30)  # Profile every 30 seconds
+    
+    async def _fetch_recent_trades(self) -> List[DetectedTrade]:
+        """
+        Fetch recent trades from available sources.
+        
+        Uses wallet_trades table for recent entries, or falls back to
+        subgraph/API if needed.
+        
+        Returns:
+            List of detected trades
+        """
+        cutoff_time = datetime.utcnow() - timedelta(minutes=self.lookback_minutes)
+        
+        # Option 1: Try to get from existing data collection
+        # (assumes trades are being collected elsewhere)
+        trades = await self._fetch_from_database(cutoff_time)
+        
+        if trades:
+            return trades
+        
+        # Option 2: Fetch directly from subgraph (if no recent data)
+        trades = await self._fetch_from_subgraph(cutoff_time)
+        
+        return trades
+    
+    async def _fetch_from_database(self, cutoff_time: datetime) -> List[DetectedTrade]:
+        """Fetch recent trades from wallet_trades table."""
+        query = text("""
+            SELECT 
+                trader_address,
+                market_id,
+                outcome_id,
+                side,
+                size_usd,
+                price,
+                timestamp,
+                source
+            FROM wallet_trades
+            WHERE timestamp >= :cutoff_time
+            ORDER BY timestamp DESC
+            LIMIT 1000
+        """)
+        
+        try:
+            result = await self.session.execute(query, {"cutoff_time": cutoff_time})
+            rows = result.fetchall()
+            
+            trades = []
+            for row in rows:
+                trades.append(DetectedTrade(
+                    tx_hash=f"db_{row.timestamp.timestamp()}",  # Placeholder
+                    trader_address=row.trader_address,
+                    market_id=row.market_id,
+                    outcome_id=row.outcome_id,
+                    side=row.side,
+                    size_usd=Decimal(str(row.size_usd)),
+                    price=float(row.price),
+                    timestamp=row.timestamp,
+                ))
+            
+            return trades
+            
+        except Exception as e:
+            self.logger.debug("database_fetch_failed", error=str(e))
+            return []
+    
+    async def _fetch_from_subgraph(self, cutoff_time: datetime) -> List[DetectedTrade]:
+        """
+        Fetch recent trades from Polymarket subgraph.
+        
+        This is a placeholder - actual implementation depends on
+        subgraph schema and available queries.
+        """
+        # Import subgraph client lazily to avoid circular imports
+        try:
+            from polytrader.data.polymarket.subgraph_client import PolymarketSubgraphClient
+        except ImportError:
+            self.logger.warning("subgraph_client_not_available")
+            return []
+        
+        # Note: This would need to be implemented based on actual subgraph schema
+        # The subgraph may not expose maker/taker addresses directly
+        # In that case, we rely on database collection from other sources
+        
+        return []
+    
+    async def _save_wallet_trade(
+        self,
+        trade: DetectedTrade,
+        is_first_trade: bool = False
+    ) -> None:
+        """Save a trade to the wallet_trades table."""
+        try:
+            query = text("""
+                INSERT INTO wallet_trades (
+                    trader_address,
+                    market_id,
+                    outcome_id,
+                    side,
+                    size_usd,
+                    price,
+                    timestamp,
+                    is_first_trade,
+                    is_first_market_trade,
+                    source
+                ) VALUES (
+                    :trader_address,
+                    :market_id,
+                    :outcome_id,
+                    :side,
+                    :size_usd,
+                    :price,
+                    :timestamp,
+                    :is_first_trade,
+                    :is_first_market_trade,
+                    'detector'
+                )
+                ON CONFLICT DO NOTHING
+            """)
+            
+            await self.session.execute(query, {
+                "trader_address": trade.trader_address.lower(),
+                "market_id": trade.market_id,
+                "outcome_id": trade.outcome_id,
+                "side": trade.side,
+                "size_usd": float(trade.size_usd),
+                "price": trade.price,
+                "timestamp": trade.timestamp,
+                "is_first_trade": is_first_trade,
+                "is_first_market_trade": is_first_trade,  # Simplified
+            })
+            
+            await self.session.commit()
+            
+        except Exception as e:
+            self.logger.debug("save_wallet_trade_failed", error=str(e))
+            await self.session.rollback()
+    
+    async def process_profiling_queue(self) -> int:
+        """
+        Process pending candidates and profile them.
+        
+        Profiles candidates that meet the threshold:
+        - At least min_trades_for_profiling trades, OR
+        - Total volume >= high_value_threshold
+        
+        Returns:
+            Number of profiles completed
+        """
+        profiles_completed = 0
+        to_remove = []
+        
+        for address, candidate in self.pending_candidates.items():
+            # Skip already profiled
+            if candidate.profiled:
+                to_remove.append(address)
+                continue
+            
+            # Check if ready for profiling
+            should_profile = (
+                candidate.trade_count >= self.min_trades_for_profiling or
+                candidate.total_volume >= self.high_value_threshold
+            )
+            
+            if should_profile:
+                success = await self._profile_candidate(candidate)
+                if success:
+                    profiles_completed += 1
+                    self.stats['profiles_completed'] += 1
+                    to_remove.append(address)
+        
+        # Clean up processed candidates
+        for address in to_remove:
+            if address in self.pending_candidates:
+                del self.pending_candidates[address]
+        
+        return profiles_completed
+    
+    async def _profile_candidate(self, candidate: NewTraderCandidate) -> bool:
+        """
+        Profile a new trader candidate using Polymarket API.
+        
+        Args:
+            candidate: The candidate to profile
+            
+        Returns:
+            True if profiling succeeded
+        """
+        try:
+            # Import data client lazily
+            from polytrader.data.polymarket.data_client import DataClient
+            
+            data_client = DataClient()
+            
+            # Fetch positions from API
+            positions = data_client.get_user_positions(
+                user=candidate.address,
+                limit=100,
+                sort_by="CASHPNL",
+                sort_direction="DESC"
+            )
+            
+            if not positions:
+                self.logger.debug(
+                    "no_positions_found",
+                    address=candidate.address[:10] + "..."
+                )
+                candidate.profiled = True
+                return True
+            
+            # Calculate metrics
+            total_pnl = sum(p.get('cashPnl', 0) for p in positions)
+            profitable = len([p for p in positions if p.get('cashPnl', 0) > 0])
+            win_rate = profitable / len(positions) if positions else 0
+            
+            candidate.win_rate = win_rate
+            candidate.total_pnl = Decimal(str(total_pnl))
+            candidate.profiled = True
+            
+            # Determine if worth tracking
+            # Criteria: win rate > 55% OR significant positive P&L
+            candidate.is_worth_tracking = (
+                win_rate > 0.55 or
+                total_pnl > 1000 or
+                candidate.total_volume > self.high_value_threshold
+            )
+            
+            self.logger.info(
+                "trader_profiled",
+                address=candidate.address[:10] + "...",
+                positions=len(positions),
+                win_rate=f"{win_rate:.1%}",
+                total_pnl=float(total_pnl),
+                worth_tracking=candidate.is_worth_tracking,
+            )
+            
+            # Save profile to database
+            await self._save_trader_profile(candidate, positions)
+            
+            # Add to whale tracking if worth it
+            if candidate.is_worth_tracking:
+                await self._add_to_whale_tracking(candidate)
+                self.stats['traders_added_to_tracking'] += 1
+            
+            # Trigger callbacks
+            for callback in self._on_profile_complete_callbacks:
+                try:
+                    await callback(candidate)
+                except Exception as e:
+                    self.logger.error("profile_callback_error", error=str(e))
+            
+            return True
+            
+        except Exception as e:
+            self.logger.error(
+                "profile_candidate_failed",
+                address=candidate.address[:10] + "...",
+                error=str(e)
+            )
+            return False
+    
+    async def _save_trader_profile(
+        self,
+        candidate: NewTraderCandidate,
+        positions: List[dict]
+    ) -> None:
+        """Save trader profile to database."""
+        try:
+            total_volume = sum(p.get('currentValue', 0) for p in positions)
+            total_pnl = sum(p.get('cashPnl', 0) for p in positions)
+            win_rate = candidate.win_rate or 0
+            
+            # Determine tier
+            if total_volume > 100000:
+                tier = "whale"
+            elif win_rate > 0.55 and total_pnl > 0:
+                tier = "profitable"
+            elif win_rate > 0.50:
+                tier = "active"
+            else:
+                tier = "casual"
+            
+            query = text("""
+                INSERT INTO trader_profiles (
+                    trader_id,
+                    total_trades,
+                    total_volume_traded,
+                    total_pnl,
+                    win_rate,
+                    avg_position_size,
+                    trader_tier,
+                    first_seen_timestamp,
+                    api_last_updated,
+                    updated_at
+                ) VALUES (
+                    :trader_id,
+                    :total_trades,
+                    :total_volume,
+                    :total_pnl,
+                    :win_rate,
+                    :avg_position_size,
+                    :trader_tier,
+                    :first_seen,
+                    NOW(),
+                    NOW()
+                )
+                ON CONFLICT (trader_id) DO UPDATE SET
+                    total_trades = EXCLUDED.total_trades,
+                    total_volume_traded = EXCLUDED.total_volume_traded,
+                    total_pnl = EXCLUDED.total_pnl,
+                    win_rate = EXCLUDED.win_rate,
+                    avg_position_size = EXCLUDED.avg_position_size,
+                    trader_tier = EXCLUDED.trader_tier,
+                    api_last_updated = NOW(),
+                    updated_at = NOW()
+            """)
+            
+            await self.session.execute(query, {
+                "trader_id": candidate.address,
+                "total_trades": len(positions),
+                "total_volume": total_volume,
+                "total_pnl": total_pnl,
+                "win_rate": win_rate,
+                "avg_position_size": total_volume / max(len(positions), 1),
+                "trader_tier": tier,
+                "first_seen": candidate.discovered_at,
+            })
+            
+            await self.session.commit()
+            
+        except Exception as e:
+            self.logger.error("save_trader_profile_failed", error=str(e))
+            await self.session.rollback()
+    
+    async def _add_to_whale_tracking(self, candidate: NewTraderCandidate) -> None:
+        """Add a worth-tracking trader to whale curated list."""
+        try:
+            from polytrader.analytics.factors.curated_whales import add_discovered_whale
+            
+            add_discovered_whale(
+                address=candidate.address,
+                name=f"Auto-discovered ({candidate.win_rate:.0%} WR)" if candidate.win_rate else "Auto-discovered",
+                source="new_trader_detector",
+                notable_bets=[f"${float(candidate.total_volume):.0f} volume"],
+                estimated_volume=float(candidate.total_volume),
+            )
+            
+            self.logger.info(
+                "trader_added_to_whale_tracking",
+                address=candidate.address[:10] + "...",
+                win_rate=candidate.win_rate,
+                volume=float(candidate.total_volume),
+            )
+            
+        except Exception as e:
+            self.logger.warning(
+                "add_to_whale_tracking_failed",
+                address=candidate.address[:10] + "...",
+                error=str(e)
+            )
+    
+    # Event registration
+    
+    def on_new_trader(self, callback: Callable[[NewTraderCandidate], Any]) -> None:
+        """Register callback for new trader discoveries."""
+        self._on_new_trader_callbacks.append(callback)
+    
+    def on_profile_complete(self, callback: Callable[[NewTraderCandidate], Any]) -> None:
+        """Register callback for completed profiles."""
+        self._on_profile_complete_callbacks.append(callback)
+    
+    # Status and reporting
+    
+    def get_stats(self) -> Dict[str, Any]:
+        """Get detector statistics."""
+        return {
+            **self.stats,
+            'known_addresses': len(self.known_addresses),
+            'pending_candidates': len(self.pending_candidates),
+            'last_poll_time': self._last_poll_time.isoformat() if self._last_poll_time else None,
+            'is_running': self._running,
+        }
+    
+    def get_pending_candidates(self) -> List[NewTraderCandidate]:
+        """Get list of candidates pending profiling."""
+        return list(self.pending_candidates.values())
+    
+    async def get_recent_discoveries(
+        self,
+        hours: int = 24,
+        limit: int = 100
+    ) -> List[Dict]:
+        """
+        Get recently discovered traders from database.
+        
+        Args:
+            hours: Hours of history to fetch
+            limit: Maximum results
+            
+        Returns:
+            List of discovery records
+        """
+        query = text("""
+            SELECT 
+                wt.trader_address,
+                MIN(wt.timestamp) as first_seen,
+                COUNT(*) as trade_count,
+                SUM(wt.size_usd) as total_volume,
+                MAX(wt.size_usd) as largest_trade,
+                tp.win_rate,
+                tp.total_pnl,
+                tp.trader_tier
+            FROM wallet_trades wt
+            LEFT JOIN trader_profiles tp ON wt.trader_address = tp.trader_id
+            WHERE wt.is_first_trade = TRUE
+              AND wt.timestamp > NOW() - INTERVAL ':hours hours'
+            GROUP BY wt.trader_address, tp.win_rate, tp.total_pnl, tp.trader_tier
+            ORDER BY total_volume DESC
+            LIMIT :limit
+        """)
+        
+        try:
+            result = await self.session.execute(query, {
+                "hours": hours,
+                "limit": limit
+            })
+            
+            discoveries = []
+            for row in result.fetchall():
+                discoveries.append({
+                    'address': row.trader_address,
+                    'first_seen': row.first_seen.isoformat() if row.first_seen else None,
+                    'trade_count': row.trade_count,
+                    'total_volume': float(row.total_volume) if row.total_volume else 0,
+                    'largest_trade': float(row.largest_trade) if row.largest_trade else 0,
+                    'win_rate': float(row.win_rate) if row.win_rate else None,
+                    'total_pnl': float(row.total_pnl) if row.total_pnl else None,
+                    'tier': row.trader_tier,
+                })
+            
+            return discoveries
+            
+        except Exception as e:
+            self.logger.error("get_recent_discoveries_failed", error=str(e))
+            return []
+
+
+# Factory function
+async def create_new_trader_detector(
+    session: AsyncSession,
+    **kwargs
+) -> NewTraderDetector:
+    """
+    Create and initialize a new trader detector.
+    
+    Args:
+        session: Database session
+        **kwargs: Additional configuration options
+        
+    Returns:
+        Initialized NewTraderDetector
+    """
+    detector = NewTraderDetector(session, **kwargs)
+    await detector.initialize()
+    return detector

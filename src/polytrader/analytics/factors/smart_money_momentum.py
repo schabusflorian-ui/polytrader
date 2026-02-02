@@ -181,27 +181,18 @@ class SmartMoneyMomentumCalculator:
         query = text("""
             WITH snapshots AS (
                 SELECT 
-                    wps.trader_id,
+                    wps.trader_address AS trader_id,
                     tp.trader_tier,
-                    wps.timestamp,
-                    -- Extract position for this market from JSONB
-                    (
-                        SELECT SUM((pos->>'size')::numeric)
-                        FROM jsonb_array_elements(wps.positions_data) AS pos
-                        WHERE pos->>'condition_id' = :market_id
-                    ) as position_size,
-                    LAG(
-                        (
-                            SELECT SUM((pos->>'size')::numeric)
-                            FROM jsonb_array_elements(wps.positions_data) AS pos
-                            WHERE pos->>'condition_id' = :market_id
-                        )
-                    ) OVER (PARTITION BY wps.trader_id ORDER BY wps.timestamp) as previous_size
+                    wps.snapshot_timestamp AS timestamp,
+                    SUM(CASE WHEN wps.market_id = :market_id THEN wps.shares ELSE 0 END) AS position_size,
+                    LAG(SUM(CASE WHEN wps.market_id = :market_id THEN wps.shares ELSE 0 END))
+                        OVER (PARTITION BY wps.trader_address ORDER BY wps.snapshot_timestamp) AS previous_size
                 FROM whale_position_snapshots wps
-                JOIN trader_profiles tp ON wps.trader_id = tp.trader_id
-                WHERE wps.timestamp >= :cutoff_time
+                JOIN trader_profiles tp ON wps.trader_address = tp.trader_id
+                WHERE wps.snapshot_timestamp >= :cutoff_time
                   AND tp.trader_tier = ANY(:tier_filter)
-                ORDER BY wps.trader_id, wps.timestamp
+                GROUP BY wps.trader_address, wps.snapshot_timestamp, tp.trader_tier
+                ORDER BY wps.trader_address, wps.snapshot_timestamp
             ),
             changes AS (
                 SELECT 

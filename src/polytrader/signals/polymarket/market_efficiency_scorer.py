@@ -7,11 +7,14 @@ and avoid efficiency traps where bots dominate.
 
 from __future__ import annotations
 
+import statistics
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
+
+import pandas as pd
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot
@@ -79,21 +82,43 @@ class BotActivityScore:
 class MarketEfficiencyScorer:
     """Score markets by efficiency to find real edges."""
 
-    def __init__(self):
-        """Initialize the efficiency scorer."""
+    def __init__(
+        self,
+        efficiency_threshold: Optional[float] = None,
+        bot_threshold: Optional[float] = None,
+    ):
+        """Initialize the efficiency scorer.
+
+        Args:
+            efficiency_threshold: Score > this = too efficient (default 0.7).
+            bot_threshold: Score > this = bot-dominated (default 0.6).
+        """
         self.logger = logger
 
         # Thresholds (configurable)
-        self.efficient_threshold = 0.7  # Score > 0.7 = too efficient
-        self.bot_threshold = 0.6  # Score > 0.6 = bot-dominated
+        self.efficient_threshold = (
+            efficiency_threshold if efficiency_threshold is not None else 0.7
+        )
+        self.bot_threshold = bot_threshold if bot_threshold is not None else 0.6
         self.tight_spread_bps = 30  # < 30 bps = very tight
         self.wide_spread_bps = 200  # > 200 bps = inefficient
+        self._bot_detector: Optional["BotActivityDetector"] = None
+
+    def _get_bot_detector(self) -> "BotActivityDetector":
+        """Lazy-init BotActivityDetector to avoid circular import and defer cost."""
+        if self._bot_detector is None:
+            from polytrader.signals.polymarket.bot_activity_detector import (
+                BotActivityDetector,
+            )
+            self._bot_detector = BotActivityDetector()
+        return self._bot_detector
 
     def calculate_efficiency_score(
         self,
         market: Market,
         orderbook: Optional[OrderbookSnapshot] = None,
         orderbook_history: Optional[list[OrderbookSnapshot]] = None,
+        ohlcv: Optional[pd.DataFrame] = None,
     ) -> EfficiencyScore:
         """
         Calculate comprehensive efficiency score for a market.
@@ -102,6 +127,7 @@ class MarketEfficiencyScorer:
             market: Market to analyze.
             orderbook: Current orderbook snapshot.
             orderbook_history: Recent orderbook snapshots for trend analysis.
+            ohlcv: Optional OHLCV DataFrame (columns: timestamp, open, high, low, close, volume).
 
         Returns:
             Efficiency score with breakdown and recommendations.
@@ -111,9 +137,9 @@ class MarketEfficiencyScorer:
         bot_indicators = []
         recommendations = []
 
-        # Component 1: Spread Analysis
+        # Component 1: Spread Analysis (orderbook and/or OHLCV)
         spread_efficiency = self._analyze_spread(
-            market, orderbook, orderbook_history, efficiency_reasons
+            market, orderbook, orderbook_history, efficiency_reasons, ohlcv=ohlcv
         )
 
         # Component 2: Arbitrage Monitoring
@@ -126,14 +152,14 @@ class MarketEfficiencyScorer:
             market, orderbook_history, bot_indicators
         )
 
-        # Component 4: Price Behavior
+        # Component 4: Price Behavior (orderbook history and/or OHLCV)
         price_efficiency = self._analyze_price_behavior(
-            market, orderbook_history, efficiency_reasons
+            market, orderbook_history, efficiency_reasons, ohlcv=ohlcv
         )
 
-        # Calculate bot activity score
+        # Calculate bot activity score (BotActivityDetector + orderbook)
         bot_score = self._calculate_bot_activity(
-            market, orderbook_history, bot_indicators
+            market, orderbook, orderbook_history, bot_indicators
         )
 
         # Overall efficiency score (weighted average)
@@ -173,64 +199,154 @@ class MarketEfficiencyScorer:
             recommendations=recommendations,
         )
 
+    def detect_bot_activity(
+        self,
+        market: Market,
+        orderbook: Optional[OrderbookSnapshot] = None,
+        orderbook_history: Optional[list[OrderbookSnapshot]] = None,
+        ohlcv: Optional[pd.DataFrame] = None,
+    ) -> BotActivityScore:
+        """
+        Score bot activity for a market (0.0 = no bots, 1.0 = bot-dominated).
+
+        Reuses full efficiency calculation; returns the bot activity component.
+        """
+        score = self.calculate_efficiency_score(
+            market,
+            orderbook=orderbook,
+            orderbook_history=orderbook_history,
+            ohlcv=ohlcv,
+        )
+        return BotActivityScore(
+            score=score.bot_activity_score,
+            confidence=0.7 if orderbook else 0.5,
+            timing_score=score.bot_activity_score,
+            size_score=score.bot_activity_score,
+            execution_score=score.bot_activity_score,
+            wallet_score=0.5,
+            arbitrage_bots=score.bot_activity_score > 0.7,
+            hft_bots=score.bot_activity_score > 0.8,
+            copy_bots=False,
+            market_making_bots=score.bot_activity_score > 0.6,
+        )
+
+    def identify_market_regime(
+        self,
+        market: Market,
+        orderbook: Optional[OrderbookSnapshot] = None,
+        orderbook_history: Optional[list[OrderbookSnapshot]] = None,
+        ohlcv: Optional[pd.DataFrame] = None,
+    ) -> MarketRegime:
+        """Classify market into regime (BOT_DOMINATED, EFFICIENT, SEMI_EFFICIENT, INEFFICIENT, MANIPULATED)."""
+        score = self.calculate_efficiency_score(
+            market,
+            orderbook=orderbook,
+            orderbook_history=orderbook_history,
+            ohlcv=ohlcv,
+        )
+        return score.regime
+
+    def recommend_market_priority(
+        self,
+        market: Market,
+        orderbook: Optional[OrderbookSnapshot] = None,
+        orderbook_history: Optional[list[OrderbookSnapshot]] = None,
+        ohlcv: Optional[pd.DataFrame] = None,
+    ) -> float:
+        """Priority score 0.0 (avoid) to 1.0 (target heavily) for capital allocation."""
+        score = self.calculate_efficiency_score(
+            market,
+            orderbook=orderbook,
+            orderbook_history=orderbook_history,
+            ohlcv=ohlcv,
+        )
+        return score.priority
+
     def _analyze_spread(
         self,
         market: Market,
         orderbook: Optional[OrderbookSnapshot],
         orderbook_history: Optional[list[OrderbookSnapshot]],
         reasons: list[str],
+        ohlcv: Optional[pd.DataFrame] = None,
     ) -> float:
         """
-        Analyze bid-ask spread for efficiency signals.
+        Analyze bid-ask spread for efficiency signals (orderbook and/or OHLCV).
 
         Returns:
             Spread efficiency score (0.0 = wide/inefficient, 1.0 = tight/efficient).
         """
-        if not orderbook or not orderbook.best_bid or not orderbook.best_ask:
-            reasons.append("No orderbook data available")
-            return 0.5  # Unknown
+        score_from_ob: Optional[float] = None
+        score_from_ohlcv: Optional[float] = None
 
-        # Calculate current spread
-        spread = float(orderbook.best_ask - orderbook.best_bid)
-        mid_price = float((orderbook.best_ask + orderbook.best_bid) / 2)
-        spread_bps = (spread / mid_price) * 10000 if mid_price > 0 else 10000
+        # Orderbook-based spread
+        if orderbook and orderbook.best_bid and orderbook.best_ask:
+            spread = float(orderbook.best_ask - orderbook.best_bid)
+            mid_price = float((orderbook.best_ask + orderbook.best_bid) / 2)
+            spread_bps = (spread / mid_price) * 10000 if mid_price > 0 else 10000
 
-        # Score based on spread width
-        if spread_bps < self.tight_spread_bps:
-            score = 1.0  # Very tight = efficient
-            reasons.append(f"Very tight spread ({spread_bps:.1f} bps) - likely bot-arbitraged")
-        elif spread_bps < 100:
-            score = 0.7  # Moderately tight
-            reasons.append(f"Moderate spread ({spread_bps:.1f} bps)")
-        elif spread_bps > self.wide_spread_bps:
-            score = 0.2  # Wide = inefficient (opportunity!)
-            reasons.append(f"Wide spread ({spread_bps:.1f} bps) - inefficient, opportunity")
-        else:
-            score = 0.5  # Average
-            reasons.append(f"Average spread ({spread_bps:.1f} bps)")
+            if spread_bps < self.tight_spread_bps:
+                score_from_ob = 1.0
+                reasons.append(f"Very tight spread ({spread_bps:.1f} bps) - likely bot-arbitraged")
+            elif spread_bps < 100:
+                score_from_ob = 0.7
+                reasons.append(f"Moderate spread ({spread_bps:.1f} bps)")
+            elif spread_bps > self.wide_spread_bps:
+                score_from_ob = 0.2
+                reasons.append(f"Wide spread ({spread_bps:.1f} bps) - inefficient, opportunity")
+            else:
+                score_from_ob = 0.5
+                reasons.append(f"Average spread ({spread_bps:.1f} bps)")
 
-        # Analyze spread stability (if history available)
-        if orderbook_history and len(orderbook_history) > 5:
-            spreads = []
-            for ob in orderbook_history[-10:]:
-                if ob.best_bid and ob.best_ask:
-                    s = float(ob.best_ask - ob.best_bid)
-                    m = float((ob.best_ask + ob.best_bid) / 2)
-                    if m > 0:
-                        spreads.append((s / m) * 10000)
+            # Spread stability from orderbook history
+            if orderbook_history and len(orderbook_history) > 5:
+                spreads = []
+                for ob in orderbook_history[-10:]:
+                    if ob.best_bid and ob.best_ask:
+                        s = float(ob.best_ask - ob.best_bid)
+                        m = float((ob.best_ask + ob.best_bid) / 2)
+                        if m > 0:
+                            spreads.append((s / m) * 10000)
+                if spreads:
+                    spread_std = statistics.stdev(spreads) if len(spreads) > 1 else 0
+                    if spread_std < 5:
+                        score_from_ob = min(1.0, score_from_ob + 0.2)
+                        reasons.append("Spread very stable - automated market making")
+                    elif spread_std > 50:
+                        score_from_ob = max(0.0, score_from_ob - 0.2)
+                        reasons.append("Spread volatile - uncertain/opportunity")
 
-            if spreads:
-                import statistics
+        # OHLCV-based spread proxy (high-low range as volatility proxy)
+        if ohlcv is not None and len(ohlcv) >= 20 and "close" in ohlcv.columns:
+            if "high" in ohlcv.columns and "low" in ohlcv.columns:
+                recent = ohlcv.tail(24)
+                close_safe = recent["close"].replace(0, float("nan"))
+                range_pct = (recent["high"] - recent["low"]) / close_safe
+                range_pct = range_pct.dropna()
+                if len(range_pct) > 0:
+                    mean_range_bps = float(range_pct.mean() * 10000)
+                    range_std = float(range_pct.std() * 10000) if len(range_pct) > 1 else 0
+                    if mean_range_bps < 50:
+                        score_from_ohlcv = 0.8
+                        reasons.append(f"OHLCV: tight range ({mean_range_bps:.0f} bps) - efficient")
+                    elif mean_range_bps > 200:
+                        score_from_ohlcv = 0.25
+                        reasons.append(f"OHLCV: wide range ({mean_range_bps:.0f} bps) - inefficient")
+                    else:
+                        score_from_ohlcv = 0.5
+                    if range_std > 100:
+                        score_from_ohlcv = max(0.0, (score_from_ohlcv or 0.5) - 0.2)
+                        reasons.append("OHLCV: volatile range - opportunity")
 
-                spread_std = statistics.stdev(spreads) if len(spreads) > 1 else 0
-                if spread_std < 5:  # Very stable spread
-                    score = min(1.0, score + 0.2)  # Increase efficiency score
-                    reasons.append("Spread very stable - automated market making")
-                elif spread_std > 50:  # Volatile spread
-                    score = max(0.0, score - 0.2)  # Decrease efficiency score
-                    reasons.append("Spread volatile - uncertain/opportunity")
-
-        return score
+        # Blend or pick one
+        if score_from_ob is not None and score_from_ohlcv is not None:
+            return (score_from_ob + score_from_ohlcv) / 2
+        if score_from_ob is not None:
+            return score_from_ob
+        if score_from_ohlcv is not None:
+            return score_from_ohlcv
+        reasons.append("No orderbook or OHLCV data available")
+        return 0.5
 
     def _analyze_arbitrage(
         self,
@@ -322,87 +438,103 @@ class MarketEfficiencyScorer:
         market: Market,
         orderbook_history: Optional[list[OrderbookSnapshot]],
         reasons: list[str],
+        ohlcv: Optional[pd.DataFrame] = None,
     ) -> float:
         """
-        Analyze price movement behavior for efficiency signals.
+        Analyze price movement behavior for efficiency signals (orderbook history and/or OHLCV).
 
         Returns:
             Price efficiency score (0.0 = overreactive/inefficient, 1.0 = smooth/efficient).
         """
-        if not orderbook_history or len(orderbook_history) < 10:
-            return 0.5  # Unknown
+        score_from_ob: Optional[float] = None
+        score_from_ohlcv: Optional[float] = None
 
-        # Calculate price changes
-        mid_prices = []
-        for ob in orderbook_history[-20:]:
-            if ob.best_bid and ob.best_ask:
-                mid = float((ob.best_bid + ob.best_ask) / 2)
-                mid_prices.append(mid)
-
-        if len(mid_prices) > 2:
-            import statistics
-
-            # Calculate volatility
-            price_changes = []
-            for i in range(1, len(mid_prices)):
-                change = abs(mid_prices[i] - mid_prices[i - 1])
-                price_changes.append(change)
-
-            if price_changes:
+        # Orderbook history-based
+        if orderbook_history and len(orderbook_history) >= 10:
+            mid_prices = []
+            for ob in orderbook_history[-20:]:
+                if ob.best_bid and ob.best_ask:
+                    mid = float((ob.best_bid + ob.best_ask) / 2)
+                    mid_prices.append(mid)
+            if len(mid_prices) > 2:
+                price_changes = [
+                    abs(mid_prices[i] - mid_prices[i - 1])
+                    for i in range(1, len(mid_prices))
+                ]
                 avg_change = statistics.mean(price_changes)
-                
-                # Low volatility = efficient (well-arbitraged)
-                if avg_change < 0.001:  # Very stable
+                if avg_change < 0.001:
+                    score_from_ob = 0.9
                     reasons.append("Very stable prices - efficient/bot-dominated")
-                    return 0.9
-                elif avg_change < 0.005:  # Moderately stable
+                elif avg_change < 0.005:
+                    score_from_ob = 0.6
                     reasons.append("Moderately stable prices")
-                    return 0.6
-                elif avg_change > 0.02:  # Choppy
+                elif avg_change > 0.02:
+                    score_from_ob = 0.3
                     reasons.append("Choppy price movements - inefficient/opportunity")
-                    return 0.3
                 else:
-                    return 0.5
+                    score_from_ob = 0.5
 
+        # OHLCV-based volatility (close returns)
+        if ohlcv is not None and len(ohlcv) >= 20 and "close" in ohlcv.columns:
+            close = ohlcv["close"].dropna()
+            if len(close) > 1:
+                returns = close.pct_change().dropna()
+                if len(returns) > 0:
+                    vol = float(returns.abs().mean())
+                    if vol < 0.001:
+                        score_from_ohlcv = 0.9
+                        reasons.append("OHLCV: very stable close - efficient")
+                    elif vol < 0.005:
+                        score_from_ohlcv = 0.6
+                    elif vol > 0.02:
+                        score_from_ohlcv = 0.3
+                        reasons.append("OHLCV: choppy close - inefficient")
+                    else:
+                        score_from_ohlcv = 0.5
+
+        if score_from_ob is not None and score_from_ohlcv is not None:
+            return (score_from_ob + score_from_ohlcv) / 2
+        if score_from_ob is not None:
+            return score_from_ob
+        if score_from_ohlcv is not None:
+            return score_from_ohlcv
         return 0.5
 
     def _calculate_bot_activity(
         self,
         market: Market,
+        orderbook: Optional[OrderbookSnapshot],
         orderbook_history: Optional[list[OrderbookSnapshot]],
         bot_indicators: list[str],
     ) -> BotActivityScore:
         """
-        Calculate comprehensive bot activity score.
-
-        Returns:
-            Bot activity score with breakdown.
+        Calculate comprehensive bot activity score using BotActivityDetector when data available.
         """
-        # For now, simplified bot detection
-        # In production, this would analyze:
-        # - Trade timing patterns
-        # - Order size clustering
-        # - Execution patterns
-        # - Wallet analysis
-
-        timing_score = 0.5  # Placeholder
-        size_score = 0.5  # Placeholder
-        execution_score = 0.5  # Placeholder
-        wallet_score = 0.5  # Placeholder
-
-        # Overall bot score
+        detector = self._get_bot_detector()
+        raw_score = detector.detect_bot_activity(
+            market_id=market.id,
+            orderbook=orderbook,
+            recent_trades=None,  # Not passed from scorer; strategies could add later
+        )
+        # Derive sub-scores from single detector score until we have trade data
+        timing_score = raw_score
+        size_score = raw_score
+        execution_score = raw_score
+        wallet_score = 0.5  # No wallet data in scorer
         bot_score = (timing_score + size_score + execution_score + wallet_score) / 4
-
+        confidence = 0.7 if orderbook else 0.4
+        if raw_score > 0.7:
+            bot_indicators.append("BotActivityDetector: high bot likelihood")
         return BotActivityScore(
-            score=bot_score,
-            confidence=0.5,  # Placeholder
+            score=min(1.0, max(0.0, bot_score)),
+            confidence=confidence,
             timing_score=timing_score,
             size_score=size_score,
             execution_score=execution_score,
             wallet_score=wallet_score,
             arbitrage_bots=bot_score > 0.7,
             hft_bots=bot_score > 0.8,
-            copy_bots=False,  # Placeholder
+            copy_bots=False,
             market_making_bots=bot_score > 0.6,
         )
 

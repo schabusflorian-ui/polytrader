@@ -35,24 +35,44 @@ class IdentifierMapper:
         """Map condition ID to market ID.
 
         Args:
-            condition_id: Market condition ID (from Gamma API or Trades API).
+            condition_id: Market condition ID (Ethereum address from Trades API).
 
         Returns:
-            Market ID if found, None otherwise.
+            Market ID (numeric or conditionId) if found, None otherwise.
         """
-        # Note: condition_id is typically the same as market_id in Polymarket
-        # But we check the database to be sure
         with self.database.session() as session:
             # First try direct match (condition_id == market_id)
+            # This works for markets stored with conditionId as their ID
             market = session.query(MarketModel).filter(
                 MarketModel.id == condition_id
             ).first()
             if market:
                 return market.id
 
-            # If not found, condition_id might be stored elsewhere
-            # For now, condition_id is typically the market_id
-            # In the future, we might add a condition_id column to markets table
+            # Try to find market by condition_id column
+            # This handles markets with numeric IDs but condition_id stored separately
+            try:
+                market = session.query(MarketModel).filter(
+                    MarketModel.condition_id == condition_id
+                ).first()
+                if market:
+                    logger.debug(
+                        "mapped_condition_to_numeric_market",
+                        condition_id=condition_id,
+                        market_id=market.id
+                    )
+                    return market.id
+            except Exception:
+                # condition_id column may not exist yet
+                pass
+
+            # If not found, return condition_id as-is
+            # The calling code should handle the case where mapping fails
+            logger.debug(
+                "condition_id_not_found",
+                condition_id=condition_id,
+                note="Market may not exist or condition_id not stored"
+            )
             return condition_id
 
     def map_market_to_tokens(self, market_id: str) -> list[str]:

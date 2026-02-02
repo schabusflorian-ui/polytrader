@@ -11,7 +11,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from polytrader.core.exceptions import ValidationError
 
@@ -61,6 +61,7 @@ class Market(BaseModel):
     volume_total: Decimal = Field(default=Decimal("0"), ge=0, description="Total volume")
     volume_24h: Decimal = Field(default=Decimal("0"), ge=0, description="24-hour volume")
     liquidity: Decimal = Field(default=Decimal("0"), ge=0, description="Market liquidity")
+    condition_id: Optional[str] = Field(None, description="Ethereum condition ID for OHLCV matching")
     created_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Creation time (UTC)")
     updated_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Last update time (UTC)")
 
@@ -92,14 +93,7 @@ class Market(BaseModel):
         delta = self.end_date - datetime.utcnow()
         return delta.total_seconds()
 
-    class Config:
-        """Pydantic configuration."""
-
-        frozen = False  # Markets need to be mutable to update status
-        json_encoders = {
-            Decimal: str,
-            datetime: lambda v: v.isoformat(),
-        }
+    model_config = ConfigDict(frozen=False)
 
 
 class Outcome(BaseModel):
@@ -153,14 +147,7 @@ class Outcome(BaseModel):
         """
         return self.price
 
-    class Config:
-        """Pydantic configuration."""
-
-        frozen = False  # Outcomes need to be mutable to update prices
-        json_encoders = {
-            Decimal: str,
-            datetime: lambda v: v.isoformat(),
-        }
+    model_config = ConfigDict(frozen=False)
 
 
 class OrderbookSnapshot(BaseModel):
@@ -251,14 +238,7 @@ class OrderbookSnapshot(BaseModel):
             return None
         return (self.best_bid_price + self.best_ask_price) / Decimal("2")
 
-    class Config:
-        """Pydantic configuration."""
-
-        frozen = True  # Snapshots are immutable
-        json_encoders = {
-            Decimal: str,
-            datetime: lambda v: v.isoformat(),
-        }
+    model_config = ConfigDict(frozen=True)
 
 
 class UserPosition(BaseModel):
@@ -330,11 +310,4 @@ class UserPosition(BaseModel):
             return Decimal("0")
         return self.cash_pnl / self.initial_value
     
-    class Config:
-        """Pydantic configuration."""
-        
-        frozen = False  # Positions update as market moves
-        json_encoders = {
-            Decimal: str,
-            datetime: lambda v: v.isoformat(),
-        }
+    model_config = ConfigDict(frozen=False)

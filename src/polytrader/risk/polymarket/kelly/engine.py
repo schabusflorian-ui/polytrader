@@ -56,6 +56,9 @@ from polytrader.signals.polymarket.strategy_performance import StrategyPerforman
 
 logger = get_logger(__name__)
 
+# Strategy names that are "tail risk optionality" (Universa-style); subject to tail caps (B1/B2).
+_TAIL_STRATEGY_NAMES = frozenset({"tail_risk_optionality", "tail_risk_optionality_conservative"})
+
 
 class KellyBetSizingEngine(BetSizingEngine):
     """Kelly bet sizing engine with portfolio optimization.
@@ -188,13 +191,22 @@ class KellyBetSizingEngine(BetSizingEngine):
             # Get or estimate win probability
             win_prob = request.win_probability
             if win_prob is None:
-                # Use signal strength as proxy for probability
-                # For LONG: prob = entry_price + edge
-                # For SHORT: prob = 1 - entry_price + edge
+                # Prefer strategy-provided edge (e.g. technical_pattern edge_estimate_for_sizing)
+                edge_proxy = None
+                if getattr(signal, "metadata", None) and isinstance(signal.metadata, dict):
+                    edge_proxy = signal.metadata.get("edge_estimate_for_sizing")
+                if edge_proxy is not None:
+                    try:
+                        edge_proxy = min(0.25, max(0.0, float(edge_proxy)))
+                    except (TypeError, ValueError):
+                        edge_proxy = signal.strength * 0.1
+                else:
+                    edge_proxy = signal.strength * 0.1
+                # For LONG: prob = entry_price + edge; for SHORT: prob = 1 - entry_price + edge
                 if signal.direction.value > 0:  # LONG
-                    win_prob = float(entry_price) + signal.strength * 0.1
+                    win_prob = float(entry_price) + edge_proxy
                 else:  # SHORT
-                    win_prob = 1.0 - float(entry_price) + signal.strength * 0.1
+                    win_prob = 1.0 - float(entry_price) + edge_proxy
                 win_prob = max(0.0, min(1.0, win_prob))
             
             # Calibrate probability (strategy_name already set above)
@@ -245,6 +257,7 @@ class KellyBetSizingEngine(BetSizingEngine):
                 entry_time=signal.timestamp,
                 strategy_confidence=request.strategy_confidence,
                 category=market.category if market else None,
+                strategy_name=strategy_name,
             )
             
             # Store market
@@ -305,6 +318,34 @@ class KellyBetSizingEngine(BetSizingEngine):
             
             # Apply regime-based adjustment
             scaled_fraction = scaled_fraction * regime_adjustment
+
+            # Agent 07: efficiency-aware sizing (scale by priority when present)
+            if getattr(self.config, "use_efficiency_aware_sizing", False) and getattr(
+                request, "priority", None
+            ) is not None:
+                priority = float(request.priority)
+                priority = max(0.0, min(1.0, priority))
+                scaled_fraction = scaled_fraction * priority
+                logger.debug(
+                    "efficiency_aware_sizing",
+                    market_id=market.id,
+                    priority=priority,
+                    scaled_fraction_after=scaled_fraction,
+                )
+
+            # Strategy-reported regime size multiplier (e.g. MarketEfficiencyStrategy SEMI_EFFICIENT)
+            if getattr(request, "regime_size_multiplier", None) is not None:
+                try:
+                    rsm = max(0.0, min(1.0, float(request.regime_size_multiplier)))
+                    scaled_fraction = scaled_fraction * rsm
+                    logger.debug(
+                        "regime_size_multiplier_applied",
+                        market_id=market.id,
+                        regime_size_multiplier=rsm,
+                        scaled_fraction_after=scaled_fraction,
+                    )
+                except (TypeError, ValueError):
+                    pass
             
             # Apply liquidity-based adjustment (Tier system)
             liquidity_tier = self.liquidity_classifier.classify_market(market)
@@ -387,6 +428,7 @@ class KellyBetSizingEngine(BetSizingEngine):
                 entry_time=bet.entry_time,
                 strategy_confidence=bet.strategy_confidence,
                 category=bet.category,
+                strategy_name=getattr(bet, "strategy_name", None),
                 edge_estimate=bet.edge_estimate,  # Preserve edge estimate
             )
             
@@ -525,6 +567,59 @@ class KellyBetSizingEngine(BetSizingEngine):
                     capped_size=str(tier_max_position),
                 )
             
+            # Tail-risk strategy caps (B1/B2): cap total capital and count for tail_risk_optionality*
+            if strategy_name in _TAIL_STRATEGY_NAMES and (
+                getattr(self.config, "max_tail_capital_pct", 0) > 0
+                or getattr(self.config, "max_tail_positions", 0) > 0
+            ):
+                tail_cap_pct = getattr(self.config, "max_tail_capital_pct", 0.10) or 0
+                tail_max_pos = getattr(self.config, "max_tail_positions", 20) or 0
+                tail_max_pos_pct = getattr(self.config, "max_tail_position_pct", 0.02) or 0
+                # Current tail exposure (other bets only) as fraction of equity
+                tail_exposure_frac = sum(
+                    b.current_fraction
+                    for b in self._active_bets.values()
+                    if getattr(b, "strategy_name", None) in _TAIL_STRATEGY_NAMES and b.bet_id != bet_id
+                )
+                tail_count = sum(
+                    1
+                    for b in self._active_bets.values()
+                    if getattr(b, "strategy_name", None) in _TAIL_STRATEGY_NAMES and b.bet_id != bet_id
+                )
+                # This bet's capital at risk (notional)
+                this_bet_capital = float(position_size * effective_entry_price)
+                equity_f = float(account_equity)
+                if equity_f <= 0:
+                    equity_f = 1.0
+                # Cap by total tail capital
+                if tail_cap_pct > 0:
+                    room = max(0, (tail_cap_pct * equity_f) - (tail_exposure_frac * equity_f))
+                    if this_bet_capital > room:
+                        position_size = Decimal(str(min(float(position_size), room / float(effective_entry_price))))
+                        warnings.append("tail_capital_cap")
+                        logger.debug(
+                            "tail_capital_cap_applied",
+                            strategy=strategy_name,
+                            tail_exposure_frac=tail_exposure_frac,
+                            max_tail_capital_pct=tail_cap_pct,
+                        )
+                # Cap by max tail positions
+                if tail_max_pos > 0 and tail_count >= tail_max_pos:
+                    position_size = Decimal("0")
+                    warnings.append("tail_positions_cap")
+                    logger.debug(
+                        "tail_positions_cap_applied",
+                        strategy=strategy_name,
+                        tail_count=tail_count,
+                        max_tail_positions=tail_max_pos,
+                    )
+                # Per-position cap (max % of equity per single tail bet)
+                if tail_max_pos_pct > 0 and equity_f > 0:
+                    max_single = equity_f * tail_max_pos_pct
+                    if float(position_size * effective_entry_price) > max_single:
+                        position_size = Decimal(str(max_single / float(effective_entry_price)))
+                        warnings.append("tail_position_pct_cap")
+            
             # Enforce minimum bet size and round to lot size
             position_size = self.constraint_enforcer.enforce_minimum_bet_size(
                 position_size, account_equity
@@ -568,6 +663,8 @@ class KellyBetSizingEngine(BetSizingEngine):
                         regime=current_regime if 'current_regime' in locals() else "normal",
                         recent_bot_activity=bot_activity,
                         volatility=volatility,
+                        efficiency_score=getattr(request, "efficiency_score", None),
+                        market_regime=getattr(request, "market_regime", None),
                     )
                     
                     # Check if edge is reliable enough

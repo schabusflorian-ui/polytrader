@@ -371,29 +371,29 @@ class WhaleQualityScorer:
         try:
             cutoff_date = datetime.utcnow() - timedelta(days=days)
             
-            # Query whale_position_snapshots table
+            # Query whale_position_snapshots (normalized: trader_address, snapshot_timestamp, shares, unrealized_pnl)
             with self.db.session() as session:
-                from polytrader.data.storage.models import WhalePositionSnapshot
-                
-                query = select(WhalePositionSnapshot).where(
-                    and_(
-                        WhalePositionSnapshot.trader_id == whale_address,
-                        WhalePositionSnapshot.snapshot_time >= cutoff_date
-                    )
-                )
-                
-                results = session.execute(query).scalars().all()
-                
-                # Convert to trade format
-                trades = []
-                for snapshot in results:
-                    trades.append({
-                        'size': snapshot.position_size or 0,
-                        'pnl': snapshot.unrealized_pnl or 0,
-                        'duration_hours': 24,  # Placeholder
-                        'timestamp': snapshot.snapshot_time
-                    })
-                
+                from sqlalchemy import text
+                query = text("""
+                    SELECT snapshot_timestamp, shares, unrealized_pnl
+                    FROM whale_position_snapshots
+                    WHERE trader_address = :whale_address
+                      AND snapshot_timestamp >= :cutoff_date
+                """)
+                result = session.execute(query, {
+                    "whale_address": whale_address,
+                    "cutoff_date": cutoff_date
+                })
+                rows = result.fetchall()
+                trades = [
+                    {
+                        "size": float(row.shares) if row.shares else 0,
+                        "pnl": float(row.unrealized_pnl) if row.unrealized_pnl else 0,
+                        "duration_hours": 24,
+                        "timestamp": row.snapshot_timestamp,
+                    }
+                    for row in rows
+                ]
                 return trades
                 
         except Exception as e:

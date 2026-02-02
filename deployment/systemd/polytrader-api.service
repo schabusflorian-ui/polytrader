@@ -1,0 +1,47 @@
+[Unit]
+Description=Polytrader API Server
+Documentation=https://github.com/polytrader/polytrader
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=polytrader
+Group=polytrader
+WorkingDirectory=/opt/polytrader
+Environment="PATH=/opt/polytrader/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PYTHONPATH=/opt/polytrader/src"
+EnvironmentFile=-/opt/polytrader/.env
+
+ExecStart=/opt/polytrader/.venv/bin/uvicorn polytrader.api.main:app \
+    --host 0.0.0.0 \
+    --port 8000 \
+    --workers 2 \
+    --log-level info
+
+ExecReload=/bin/kill -HUP $MAINPID
+
+# Restart configuration
+Restart=always
+RestartSec=10
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+# Resource limits
+MemoryMax=2G
+CPUQuota=200%
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/polytrader/logs /opt/polytrader/data
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=polytrader-api
+
+[Install]
+WantedBy=multi-user.target

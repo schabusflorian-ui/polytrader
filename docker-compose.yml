@@ -1,0 +1,237 @@
+# Polytrader Full Stack Docker Compose
+#
+# Usage:
+#   # Start all services
+#   docker-compose up -d
+#
+#   # Start specific services
+#   docker-compose up -d api trading-loop
+#
+#   # View logs
+#   docker-compose logs -f api
+#
+#   # Stop all services
+#   docker-compose down
+
+version: '3.8'
+
+services:
+  # ==========================================================================
+  # Core Services
+  # ==========================================================================
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: polytrader:latest
+    container_name: polytrader-api
+    command: >
+      uvicorn polytrader.api.main:app
+      --host 0.0.0.0
+      --port 8000
+      --workers 2
+      --log-level info
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://polytrader:polytrader@postgres:5432/polytrader
+      - REDIS_URL=redis://redis:6379
+      - PAPER_TRADING=true
+      - ENABLE_LIVE_TRADING=false
+    env_file:
+      - .env
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - polytrader-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  trading-loop:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: polytrader:latest
+    container_name: polytrader-trading
+    command: python -m polytrader.orchestration.trading_loop
+    environment:
+      - DATABASE_URL=postgresql://polytrader:polytrader@postgres:5432/polytrader
+      - REDIS_URL=redis://redis:6379
+      - PAPER_TRADING=true
+      - ENABLE_LIVE_TRADING=false
+    env_file:
+      - .env
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    depends_on:
+      api:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - polytrader-network
+
+  data-collection:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: polytrader:latest
+    container_name: polytrader-collection
+    command: >
+      python scripts/core/start/start_unified_collection.py
+      --ohlcv-limit 200
+      --orderbook-limit 100
+      --ohlcv-interval 5
+      --orderbook-interval 300
+    environment:
+      - DATABASE_URL=postgresql://polytrader:polytrader@postgres:5432/polytrader
+      - REDIS_URL=redis://redis:6379
+    env_file:
+      - .env
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - polytrader-network
+
+  # ==========================================================================
+  # Data Services
+  # ==========================================================================
+
+  postgres:
+    image: timescale/timescaledb:latest-pg15
+    container_name: polytrader-postgres
+    environment:
+      - POSTGRES_USER=polytrader
+      - POSTGRES_PASSWORD=polytrader
+      - POSTGRES_DB=polytrader
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d
+    restart: unless-stopped
+    networks:
+      - polytrader-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U polytrader"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: polytrader-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+    networks:
+      - polytrader-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ==========================================================================
+  # Monitoring Services
+  # ==========================================================================
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: polytrader-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./monitoring/prometheus_alerts.yml:/etc/prometheus/prometheus_alerts.yml
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+      - '--web.enable-lifecycle'
+    restart: unless-stopped
+    networks:
+      - polytrader-network
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: polytrader-alertmanager
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml
+      - alertmanager-data:/alertmanager
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+    restart: unless-stopped
+    networks:
+      - polytrader-network
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: polytrader-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_ROOT_URL=http://localhost:3000
+      - GF_INSTALL_PLUGINS=grafana-piechart-panel
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml
+      - ./grafana/provisioning/dashboards/dashboard.yml:/etc/grafana/provisioning/dashboards/dashboard.yml
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards
+    restart: unless-stopped
+    networks:
+      - polytrader-network
+    depends_on:
+      - prometheus
+
+# =============================================================================
+# Volumes
+# =============================================================================
+
+volumes:
+  postgres-data:
+    driver: local
+  redis-data:
+    driver: local
+  prometheus-data:
+    driver: local
+  alertmanager-data:
+    driver: local
+  grafana-data:
+    driver: local
+
+# =============================================================================
+# Networks
+# =============================================================================
+
+networks:
+  polytrader-network:
+    driver: bridge

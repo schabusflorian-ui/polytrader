@@ -96,7 +96,8 @@ class FactorService:
         
         # Calculate factors
         try:
-            async with self.database.session() as session:
+            # CRITICAL FIX: Use async_session() instead of session() for async context
+            async with self.database.async_session() as session:
                 calculator = FactorCalculator(session)
                 factors = await calculator.calculate_factors(
                     market=market,

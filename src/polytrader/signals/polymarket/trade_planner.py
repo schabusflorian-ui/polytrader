@@ -9,11 +9,15 @@ Orchestrates the complete trade planning workflow:
 5. Signal aggregation
 6. Risk validation
 7. Order creation
+
+Note: The legacy signal generator framework (use_new_framework=False) is DEPRECATED
+and will be removed in a future version. Please migrate to the new strategy framework.
 """
 
 from __future__ import annotations
 
 import os
+import warnings
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
 
@@ -28,6 +32,7 @@ if TYPE_CHECKING:
     from polytrader.risk.polymarket import PolymarketRiskManager
     from polytrader.signals.polymarket.signal_to_order import SignalToOrderPipeline
     from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
+
 from polytrader.signals.polymarket.market_filter import MarketFilter
 from polytrader.signals.polymarket.signal_aggregator import SignalAggregator
 from polytrader.signals.polymarket.signal_engine import SignalEngine
@@ -54,6 +59,7 @@ class TradePlanner:
         hrp_config: Optional[dict] = None,
         enable_unified_signals: bool = False,
         orderbook_analyzer=None,
+        entry_timing_optimizer=None,
     ) -> None:
         """Initialize trade planner.
 
@@ -61,12 +67,14 @@ class TradePlanner:
             database: Database instance (uses global if None).
             event_bus: Event bus for publishing events (uses global if None).
             use_new_framework: Whether to use new strategy framework (default: True).
-                Set to False for backward compatibility with old signal generator.
+                DEPRECATED: Setting to False is deprecated and will be removed.
+                The legacy signal generator will be removed in a future version.
             enable_factor_analysis: Enable factor analysis enrichment (default: True).
             enable_hrp: Enable HRP portfolio optimization (default: False).
             hrp_config: HRP configuration dict (uses defaults if None).
             enable_unified_signals: Enable unified signal fusion engine (default: False).
             orderbook_analyzer: Optional OrderbookAnalyzer instance for microstructure signals.
+            entry_timing_optimizer: Optional EntryTimingOptimizer for Agent 08 timing (ENTER/WAIT/SKIP).
         """
         self.database = database or get_database()
         self.event_bus = event_bus
@@ -75,6 +83,7 @@ class TradePlanner:
         self.enable_hrp = enable_hrp
         self.enable_unified_signals = enable_unified_signals
         self.orderbook_analyzer = orderbook_analyzer
+        self.entry_timing_optimizer = entry_timing_optimizer
         
         # Lazy imports to avoid circular dependencies
         from polytrader.risk.polymarket import PolymarketRiskManager
@@ -82,7 +91,7 @@ class TradePlanner:
         
         self.risk_manager = PolymarketRiskManager(database)
         self.execution_service = PolymarketExecutionService(database)
-        
+
         # Initialize factor validation (always enabled for IC tracking)
         self.factor_validator = None
         try:
@@ -177,6 +186,21 @@ class TradePlanner:
         
         # New strategy framework components
         self.use_new_framework = use_new_framework
+        
+        # Emit deprecation warning if using legacy framework
+        if not use_new_framework:
+            warnings.warn(
+                "The legacy signal generator framework (use_new_framework=False) is deprecated "
+                "and will be removed in a future version. Please migrate to the new strategy "
+                "framework by setting use_new_framework=True (the default).",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            logger.warning(
+                "legacy_framework_deprecated",
+                message="Legacy signal generator framework is deprecated. Migrate to new framework.",
+            )
+        
         if use_new_framework:
             self.strategy_registry = StrategyRegistry()
             
@@ -188,7 +212,143 @@ class TradePlanner:
                 register_orderflow_strategy(self.strategy_registry)
             except Exception as e:
                 logger.warning("failed_to_register_orderflow_strategy", error=str(e))
-            
+
+            # Register Agent 08 time decay strategy (paper trading and production)
+            try:
+                from polytrader.signals.polymarket.strategies.time_decay_strategy import (
+                    TimeDecayStrategy,
+                )
+                self.strategy_registry.register(
+                    strategy_class=TimeDecayStrategy,
+                    default_config={
+                        "min_signal_strength": 0.6,
+                        "min_time_to_close_hours": 1.0,
+                        "early_entry_days": 7.0,
+                        "exit_before_hours": 1.0,
+                        "time_decay_threshold": 0.6,
+                        "use_config_thresholds": True,
+                    },
+                    description="Agent 08: Time decay and convergence modeling - optimizes entry/exit timing",
+                    tags=["time-decay", "agent-08"],
+                    min_time_to_close_hours=0.5,
+                    max_time_to_close_hours=168.0,
+                    categories_preferred=["sports", "crypto", "entertainment"],
+                )
+                logger.info("time_decay_strategy_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_time_decay_strategy", error=str(e))
+
+            # Value Hunter (Agent 01)
+            try:
+                from polytrader.signals.polymarket.strategies.register_value_hunter_strategies import (
+                    register_value_hunter_strategies,
+                )
+                register_value_hunter_strategies(self.strategy_registry)
+                logger.info("value_hunter_strategies_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_value_hunter_strategies", error=str(e))
+
+            # Sentiment Trader (Agent 02)
+            try:
+                from polytrader.signals.polymarket.strategies.register_sentiment_strategies import (
+                    register_sentiment_strategies,
+                )
+                register_sentiment_strategies(self.strategy_registry)
+                logger.info("sentiment_strategies_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_sentiment_strategies", error=str(e))
+
+            # Arbitrage (Agent 03)
+            try:
+                from polytrader.signals.polymarket.strategies.register_arbitrage_strategies import (
+                    register_arbitrage_strategies,
+                )
+                register_arbitrage_strategies(self.strategy_registry)
+                logger.info("arbitrage_strategies_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_arbitrage_strategies", error=str(e))
+
+            # Information Edge (Agent 04)
+            try:
+                from polytrader.signals.polymarket.strategies.register_agent04_strategies import (
+                    register_agent04_strategies,
+                )
+                register_agent04_strategies(self.strategy_registry)
+                logger.info("agent04_strategies_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_agent04_strategies", error=str(e))
+
+            # Technical Execution
+            try:
+                from polytrader.signals.polymarket.strategies.register_technical_execution_strategies import (
+                    register_technical_execution_strategies,
+                )
+                register_technical_execution_strategies(self.strategy_registry)
+                logger.info("technical_execution_strategies_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_technical_execution_strategies", error=str(e))
+
+            # Market Maker (Agent 06) - orderflow already registered above
+            try:
+                from polytrader.signals.polymarket.strategies.register_agent06_strategies import (
+                    register_agent06_strategies,
+                )
+                register_agent06_strategies(self.strategy_registry)
+                logger.info("agent06_strategies_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_agent06_strategies", error=str(e))
+
+            # Market Efficiency (Agent 07)
+            try:
+                from polytrader.signals.polymarket.strategies.register_agent07_strategies import (
+                    register_agent07_strategies,
+                )
+                register_agent07_strategies(self.strategy_registry)
+                logger.info("agent07_strategies_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_agent07_strategies", error=str(e))
+
+            # Agent 08 Universa Tail Risk (optionality strategy; time decay already registered above)
+            try:
+                from polytrader.signals.polymarket.strategies.tail_risk_strategy import (
+                    TailRiskOptionalityStrategy,
+                )
+                self.strategy_registry.register(
+                    strategy_class=TailRiskOptionalityStrategy,
+                    default_config={
+                        "tail_probability_threshold": 0.10,
+                        "optionality_multiplier": 10.0,
+                        "min_time_to_close_hours": 24.0,
+                        "max_time_to_close_days": 90.0,
+                        "require_high_vol_regime": False,
+                    },
+                    description="Universa-style tail risk optionality: small bets on low-probability outcomes with large payoffs",
+                    tags=["tail-risk", "optionality", "universa", "agent08"],
+                )
+                logger.info("agent08_tail_risk_strategy_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_agent08_tail_risk_strategy", error=str(e))
+
+            # Systematic Portfolio (Agent 09)
+            try:
+                from polytrader.signals.polymarket.strategies.register_agent09_strategies import (
+                    register_agent09_strategies,
+                )
+                register_agent09_strategies(self.strategy_registry)
+                logger.info("agent09_strategies_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_agent09_strategies", error=str(e))
+
+            # Microstructure (Agent 15)
+            try:
+                from polytrader.signals.polymarket.strategies.register_microstructure_strategies import (
+                    register_microstructure_strategies,
+                )
+                register_microstructure_strategies(self.strategy_registry)
+                logger.info("microstructure_strategies_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_microstructure_strategies", error=str(e))
+
             self.market_condition_analyzer = MarketConditionAnalyzer()
             
             # Initialize IC calculator for Agent 12 integration
@@ -791,11 +951,44 @@ class TradePlanner:
                 
                 timings["signal_aggregation"] += time.time() - t0
 
+                logger.info(
+                    "aggregation_complete",
+                    market_id=market.id,
+                    strategy_results_count=len(results),
+                    aggregated_signals_count=len(aggregated_signals),
+                    planned_orders_so_far=len(planned_orders),
+                )
+
                 # Step 6: Convert signals to orders
                 t0 = time.time()
                 for aggregated_signal in aggregated_signals:
                     if aggregated_signal.strength < min_signal_strength:
                         continue
+
+                    # Entry timing (Agent 08): ENTER / WAIT / SKIP
+                    if self.entry_timing_optimizer:
+                        timing_decision = self.entry_timing_optimizer.should_enter_now(
+                            signal=aggregated_signal,
+                            market=market,
+                            current_positions=context.current_positions,
+                            account_equity=context.account_equity,
+                            market_data=None,
+                        )
+                        if timing_decision.action == "WAIT":
+                            logger.info(
+                                "signal_deferred",
+                                market_id=market.id,
+                                reason=timing_decision.reason,
+                                wait_until=timing_decision.recommended_time,
+                            )
+                            continue
+                        if timing_decision.action == "SKIP":
+                            logger.info(
+                                "signal_skipped_timing",
+                                market_id=market.id,
+                                reason=timing_decision.reason,
+                            )
+                            continue
 
                     # Get outcome price for entry price
                     with self.database.session() as session:
@@ -805,15 +998,26 @@ class TradePlanner:
                         outcome = outcome_repo.get(aggregated_signal.outcome_id)
                         entry_price = float(outcome.price) if outcome and outcome.price else 0.5
 
+                    # Pass representative strategy result so integrated evaluation (value-bet + Kelly) is used
+                    representative_result = get_representative_strategy_result(
+                        aggregated_signal, results
+                    )
                     order = self.signal_to_order.process_signal(
                         signal=aggregated_signal,
                         account_equity=float(context.account_equity),
                         current_positions=context.current_positions,
                         market=market,
                         entry_price=entry_price,
+                        strategy_result=representative_result,
                     )
 
                     if order:
+                        # Wire recommend_exit_time into order metadata for execution (Agent 08 / expert panel)
+                        if self.entry_timing_optimizer and market.end_date:
+                            exit_time = self.entry_timing_optimizer.recommend_exit_time_for_market(market)
+                            if exit_time:
+                                order.metadata["recommend_exit_time"] = exit_time.isoformat()
+                                order.metadata["recommend_exit_reason"] = "exit_before_acceleration"
                         planned_orders.append(order)
                         logger.info(
                             "trade_planned",
@@ -901,7 +1105,17 @@ class TradePlanner:
         max_trades: int,
         min_signal_strength: float,
     ) -> list[Order]:
-        """Plan trades using legacy signal generator (backward compatibility)."""
+        """Plan trades using legacy signal generator.
+        
+        .. deprecated::
+            This method is deprecated and will be removed in a future version.
+            Use the new strategy framework (_plan_trades_new_framework) instead.
+        """
+        warnings.warn(
+            "_plan_trades_legacy is deprecated. Use use_new_framework=True",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         # Step 2: Generate signals
         signals = []
         for market in markets:
@@ -1007,7 +1221,7 @@ class TradePlanner:
                 continue
 
         return executed_orders
-    
+
     def _apply_hrp_reweighting(
         self,
         orders: list[Order],

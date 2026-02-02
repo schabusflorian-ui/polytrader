@@ -18,12 +18,92 @@ if TYPE_CHECKING:
     from polytrader.execution.polymarket import PolymarketExecutionService
     from polytrader.risk.polymarket import PolymarketRiskManager
     from polytrader.risk.polymarket.bet_sizing_interface import BetSizingEngine
+    from polytrader.signals.polymarket.integrated_strategy_evaluator import (
+        IntegratedStrategyEvaluator,
+    )
 
 from polytrader.signals.polymarket.signal_aggregator import AggregatedSignal
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
 from polytrader.execution.polymarket.line_shopper import LineShopper
 
 logger = get_logger(__name__)
+
+
+def _order_metadata_from_strategy_result(
+    strategy_result: Optional[StrategyResult],
+) -> dict:
+    """Build order metadata from strategy result (e.g. max_hold_hours -> recommend_exit_time).
+
+    Also sets strategy_name and urgency so execution service can use adaptive execution
+    for arbitrage strategies (sliced orders by urgency).
+    """
+    from datetime import datetime, timedelta, timezone
+
+    out = {}
+    if not strategy_result:
+        return out
+    out["strategy_name"] = getattr(strategy_result, "strategy_name", None) or ""
+    # Urgency from strategy result metadata or first signal metadata (e.g. EdgeDecayModel)
+    urgency = (getattr(strategy_result, "metadata", None) or {}).get("urgency")
+    if urgency is None and getattr(strategy_result, "signals", None):
+        for s in strategy_result.signals:
+            if getattr(s, "metadata", None) and s.metadata.get("urgency"):
+                urgency = s.metadata["urgency"]
+                break
+    out["urgency"] = (urgency or "MEDIUM").upper() if isinstance(urgency, str) else "MEDIUM"
+
+    meta = getattr(strategy_result, "metadata", None) or {}
+    max_hold = meta.get("max_hold_hours")
+    if max_hold is not None:
+        try:
+            hours = float(max_hold)
+            if hours > 0:
+                exit_at = datetime.now(timezone.utc) + timedelta(hours=hours)
+                out["recommend_exit_time"] = exit_at.isoformat()
+                out["recommend_exit_reason"] = "max_hold_hours"
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def get_representative_strategy_result(
+    aggregated_signal: AggregatedSignal,
+    strategy_results: list[StrategyResult],
+) -> Optional[StrategyResult]:
+    """Pick the best-matching strategy result for integrated evaluation.
+
+    Used so that Agent 4 and other strategies pass through IntegratedStrategyEvaluator
+    (value-bet filter + Kelly sizing). Picks the result with highest confidence among
+    contributors that have a signal matching this aggregated signal's market/outcome/direction.
+
+    Args:
+        aggregated_signal: The aggregated signal we are converting to an order.
+        strategy_results: List of strategy results that were aggregated.
+
+    Returns:
+        The strategy result with highest confidence among contributors, or None.
+    """
+    if not strategy_results or not aggregated_signal.contributing_strategies:
+        return None
+    best: Optional[StrategyResult] = None
+    best_confidence = -1.0
+    mid = aggregated_signal.market_id or ""
+    oid = aggregated_signal.outcome_id or ""
+    direction = aggregated_signal.direction
+    for result in strategy_results:
+        if result.strategy_name not in aggregated_signal.contributing_strategies:
+            continue
+        for sig in result.signals:
+            if (
+                (sig.market_id or "") == mid
+                and (sig.outcome_id or "") == oid
+                and sig.direction == direction
+            ):
+                if result.confidence > best_confidence:
+                    best_confidence = result.confidence
+                    best = result
+                break
+    return best
 
 
 class SignalToOrderPipeline:
@@ -202,6 +282,9 @@ class SignalToOrderPipeline:
             except Exception as e:
                 logger.debug("line_shopping_failed_integrated", error=str(e))
 
+        # Build order metadata (e.g. max_hold_hours -> recommend_exit_time for execution)
+        order_metadata = _order_metadata_from_strategy_result(strategy_result)
+
         # Create order (use best execution market if found)
         order = Order(
             market_id=best_execution.market_id if best_execution else signal.market_id,
@@ -210,6 +293,7 @@ class SignalToOrderPipeline:
             order_type=OrderType.LIMIT,
             quantity=position_size,
             price=Decimal(str(entry_price)),
+            metadata=order_metadata,
         )
 
         # Validate with risk manager (use best execution market if found)
@@ -409,20 +493,6 @@ class SignalToOrderPipeline:
                 error=str(e),
             )
             return None
-
-    def _process_signal_original(
-        self,
-        signal: AggregatedSignal,
-        account_equity: float,
-        current_positions: dict[str, Position],
-        market,
-        entry_price: float,
-        strategy_result: Optional[StrategyResult] = None,
-    ) -> Optional[Order]:
-        """Original signal processing logic (fallback)."""
-        return self._calculate_position_size(
-            signal, strategy_result, account_equity, current_positions, market, entry_price
-        )
 
     async def process_signals_batch(
         self,
@@ -676,6 +746,25 @@ class SignalToOrderPipeline:
                     source="aggregated",
                 )
 
+                # Sizing metadata from strategy (e.g. MarketEfficiencyStrategy edge_pct, regime_size_multiplier)
+                edge_pct_val = None
+                regime_mult_val = None
+                max_hold_val = None
+                if strategy_result:
+                    meta = getattr(strategy_result, "metadata", None) or {}
+                    for k, v in (("edge_pct", "edge_pct_val"), ("regime_size_multiplier", "regime_mult_val"), ("max_hold_hours", "max_hold_val")):
+                        x = meta.get(k)
+                        if x is not None:
+                            try:
+                                if k == "edge_pct":
+                                    edge_pct_val = float(x)
+                                elif k == "regime_size_multiplier":
+                                    regime_mult_val = float(x)
+                                else:
+                                    max_hold_val = float(x)
+                            except (TypeError, ValueError):
+                                pass
+
                 request = BetSizingRequest(
                     signal=core_signal,
                     strategy_confidence=signal.confidence,
@@ -683,6 +772,9 @@ class SignalToOrderPipeline:
                     market=market,
                     current_positions=current_positions,
                     entry_price=Decimal(str(entry_price)),
+                    edge_pct=edge_pct_val,
+                    regime_size_multiplier=regime_mult_val,
+                    max_hold_hours=max_hold_val,
                 )
 
                 result = self.bet_sizing_engine.calculate_position_size(request)

@@ -23,6 +23,9 @@ from polytrader.signals.polymarket.strategies.information_flow_strategy import (
 from polytrader.signals.polymarket.strategies.predictive_orderflow_strategy import (
     PredictiveOrderFlowStrategy,
 )
+from polytrader.signals.polymarket.strategies.whale_following_enhanced import (
+    EnhancedWhaleFollowingStrategy,
+)
 from polytrader.signals.polymarket.strategies.strategy_registry import StrategyRegistry
 
 logger = get_logger(__name__)
@@ -46,8 +49,8 @@ def register_agent04_strategies(registry: StrategyRegistry) -> int:
             default_config={
                 "min_whale_count": 3,
                 "min_whale_position": 10000.0,
-                "divergence_threshold": 0.05,
-                "min_quality_factor": 0.5,
+                "divergence_threshold": 0.07,
+                "min_quality_factor": 0.55,
                 "min_smart_money_factor": 0.6,
                 "confidence_multiplier": 1.3,
             },
@@ -151,11 +154,40 @@ def register_agent04_strategies(registry: StrategyRegistry) -> int:
             strategy="predictive_orderflow",
             error=str(e),
         )
+
+    # 5. Enhanced Whale Following
+    try:
+        registry.register(
+            EnhancedWhaleFollowingStrategy,
+            default_config={
+                "min_whale_quality": 0.40,
+                "min_whale_count": 2,
+                "base_position_size": 0.05,
+                "max_position_size": 0.10,
+                "fractional_kelly": 0.25,
+                "enable_smart_timing": True,
+                "enable_adaptive_sizing": True,
+            },
+            description="Follow high-performing whale traders with quality scoring and adaptive sizing",
+            tags=["whale", "following", "smart-money", "agent04", "enhanced"],
+        )
+        registered_count += 1
+        logger.info(
+            "strategy_registered",
+            strategy="enhanced_whale_following",
+            agent="agent04",
+        )
+    except Exception as e:
+        logger.error(
+            "strategy_registration_failed",
+            strategy="enhanced_whale_following",
+            error=str(e),
+        )
     
     logger.info(
         "agent04_strategies_registered",
         count=registered_count,
-        total_expected=4,
+        total_expected=5,
     )
     
     return registered_count
