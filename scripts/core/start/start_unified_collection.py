@@ -24,21 +24,48 @@ Usage:
     python scripts/core/start/start_unified_collection.py --dry-run
 """
 
+# Early debug output before any imports that might fail
+import sys
+print("[COLLECTION] Script starting...", flush=True)
+print(f"[COLLECTION] Python: {sys.version}", flush=True)
+print(f"[COLLECTION] sys.path: {sys.path[:3]}...", flush=True)
+
 import argparse
 import asyncio
 import signal
-import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import Callable, Optional
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent / "src"))
+print("[COLLECTION] Standard imports OK", flush=True)
 
-from polytrader.core.config import get_settings
-from polytrader.core.logging import get_logger, setup_logging
-from polytrader.data.storage import get_database
+sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent / "src"))
+print(f"[COLLECTION] Added to path: {Path(__file__).parent.parent.parent.parent / 'src'}", flush=True)
+
+try:
+    from polytrader.core.config import get_settings
+    print("[COLLECTION] Imported config", flush=True)
+except Exception as e:
+    print(f"[COLLECTION] ERROR importing config: {e}", flush=True)
+    raise
+
+try:
+    from polytrader.core.logging import get_logger, setup_logging
+    print("[COLLECTION] Imported logging", flush=True)
+except Exception as e:
+    print(f"[COLLECTION] ERROR importing logging: {e}", flush=True)
+    raise
+
+try:
+    from polytrader.data.storage import get_database
+    print("[COLLECTION] Imported storage", flush=True)
+except Exception as e:
+    print(f"[COLLECTION] ERROR importing storage: {e}", flush=True)
+    raise
+
+print("[COLLECTION] All imports successful", flush=True)
 
 logger = get_logger(__name__)
 
