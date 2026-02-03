@@ -3,7 +3,8 @@
 
 # Collection Mode
 # Options: snapshot (polling), streaming (WebSocket), full (intelligence service)
-collection_mode: snapshot
+# RECOMMENDED: streaming for real-time strategies, snapshot for historical analysis
+collection_mode: streaming
 
 # Snapshot Collection Settings (for 'snapshot' mode)
 snapshot:
@@ -13,12 +14,12 @@ snapshot:
   # 3600 = 1 hour (lightweight)
   interval_seconds: 300
   
-  # Maximum number of markets to track
-  # Start with 50-100, scale up once stable
-  max_markets: 100
+  # Maximum number of markets to track (0 = no limit)
+  # Set to 0 to collect all active markets meeting liquidity threshold
+  max_markets: 0
   
   # Minimum market liquidity to track (USD)
-  min_liquidity_usd: 1000
+  min_liquidity_usd: 500
   
   # Market selection strategy
   # Options: liquidity (highest liquidity first), activity (most active), mixed
@@ -26,8 +27,8 @@ snapshot:
 
 # Streaming Settings (for 'streaming' mode)
 streaming:
-  # Enable WebSocket streaming
-  enabled: false
+  # Enable WebSocket streaming for real-time orderbook updates
+  enabled: true
   
   # Maximum snapshots to keep in memory per market
   max_snapshot_history: 1000
@@ -36,7 +37,7 @@ streaming:
   target_latency_ms: 100
   
   # Reconnect settings
-  max_reconnect_attempts: 5
+  max_reconnect_attempts: 10
   reconnect_delay_seconds: 5
 
 # Full Intelligence Settings (for 'full' mode)
