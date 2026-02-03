@@ -511,6 +511,8 @@ def run_bootstrap():
                     conn.commit()
                     success += 1
                 except Exception as e:
+                    # CRITICAL: Must rollback after any error before next statement
+                    conn.rollback()
                     error_msg = str(e).lower()
                     if 'already exists' in error_msg or 'duplicate' in error_msg:
                         success += 1  # Idempotent success
@@ -519,8 +521,6 @@ def run_bootstrap():
                         # Print only for real errors
                         first_line = lines[0][:60] if lines else "unknown"
                         print(f"  Warning: {first_line}...")
-            
-            conn.commit()
         
         print()
         print("=" * 60)
