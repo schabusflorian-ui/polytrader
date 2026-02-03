@@ -10,9 +10,9 @@ dockerfilePath = "Dockerfile"
 # Number of instances (1 for trading systems to avoid duplicate trades)
 numReplicas = 1
 
-# Health check configuration (use /health/live for basic check)
-healthcheckPath = "/health/live"
-healthcheckTimeout = 30
+# NOTE: Health checks removed from here - configure per-service in Railway UI
+# Only the API service should have healthcheck: /health/live
+# Worker services (collection, trading-loop) should have NO healthcheck
 
 # Restart policy
 restartPolicyType = "ON_FAILURE"
