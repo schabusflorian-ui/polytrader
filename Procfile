@@ -13,3 +13,7 @@ trading: python deployment/railway/bootstrap-database.py && python -m polytrader
 
 # Data Collection - Background worker for OHLCV, orderbook, and market discovery
 collection: python deployment/railway/bootstrap-database.py && python scripts/core/start/start_unified_collection.py --ohlcv-limit 200 --orderbook-limit 100 --ohlcv-interval 5 --orderbook-interval 300
+
+# Frontend - React dashboard (needs separate service with Node.js)
+# Build: cd frontend && npm install && npm run build
+# Serve: npx serve -s frontend/dist -l $PORT
