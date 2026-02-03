@@ -109,11 +109,13 @@ class UnifiedCollectionService:
         ohlcv_enabled: bool = True,
         orderbook_enabled: bool = True,
         market_discovery_enabled: bool = True,
-        ohlcv_limit: int = 200,
+        ohlcv_limit: int = 0,  # 0 = no limit (all active markets)
         ohlcv_interval_minutes: int = 5,
-        orderbook_limit: int = 100,
+        orderbook_limit: int = 0,  # 0 = no limit (all active markets)
         orderbook_interval_seconds: int = 300,
         market_discovery_interval_minutes: int = 15,
+        min_liquidity_usd: float = 500,  # Minimum liquidity to track
+        min_volume_24h: float = 0,  # Minimum 24h volume (0 = include all with liquidity)
     ):
         """Initialize unified collection service.
 
@@ -121,11 +123,13 @@ class UnifiedCollectionService:
             ohlcv_enabled: Enable OHLCV collection.
             orderbook_enabled: Enable orderbook collection.
             market_discovery_enabled: Enable periodic market discovery.
-            ohlcv_limit: Max markets for OHLCV collection.
+            ohlcv_limit: Max markets for OHLCV (0 = no limit, collect all active).
             ohlcv_interval_minutes: OHLCV bar interval.
-            orderbook_limit: Max markets for orderbook collection.
+            orderbook_limit: Max markets for orderbook (0 = no limit, collect all active).
             orderbook_interval_seconds: Orderbook snapshot interval.
             market_discovery_interval_minutes: Market discovery interval.
+            min_liquidity_usd: Minimum liquidity threshold for collection.
+            min_volume_24h: Minimum 24h volume threshold (0 = include markets with liquidity).
         """
         self.database = get_database()
         self.settings = get_settings()
@@ -159,6 +163,8 @@ class UnifiedCollectionService:
         self.orderbook_limit = orderbook_limit
         self.orderbook_interval = orderbook_interval_seconds
         self.market_discovery_interval = market_discovery_interval_minutes
+        self.min_liquidity_usd = min_liquidity_usd
+        self.min_volume_24h = min_volume_24h
 
         # Collector state
         self.collector_status: dict[str, CollectorStatus] = {}
@@ -173,12 +179,18 @@ class UnifiedCollectionService:
 
         # Restart tracking (for rate limiting)
         self.restart_times: dict[str, list[datetime]] = {name: [] for name in self.collectors}
+        
+        # Sync event - triggered after discovery to refresh subscriptions
+        self._refresh_subscriptions_event = asyncio.Event()
 
         logger.info(
             "unified_collection_initialized",
             ohlcv_enabled=ohlcv_enabled,
             orderbook_enabled=orderbook_enabled,
             market_discovery_enabled=market_discovery_enabled,
+            ohlcv_limit=ohlcv_limit if ohlcv_limit > 0 else "unlimited",
+            orderbook_limit=orderbook_limit if orderbook_limit > 0 else "unlimited",
+            min_liquidity_usd=min_liquidity_usd,
         )
 
     async def start(self) -> None:
@@ -294,6 +306,49 @@ class UnifiedCollectionService:
         self.restart_times[name] = recent_restarts  # Cleanup old entries
         return len(recent_restarts) < config.max_restarts_per_hour
 
+    def _get_active_markets(self, limit: int = 0) -> list:
+        """Get active markets meeting quality thresholds.
+        
+        Args:
+            limit: Maximum markets (0 = no limit).
+            
+        Returns:
+            List of (market_id, outcome_id) tuples for markets with valid clob_token_id.
+        """
+        from polytrader.data.storage import MarketRepository, OutcomeRepository
+        from sqlalchemy import text
+        
+        market_outcomes = []
+        
+        with self.database.session() as session:
+            # Query markets with quality filters - no hard limit unless specified
+            # Includes markets with: liquidity >= min OR volume_24h > 0
+            query = text("""
+                SELECT DISTINCT m.id, m.slug, m.liquidity, m.volume_24h, o.id as outcome_id, o.clob_token_id
+                FROM markets m
+                JOIN outcomes o ON o.market_id = m.id
+                WHERE m.status = 'open'
+                AND o.clob_token_id IS NOT NULL
+                AND (
+                    COALESCE(m.liquidity, 0) >= :min_liquidity
+                    OR COALESCE(m.volume_24h, 0) > :min_volume
+                )
+                ORDER BY COALESCE(m.volume_24h, 0) DESC, COALESCE(m.liquidity, 0) DESC
+            """)
+            
+            if limit > 0:
+                query = text(str(query) + f" LIMIT {limit}")
+            
+            result = session.execute(query, {
+                "min_liquidity": self.min_liquidity_usd,
+                "min_volume": self.min_volume_24h,
+            })
+            
+            for row in result:
+                market_outcomes.append((row.id, row.outcome_id))
+        
+        return market_outcomes
+
     async def _run_ohlcv_collector(self) -> None:
         """Run OHLCV real-time collector."""
         from polytrader.data.ingestion import RealtimeIngestionService
@@ -301,26 +356,11 @@ class UnifiedCollectionService:
 
         self.collector_status["ohlcv"] = CollectorStatus.RUNNING
 
-        with self.database.session() as session:
-            market_repo = MarketRepository(session)
-            outcome_repo = OutcomeRepository(session)
-
-            # Get markets to collect
-            markets = market_repo.list_open(limit=self.ohlcv_limit)
-
-            if not markets:
-                logger.warning("ohlcv_no_markets")
-                return
-
-            # Get outcomes
-            market_outcomes = []
-            for market in markets:
-                outcomes = outcome_repo.get_by_market(market.id)
-                if outcomes and outcomes[0].clob_token_id:
-                    market_outcomes.append((market.id, outcomes[0].id))
+        # Get markets using smart filtering (no hard limit by default)
+        market_outcomes = self._get_active_markets(limit=self.ohlcv_limit)
 
         if not market_outcomes:
-            logger.warning("ohlcv_no_valid_outcomes")
+            logger.warning("ohlcv_no_markets", min_liquidity=self.min_liquidity_usd)
             await asyncio.sleep(60)
             return
 
@@ -328,6 +368,7 @@ class UnifiedCollectionService:
             "ohlcv_collector_starting",
             markets=len(market_outcomes),
             interval_minutes=self.ohlcv_interval,
+            limit="unlimited" if self.ohlcv_limit == 0 else self.ohlcv_limit,
         )
 
         # Import and run the collector
@@ -431,7 +472,7 @@ class UnifiedCollectionService:
     async def _run_orderbook_collector(self) -> None:
         """Run orderbook snapshot collector."""
         from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
-        from polytrader.data.storage import MarketRepository, OutcomeRepository
+        from polytrader.data.storage import OutcomeRepository
 
         self.collector_status["orderbook"] = CollectorStatus.RUNNING
 
@@ -439,34 +480,43 @@ class UnifiedCollectionService:
 
         while self.running and self.collector_status["orderbook"] == CollectorStatus.RUNNING:
             try:
+                # Get markets using smart filtering (no hard limit by default)
+                market_outcomes = self._get_active_markets(limit=self.orderbook_limit)
+                
+                if not market_outcomes:
+                    logger.warning("orderbook_no_markets", min_liquidity=self.min_liquidity_usd)
+                    await asyncio.sleep(self.orderbook_interval)
+                    continue
+
+                logger.info(
+                    "orderbook_cycle_starting",
+                    markets=len(market_outcomes),
+                    limit="unlimited" if self.orderbook_limit == 0 else self.orderbook_limit,
+                )
+
+                # Collect orderbook for each market outcome
                 with self.database.session() as session:
-                    market_repo = MarketRepository(session)
                     outcome_repo = OutcomeRepository(session)
-
-                    markets = market_repo.list_open(limit=self.orderbook_limit)
-
-                    for market in markets:
+                    
+                    for market_id, outcome_id in market_outcomes:
                         if not self.running:
                             break
 
-                        outcomes = outcome_repo.get_by_market(market.id)
-                        if not outcomes:
+                        outcome = outcome_repo.get(outcome_id)
+                        if not outcome or not outcome.clob_token_id:
                             continue
 
-                        for outcome in outcomes:
-                            if not outcome.clob_token_id:
-                                continue
-
-                            try:
-                                success = ingestion.ingest_snapshot(market.id, outcome.clob_token_id)
-                                if success:
-                                    self.collector_stats["orderbook"].data_points_collected += 1
-                            except Exception as e:
-                                logger.debug("orderbook_snapshot_error", error=str(e))
+                        try:
+                            success = ingestion.ingest_snapshot(market_id, outcome.clob_token_id)
+                            if success:
+                                self.collector_stats["orderbook"].data_points_collected += 1
+                        except Exception as e:
+                            logger.debug("orderbook_snapshot_error", market_id=market_id, error=str(e))
 
                 logger.info(
                     "orderbook_cycle_complete",
                     snapshots=self.collector_stats["orderbook"].data_points_collected,
+                    markets_processed=len(market_outcomes),
                 )
 
             except Exception as e:
@@ -476,7 +526,7 @@ class UnifiedCollectionService:
             await asyncio.sleep(self.orderbook_interval)
 
     async def _run_market_discovery(self) -> None:
-        """Run periodic market discovery."""
+        """Run periodic market discovery with sync trigger."""
         from polytrader.data.ingestion import MarketDiscoveryService
 
         self.collector_status["market_discovery"] = CollectorStatus.RUNNING
@@ -486,9 +536,27 @@ class UnifiedCollectionService:
         while self.running and self.collector_status["market_discovery"] == CollectorStatus.RUNNING:
             try:
                 logger.info("market_discovery_starting")
-                await discovery.discover_markets()
+                
+                # Discover new markets (returns count of new markets found)
+                new_count = await discovery.discover_markets(
+                    status="open",  # Focus on open markets
+                    incremental=True,  # Skip existing markets
+                )
+                
                 self.collector_stats["market_discovery"].data_points_collected += 1
-                logger.info("market_discovery_complete")
+                
+                logger.info(
+                    "market_discovery_complete",
+                    new_markets=new_count if isinstance(new_count, int) else 0,
+                )
+                
+                # Trigger subscription refresh if new markets were found
+                if new_count and new_count > 0:
+                    logger.info("triggering_subscription_refresh", new_markets=new_count)
+                    self._refresh_subscriptions_event.set()
+                    # Clear the event after a short delay to allow collectors to see it
+                    await asyncio.sleep(1)
+                    self._refresh_subscriptions_event.clear()
 
             except Exception as e:
                 logger.error("market_discovery_error", error=str(e))
@@ -553,20 +621,31 @@ async def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
+  # Start all collectors with NO LIMITS (recommended for production)
+  python scripts/core/start/start_unified_collection.py --all
+
   # Start all collectors
   python scripts/core/start/start_unified_collection.py
 
   # Start specific collectors
   python scripts/core/start/start_unified_collection.py --collectors ohlcv,orderbook
 
-  # Custom limits
+  # Custom limits (use --all for no limits)
   python scripts/core/start/start_unified_collection.py --ohlcv-limit 100 --orderbook-limit 50
+
+  # Custom liquidity threshold
+  python scripts/core/start/start_unified_collection.py --all --min-liquidity 1000
 
   # Dry run
   python scripts/core/start/start_unified_collection.py --dry-run
         """,
     )
 
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Collect for ALL active markets (no limits). Recommended for production.",
+    )
     parser.add_argument(
         "--collectors",
         type=str,
@@ -576,8 +655,8 @@ Examples:
     parser.add_argument(
         "--ohlcv-limit",
         type=int,
-        default=200,
-        help="Max markets for OHLCV collection (default: 200)",
+        default=0,
+        help="Max markets for OHLCV collection (0 = no limit, default: 0)",
     )
     parser.add_argument(
         "--ohlcv-interval",
@@ -588,8 +667,8 @@ Examples:
     parser.add_argument(
         "--orderbook-limit",
         type=int,
-        default=100,
-        help="Max markets for orderbook collection (default: 100)",
+        default=0,
+        help="Max markets for orderbook collection (0 = no limit, default: 0)",
     )
     parser.add_argument(
         "--orderbook-interval",
@@ -604,6 +683,18 @@ Examples:
         help="Market discovery interval in minutes (default: 15)",
     )
     parser.add_argument(
+        "--min-liquidity",
+        type=float,
+        default=500,
+        help="Minimum liquidity (USD) for a market to be collected (default: 500)",
+    )
+    parser.add_argument(
+        "--min-volume",
+        type=float,
+        default=0,
+        help="Minimum 24h volume for a market to be collected (default: 0)",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Show what would be started without starting",
@@ -614,10 +705,19 @@ Examples:
     # Parse collectors
     enabled_collectors = [c.strip().lower() for c in args.collectors.split(",")]
 
+    # Handle --all flag (no limits)
+    ohlcv_limit = 0 if args.all else args.ohlcv_limit
+    orderbook_limit = 0 if args.all else args.orderbook_limit
+
     if args.dry_run:
         print("DRY RUN - Would start:")
         for c in enabled_collectors:
             print(f"  - {c}")
+        print(f"\nConfiguration:")
+        print(f"  OHLCV limit: {'unlimited' if ohlcv_limit == 0 else ohlcv_limit}")
+        print(f"  Orderbook limit: {'unlimited' if orderbook_limit == 0 else orderbook_limit}")
+        print(f"  Min liquidity: ${args.min_liquidity:,.0f}")
+        print(f"  Min volume: ${args.min_volume:,.0f}")
         return 0
 
     # Create service
@@ -625,11 +725,13 @@ Examples:
         ohlcv_enabled="ohlcv" in enabled_collectors,
         orderbook_enabled="orderbook" in enabled_collectors,
         market_discovery_enabled="market_discovery" in enabled_collectors,
-        ohlcv_limit=args.ohlcv_limit,
+        ohlcv_limit=ohlcv_limit,
         ohlcv_interval_minutes=args.ohlcv_interval,
-        orderbook_limit=args.orderbook_limit,
+        orderbook_limit=orderbook_limit,
         orderbook_interval_seconds=args.orderbook_interval,
         market_discovery_interval_minutes=args.discovery_interval,
+        min_liquidity_usd=args.min_liquidity,
+        min_volume_24h=args.min_volume,
     )
 
     # Handle shutdown signals

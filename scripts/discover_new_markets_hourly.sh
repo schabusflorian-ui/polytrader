@@ -3,7 +3,8 @@
 # Discovers all new markets from Gamma API, even those without trades
 
 # Set up paths
-cd /Users/florianschabus/polytrader
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR/.." || exit 1
 export PYTHONPATH=src:$PYTHONPATH
 
 # Create logs directory if it doesn't exist
@@ -15,7 +16,8 @@ LOG_FILE="logs/market_discovery_${TIMESTAMP}.log"
 
 echo "Starting hourly market discovery: $(date)" >> "$LOG_FILE"
 
-python3 scripts/discover_new_markets_hourly.py --limit 1000 >> "$LOG_FILE" 2>&1
+# Fixed path: script is in scripts/data/discover/
+python3 scripts/data/discover/discover_new_markets_hourly.py --limit 2000 >> "$LOG_FILE" 2>&1
 
 EXIT_CODE=$?
 
