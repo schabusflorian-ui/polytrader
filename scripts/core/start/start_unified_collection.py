@@ -201,7 +201,10 @@ class UnifiedCollectionService:
         print("UNIFIED DATA COLLECTION SERVICE")
         print("=" * 80)
         print()
-
+        print(f"  OHLCV limit: {self.ohlcv_limit if self.ohlcv_limit > 0 else 'unlimited'} markets")
+        print(f"  Orderbook limit: {self.orderbook_limit if self.orderbook_limit > 0 else 'unlimited'} markets")
+        print(f"  Min liquidity: ${self.min_liquidity_usd:,.0f}")
+        print()
         # Print enabled collectors
         for name, config in self.collectors.items():
             status = "ENABLED" if config.enabled else "DISABLED"
