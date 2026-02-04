@@ -87,7 +87,7 @@ class OptimalTimingStrategy(BaseStrategy):
             "categories_preferred": ["sports", "crypto", "entertainment", "politics"],
             "categories_excluded": None,
             "min_volume_24h": str(Decimal("2000")),
-            "min_liquidity": str(Decimal("5000")),
+            "min_liquidity": str(Decimal("500")),  # Reduced from 5000 for more market coverage
             "min_time_to_close_hours": 2.0,
             "max_time_to_close_hours": 720,  # 30 days
             "parameters": {

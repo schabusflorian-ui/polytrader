@@ -64,8 +64,8 @@ class VolatilitySentimentStrategy(BaseStrategy):
         spread_threshold_tight: float = 0.02,  # 2% spread = tight
         spread_threshold_wide: float = 0.10,   # 10% spread = wide
         sentiment_uncertainty_threshold: float = 0.3,
-        min_liquidity: Decimal = Decimal("5000"),
-        blocked_categories: Optional[Sequence[str]] = ("sports",),
+        min_liquidity: Decimal = Decimal("500"),  # Reduced from 5000 for more market coverage
+        blocked_categories: Optional[Sequence[str]] = (),  # Removed default sports exclusion
         allowed_categories: Optional[Sequence[str]] = (),
         use_regime_filter: bool = True,
     ):

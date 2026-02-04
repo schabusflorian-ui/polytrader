@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import './UMAIntelligence.css'
 
+// Use environment variable for API URL, fallback to /api for local development
+const API_BASE_URL = import.meta.env.VITE_API_URL || '/api'
+
 interface Dispute {
   dispute_id: string
   market_id: string
@@ -46,21 +49,21 @@ export default function UMAIntelligence() {
     const fetchData = async () => {
       try {
         // Fetch active disputes
-        const disputesRes = await fetch('http://localhost:8000/api/uma/disputes/active')
+        const disputesRes = await fetch(`${API_BASE_URL}/uma/disputes/active`)
         if (disputesRes.ok) {
           const disputes = await disputesRes.json()
           setActiveDisputes(disputes)
         }
 
         // Fetch whale voters
-        const whalesRes = await fetch('http://localhost:8000/api/uma/voters/whales')
+        const whalesRes = await fetch(`${API_BASE_URL}/uma/voters/whales`)
         if (whalesRes.ok) {
           const whales = await whalesRes.json()
           setWhaleVoters(whales)
         }
 
         // Fetch stats
-        const statsRes = await fetch('http://localhost:8000/api/uma/disputes/stats')
+        const statsRes = await fetch(`${API_BASE_URL}/uma/disputes/stats`)
         if (statsRes.ok) {
           const statsData = await statsRes.json()
           setStats(statsData)

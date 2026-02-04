@@ -279,6 +279,10 @@ class Settings(BaseSettings):
         default=True,
         description="Use paper trading mode (simulated execution)",
     )
+    fallback_to_paper_on_error: bool = Field(
+        default=False,
+        description="Fall back to paper trading if CLOB API fails (dangerous in production - should be False)",
+    )
 
     # Cache Configuration
     cache_enabled: bool = Field(
@@ -616,6 +620,69 @@ class Settings(BaseSettings):
         description="Legacy CTF Exchange contract (binary markets)",
     )
 
+    # The Graph Subgraph Configuration (Polymarket on-chain data)
+    subgraph_enabled: bool = Field(
+        default=True,
+        description="Enable The Graph subgraph queries for on-chain data",
+    )
+    subgraph_api_key: str = Field(
+        default="",
+        description="The Graph API key (get from https://thegraph.com/studio/apikeys/)",
+    )
+    subgraph_base_url: str = Field(
+        default="https://gateway.thegraph.com/api",
+        description="The Graph gateway base URL",
+    )
+    # Polymarket subgraph IDs on The Graph Network
+    subgraph_activity_id: str = Field(
+        default="Bx1W4S7kDVxs9gC3s2G6DS8kdNBJNVhMviCtin2DiBp",
+        description="Polymarket Activity subgraph ID (trades, redemptions)",
+    )
+    subgraph_pnl_id: str = Field(
+        default="6c58N5U4MtQE2Y8njfVrrAfRykzfqajMGeTMEvMmskVz",
+        description="Polymarket PnL subgraph ID (positions, realized P&L)",
+    )
+    subgraph_oi_id: str = Field(
+        default="ELaW6RtkbmYNmMMU6hEPsghG9Ko3EXSmiRkH855M4qfF",
+        description="Polymarket Open Interest subgraph ID",
+    )
+    subgraph_main_id: str = Field(
+        default="81Dm16JjuFSrqz813HysXoUPvzTwE7fsfPk2RTf66nyC",
+        description="Main Polymarket subgraph ID",
+    )
+    subgraph_request_timeout_seconds: int = Field(
+        default=30,
+        ge=5,
+        le=120,
+        description="Timeout for subgraph queries in seconds",
+    )
+    subgraph_max_retries: int = Field(
+        default=3,
+        ge=1,
+        le=10,
+        description="Maximum retries for failed subgraph queries",
+    )
+    subgraph_cache_ttl_seconds: int = Field(
+        default=60,
+        ge=10,
+        le=3600,
+        description="Cache TTL for subgraph query results in seconds",
+    )
+    
+    # Alchemy RPC Configuration (for real-time blockchain events)
+    alchemy_api_key: str = Field(
+        default="",
+        description="Alchemy API key for Polygon RPC and WebSocket",
+    )
+    alchemy_polygon_https_url: str = Field(
+        default="",
+        description="Alchemy Polygon HTTPS RPC URL (auto-constructed if alchemy_api_key provided)",
+    )
+    alchemy_polygon_wss_url: str = Field(
+        default="",
+        description="Alchemy Polygon WebSocket URL (auto-constructed if alchemy_api_key provided)",
+    )
+
     # Risk Management & Automation Configuration
     risk_monitoring_enabled: bool = Field(
         default=True,
@@ -668,6 +735,62 @@ class Settings(BaseSettings):
     auto_create_take_profit: bool = Field(
         default=False,
         description="Automatically create take-profit on every position entry",
+    )
+
+    # Tail Position Monitoring (Taleb-Style Optionality Exits)
+    tail_position_monitoring_enabled: bool = Field(
+        default=True,
+        description="Enable Taleb-style tail position monitoring (optionality-based exits)",
+    )
+    tail_max_daily_bleed_pct: float = Field(
+        default=0.002,
+        ge=0.0001,
+        le=0.01,
+        description="Maximum daily bleed from tail positions (0.2% = 0.002)",
+    )
+    tail_min_optionality_ratio: float = Field(
+        default=5.0,
+        ge=1.0,
+        le=20.0,
+        description="Minimum optionality/theta ratio to keep position (exit when < 5)",
+    )
+    tail_auto_execute_exits: bool = Field(
+        default=False,
+        description="Automatically execute exits when optionality exhausted (requires review)",
+    )
+
+    # Dynamic Recalibration Pipeline (Bill Benter Concept)
+    recalibration_enabled: bool = Field(
+        default=True,
+        description="Enable dynamic factor/strategy recalibration based on IC performance",
+    )
+    recalibration_ic_check_hours: float = Field(
+        default=1.0,
+        ge=0.5,
+        le=24.0,
+        description="Interval for IC drift check in hours",
+    )
+    recalibration_weight_update_hours: float = Field(
+        default=24.0,
+        ge=6.0,
+        le=168.0,
+        description="Interval for weight optimization in hours",
+    )
+    recalibration_retirement_check_hours: float = Field(
+        default=168.0,
+        ge=24.0,
+        le=720.0,
+        description="Interval for factor retirement check in hours (default: weekly)",
+    )
+    recalibration_ic_drift_threshold: float = Field(
+        default=0.15,
+        ge=0.05,
+        le=0.50,
+        description="IC drift threshold to trigger weight update (15% = 0.15)",
+    )
+    recalibration_dry_run: bool = Field(
+        default=False,
+        description="If True, log recalibration changes without applying them",
     )
 
     # Alternative Data Quality Control Settings

@@ -1,5 +1,7 @@
 """
 Unit tests for Dynamic Limits and Regime Detection.
+
+Tests the risk-focused interface of the consolidated RegimeDetector.
 """
 
 from decimal import Decimal
@@ -15,12 +17,12 @@ from polytrader.risk.polymarket.risk_policy import RiskPolicy
 
 
 class TestRegimeDetector:
-    """Test RegimeDetector."""
+    """Test RegimeDetector risk interface."""
 
     def test_detect_normal_regime(self):
         """Test detection of normal regime."""
         detector = RegimeDetector()
-        metrics = detector.detect_regime(current_volatility=0.15)
+        metrics = detector.get_risk_regime(current_volatility=0.15)
 
         assert metrics.regime == MarketRegime.NORMAL
         assert metrics.volatility == 0.15
@@ -28,7 +30,7 @@ class TestRegimeDetector:
     def test_detect_volatile_regime(self):
         """Test detection of volatile regime."""
         detector = RegimeDetector()
-        metrics = detector.detect_regime(current_volatility=0.35)
+        metrics = detector.get_risk_regime(current_volatility=0.35)
 
         assert metrics.regime == MarketRegime.VOLATILE
         assert metrics.volatility == 0.35
@@ -36,14 +38,14 @@ class TestRegimeDetector:
     def test_detect_stress_regime(self):
         """Test detection of stress regime."""
         detector = RegimeDetector()
-        metrics = detector.detect_regime(current_volatility=0.50)
+        metrics = detector.get_risk_regime(current_volatility=0.50)
 
         assert metrics.regime == MarketRegime.STRESS
 
     def test_detect_crisis_regime(self):
         """Test detection of crisis regime."""
         detector = RegimeDetector()
-        metrics = detector.detect_regime(current_volatility=0.70)
+        metrics = detector.get_risk_regime(current_volatility=0.70)
 
         assert metrics.regime == MarketRegime.CRISIS
 

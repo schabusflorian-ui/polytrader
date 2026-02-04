@@ -27,7 +27,7 @@ from polytrader.risk.polymarket.tail_risk import TailRiskCalculator, TailRiskMet
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
 
 # Import probability calibrator with TYPE_CHECKING to avoid circular import
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from polytrader.risk.polymarket.kelly.probability_calibrator import (
@@ -445,14 +445,34 @@ class IntegratedStrategyEvaluator:
         """
         # Check if value bet
         if not edge_calc.is_value_bet:
+            logger.debug(
+                "integrated_evaluator_skip",
+                reason="not_value_bet",
+                edge_percentage=edge_calc.edge_percentage,
+                min_edge=self.edge_calculator.min_edge_threshold,
+            )
             return "SKIP", None
 
         # Check minimum confidence
         if confidence_score < self.min_confidence_score:
+            logger.debug(
+                "integrated_evaluator_skip",
+                reason="confidence_below_min",
+                confidence_score=confidence_score,
+                min_confidence_score=self.min_confidence_score,
+            )
             return "SKIP", None
 
         # Check if Kelly fraction is positive (if available)
         if kelly_fraction is not None and kelly_fraction <= 0:
+            logger.info(
+                "integrated_evaluator_skip",
+                reason="kelly_fraction_zero_or_negative",
+                kelly_fraction=kelly_fraction,
+                confidence_score=confidence_score,
+                edge_percentage=edge_calc.edge_percentage,
+                message="Kelly engine returned 0 or negative size (e.g. no history or error); signal dropped",
+            )
             return "SKIP", None
 
         # Use recommended size from Kelly engine if available

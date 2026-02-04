@@ -30,22 +30,14 @@ def register_microstructure_strategies(registry: StrategyRegistry) -> int:
     registered = 0
     
     # Register Imbalance Reversion Strategy
+    # Note: This strategy uses class attributes for thresholds, no __init__ args
     try:
         registry.register(
             strategy_class=ImbalanceReversionStrategy,
-            default_config={
-                "extreme_imbalance_ratio": 3.0,
-                "normalize_imbalance_ratio": 1.2,
-                "min_spread_pct": 0.01,
-                "max_spread_pct": 0.10,
-                "min_depth_ratio": 2.0,
-                "min_liquidity": 5000.0,
-                "min_confidence": 0.6,
-                "volume_spike_threshold": 2.0,
-            },
+            default_config={},  # Strategy uses class attributes, not __init__ args
             description="Mean reversion strategy based on extreme orderbook imbalances",
             tags=["microstructure", "mean-reversion", "orderbook", "high-frequency"],
-            min_liquidity=Decimal("5000"),
+            min_liquidity=Decimal("1000"),  # Reduced from 5000
         )
         registered += 1
         logger.info("imbalance_reversion_strategy_registered")
@@ -56,21 +48,14 @@ def register_microstructure_strategies(registry: StrategyRegistry) -> int:
         )
     
     # Register Informed Flow Following Strategy
+    # Note: This strategy uses class attributes for thresholds, __init__ only takes optional analyzers
     try:
         registry.register(
             strategy_class=InformedFlowFollowingStrategy,
-            default_config={
-                "min_trade_size": 1000.0,
-                "aggressive_threshold": 0.7,
-                "hidden_order_threshold": 0.3,
-                "flow_toxicity_threshold": 0.6,
-                "min_confidence": 0.6,
-                "volume_spike_threshold": 2.0,
-                "min_liquidity": 5000.0,
-            },
+            default_config={},  # Strategy uses class attributes, __init__ only takes optional analyzers
             description="Momentum strategy following large informed order flow",
             tags=["microstructure", "momentum", "orderbook", "informed-trading"],
-            min_liquidity=Decimal("5000"),
+            min_liquidity=Decimal("1000"),  # Reduced from 5000
         )
         registered += 1
         logger.info("informed_flow_following_strategy_registered")

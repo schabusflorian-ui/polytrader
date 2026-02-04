@@ -37,7 +37,7 @@ from polytrader.risk.polymarket.kelly.kelly_metrics import KellyMetrics, Metrics
 from polytrader.risk.polymarket.kelly.liquidity_analyzer import LiquidityAnalyzer
 from polytrader.risk.polymarket.kelly.models import ActiveBet, CorrelationMatrix
 from polytrader.risk.polymarket.kelly.orderbook_aware_sizer import OrderbookAwareSizer
-from polytrader.risk.polymarket.kelly.regime_detector import RegimeDetector
+from polytrader.signals.polymarket.regime_detector import RegimeDetector
 from polytrader.risk.polymarket.kelly.robust_kelly import RobustKellyCalculator
 from polytrader.risk.polymarket.kelly.tail_risk_manager import TailRiskManager
 from polytrader.risk.polymarket.kelly.portfolio_optimizer import PortfolioKellyOptimizer
@@ -170,6 +170,9 @@ class KellyBetSizingEngine(BetSizingEngine):
             # Initialize warnings list
             warnings: list[str] = []
             
+            # Initialize edge_estimate (may be set later by enhanced edge estimation)
+            edge_estimate = None
+            
             # Extract signal information
             signal = request.signal
             market = request.market
@@ -240,6 +243,33 @@ class KellyBetSizingEngine(BetSizingEngine):
                 entry_price=entry_price,
                 strategy_name=strategy_name,
             )
+            
+            # Analyze liquidity and calculate effective price
+            liquidity_analysis = self.liquidity_analyzer.analyze_liquidity(
+                market=market,
+                order_size=account_equity * Decimal(str(self.config.max_bet_fraction)),  # Initial estimate
+                orderbook=getattr(request, 'orderbook', None),
+            )
+            
+            # Calculate effective entry price (with slippage)
+            effective_entry_price = entry_price + liquidity_analysis.slippage
+            if signal.direction.value < 0:  # SHORT
+                effective_entry_price = entry_price - liquidity_analysis.slippage
+            
+            # Get maximum safe size from liquidity analysis
+            max_safe_size = liquidity_analysis.max_safe_size
+            
+            # Detect current regime (Kelly-style: calm/volatile/crisis)
+            current_regime = self.regime_detector.get_kelly_regime()
+            
+            # Get regime adjustment factor
+            regime_adjustment = self.regime_detector.get_regime_adjustment(current_regime)
+            
+            # Calculate bankroll metrics
+            bankroll_metrics = self.bankroll_manager.calculate_bankroll_metrics(account_equity)
+            
+            # Calculate total Kelly fraction across all active bets
+            total_kelly_fraction = sum(b.current_fraction for b in self._active_bets.values())
             
             # Create or update active bet
             bet_id = f"{signal.market_id}_{signal.outcome_id}"
@@ -631,7 +661,7 @@ class KellyBetSizingEngine(BetSizingEngine):
             
             # Update active bet with final fraction and edge estimate
             bet.current_fraction = final_fraction
-            if 'edge_estimate' in locals() and edge_estimate is not None:
+            if edge_estimate is not None:
                 bet.edge_estimate = edge_estimate
             self._active_bets[bet_id] = bet
             
@@ -651,7 +681,7 @@ class KellyBetSizingEngine(BetSizingEngine):
                     )
                     bot_activity = self.bot_detector.detect_bot_activity(
                         market_id=market.id,
-                        orderbook=orderbook if 'orderbook' in locals() else None,
+                        orderbook=getattr(request, 'orderbook', None),
                     )
                     
                     edge_estimate = self.edge_integration.estimate_edge_for_bet(
@@ -660,7 +690,7 @@ class KellyBetSizingEngine(BetSizingEngine):
                         market=market,
                         entry_price=entry_price,
                         order_size=position_size,
-                        regime=current_regime if 'current_regime' in locals() else "normal",
+                        regime=current_regime,
                         recent_bot_activity=bot_activity,
                         volatility=volatility,
                         efficiency_score=getattr(request, "efficiency_score", None),
@@ -877,6 +907,15 @@ class KellyBetSizingEngine(BetSizingEngine):
         except BetSizingError:
             # Re-raise bet sizing errors
             raise
+        except NameError as e:
+            # NameError indicates a bug in the code (undefined variable) - fail loudly
+            logger.critical(
+                "undefined_variable_in_kelly_engine",
+                error=str(e),
+                market_id=request.signal.market_id,
+                exc_info=True,
+            )
+            raise BetSizingError(f"Critical bug in Kelly engine (undefined variable): {e}") from e
         except Exception as e:
             logger.error(
                 "bet_sizing_calculation_failed",
@@ -1015,7 +1054,7 @@ class KellyBetSizingEngine(BetSizingEngine):
                 if returns:
                     market_returns[bid] = returns
             if market_returns:
-                self.regime_detector.detect_regime(market_returns)
+                self.regime_detector.detect_regime_from_returns(market_returns)
         
         # Remove from active bets
         if bet_id in self._active_bets:
@@ -1095,4 +1134,4 @@ class KellyBetSizingEngine(BetSizingEngine):
         Returns:
             Current regime: "calm", "volatile", or "crisis".
         """
-        return self.regime_detector.get_current_regime()
+        return self.regime_detector.get_kelly_regime()

@@ -2,15 +2,21 @@
 Order fill simulator for backtesting.
 
 Simulates realistic order execution with slippage, partial fills, and fees.
+Includes market impact feedback that affects subsequent prices.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import TYPE_CHECKING, Dict, Optional, List
 
 from polytrader.core.logging import get_logger
+
+if TYPE_CHECKING:
+    from polytrader.backtest.data_provider import DataProvider
 from polytrader.core.models import Order, Trade
 from polytrader.core.models_polymarket import OrderbookSnapshot
 from polytrader.core.types import OrderSide, OrderType
@@ -22,12 +28,234 @@ logger = get_logger(__name__)
 class SlippageModel:
     """Slippage model configuration."""
 
-    slippage_bps: int = 10  # Slippage in basis points (default 0.1%)
+    slippage_bps: int = 20  # Slippage in basis points (default 0.2% - conservative)
     use_orderbook_depth: bool = True  # Use orderbook depth for slippage calculation
     market_impact_factor: float = 0.001  # Market impact per unit of order size
     volatility_factor: float = 1.0  # Volatility multiplier for dynamic slippage
-    market_impact_factor: float = 0.001  # Market impact per unit of order size
-    volatility_factor: float = 1.0  # Volatility multiplier for dynamic slippage
+
+
+@dataclass
+class ImpactRecord:
+    """Record of market impact from a trade."""
+    market_id: str
+    outcome_id: str
+    timestamp: datetime
+    impact_bps: float  # Impact in basis points
+    direction: int  # +1 for upward pressure, -1 for downward
+    remaining_impact: float  # Current remaining impact after decay
+
+
+class MarketImpactTracker:
+    """Tracks cumulative market impact from our trades.
+    
+    Implements second-order effects: our trades move prices, which affects
+    future signals and trading decisions.
+    
+    Impact Model:
+    - Each trade creates price impact proportional to size/liquidity
+    - Impact decays exponentially over time (half-life configurable)
+    - Cumulative impact affects subsequent fill prices
+    
+    This prevents backtests from assuming unlimited capacity in small markets
+    and provides more realistic performance estimates.
+    """
+    
+    def __init__(
+        self,
+        decay_half_life_minutes: int = 30,
+        max_cumulative_impact_bps: float = 500,  # 5% max cumulative impact
+    ):
+        """Initialize market impact tracker.
+        
+        Args:
+            decay_half_life_minutes: Half-life for impact decay (default 30 min).
+            max_cumulative_impact_bps: Maximum cumulative impact in bps (default 500 = 5%).
+        """
+        self.decay_half_life_minutes = decay_half_life_minutes
+        self.max_cumulative_impact_bps = max_cumulative_impact_bps
+        
+        # Impact records by market+outcome
+        self.impact_records: Dict[str, List[ImpactRecord]] = {}
+        
+        # Statistics
+        self.total_impact_created = 0.0
+        self.trades_tracked = 0
+    
+    def _get_key(self, market_id: str, outcome_id: str) -> str:
+        """Get dictionary key for market+outcome."""
+        return f"{market_id}:{outcome_id}"
+    
+    def record_impact(
+        self,
+        market_id: str,
+        outcome_id: str,
+        timestamp: datetime,
+        order_side: OrderSide,
+        impact_bps: float,
+    ) -> None:
+        """Record market impact from a trade.
+        
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+            timestamp: When the impact occurred.
+            order_side: Order side (determines direction).
+            impact_bps: Impact in basis points.
+        """
+        key = self._get_key(market_id, outcome_id)
+        
+        # Direction: BUY pushes price up (+1), SELL pushes down (-1)
+        direction = 1 if order_side == OrderSide.BUY else -1
+        
+        record = ImpactRecord(
+            market_id=market_id,
+            outcome_id=outcome_id,
+            timestamp=timestamp,
+            impact_bps=impact_bps,
+            direction=direction,
+            remaining_impact=impact_bps,
+        )
+        
+        if key not in self.impact_records:
+            self.impact_records[key] = []
+        
+        self.impact_records[key].append(record)
+        self.total_impact_created += impact_bps
+        self.trades_tracked += 1
+        
+        logger.debug(
+            "market_impact_recorded",
+            market_id=market_id,
+            outcome_id=outcome_id,
+            impact_bps=impact_bps,
+            direction=direction,
+        )
+    
+    def get_cumulative_impact(
+        self,
+        market_id: str,
+        outcome_id: str,
+        current_time: datetime,
+    ) -> float:
+        """Get cumulative remaining impact on a market.
+        
+        Applies exponential decay to past impacts.
+        
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+            current_time: Current timestamp for decay calculation.
+            
+        Returns:
+            Net cumulative impact in basis points (can be negative for net selling).
+        """
+        key = self._get_key(market_id, outcome_id)
+        
+        if key not in self.impact_records:
+            return 0.0
+        
+        total_impact = 0.0
+        
+        for record in self.impact_records[key]:
+            # Calculate time since impact
+            time_diff = (current_time - record.timestamp).total_seconds() / 60.0
+            
+            if time_diff < 0:
+                continue  # Future record (shouldn't happen)
+            
+            # Apply exponential decay: impact * (0.5)^(time/half_life)
+            decay_factor = math.pow(0.5, time_diff / self.decay_half_life_minutes)
+            remaining = record.impact_bps * decay_factor * record.direction
+            
+            record.remaining_impact = abs(remaining)
+            total_impact += remaining
+        
+        # Cap at maximum
+        return max(-self.max_cumulative_impact_bps, min(self.max_cumulative_impact_bps, total_impact))
+    
+    def apply_impact_to_price(
+        self,
+        market_id: str,
+        outcome_id: str,
+        base_price: Decimal,
+        current_time: datetime,
+    ) -> Decimal:
+        """Apply cumulative impact to a price.
+        
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+            base_price: Base price before impact.
+            current_time: Current time.
+            
+        Returns:
+            Adjusted price with impact applied.
+        """
+        impact_bps = self.get_cumulative_impact(market_id, outcome_id, current_time)
+        
+        if impact_bps == 0:
+            return base_price
+        
+        # Convert bps to multiplier
+        multiplier = Decimal(str(1 + impact_bps / 10000))
+        adjusted_price = base_price * multiplier
+        
+        # Ensure within valid range [0, 1]
+        if adjusted_price < Decimal("0"):
+            adjusted_price = Decimal("0")
+        elif adjusted_price > Decimal("1"):
+            adjusted_price = Decimal("1")
+        
+        return adjusted_price
+    
+    def cleanup_old_records(
+        self,
+        current_time: datetime,
+        max_age_hours: int = 24,
+    ) -> int:
+        """Remove old impact records to save memory.
+        
+        Args:
+            current_time: Current time.
+            max_age_hours: Maximum age of records to keep.
+            
+        Returns:
+            Number of records removed.
+        """
+        cutoff = current_time - timedelta(hours=max_age_hours)
+        removed = 0
+        
+        for key in list(self.impact_records.keys()):
+            original_count = len(self.impact_records[key])
+            self.impact_records[key] = [
+                r for r in self.impact_records[key]
+                if r.timestamp > cutoff
+            ]
+            removed += original_count - len(self.impact_records[key])
+            
+            # Remove empty lists
+            if not self.impact_records[key]:
+                del self.impact_records[key]
+        
+        return removed
+    
+    def get_statistics(self) -> Dict[str, float]:
+        """Get impact tracking statistics."""
+        return {
+            "trades_tracked": self.trades_tracked,
+            "total_impact_created_bps": self.total_impact_created,
+            "avg_impact_per_trade_bps": (
+                self.total_impact_created / self.trades_tracked
+                if self.trades_tracked > 0 else 0
+            ),
+            "markets_with_active_impact": len(self.impact_records),
+        }
+    
+    def reset(self) -> None:
+        """Reset the tracker."""
+        self.impact_records.clear()
+        self.total_impact_created = 0.0
+        self.trades_tracked = 0
 
 
 @dataclass
@@ -43,61 +271,92 @@ class FillResult:
 
 
 class Simulator:
-    """Simulates order execution with slippage and fees."""
+    """Simulates order execution with slippage and fees.
+    
+    Includes market impact feedback: our trades affect subsequent prices
+    through the MarketImpactTracker, modeling second-order effects.
+    
+    Optionally uses subgraph trade data for more accurate fill simulation:
+    - Trade size distribution from OrderFilledEvents
+    - Historical market impact modeling
+    """
 
     def __init__(
         self,
-        slippage_bps: int = 10,
+        slippage_bps: int = 20,
         fee_rate: Decimal = Decimal("0.025"),
         enable_slippage: bool = True,
         enable_fees: bool = True,
-        enable_market_impact: bool = False,
+        enable_market_impact: bool = True,
+        enable_impact_feedback: bool = True,
         enable_twap: bool = False,
         latency_ms: int = 0,
         gas_fee_per_trade: Decimal = Decimal("0"),
+        impact_decay_half_life_minutes: int = 30,
+        data_provider: Optional["DataProvider"] = None,
+        use_subgraph_impact: bool = False,
     ) -> None:
         """Initialize simulator.
 
         Args:
-            slippage_bps: Slippage in basis points (default 10 = 0.1%).
+            slippage_bps: Slippage in basis points (default 20 = 0.2% - conservative).
             fee_rate: Trading fee rate (default 0.025 = 2.5%).
             enable_slippage: Enable slippage simulation.
             enable_fees: Enable fee calculation.
             enable_market_impact: Enable market impact modeling.
+            enable_impact_feedback: Enable market impact feedback loop.
             enable_twap: Enable TWAP execution for large orders.
             latency_ms: Order latency in milliseconds.
             gas_fee_per_trade: Gas fee per trade (default $0.05 for Polygon).
+            impact_decay_half_life_minutes: Half-life for impact decay.
+            data_provider: Optional DataProvider for subgraph trade data.
+            use_subgraph_impact: Use subgraph trade distribution for impact calc.
         """
         self.slippage_bps = slippage_bps
         self.fee_rate = fee_rate
         self.enable_slippage = enable_slippage
         self.enable_fees = enable_fees
         self.enable_market_impact = enable_market_impact
+        self.enable_impact_feedback = enable_impact_feedback
         self.enable_twap = enable_twap
         self.latency_ms = latency_ms
         self.gas_fee_per_trade = gas_fee_per_trade
         self.slippage_model = SlippageModel(slippage_bps=slippage_bps)
+        
+        # Data provider for subgraph-based impact calculation
+        self.data_provider = data_provider
+        self.use_subgraph_impact = use_subgraph_impact
+        
+        # Market impact tracker for feedback loop
+        self.impact_tracker = MarketImpactTracker(
+            decay_half_life_minutes=impact_decay_half_life_minutes,
+        ) if enable_impact_feedback else None
 
     def simulate_fill(
         self,
         order: Order,
         orderbook_snapshot: Optional[OrderbookSnapshot],
         current_price: Optional[Decimal] = None,
+        timestamp: Optional[datetime] = None,
     ) -> FillResult:
-        """Simulate order fill with slippage and fees.
+        """Simulate order fill with slippage, fees, and market impact feedback.
 
         Args:
             order: Order to fill.
             orderbook_snapshot: Current orderbook snapshot (for fill price).
             current_price: Current market price (fallback if no orderbook).
+            timestamp: Current timestamp for impact tracking (defaults to now).
 
         Returns:
             FillResult with trade details.
         """
+        if timestamp is None:
+            timestamp = datetime.utcnow()
+        
         if order.order_type == OrderType.MARKET:
-            return self._simulate_market_fill(order, orderbook_snapshot, current_price)
+            return self._simulate_market_fill(order, orderbook_snapshot, current_price, timestamp)
         elif order.order_type == OrderType.LIMIT:
-            return self._simulate_limit_fill(order, orderbook_snapshot, current_price)
+            return self._simulate_limit_fill(order, orderbook_snapshot, current_price, timestamp)
         else:
             logger.warning(
                 "unsupported_order_type",
@@ -111,10 +370,12 @@ class Simulator:
         order: Order,
         orderbook_snapshot: Optional[OrderbookSnapshot],
         current_price: Optional[Decimal],
+        timestamp: datetime,
     ) -> FillResult:
         """Simulate market order fill.
 
         Market orders fill immediately at best available price + slippage.
+        Includes market impact feedback from previous trades.
         """
         # Determine fill price
         fill_price = self._get_fill_price(
@@ -129,8 +390,15 @@ class Simulator:
             )
             return FillResult()
 
+        # Apply cumulative impact from previous trades (feedback loop)
+        if self.impact_tracker and self.enable_impact_feedback:
+            fill_price = self.impact_tracker.apply_impact_to_price(
+                order.market_id, order.outcome_id, fill_price, timestamp
+            )
+
         # Calculate slippage (with dynamic model if enabled)
         slippage = Decimal("0")
+        market_impact_bps = 0.0
         if self.enable_slippage and orderbook_snapshot:
             slippage = self.calculate_slippage(
                 order, orderbook_snapshot, fill_price
@@ -139,6 +407,7 @@ class Simulator:
             # Add market impact if enabled
             if self.enable_market_impact:
                 market_impact = self._calculate_market_impact(order, orderbook_snapshot, fill_price)
+                market_impact_bps = float(market_impact / fill_price * 10000) if fill_price > 0 else 0
                 slippage += market_impact
             
             fill_price = fill_price + slippage
@@ -183,6 +452,16 @@ class Simulator:
             fee=fee,
         )
 
+        # Record impact for feedback loop
+        if self.impact_tracker and self.enable_impact_feedback and market_impact_bps > 0:
+            self.impact_tracker.record_impact(
+                market_id=order.market_id,
+                outcome_id=order.outcome_id,
+                timestamp=timestamp,
+                order_side=order.side,
+                impact_bps=market_impact_bps,
+            )
+
         return FillResult(
             trade=trade,
             filled_quantity=filled_quantity,
@@ -197,11 +476,14 @@ class Simulator:
         order: Order,
         orderbook_snapshot: Optional[OrderbookSnapshot],
         current_price: Optional[Decimal],
+        timestamp: Optional[datetime] = None,
     ) -> FillResult:
         """Simulate limit order fill.
 
         Limit orders only fill if limit price is better than market price.
         """
+        if timestamp is None:
+            timestamp = datetime.utcnow()
         if order.price is None:
             logger.warning("limit_order_without_price", order_id=order.id)
             return FillResult()
@@ -503,18 +785,57 @@ class Simulator:
         order: Order,
         orderbook_snapshot: Optional[OrderbookSnapshot],
         base_price: Decimal,
+        timestamp: Optional[datetime] = None,
     ) -> Decimal:
         """Calculate market impact for large orders.
+
+        Uses subgraph trade distribution data if available for more accurate
+        impact estimation based on historical trade patterns.
 
         Args:
             order: Order to calculate impact for.
             orderbook_snapshot: Current orderbook snapshot.
             base_price: Base price before impact.
+            timestamp: Current timestamp for historical data lookup.
 
         Returns:
             Market impact (price movement).
         """
-        if not self.enable_market_impact or not orderbook_snapshot:
+        if not self.enable_market_impact:
+            return Decimal("0")
+        
+        # Try to use subgraph-based impact estimation if enabled
+        if self.use_subgraph_impact and self.data_provider and order.outcome_id:
+            try:
+                order_size_usd = float(order.quantity * base_price)
+                impact_pct = self.data_provider.get_market_impact_estimate(
+                    token_id=order.outcome_id,
+                    order_size_usd=order_size_usd,
+                    at_timestamp=timestamp,
+                )
+                impact = base_price * Decimal(str(impact_pct))
+                
+                # Apply direction: buys push price up, sells push down
+                if order.side == OrderSide.SELL:
+                    impact = -impact
+                
+                logger.debug(
+                    "subgraph_impact_calculated",
+                    order_size=order_size_usd,
+                    impact_pct=impact_pct,
+                    impact=float(impact),
+                )
+                return abs(impact)  # Return absolute impact, direction handled elsewhere
+            except Exception as e:
+                logger.debug(
+                    "subgraph_impact_fallback",
+                    error=str(e),
+                    outcome_id=order.outcome_id[:10] if order.outcome_id else None,
+                )
+                # Fall through to standard calculation
+        
+        # Standard orderbook-based calculation
+        if not orderbook_snapshot:
             return Decimal("0")
 
         # Market impact = order_size * impact_factor / available_liquidity
@@ -551,14 +872,16 @@ class Simulator:
         if not self.enable_twap:
             # Fallback to regular fill
             if orderbook_snapshots:
-                return [self.simulate_fill(order, orderbook_snapshots[0])]
+                return [self.simulate_fill(order, orderbook_snapshots[0], timestamp=datetime.utcnow())]
             return []
 
         slice_size = order.quantity / Decimal(str(slices))
         fill_results = []
+        base_time = datetime.utcnow()
 
         for i in range(slices):
-            # Create slice order
+            # Create slice order with incremental timestamp
+            slice_time = base_time + timedelta(minutes=duration_minutes * i / slices)
             slice_order = Order(
                 id=f"{order.id}_slice_{i}" if order.id else None,
                 market_id=order.market_id,
@@ -574,7 +897,27 @@ class Simulator:
             snapshot = orderbook_snapshots[snapshot_idx]
 
             # Simulate fill for slice
-            fill_result = self.simulate_fill(slice_order, snapshot)
+            fill_result = self.simulate_fill(slice_order, snapshot, timestamp=slice_time)
             fill_results.append(fill_result)
 
         return fill_results
+
+    def get_impact_statistics(self) -> Dict[str, float]:
+        """Get market impact tracking statistics.
+        
+        Returns:
+            Dictionary with impact tracking statistics.
+        """
+        if self.impact_tracker:
+            return self.impact_tracker.get_statistics()
+        return {
+            "trades_tracked": 0,
+            "total_impact_created_bps": 0,
+            "avg_impact_per_trade_bps": 0,
+            "markets_with_active_impact": 0,
+        }
+    
+    def reset_impact_tracker(self) -> None:
+        """Reset the market impact tracker for a new backtest run."""
+        if self.impact_tracker:
+            self.impact_tracker.reset()

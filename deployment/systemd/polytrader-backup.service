@@ -1,0 +1,36 @@
+[Unit]
+Description=Polytrader Database Backup
+After=postgresql.service network.target
+Wants=network.target
+
+[Service]
+Type=oneshot
+User=polytrader
+Group=polytrader
+WorkingDirectory=/opt/polytrader
+
+# Environment
+Environment="PATH=/opt/polytrader/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+EnvironmentFile=-/opt/polytrader/.env
+
+# Backup command
+ExecStart=/opt/polytrader/scripts/backup/scheduled_backup.sh daily
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=polytrader-backup
+
+# Security hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/backups /opt/polytrader/logs
+
+# Resource limits
+MemoryMax=1G
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target

@@ -329,7 +329,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
         
         # 0. Market quality filters (Priority 3)
         # Filter out illiquid/stale markets with suspicious characteristics
-        MIN_LIQUIDITY = 10000  # $10k minimum
+        MIN_LIQUIDITY = 1000  # $1k minimum (reduced from $10k - data provider already filters)
         MAX_SPREAD_QUALITY_PCT = 10.0  # 10% maximum spread
         MAX_IMBALANCE_RATIO = 20.0  # Flag suspicious ratios > 20:1
         
@@ -349,17 +349,19 @@ class ImbalanceReversionStrategy(BaseStrategy):
             reasoning.append(f"Suspicious imbalance ratio ({ob_signals.imbalance_ratio:.1f}:1 > {MAX_IMBALANCE_RATIO}:1) - likely stale orderbook")
             return None
         
-        # 1. Check time to close
+        # 1. Check time to close (skip if end_date not set)
         from datetime import datetime
-        hours_to_close = (market.end_date - datetime.utcnow()).total_seconds() / 3600
-        
-        if hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
-            reasoning.append(f"Too close to resolution ({hours_to_close:.1f}h)")
-            return None
-        
-        if hours_to_close > self.MAX_TIME_TO_CLOSE_HOURS:
-            reasoning.append(f"Too far from resolution ({hours_to_close:.1f}h)")
-            return None
+        if market.end_date:
+            hours_to_close = (market.end_date - datetime.utcnow()).total_seconds() / 3600
+            
+            if hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
+                reasoning.append(f"Too close to resolution ({hours_to_close:.1f}h)")
+                return None
+            
+            if hours_to_close > self.MAX_TIME_TO_CLOSE_HOURS:
+                reasoning.append(f"Too far from resolution ({hours_to_close:.1f}h)")
+                return None
+        # If no end_date, skip time filter (market may not have resolution date set)
         
         # 2. Check imbalance (must be extreme)
         imbalance = ob_signals.imbalance_ratio
@@ -734,7 +736,7 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         outcome_id = outcome.id
         
         # 0. Market quality filters (Priority 3)
-        MIN_LIQUIDITY = 10000  # $10k minimum
+        MIN_LIQUIDITY = 1000  # $1k minimum (reduced from $10k - data provider already filters)
         MAX_SPREAD_QUALITY_PCT = 10.0  # 10% maximum spread
         MAX_IMBALANCE_RATIO = 20.0  # Flag suspicious ratios > 20:1
         
@@ -754,17 +756,19 @@ class InformedFlowFollowingStrategy(BaseStrategy):
             reasoning.append(f"Suspicious imbalance ratio ({ob_signals.imbalance_ratio:.1f}:1 > {MAX_IMBALANCE_RATIO}:1)")
             return None
         
-        # 1. Check time to close
+        # 1. Check time to close (skip if end_date not set)
         from datetime import datetime
-        hours_to_close = (market.end_date - datetime.utcnow()).total_seconds() / 3600
-        
-        if hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
-            reasoning.append(f"Too close to resolution ({hours_to_close:.1f}h)")
-            return None
-        
-        if hours_to_close > self.MAX_TIME_TO_CLOSE_HOURS:
-            reasoning.append(f"Too far from resolution ({hours_to_close:.1f}h)")
-            return None
+        if market.end_date:
+            hours_to_close = (market.end_date - datetime.utcnow()).total_seconds() / 3600
+            
+            if hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
+                reasoning.append(f"Too close to resolution ({hours_to_close:.1f}h)")
+                return None
+            
+            if hours_to_close > self.MAX_TIME_TO_CLOSE_HOURS:
+                reasoning.append(f"Too far from resolution ({hours_to_close:.1f}h)")
+                return None
+        # If no end_date, skip time filter (market may not have resolution date set)
         
         # 2. Check informed trading score
         if ob_signals.informed_score < self.MIN_INFORMED_SCORE:

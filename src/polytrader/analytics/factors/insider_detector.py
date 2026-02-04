@@ -71,6 +71,13 @@ class InsiderDetector:
     PRENEWS_WINDOW_HOURS = 48  # Hours before resolution to check for positioning
     MIN_POSITIONS_FOR_ANALYSIS = 10  # Minimum positions to analyze
     
+    # NEW: Additional thresholds from historical analysis
+    LARGE_POSITION_THRESHOLD = 10000  # $10k+ is a large position
+    VERY_LARGE_POSITION_THRESHOLD = 25000  # $25k+ is very large
+    SELECTIVE_BETTING_MAX_POSITIONS = 20  # Few positions
+    SELECTIVE_BETTING_MIN_WIN_RATE = 0.70  # But high win rate
+    HIGH_CATEGORY_CONCENTRATION = 0.80  # 80%+ in one category
+    
     def __init__(
         self,
         session: AsyncSession,
@@ -177,6 +184,57 @@ class InsiderDetector:
                     description=f"Frequently takes large positions before resolutions: {prenews_score:.1%}",
                     evidence={
                         'prenews_positioning_rate': prenews_score
+                    }
+                ))
+            
+            # Signal 5: Large position sizes (NEW - from historical analysis)
+            position_size_analysis = self._analyze_position_sizes(positions)
+            if position_size_analysis['large_position_ratio'] > 0.3:  # >30% large positions
+                signals.append(InsiderSignal(
+                    signal_type='large_positions',
+                    value=position_size_analysis['large_position_ratio'],
+                    confidence=0.6,
+                    description=f"High proportion of large positions: {position_size_analysis['large_position_ratio']:.1%}",
+                    evidence={
+                        'large_position_ratio': position_size_analysis['large_position_ratio'],
+                        'avg_position_size': position_size_analysis['avg_position_size'],
+                        'max_position_size': position_size_analysis['max_position_size'],
+                        'very_large_count': position_size_analysis['very_large_count']
+                    }
+                ))
+            
+            # Signal 6: Selective betting pattern (NEW - from historical analysis)
+            # Few positions but high win rate = selective with information
+            total_positions = len(positions)
+            if (total_positions <= self.SELECTIVE_BETTING_MAX_POSITIONS 
+                    and win_rate >= self.SELECTIVE_BETTING_MIN_WIN_RATE):
+                selectivity_score = win_rate * (1 - (total_positions / 50))  # Score increases with fewer positions
+                signals.append(InsiderSignal(
+                    signal_type='selective_betting',
+                    value=selectivity_score,
+                    confidence=0.7,
+                    description=f"Highly selective: {total_positions} positions with {win_rate:.1%} win rate",
+                    evidence={
+                        'total_positions': total_positions,
+                        'win_rate': win_rate,
+                        'selectivity_score': selectivity_score
+                    }
+                ))
+            
+            # Signal 7: Category concentration (NEW - from historical analysis)
+            # Being highly concentrated in one category suggests specialized knowledge
+            category_concentration = self._calculate_category_concentration(positions)
+            if category_concentration['concentration'] >= self.HIGH_CATEGORY_CONCENTRATION:
+                signals.append(InsiderSignal(
+                    signal_type='category_concentration',
+                    value=category_concentration['concentration'],
+                    confidence=0.65,
+                    description=f"Highly concentrated in {category_concentration['primary_category']}: "
+                               f"{category_concentration['concentration']:.1%}",
+                    evidence={
+                        'concentration': category_concentration['concentration'],
+                        'primary_category': category_concentration['primary_category'],
+                        'category_counts': category_concentration['category_counts']
                     }
                 ))
             
@@ -752,6 +810,123 @@ class InsiderDetector:
                 error=str(e)
             )
             await self.session.rollback()
+    
+    # Helper methods for NEW signals from historical analysis
+    
+    def _analyze_position_sizes(self, positions: List[dict]) -> Dict:
+        """
+        Analyze position sizes for insider patterns.
+        
+        Insiders often take large positions when they have information.
+        
+        Args:
+            positions: List of position dictionaries
+            
+        Returns:
+            Dict with position size metrics
+        """
+        if not positions:
+            return {
+                'large_position_ratio': 0.0,
+                'avg_position_size': 0.0,
+                'max_position_size': 0.0,
+                'very_large_count': 0
+            }
+        
+        position_sizes = []
+        large_count = 0
+        very_large_count = 0
+        
+        for pos in positions:
+            # Use currentValue or totalBought as position size
+            size = float(pos.get('currentValue', 0) or pos.get('totalBought', 0) or 0)
+            position_sizes.append(size)
+            
+            if size >= self.LARGE_POSITION_THRESHOLD:
+                large_count += 1
+            if size >= self.VERY_LARGE_POSITION_THRESHOLD:
+                very_large_count += 1
+        
+        return {
+            'large_position_ratio': large_count / len(positions) if positions else 0.0,
+            'avg_position_size': sum(position_sizes) / len(position_sizes) if position_sizes else 0.0,
+            'max_position_size': max(position_sizes) if position_sizes else 0.0,
+            'very_large_count': very_large_count
+        }
+    
+    def _calculate_category_concentration(self, positions: List[dict]) -> Dict:
+        """
+        Calculate how concentrated bets are in specific categories.
+        
+        Insiders often specialize in one area where they have information.
+        
+        Args:
+            positions: List of position dictionaries
+            
+        Returns:
+            Dict with category concentration metrics
+        """
+        from collections import defaultdict
+        
+        category_counts = defaultdict(int)
+        
+        for pos in positions:
+            # Try to get category from market info in position
+            market = pos.get('market', {})
+            if isinstance(market, dict):
+                category = market.get('category', 'unknown')
+            else:
+                category = 'unknown'
+            
+            category_counts[category] += 1
+        
+        total_positions = sum(category_counts.values())
+        if total_positions == 0:
+            return {
+                'concentration': 0.0,
+                'primary_category': None,
+                'category_counts': {}
+            }
+        
+        # Find primary category
+        primary_category = max(category_counts, key=category_counts.get)
+        max_count = category_counts[primary_category]
+        
+        # Calculate concentration
+        concentration = max_count / total_positions
+        
+        return {
+            'concentration': concentration,
+            'primary_category': primary_category,
+            'category_counts': dict(category_counts)
+        }
+    
+    async def _get_category_from_market(self, condition_id: str) -> Optional[str]:
+        """
+        Get the category for a market from the database.
+        
+        This provides more accurate category info than the API response.
+        
+        Args:
+            condition_id: The condition ID (clob_token_id)
+            
+        Returns:
+            Category string or None
+        """
+        try:
+            query = text("""
+                SELECT m.category
+                FROM markets m
+                JOIN outcomes o ON o.market_id = m.id
+                WHERE o.clob_token_id = :condition_id
+                LIMIT 1
+            """)
+            result = await self.session.execute(query, {"condition_id": condition_id})
+            row = result.fetchone()
+            return row.category if row else None
+        except Exception as e:
+            self.logger.debug("category_lookup_failed", error=str(e))
+            return None
     
     # Helper methods for timing analysis
     

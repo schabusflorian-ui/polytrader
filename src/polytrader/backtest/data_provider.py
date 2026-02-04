@@ -12,6 +12,7 @@ PERFORMANCE OPTIMIZATION:
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from decimal import Decimal
 from functools import lru_cache
 from typing import Optional
 
@@ -622,6 +623,8 @@ class DataProvider:
         status_filter: Optional[str] = None,
         max_markets: Optional[int] = None,
         require_ohlcv_data: bool = False,
+        min_liquidity: Optional[Decimal] = None,
+        min_price_levels: int = 1,
     ) -> list[Market]:
         """Load markets that were active in the time range.
 
@@ -635,6 +638,10 @@ class DataProvider:
                           If None, includes ALL markets (recommended for backtesting).
             max_markets: Maximum number of markets to load (for testing/quick runs).
             require_ohlcv_data: If True, only load markets that have OHLCV data.
+            min_liquidity: Minimum liquidity threshold. Markets below this are skipped.
+                          Default None means no filter. Recommended: Decimal("100") for backtesting.
+            min_price_levels: Minimum number of unique price levels required.
+                             Default 1 (no filter). Set to 3 to skip flat-price markets.
 
         Returns:
             List of markets active in the time range.
@@ -644,18 +651,40 @@ class DataProvider:
             from sqlalchemy import text
 
             # If requiring OHLCV data, get market IDs with data first (much faster)
+            # Order by liquidity DESC to prioritize high-activity, tradeable markets
+            # Filter by min_price_levels to skip flat-price markets
             market_ids_with_data = None
             if require_ohlcv_data:
-                result = session.execute(text("""
-                    SELECT DISTINCT market_id FROM ohlcv_bars
-                    ORDER BY market_id
+                # Build query with optional filters
+                where_clauses = []
+                params = {"limit": max_markets or 10000, "min_price_levels": min_price_levels}
+                
+                if min_liquidity is not None:
+                    where_clauses.append("m.liquidity >= :min_liq")
+                    params["min_liq"] = float(min_liquidity)
+                
+                where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+                
+                # Use subquery to filter by price levels (market activity)
+                result = session.execute(text(f"""
+                    SELECT market_id FROM (
+                        SELECT o.market_id, m.liquidity, COUNT(DISTINCT o.close) as price_levels
+                        FROM ohlcv_bars o
+                        JOIN markets m ON o.market_id = m.id
+                        {where_sql}
+                        GROUP BY o.market_id, m.liquidity
+                        HAVING COUNT(DISTINCT o.close) >= :min_price_levels
+                    ) sub
+                    ORDER BY liquidity DESC NULLS LAST
                     LIMIT :limit
-                """), {"limit": max_markets or 10000})
+                """), params)
                 market_ids_with_data = set(row[0] for row in result.fetchall())
                 logger.info(
                     "markets_with_ohlcv_data",
                     count=len(market_ids_with_data),
                     max_limit=max_markets,
+                    min_liquidity=str(min_liquidity) if min_liquidity else "none",
+                    min_price_levels=min_price_levels,
                 )
 
             # Get markets that were active during the period
@@ -672,9 +701,17 @@ class DataProvider:
                     message="Filtering by status may introduce survivorship bias"
                 )
             
+            # Apply minimum liquidity filter
+            if min_liquidity is not None:
+                query = query.filter(MarketModel.liquidity >= min_liquidity)
+                logger.info("min_liquidity_filter_applied", min_liquidity=str(min_liquidity))
+            
             # Filter to markets with OHLCV data if requested
             if market_ids_with_data is not None:
                 query = query.filter(MarketModel.id.in_(market_ids_with_data))
+            
+            # Order by liquidity DESC to prioritize high-activity markets
+            query = query.order_by(MarketModel.liquidity.desc().nullslast())
             
             # Apply limit for fast testing
             if max_markets is not None:
@@ -939,3 +976,205 @@ class DataProvider:
                 self._market_state_cache[cache_key] = result
             
             return result
+    
+    # =========================================================================
+    # Subgraph Trade Data (OrderFilledEvents) for improved fill simulation
+    # =========================================================================
+    
+    async def prefetch_subgraph_trades(
+        self,
+        token_ids: list[str],
+        start_date: datetime,
+        end_date: datetime,
+        limit_per_token: int = 1000,
+    ) -> None:
+        """Prefetch OrderFilledEvent data from subgraph for fill simulation.
+        
+        This provides trade-level granularity for more accurate fill simulation.
+        
+        Args:
+            token_ids: List of outcome token IDs.
+            start_date: Start of date range.
+            end_date: End of date range.
+            limit_per_token: Max events per token.
+        """
+        from polytrader.data.polymarket.subgraph_client import (
+            OrderFilledEvent,
+            get_subgraph_client,
+        )
+        
+        if not hasattr(self, '_prefetch_subgraph_trades_data'):
+            self._prefetch_subgraph_trades_data: dict[str, list[OrderFilledEvent]] = {}
+        
+        logger.info(
+            "prefetching_subgraph_trades",
+            token_count=len(token_ids),
+            start=start_date.isoformat(),
+            end=end_date.isoformat(),
+        )
+        
+        client = get_subgraph_client()
+        
+        try:
+            for token_id in token_ids:
+                try:
+                    events = await client.query_order_filled_events(
+                        token_id=token_id,
+                        since=start_date,
+                        until=end_date,
+                        limit=limit_per_token,
+                    )
+                    self._prefetch_subgraph_trades_data[token_id] = events
+                    logger.debug(
+                        "token_trades_fetched",
+                        token_id=token_id[:10] + "...",
+                        count=len(events),
+                    )
+                except Exception as e:
+                    logger.warning(
+                        "subgraph_trades_fetch_failed",
+                        token_id=token_id[:10],
+                        error=str(e),
+                    )
+                    self._prefetch_subgraph_trades_data[token_id] = []
+        finally:
+            await client.close()
+        
+        total_events = sum(len(e) for e in self._prefetch_subgraph_trades_data.values())
+        logger.info(
+            "subgraph_trades_prefetched",
+            tokens=len(self._prefetch_subgraph_trades_data),
+            total_events=total_events,
+        )
+    
+    def get_trade_size_distribution(
+        self,
+        token_id: str,
+        at_timestamp: Optional[datetime] = None,
+        lookback_hours: int = 24,
+    ) -> dict:
+        """Get trade size distribution from subgraph data.
+        
+        Returns statistics about historical trade sizes for realistic fill modeling.
+        
+        Args:
+            token_id: Outcome token ID.
+            at_timestamp: Point in time for analysis (default: use all data).
+            lookback_hours: Hours of data to analyze.
+            
+        Returns:
+            Dict with trade size statistics:
+            - mean_size: Average trade size in USD
+            - median_size: Median trade size
+            - percentile_90: 90th percentile trade size
+            - whale_threshold: Size above which trade is "large"
+            - trade_count: Number of trades analyzed
+        """
+        from decimal import Decimal
+        
+        if not hasattr(self, '_prefetch_subgraph_trades_data'):
+            return self._default_trade_distribution()
+        
+        events = self._prefetch_subgraph_trades_data.get(token_id, [])
+        
+        if not events:
+            return self._default_trade_distribution()
+        
+        # Filter by timestamp if provided
+        if at_timestamp:
+            cutoff = at_timestamp - timedelta(hours=lookback_hours)
+            events = [e for e in events if cutoff <= e.timestamp <= at_timestamp]
+        
+        if not events:
+            return self._default_trade_distribution()
+        
+        # Calculate trade sizes in USD (divide by 1M for token units)
+        sizes = []
+        for e in events:
+            # maker_amount_filled is the amount of tokens filled
+            size_usd = float(e.maker_amount_filled) / 1_000_000
+            if size_usd > 0:
+                sizes.append(size_usd)
+        
+        if not sizes:
+            return self._default_trade_distribution()
+        
+        sizes.sort()
+        n = len(sizes)
+        
+        mean_size = sum(sizes) / n
+        median_size = sizes[n // 2]
+        p90_idx = int(n * 0.9)
+        percentile_90 = sizes[p90_idx] if p90_idx < n else sizes[-1]
+        
+        # Whale threshold is 3x the 90th percentile
+        whale_threshold = percentile_90 * 3
+        
+        return {
+            "mean_size": mean_size,
+            "median_size": median_size,
+            "percentile_90": percentile_90,
+            "whale_threshold": whale_threshold,
+            "trade_count": n,
+            "min_size": sizes[0],
+            "max_size": sizes[-1],
+        }
+    
+    def _default_trade_distribution(self) -> dict:
+        """Return default trade distribution when no data available."""
+        return {
+            "mean_size": 500.0,
+            "median_size": 200.0,
+            "percentile_90": 2000.0,
+            "whale_threshold": 6000.0,
+            "trade_count": 0,
+            "min_size": 10.0,
+            "max_size": 10000.0,
+        }
+    
+    def get_market_impact_estimate(
+        self,
+        token_id: str,
+        order_size_usd: float,
+        at_timestamp: Optional[datetime] = None,
+    ) -> float:
+        """Estimate market impact for an order based on historical trades.
+        
+        Uses trade size distribution to estimate how much slippage an order
+        might experience.
+        
+        Args:
+            token_id: Outcome token ID.
+            order_size_usd: Size of order in USD.
+            at_timestamp: Point in time for analysis.
+            
+        Returns:
+            Estimated market impact as percentage (e.g., 0.01 = 1% slippage).
+        """
+        dist = self.get_trade_size_distribution(token_id, at_timestamp)
+        
+        if dist["trade_count"] == 0:
+            # No data - use conservative estimate
+            if order_size_usd < 100:
+                return 0.001  # 0.1% for small orders
+            elif order_size_usd < 1000:
+                return 0.005  # 0.5% for medium orders
+            else:
+                return 0.02  # 2% for large orders
+        
+        # Calculate impact based on order size relative to distribution
+        if order_size_usd <= dist["median_size"]:
+            # Small order - minimal impact
+            return 0.001
+        elif order_size_usd <= dist["percentile_90"]:
+            # Medium order - linear interpolation
+            ratio = (order_size_usd - dist["median_size"]) / (dist["percentile_90"] - dist["median_size"])
+            return 0.001 + ratio * 0.009  # 0.1% to 1%
+        elif order_size_usd <= dist["whale_threshold"]:
+            # Large order - higher impact
+            ratio = (order_size_usd - dist["percentile_90"]) / (dist["whale_threshold"] - dist["percentile_90"])
+            return 0.01 + ratio * 0.02  # 1% to 3%
+        else:
+            # Whale order - significant impact
+            excess_ratio = order_size_usd / dist["whale_threshold"]
+            return min(0.03 + (excess_ratio - 1) * 0.01, 0.10)  # 3% to 10% cap

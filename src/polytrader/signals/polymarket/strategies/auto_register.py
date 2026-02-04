@@ -277,6 +277,47 @@ def get_default_registry() -> StrategyRegistry:
         except Exception as e:
             logger.warning("tail_risk_registration_failed", error=str(e))
 
+        # Taleb-style tail risk strategies (NO stop-loss, convexity-based)
+        try:
+            from polytrader.signals.polymarket.strategies.tail_risk_taleb_style import (
+                TalebStyleTailRiskStrategy,
+                TalebStyleConservativeStrategy,
+            )
+
+            # Main Taleb-style strategy (NO stop-loss by default)
+            _default_registry_instance.register(
+                TalebStyleTailRiskStrategy,
+                default_config={
+                    "tail_probability_threshold": 0.12,
+                    "min_convexity_ratio": 5.0,
+                    "min_gamma": 3.0,
+                    "enable_stop_loss": False,  # CRITICAL: No stop-loss!
+                    "enable_take_profit": False,  # Let winners run
+                    "use_trailing_stop_after_profit": True,
+                    "trailing_stop_activation_pct": 2.0,
+                    "use_mispricing_detection": True,
+                },
+                description="Taleb-style tail risk: NO stop-loss, convexity-based signals, optionality exits",
+                tags=["tail-risk", "taleb", "universa", "agent08", "convexity", "no-stop-loss"],
+            )
+
+            # Conservative variant (with minimal safety nets)
+            _default_registry_instance.register(
+                TalebStyleConservativeStrategy,
+                default_config={
+                    "enable_stop_loss": True,
+                    "stop_loss_pct": -0.70,  # Very wide: 70% loss
+                    "enable_take_profit": True,
+                    "take_profit_pct": 5.0,  # Very high: 500% profit
+                },
+                description="Taleb-style conservative: with minimal safety nets (wide stops, high take-profit)",
+                tags=["tail-risk", "taleb", "universa", "agent08", "conservative", "safety-nets"],
+            )
+
+            logger.info("taleb_style_strategies_registered", count=2)
+        except Exception as e:
+            logger.warning("taleb_style_registration_failed", error=str(e))
+
         # Tail risk variants for paper trading comparison (Universa financing approaches)
         try:
             from polytrader.signals.polymarket.strategies.tail_risk_variants import (

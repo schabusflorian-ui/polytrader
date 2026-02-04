@@ -185,13 +185,15 @@ class SmartOrderRouter:
         """
         if not orderbook:
             # No orderbook data, conservative estimate
+            # When no orderbook is available, use order price or default 0.5 for binary markets
+            estimated_fill_price = order.price or Decimal("0.5")
             return MarketImpactEstimate(
                 estimated_impact_bps=50.0,  # Assume 0.5% impact
                 estimated_slippage_bps=20.0,  # Assume 0.2% slippage
                 orderbook_depth_utilization=0.0,
                 recommended_split=float(order.quantity) > float(self.min_split_size),
                 recommended_chunk_size=self.max_chunk_size if float(order.quantity) > float(self.min_split_size) else None,
-                estimated_fill_price=order.price or market.midpoint,
+                estimated_fill_price=estimated_fill_price,
             )
 
         # Calculate available liquidity
@@ -440,7 +442,11 @@ class SmartOrderRouter:
         orderbook: Optional[OrderbookSnapshot],
         window_seconds: int,
     ) -> list[tuple[datetime, Decimal]]:
-        """Calculate VWAP execution schedule based on volume profile.
+        """Calculate execution schedule (TWAP placeholder, not true VWAP).
+        
+        WARNING: Current implementation is TWAP (time-weighted), not true VWAP.
+        True VWAP would use historical volume patterns to weight execution.
+        This is a placeholder for future enhancement.
         
         Args:
             order: Order to schedule.

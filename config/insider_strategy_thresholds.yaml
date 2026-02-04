@@ -1,0 +1,119 @@
+# Insider Strategy Thresholds Configuration
+# 
+# This file defines the thresholds for the InsiderSignalStrategy.
+# Modify these values to tune strategy behavior without code changes.
+#
+# IMPORTANT: Changes to these values should be validated with backtesting
+# before deploying to live trading.
+
+# Default thresholds (apply to all signal types)
+default:
+  min_signal_strength: 0.60
+  min_confidence: 0.50
+  max_false_positive_probability: 0.25
+  max_position_pct: 0.05  # 5% max position
+  min_liquidity_usd: 10000
+  
+  # Time/exit parameters
+  default_time_horizon_hours: 72
+  stop_loss_pct: 0.50  # 50% loss trigger
+  take_profit_pct: 0.80  # 80% gain target
+
+# Fresh wallet specific thresholds (more conservative)
+fresh_wallet:
+  # Higher requirements for fresh wallets since we're less certain
+  min_signal_strength: 0.65
+  min_confidence: 0.55
+  max_false_positive_probability: 0.20
+  
+  # Tighter position sizing
+  base_position_pct: 0.01  # 1% base
+  max_position_pct: 0.03   # 3% max (more conservative)
+  position_scale_factor: 1.5  # Scale less aggressively
+  
+  # Shorter time horizon (fresh wallet signals are time-sensitive)
+  default_time_horizon_hours: 48
+  signal_ttl_hours: 24
+  
+  # Risk management
+  stop_loss_pct: 0.50
+  take_profit_pct: 0.30  # Lower target, faster exit
+  
+  # Minimum trade size to consider
+  min_trade_size_usd: 5000
+  
+  # Liquidity constraints
+  min_liquidity_usd: 15000  # Higher liquidity requirement
+  max_position_pct_of_volume: 0.05  # Don't take >5% of daily volume
+
+# Cluster signals (coordinated wallet activity)
+cluster:
+  min_signal_strength: 0.70  # Higher bar for clusters
+  min_confidence: 0.60
+  max_false_positive_probability: 0.15
+  max_position_pct: 0.04
+  default_time_horizon_hours: 96
+  
+  # Cluster-specific
+  min_cluster_members: 3
+  min_coordination_score: 0.70
+
+# Volume anomaly signals
+volume_anomaly:
+  min_signal_strength: 0.55  # Lower bar, but scale with strength
+  min_confidence: 0.50
+  max_false_positive_probability: 0.30  # Higher tolerance
+  max_position_pct: 0.04
+  default_time_horizon_hours: 24  # Short term
+  
+  # Volume-specific
+  min_volume_multiplier: 5.0  # At least 5x normal volume
+  require_directional_flow: true
+
+# Timing pattern signals (pre-news positioning)
+timing_pattern:
+  min_signal_strength: 0.75  # Very high bar
+  min_confidence: 0.65
+  max_false_positive_probability: 0.10
+  max_position_pct: 0.05
+  default_time_horizon_hours: 168  # 7 days (close to resolution)
+
+# Combined signals (multiple factors)
+combined:
+  min_signal_strength: 0.60
+  min_confidence: 0.55
+  max_false_positive_probability: 0.20
+  max_position_pct: 0.05
+  
+  # Bonus for multiple confirming factors
+  multi_factor_confidence_boost: 0.10
+  min_confirming_factors: 2
+
+# Risk limits (apply to all)
+global_risk_limits:
+  max_total_insider_exposure_pct: 0.15  # 15% of portfolio in insider signals
+  max_signals_per_market: 1
+  max_concurrent_insider_positions: 5
+  correlation_limit: 0.7  # Don't take correlated positions
+  
+  # Emergency stops
+  daily_loss_limit_pct: 0.05  # 5% daily loss limit
+  weekly_loss_limit_pct: 0.10  # 10% weekly loss limit
+  
+# Scoring weights (for multi-factor signals)
+scoring_weights:
+  fresh_wallet: 0.35
+  timing_pattern: 0.25
+  category_accuracy: 0.15
+  cluster: 0.15
+  volume_anomaly: 0.10
+
+# Paper trading overrides (more conservative during testing)
+paper_trading:
+  position_scale: 0.5  # 50% of normal position sizes
+  enabled_source_types:
+    - fresh_wallet
+    - timing_pattern
+  # Disable riskier signal types during testing
+  disabled_source_types:
+    - volume_anomaly

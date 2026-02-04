@@ -105,7 +105,7 @@ class TimeDecayStrategy(BaseStrategy):
             "categories_preferred": ["sports", "crypto", "entertainment"],  # Fast-moving markets
             "categories_excluded": None,
             "min_volume_24h": str(Decimal("2000")),
-            "min_liquidity": str(Decimal("5000")),
+            "min_liquidity": str(Decimal("500")),  # Reduced from 5000 for more market coverage
             "min_time_to_close_hours": self.min_time_to_close_hours,
             "max_time_to_close_hours": self.early_entry_days * 24,  # Based on early_entry_days
             "parameters": {

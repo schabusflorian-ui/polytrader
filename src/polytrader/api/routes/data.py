@@ -160,7 +160,7 @@ def _list_signals_sync(
             results.append(
                 SignalResponse(
                     id=signal.id,
-                    market_id=signal.market_id or "",
+                    market_id=signal.market_id,
                     outcome_id=signal.outcome_id,
                     direction=signal.direction,
                     strength=float(signal.strength),
@@ -204,7 +204,7 @@ def _list_orders_sync(market_id: Optional[str], status: Optional[str], limit: in
         return [
             OrderResponse(
                 id=order.id,
-                market_id=order.market_id or "",
+                market_id=order.market_id,
                 outcome_id=order.outcome_id,
                 side=order.side,
                 order_type=order.order_type,
@@ -249,7 +249,7 @@ def _list_trades_sync(market_id: Optional[str], limit: int, since: Optional[date
             TradeResponse(
                 id=trade.id,
                 order_id=trade.order_id,
-                market_id=trade.market_id or "",
+                market_id=trade.market_id,
                 outcome_id=trade.outcome_id,
                 side=trade.side,
                 quantity=trade.quantity,
@@ -283,7 +283,7 @@ def _list_positions_sync(limit: int = 1000) -> list[PositionResponse]:
         return [
             PositionResponse(
                 id=position.id,
-                market_id=position.market_id or "",
+                market_id=position.market_id,
                 outcome_id=position.outcome_id,
                 quantity=position.quantity,
                 entry_price=position.entry_price,
@@ -318,7 +318,7 @@ def _get_position_sync(position_id: str) -> Optional[PositionResponse]:
 
         return PositionResponse(
             id=position.id,
-            market_id=position.market_id or "",
+            market_id=position.market_id,
             outcome_id=position.outcome_id,
             quantity=position.quantity,
             entry_price=position.entry_price,

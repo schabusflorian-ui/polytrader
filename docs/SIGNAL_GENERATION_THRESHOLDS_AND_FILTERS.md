@@ -32,7 +32,7 @@ This doc explains **why paper trading (and the pipeline) often produces zero sig
 ### 1.5 `market_data.factors` / `market_data.whale_activity`
 
 - **Required by:** Whale/sentiment strategies (e.g. whale_following_enhanced uses `market_data.factors.smart_money_factor`).
-- **Set in deploy script:** `whale_activity` is set when whale_manager and consensus exist; `market_data.factors` is set from `factor_scores` when we have whale data. When absent, strategies that require them skip or return empty (by design).
+- **Set in deploy script:** **Always set.** `factor_scores` are built via `_minimal_factor_scores(whale_activity)`: when whale data exists, values are derived from it; when absent, a minimal object with zeros is used so factor-dependent strategies run instead of returning "Factor scores not available". They may still filter on low or missing factor values (e.g. flow_imbalance, critical factors).
 
 ---
 
@@ -119,3 +119,30 @@ If the **event/market** object from Gamma doesn’t have a liquidity field (or i
    - Run with **--debug-signals** (or SIG_GEN_DEBUG=1) and add temporary logging of **rejection reason** (e.g. “insufficient_ohlcv”, “low_liquidity”, “no_arbitrage”) so you can see which filter fires per strategy/market.
 
 After the deploy script sets **ohlcv_bars** and **latest_price**, re-run paper trading and re-check the health block and signal counts; then use the doc above to interpret remaining zeros (e.g. liquidity, sum of prices, time to close, whale data).
+
+---
+
+## How to test and validate the OHLCV approach
+
+1. **Provider and DB-only path (no network)**  
+   ```bash
+   python3 scripts/core/deploy/validate_ohlcv_provider.py --skip-fetch
+   ```  
+   Confirms: `core.ohlcv_provider` imports and `load_ohlcv_for_market(..., fetch_if_missing=False)` returns empty when DB has no bars.
+
+2. **Provider with Data-API fetch**  
+   ```bash
+   python3 scripts/core/deploy/validate_ohlcv_provider.py
+   ```  
+   Fetches one open market from Gamma, checks for `conditionId`, then calls `load_ohlcv_for_market` with that `condition_id`. If Gamma returns `conditionId`, the provider will call the Data-API; bars may still be empty for markets with no trades.
+
+3. **Paper trading with debug signals**  
+   ```bash
+   python3 scripts/core/deploy/deploy_all_agents_paper_trading.py --debug-signals --duration-minutes 15 --cycle-interval 5 2>&1 | tee paper_trading_validate.log
+   ```  
+   After one or two cycles, check:
+   - **Rejection reasons:** `grep "rejection_reason" paper_trading_validate.log | grep -c no_ohlcv_data` — should decrease over time as more markets get OHLCV from the provider (or stay high if Gamma does not return `conditionId`).
+   - **Signal generation health:** `grep "with signals" paper_trading_validate.log` — any line with `results: N with signals` for N &gt; 0 indicates strategies are now emitting signals.
+
+4. **Optional: DB check after a run**  
+   If the provider persisted bars, `ohlcv_bars` should have new rows for markets that were fetched on demand. Query by `market_id` / `outcome_id` / `timeframe` to confirm.

@@ -73,11 +73,11 @@ class OrderFlowStrategy(BaseStrategy):
         max_toxicity_for_entry: float = 0.4,
         toxicity_exit_threshold: float = 0.6,
         treat_none_toxicity_as_toxic: bool = True,
-        min_imbalance_ratio: float = 2.0,
-        strong_imbalance_ratio: float = 3.0,
-        min_informed_score: float = 0.6,
-        min_signal_strength: float = 0.3,
-        min_confidence: float = 0.5,
+        min_imbalance_ratio: float = 1.5,  # Reduced from 2.0 for more signals
+        strong_imbalance_ratio: float = 2.5,  # Reduced from 3.0
+        min_informed_score: float = 0.4,  # Reduced from 0.6 for more signals
+        min_signal_strength: float = 0.2,  # Reduced from 0.3 for more signals
+        min_confidence: float = 0.4,  # Reduced from 0.5 for more signals
         max_spread_pct: float = 5.0,
         target_profit_min: float = 0.01,
         target_profit_max: float = 0.03,

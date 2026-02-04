@@ -59,8 +59,8 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
     
     def __init__(
         self,
-        min_whale_flow_imbalance: float = 0.3,
-        min_informed_score: float = 0.6,
+        min_whale_flow_imbalance: float = 0.15,  # Reduced from 0.3 for more signals
+        min_informed_score: float = 0.4,  # Reduced from 0.6 for more signals
         min_price_impact_pct: float = 0.02,
         max_spread_pct: float = 5.0,
         min_orderbook_alignment: float = 0.5,

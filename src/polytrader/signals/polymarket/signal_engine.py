@@ -100,7 +100,7 @@ class SignalEngine:
         Returns:
             List of strategy results.
         """
-        # Track latency
+        # Track latency for full signal generation (including async work)
         with self.latency_tracker.measure("signal_generation"):
             logger.info(
                 "signal_generation_started",
@@ -119,51 +119,51 @@ class SignalEngine:
                 markets_with_data=len(market_data_cache),
                 latency_ms=batch_load_ms
             )
-        
-        # Create tasks for parallel execution
-        tasks = []
-        for market in markets:
-            for strategy in strategies:
-                # Use pre-loaded market data
-                market_data = market_data_cache.get(market.id)
-                if market_data:
-                    task = self._generate_signal_with_data_async(
-                        market, strategy, context, market_data
+            
+            # Create tasks for parallel execution
+            tasks = []
+            for market in markets:
+                for strategy in strategies:
+                    # Use pre-loaded market data
+                    market_data = market_data_cache.get(market.id)
+                    if market_data:
+                        task = self._generate_signal_with_data_async(
+                            market, strategy, context, market_data
+                        )
+                        tasks.append(task)
+            
+            # Execute in parallel
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            
+            # Filter out exceptions and log them
+            valid_results = []
+            for i, result in enumerate(results):
+                if isinstance(result, Exception):
+                    logger.error(
+                        "signal_generation_failed",
+                        error=str(result),
+                        index=i,
                     )
-                    tasks.append(task)
-        
-        # Execute in parallel
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        
-        # Filter out exceptions and log them
-        valid_results = []
-        for i, result in enumerate(results):
-            if isinstance(result, Exception):
-                logger.error(
-                    "signal_generation_failed",
-                    error=str(result),
-                    index=i,
-                )
-            else:
-                valid_results.append(result)
-        
-        logger.info(
-            "signal_generation_completed",
-            total_results=len(valid_results),
-            failed=len(results) - len(valid_results),
-        )
-        
-        # Record metrics
-        total_signals = sum(len(r.signals) for r in valid_results if r.signals)
-        self._record_signal_metrics(len(markets), len(strategies), total_signals, len(valid_results))
-        
-        # Persist results and signals to database
-        if self.persist_results and valid_results:
-            self._persist_results(valid_results)
-            # CRITICAL FIX: Also persist individual signals
-            self._persist_signals(valid_results)
-        
-        return valid_results
+                else:
+                    valid_results.append(result)
+            
+            logger.info(
+                "signal_generation_completed",
+                total_results=len(valid_results),
+                failed=len(results) - len(valid_results),
+            )
+            
+            # Record metrics
+            total_signals = sum(len(r.signals) for r in valid_results if r.signals)
+            self._record_signal_metrics(len(markets), len(strategies), total_signals, len(valid_results))
+            
+            # Persist results and signals to database
+            if self.persist_results and valid_results:
+                self._persist_results(valid_results)
+                # CRITICAL FIX: Also persist individual signals
+                self._persist_signals(valid_results)
+            
+            return valid_results
 
     def generate_signals_sync(
         self,
@@ -914,8 +914,9 @@ class SignalEngine:
 
     def clear_cache(self) -> None:
         """Clear the market data cache."""
-        self._cache.clear()
-        logger.debug("signal_engine_cache_cleared")
+        if self._cache:
+            self._cache.clear()
+            logger.debug("signal_engine_cache_cleared")
 
     def _record_signal_metrics(
         self,

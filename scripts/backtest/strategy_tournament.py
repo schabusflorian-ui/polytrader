@@ -166,6 +166,8 @@ def run_single_strategy(
     verbose: bool = False,
     max_markets: Optional[int] = None,
     timestep_minutes: int = 60,  # Default hourly for performance
+    min_liquidity: Decimal = Decimal("100"),  # Skip low-liquidity markets
+    min_price_levels: int = 3,  # Skip flat-price markets
 ) -> tuple[StrategyScore, Optional[TimingBreakdown]]:
     """Run backtest for a single strategy.
     
@@ -177,6 +179,8 @@ def run_single_strategy(
         verbose: If True, capture timing breakdown.
         max_markets: Maximum markets to load (for fast testing).
         timestep_minutes: Backtest timestep resolution (default 60 for hourly).
+        min_liquidity: Minimum market liquidity (skip low-liquidity markets).
+        min_price_levels: Minimum unique price levels (skip flat markets).
         
     Returns:
         Tuple of (StrategyScore, TimingBreakdown or None).
@@ -217,7 +221,11 @@ def run_single_strategy(
             ), timing
         
         t0 = time.time()
-        config = BacktestConfig(timestep_minutes=timestep_minutes)
+        config = BacktestConfig(
+            timestep_minutes=timestep_minutes,
+            min_liquidity=min_liquidity,
+            min_price_levels=min_price_levels,
+        )
         engine = BacktestEngine(config=config)
         if timing:
             timing.engine_init_ms = (time.time() - t0) * 1000
@@ -284,6 +292,8 @@ def run_tournament(
     test_mode: bool = False,
     quick_mode: bool = False,
     days: Optional[int] = None,
+    min_liquidity: Decimal = Decimal("100"),
+    min_price_levels: int = 3,
 ) -> TournamentResult:
     """Run strategy tournament.
     
@@ -297,6 +307,8 @@ def run_tournament(
         test_mode: If True, run shakedown test (5 strategies, verbose timing).
         quick_mode: If True, use 3 days instead of 7.
         days: Override number of days.
+        min_liquidity: Minimum market liquidity (skip low-liquidity markets).
+        min_price_levels: Minimum unique price levels (skip flat markets).
         
     Returns:
         TournamentResult with leaderboard.
@@ -371,6 +383,8 @@ def run_tournament(
             verbose=test_mode,
             max_markets=default_max_markets,
             timestep_minutes=default_timestep_minutes,
+            min_liquidity=min_liquidity,
+            min_price_levels=min_price_levels,
         )
         
         scores.append(score)
@@ -579,6 +593,18 @@ Examples:
         default="reports/tournament_results.json",
         help="Output JSON path",
     )
+    parser.add_argument(
+        "--min-liquidity",
+        type=float,
+        default=100,
+        help="Minimum market liquidity (default: 100, skip low-liquidity markets)",
+    )
+    parser.add_argument(
+        "--min-price-levels",
+        type=int,
+        default=3,
+        help="Minimum unique price levels (default: 3, skip flat-price markets)",
+    )
     
     args = parser.parse_args()
     
@@ -597,6 +623,8 @@ Examples:
         test_mode=args.test,
         quick_mode=args.quick,
         days=args.days,
+        min_liquidity=Decimal(str(args.min_liquidity)),
+        min_price_levels=args.min_price_levels,
     )
 
 

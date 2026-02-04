@@ -3,7 +3,8 @@
 # Collects trades every 5 minutes and saves to database
 
 # Set up paths
-cd /Users/florianschabus/polytrader
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR/.." || exit 1
 export PYTHONPATH=src:$PYTHONPATH
 
 # Create logs directory if it doesn't exist

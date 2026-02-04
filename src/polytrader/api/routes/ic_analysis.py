@@ -277,7 +277,7 @@ async def _fetch_signal_outcomes(
                 
                 signal = Signal(
                     market_id=signal_model.market_id,
-                    outcome_id=signal_model.outcome_id or "",
+                    outcome_id=signal_model.outcome_id,
                     direction=signal_model.direction,
                     strength=signal_model.strength,
                     target_price=signal_model.target_price,
@@ -287,7 +287,7 @@ async def _fetch_signal_outcomes(
                 )
                 
                 outcome = TradeOutcome(
-                    market_id=trade.market_id or "",
+                    market_id=trade.market_id,
                     signal_timestamp=signal_model.timestamp,
                     entry_price=float(trade.price),
                     exit_price=float(trade.price) * (1 + return_pct),  # Simplified

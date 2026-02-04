@@ -74,7 +74,7 @@ class TriangularArbitrageStrategy(BaseStrategy):
     def __init__(
         self,
         min_edge: Decimal = Decimal("0.03"),
-        min_liquidity: Decimal = Decimal("5000"),
+        min_liquidity: Decimal = Decimal("500"),  # Reduced from 5000 for more market coverage
         max_markets_per_cluster: int = 5,
         min_confidence_for_logical: float = 0.8,
     ):

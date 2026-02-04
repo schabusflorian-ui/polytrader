@@ -86,8 +86,8 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━�
 echo "Step 2: Pulling Latest Code"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-cd /Users/florianschabus/polytrader
-
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR/.." || exit 1
 # Check if on correct branch
 current_branch=$(git branch --show-current)
 if [ "$current_branch" != "main" ]; then

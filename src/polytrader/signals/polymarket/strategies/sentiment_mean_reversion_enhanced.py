@@ -61,8 +61,9 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
         require_regime_filter: bool = True,
         adx_threshold: float = 20.0,
         require_sentiment_alignment: bool = True,
-        min_liquidity: Decimal = Decimal("5000"),
+        min_liquidity: Decimal = Decimal("500"),  # Reduced from $5000 - data provider already filters
         use_adaptive_parameters: bool = True,
+        backtest_mode: bool = False,
     ):
         """Initialize enhanced mean reversion strategy.
         
@@ -76,18 +77,25 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
             require_sentiment_alignment: Require sentiment confirmation
             min_liquidity: Minimum market liquidity
             use_adaptive_parameters: Use adaptive parameter optimizer
+            backtest_mode: If True, use relaxed thresholds to generate more signals
         """
         super().__init__()
         
         self.lookback_period = lookback_period
         self.base_std_multiplier = base_std_multiplier
         self.use_dynamic_bands = use_dynamic_bands
-        self.min_z_score = min_z_score
         self.require_regime_filter = require_regime_filter
         self.adx_threshold = adx_threshold
         self.require_sentiment_alignment = require_sentiment_alignment
         self.min_liquidity = min_liquidity
         self.use_adaptive_parameters = use_adaptive_parameters
+        self.backtest_mode = backtest_mode
+        
+        # Z-score threshold (relaxed in backtest mode)
+        if backtest_mode:
+            self.min_z_score = min(min_z_score, 0.3)  # Relaxed threshold
+        else:
+            self.min_z_score = min_z_score
         
         # Initialize adaptive optimizer
         if self.use_adaptive_parameters:

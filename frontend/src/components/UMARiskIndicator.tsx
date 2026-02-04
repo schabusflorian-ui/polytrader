@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import './UMARiskIndicator.css'
 
+// Use environment variable for API URL, fallback to /api for local development
+const API_BASE_URL = import.meta.env.VITE_API_URL || '/api'
+
 interface ResolutionRisk {
   market_id: string
   assessed_at: string
@@ -24,7 +27,7 @@ export default function UMARiskIndicator({ marketId }: UMARiskIndicatorProps) {
   useEffect(() => {
     const fetchRisk = async () => {
       try {
-        const response = await fetch(`http://localhost:8000/api/uma/markets/${marketId}/resolution-risk`)
+        const response = await fetch(`${API_BASE_URL}/uma/markets/${marketId}/resolution-risk`)
         if (!response.ok) {
           if (response.status === 404) {
             setError('Risk assessment not available')

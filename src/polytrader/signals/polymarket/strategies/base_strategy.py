@@ -135,6 +135,34 @@ class BaseStrategy(ABC):
         """
         return False
 
+    @property
+    def tunable_parameters(self) -> dict:
+        """Tunable parameters for this strategy.
+        
+        Override this to declare parameters that can be optimized.
+        This enables enforcement of nested cross-validation for parameter tuning.
+        
+        Returns:
+            Dict of parameter names to their default values.
+            Empty dict if no tunable parameters.
+            
+        Example:
+            ```python
+            @property
+            def tunable_parameters(self) -> dict:
+                return {
+                    "lookback_period": 20,
+                    "threshold": 0.05,
+                    "min_volume": 1000,
+                }
+            ```
+            
+        Note:
+            - Strategies with >3 tunable parameters require nested CV for validation
+            - This helps prevent overfitting during parameter optimization
+        """
+        return {}
+
     @abstractmethod
     def analyze(
         self,

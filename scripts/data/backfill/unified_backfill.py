@@ -279,7 +279,7 @@ class UnifiedBackfillPipeline:
         
         try:
             # Query trades table for this market to find active traders
-            async with self.database.session() as session:
+            async with self.database.async_session() as session:
                 query = text("""
                     SELECT DISTINCT trader_address, COUNT(*) as trade_count,
                            SUM(quantity) as total_volume

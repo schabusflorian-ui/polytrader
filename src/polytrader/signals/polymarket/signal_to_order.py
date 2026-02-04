@@ -325,7 +325,10 @@ class SignalToOrderPipeline:
                     )
         
         try:
-            self.risk_manager.validate_order(order, validation_market)
+            _, adjusted_quantity = self.risk_manager.validate_order(order, validation_market)
+            # Apply adjusted quantity if drawdown protection reduced it
+            if adjusted_quantity is not None:
+                order.quantity = adjusted_quantity
             logger.info(
                 "order_created_with_integrated_evaluation",
                 market_id=signal.market_id,
@@ -477,7 +480,10 @@ class SignalToOrderPipeline:
                             liquidity=db_market.liquidity,
                         )
             
-            self.risk_manager.validate_order(order, validation_market)
+            _, adjusted_quantity = self.risk_manager.validate_order(order, validation_market)
+            # Apply adjusted quantity if drawdown protection reduced it
+            if adjusted_quantity is not None:
+                order.quantity = adjusted_quantity
             logger.info(
                 "order_created",
                 market_id=signal.market_id,
@@ -681,7 +687,10 @@ class SignalToOrderPipeline:
 
             # Validate with risk manager
             try:
-                self.risk_manager.validate_order(order, market)
+                _, adjusted_quantity = self.risk_manager.validate_order(order, market)
+                # Apply adjusted quantity if drawdown protection reduced it
+                if adjusted_quantity is not None:
+                    order.quantity = adjusted_quantity
                 orders.append(order)
                 logger.debug(
                     "order_created_from_portfolio",

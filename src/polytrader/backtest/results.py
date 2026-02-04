@@ -165,6 +165,14 @@ class BacktestResult:
     """Factor exposures (betas) for this strategy."""
     factor_ic: Optional[Dict[str, float]] = None
     """Information Coefficients for factors used in this strategy."""
+    
+    # Validation warnings
+    validation_warnings: list[str] = field(default_factory=list)
+    """Warnings about potential overfitting or bias issues."""
+    nested_cv_recommended: bool = False
+    """Whether nested CV is recommended for this strategy."""
+    nested_cv_applied: bool = False
+    """Whether nested CV was applied to validate this strategy."""
 
 
 class ResultsCalculator:

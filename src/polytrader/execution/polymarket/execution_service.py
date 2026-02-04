@@ -2,10 +2,16 @@
 Execution service for Polymarket.
 
 Handles order execution, position updates, and trade tracking.
+
+Enhanced with:
+- Squeeze detection (blocks orders against active squeezes)
+- Position concentration checks (blocks orders in extremely concentrated markets)
+- Hard liquidity utilization limits
 """
 
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 from typing import Optional
 
@@ -33,6 +39,8 @@ from polytrader.execution.polymarket.adaptive_execution import (
 )
 import hashlib
 import json
+import uuid
+from datetime import datetime as dt
 
 logger = get_logger(__name__)
 
@@ -61,6 +69,8 @@ class PolymarketExecutionService:
         smart_router: Optional[SmartOrderRouter] = None,
         use_smart_routing: bool = True,
         risk_manager: Optional["PolymarketRiskManager"] = None,
+        enable_enhanced_validation: bool = True,
+        lifecycle_manager: Optional[PositionLifecycleManager] = None,
     ) -> None:
         """Initialize execution service.
 
@@ -72,6 +82,8 @@ class PolymarketExecutionService:
             smart_router: Optional smart order router (creates default if None).
             use_smart_routing: Whether to use smart routing (default True).
             risk_manager: Optional existing risk manager (for drawdown checks).
+            enable_enhanced_validation: Enable squeeze/concentration checks (default True).
+            lifecycle_manager: Optional position lifecycle manager for state tracking.
         """
         self.database = database or get_database()
         self.settings = get_settings()
@@ -85,6 +97,8 @@ class PolymarketExecutionService:
         self.execution_quality_tracker = get_execution_quality_tracker()
         self.idempotency_manager = get_idempotency_manager()
         self.risk_manager = risk_manager
+        self.enable_enhanced_validation = enable_enhanced_validation
+        self.lifecycle_manager = lifecycle_manager
         
         # Risk budgeting (optional - for multi-strategy/agent setups)
         self.risk_budget_manager = None  # Will be set if needed
@@ -152,13 +166,22 @@ class PolymarketExecutionService:
                             f"Order blocked by risk budget: {budget_result.message}"
                         )
                 
-                # Validate order against risk limits
+                # Validate order against risk limits (basic sync validation)
                 validation_result = risk_enforcer.validate_order(
                     order=order,
                     market=market,
                     current_equity=current_equity,
                     account_id="default",
                 )
+                
+                # Enhanced validation: squeeze detection and concentration checks
+                if self.enable_enhanced_validation and validation_result.approved:
+                    validation_result = self._run_enhanced_validation(
+                        risk_enforcer=risk_enforcer,
+                        order=order,
+                        market=market,
+                        current_equity=current_equity,
+                    )
                 
                 if not validation_result.approved:
                     # Critical limit violation - block trade
@@ -218,13 +241,16 @@ class PolymarketExecutionService:
                 # Re-raise risk limit exceptions
                 raise
             except Exception as e:
-                # Log but don't block on risk validation errors (fail open for resilience)
-                logger.warning(
+                # Fail closed - unexpected risk validation errors should block trades
+                logger.error(
                     "risk_validation_error",
                     order_id=order.id,
                     error=str(e),
-                    message="Proceeding with order execution despite risk validation error",
+                    exc_info=True,
                 )
+                raise RiskLimitExceededError(
+                    f"Risk validation failed unexpectedly: {e}. Order blocked for safety."
+                ) from e
             
             # Arbitrage: use adaptive execution (sliced orders by urgency)
             strategy_name = None
@@ -332,25 +358,18 @@ class PolymarketExecutionService:
             return result
         # Attempt live trading
         try:
+            # Build request_data once for idempotency (used for key generation and hash)
+            request_data = {
+                "market_id": order.market_id or market.id,
+                "outcome_id": order.outcome_id,
+                "side": order.side.name,
+                "quantity": str(order.quantity),
+                "price": str(order.price) if order.price else None,
+            }
             if not order.idempotency_key:
-                request_data = {
-                    "market_id": order.market_id or market.id,
-                    "outcome_id": order.outcome_id,
-                    "side": order.side.name,
-                    "quantity": str(order.quantity),
-                    "price": str(order.price) if order.price else None,
-                }
                 order.idempotency_key = self.idempotency_manager.generate_key(
                     "order", request_data
                 )
-            else:
-                request_data = {
-                    "market_id": order.market_id or market.id,
-                    "outcome_id": order.outcome_id,
-                    "side": order.side.name,
-                    "quantity": str(order.quantity),
-                    "price": str(order.price) if order.price else None,
-                }
             request_hash = hashlib.sha256(
                 json.dumps(request_data, sort_keys=True).encode()
             ).hexdigest()
@@ -413,17 +432,31 @@ class PolymarketExecutionService:
                 self._track_bet_for_expert_metrics(order, market)
             return order
         except Exception as e:
-            logger.warning(
-                "clob_api_failed_fallback_to_paper",
+            logger.error(
+                "clob_api_failed",
                 order_id=order.id,
                 error=str(e),
+                exc_info=True,
             )
-            result = self.paper_service.execute_order(order, market, orderbook, current_price)
-            self.execution_quality_tracker.record_order_update(result)
-            if result.status == OrderStatus.FILLED and orderbook:
-                self._track_slippage(order, result, orderbook, market)
-                self._track_bet_for_expert_metrics(result, market)
-            return result
+            
+            # Only fall back to paper trading if explicitly configured
+            if self.settings.fallback_to_paper_on_error:
+                logger.warning(
+                    "falling_back_to_paper_trading",
+                    order_id=order.id,
+                    reason="CLOB API failure with fallback enabled",
+                )
+                result = self.paper_service.execute_order(order, market, orderbook, current_price)
+                self.execution_quality_tracker.record_order_update(result)
+                if result.status == OrderStatus.FILLED and orderbook:
+                    self._track_slippage(order, result, orderbook, market)
+                    self._track_bet_for_expert_metrics(result, market)
+                return result
+            else:
+                from polytrader.core.exceptions import ExecutionError
+                raise ExecutionError(
+                    f"CLOB API failed and paper trading fallback is disabled: {e}"
+                ) from e
 
     def _track_slippage(
         self,
@@ -594,6 +627,53 @@ class PolymarketExecutionService:
                 )
                 position_repo.create_or_update(new_position)
 
+            # Track position lifecycle state (if lifecycle manager available)
+            if self.lifecycle_manager:
+                try:
+                    position_id = f"{trade.market_id}_{trade.outcome_id}"
+                    existing_ctx = self.lifecycle_manager.get_position(position_id)
+                    
+                    if not existing_ctx and trade.side == OrderSide.BUY:
+                        # New position - open and track
+                        target_size = order.quantity if order else trade.quantity
+                        ctx = self.lifecycle_manager.open_position(
+                            market_id=trade.market_id,
+                            position_id=position_id,
+                            side="yes" if trade.outcome_id else "no",
+                            target_size=target_size,
+                            entry_price=trade.price,
+                            entry_reason=f"Trade {trade.id}",
+                        )
+                        # Confirm signal and handle fill
+                        self.lifecycle_manager.confirm_signal(position_id)
+                        self.lifecycle_manager.handle_fill(position_id, trade.quantity, trade.price)
+                        logger.debug(
+                            "position_lifecycle_opened",
+                            position_id=position_id,
+                            state=ctx.current_state.value if ctx else "unknown",
+                        )
+                    elif existing_ctx:
+                        # Existing position - update with fill
+                        new_size = existing_ctx.current_size + (
+                            trade.quantity if trade.side == OrderSide.BUY else -trade.quantity
+                        )
+                        if new_size > 0:
+                            self.lifecycle_manager.handle_fill(position_id, new_size, trade.price)
+                        else:
+                            # Position closed
+                            self.lifecycle_manager.handle_fill(position_id, Decimal("0"), trade.price)
+                        logger.debug(
+                            "position_lifecycle_updated",
+                            position_id=position_id,
+                            new_size=str(new_size),
+                        )
+                except Exception as e:
+                    logger.warning(
+                        "position_lifecycle_tracking_failed",
+                        trade_id=trade.id,
+                        error=str(e),
+                    )
+
             # Wire recommend_exit_time: create time-based risk control (Agent 08)
             if trade.side == OrderSide.BUY and order and getattr(order, "metadata", None) and order.metadata.get("recommend_exit_time"):
                 try:
@@ -682,8 +762,15 @@ class PolymarketExecutionService:
                     logger.warning("order_no_broker_id", order_id=order_id)
                     return False
 
-                # Cancel via CLOB API
-                self.clob_client.cancel_order(db_order.broker_order_id)
+                # Cancel via CLOB API (if available)
+                if self.clob_client:
+                    self.clob_client.cancel_order(db_order.broker_order_id)
+                elif db_order.broker_order_id and db_order.broker_order_id.startswith("PAPER-"):
+                    # Paper trading order - just update status
+                    logger.info("paper_order_cancel", order_id=order_id)
+                else:
+                    logger.warning("cannot_cancel_order_no_client", order_id=order_id)
+                    return False
 
                 # Update status
                 order_repo.update_status(order_id, OrderStatus.CANCELLED.value)
@@ -699,6 +786,96 @@ class PolymarketExecutionService:
         """Close API client connections."""
         if self.clob_client:
             self.clob_client.close()
+
+    def _run_enhanced_validation(
+        self,
+        risk_enforcer: RiskEnforcer,
+        order: Order,
+        market: Market,
+        current_equity: Optional[Decimal],
+    ):
+        """Run enhanced validation including squeeze and concentration checks.
+        
+        This runs the async validation synchronously. If already in an event loop,
+        it creates a new thread to avoid blocking.
+        
+        Args:
+            risk_enforcer: Risk enforcer instance.
+            order: Order to validate.
+            market: Market being traded.
+            current_equity: Current account equity.
+            
+        Returns:
+            RiskValidationResult from enhanced validation.
+        """
+        try:
+            # Try to get running loop
+            try:
+                loop = asyncio.get_running_loop()
+                # We're already in an async context - need to handle differently
+                # Use a thread pool to run the async code
+                import concurrent.futures
+                
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                    future = executor.submit(
+                        self._run_async_validation_in_thread,
+                        risk_enforcer, order, market, current_equity
+                    )
+                    return future.result(timeout=5.0)  # 5 second timeout
+                    
+            except RuntimeError:
+                # No running loop - we can use asyncio.run()
+                return asyncio.run(
+                    risk_enforcer.validate_order_async(
+                        order=order,
+                        market=market,
+                        current_equity=current_equity,
+                        account_id="default",
+                        check_squeeze=True,
+                        check_concentration=True,
+                    )
+                )
+                
+        except Exception as e:
+            # On failure, log warning but allow order to proceed with basic validation
+            logger.warning(
+                "enhanced_validation_failed_using_basic",
+                order_id=order.id,
+                error=str(e),
+            )
+            # Return a valid result that doesn't block
+            from polytrader.risk.polymarket.risk_enforcer import RiskValidationResult
+            return RiskValidationResult(
+                approved=True,
+                reason="Basic validation passed (enhanced validation unavailable)",
+                severity="warning",
+                warnings=[f"Enhanced validation failed: {e}"],
+            )
+    
+    def _run_async_validation_in_thread(
+        self,
+        risk_enforcer: RiskEnforcer,
+        order: Order,
+        market: Market,
+        current_equity: Optional[Decimal],
+    ):
+        """Helper to run async validation in a separate thread."""
+        # Create new event loop for this thread
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            return loop.run_until_complete(
+                risk_enforcer.validate_order_async(
+                    order=order,
+                    market=market,
+                    current_equity=current_equity,
+                    account_id="default",
+                    check_squeeze=True,
+                    check_concentration=True,
+                )
+            )
+        finally:
+            loop.close()
 
     def _track_bet_for_expert_metrics(self, order: Order, market: Market) -> None:
         """Track bet in expert metrics system for CLV and performance tracking.

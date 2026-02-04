@@ -1,0 +1,30 @@
+# Nixpacks configuration for Polytrader Frontend
+# This configures how Railway builds the React application
+#
+# Build process:
+# 1. Setup: Install Node.js 18
+# 2. Install: npm ci (clean install from package-lock.json)
+# 3. Build: npm run build (Vite production build)
+# 4. Start: Serve static files from dist/ directory
+
+[phases.setup]
+# Node.js 18 LTS for building React app
+nixPkgs = ["nodejs-18_x"]
+
+[phases.install]
+# Install dependencies
+cmds = ["npm ci"]
+
+[phases.build]
+# Build production bundle
+# Vite reads VITE_* environment variables at build time
+cmds = ["npm run build"]
+
+[start]
+# Serve static files from dist directory
+# $PORT is provided by Railway
+cmd = "npx serve -s dist -l $PORT"
+
+[variables]
+# Ensure Node.js uses production mode
+NODE_ENV = "production"

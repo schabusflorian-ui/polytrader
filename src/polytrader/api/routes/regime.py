@@ -45,9 +45,9 @@ async def get_current_regime():
         current_vol = volatility_data.get("volatility_stats", {}).get("mean", 0.2)
         historical_vol = volatility_data.get("volatility_stats", {}).get("history", [])
         
-        # Detect regime
+        # Detect regime (using risk regime method for volatility-based detection)
         detector = RegimeDetector()
-        regime_metrics = detector.detect_regime(
+        regime_metrics = detector.get_risk_regime(
             current_volatility=current_vol,
             historical_volatility=historical_vol if historical_vol else None,
         )
@@ -110,8 +110,8 @@ async def get_regime_history(
                 
                 current_vol = vol_data.get("volatility_stats", {}).get("mean", 0.2)
                 
-                # Detect regime
-                regime_metrics = detector.detect_regime(current_volatility=current_vol)
+                # Detect regime (using risk regime method for volatility-based detection)
+                regime_metrics = detector.get_risk_regime(current_volatility=current_vol)
                 
                 regime_history.append({
                     "date": analysis_date.date().isoformat(),

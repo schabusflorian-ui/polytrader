@@ -193,7 +193,7 @@ async def _get_recent_from_db(hours: int, limit: int) -> List[DiscoveredTrader]:
     
     try:
         database = get_database()
-        async with database.get_session() as session:
+        async with database.async_session() as session:
             query = text("""
                 SELECT 
                     wt.trader_address,
@@ -258,7 +258,7 @@ async def get_trader_profiles(
     
     try:
         database = get_database()
-        async with database.get_session() as session:
+        async with database.async_session() as session:
             # Build query with filters
             conditions = ["1=1"]
             params = {"limit": limit}
@@ -337,7 +337,7 @@ async def get_trader_profile(address: str):
     
     try:
         database = get_database()
-        async with database.get_session() as session:
+        async with database.async_session() as session:
             query = text("""
                 SELECT 
                     trader_id as address,
@@ -395,7 +395,7 @@ async def get_insider_alerts(
     
     try:
         database = get_database()
-        async with database.get_session() as session:
+        async with database.async_session() as session:
             conditions = ["suspicion_score >= :min_score"]
             params = {"min_score": min_score, "limit": limit}
             
@@ -456,7 +456,7 @@ async def get_fresh_wallets(
     
     try:
         database = get_database()
-        async with database.get_session() as session:
+        async with database.async_session() as session:
             query = text("""
                 SELECT 
                     tp.trader_id as address,

@@ -14,15 +14,22 @@ can capture significant edge (~85% accuracy target based on Polysights data).
 - Strict stop losses (50% of position value)
 - Time-based exits (72h default)
 - False positive filtering to avoid bots/arbs/MMs
+
+**Configuration**:
+- Thresholds can be configured via config/insider_strategy_thresholds.yaml
+- Different source types (fresh_wallet, cluster, etc.) have different thresholds
 """
 
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
+import yaml
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,6 +43,32 @@ from polytrader.signals.polymarket.strategies.strategy_context import StrategyCo
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
 
 logger = get_logger(__name__)
+
+# Default config path
+DEFAULT_CONFIG_PATH = Path(__file__).parents[4] / "config" / "insider_strategy_thresholds.yaml"
+
+
+def load_threshold_config(config_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Load threshold configuration from YAML file.
+    
+    Args:
+        config_path: Path to config file (defaults to config/insider_strategy_thresholds.yaml)
+        
+    Returns:
+        Configuration dictionary
+    """
+    path = config_path or DEFAULT_CONFIG_PATH
+    
+    if path.exists():
+        try:
+            with open(path, "r") as f:
+                config = yaml.safe_load(f)
+                logger.info("insider_strategy_config_loaded", path=str(path))
+                return config or {}
+        except Exception as e:
+            logger.warning("insider_strategy_config_load_failed", error=str(e))
+    
+    return {}
 
 
 class InsiderSignalStrategy(BaseStrategy):
@@ -65,6 +98,7 @@ class InsiderSignalStrategy(BaseStrategy):
         max_fp_probability: float = 0.25,
         max_position_pct: float = 0.05,
         min_liquidity_usd: float = 10000,
+        config_path: Optional[Path] = None,
     ):
         """Initialize Insider Signal Strategy.
         
@@ -75,22 +109,55 @@ class InsiderSignalStrategy(BaseStrategy):
             max_fp_probability: Maximum false positive probability
             max_position_pct: Maximum position as % of portfolio
             min_liquidity_usd: Minimum market liquidity
+            config_path: Path to threshold config file
         """
         self._name = "insider_signal"
-        self._version = "1.0.0"
+        self._version = "1.1.0"  # Bumped version for config support
         self.description = "Trades based on detected insider activity patterns"
         
         self.session = session
-        self.min_signal_strength = min_signal_strength
-        self.min_confidence = min_confidence
-        self.max_fp_probability = max_fp_probability
-        self.max_position_pct = max_position_pct
-        self.min_liquidity_usd = min_liquidity_usd
+        
+        # Load configuration from file
+        self._config = load_threshold_config(config_path)
+        
+        # Get default thresholds (can be overridden by source-type specific config)
+        default_config = self._config.get("default", {})
+        
+        # Set thresholds (config file takes precedence, then kwargs, then hardcoded defaults)
+        self.min_signal_strength = default_config.get("min_signal_strength", min_signal_strength)
+        self.min_confidence = default_config.get("min_confidence", min_confidence)
+        self.max_fp_probability = default_config.get("max_false_positive_probability", max_fp_probability)
+        self.max_position_pct = default_config.get("max_position_pct", max_position_pct)
+        self.min_liquidity_usd = default_config.get("min_liquidity_usd", min_liquidity_usd)
+        
+        # Source-type specific configurations
+        self._source_configs = {
+            "fresh_wallet": self._config.get("fresh_wallet", {}),
+            "cluster": self._config.get("cluster", {}),
+            "volume_anomaly": self._config.get("volume_anomaly", {}),
+            "timing_pattern": self._config.get("timing_pattern", {}),
+            "combined": self._config.get("combined", {}),
+        }
+        
+        # Global risk limits
+        self._global_limits = self._config.get("global_risk_limits", {})
+        
+        # Paper trading mode (more conservative)
+        self._paper_trading_config = self._config.get("paper_trading", {})
+        self._paper_trading_mode = os.environ.get("PAPER_TRADING_MODE", "false").lower() == "true"
         
         # Cache for active signals (refreshed periodically)
         self._signal_cache: dict = {}
         self._cache_timestamp: Optional[datetime] = None
         self._cache_ttl_seconds = 60  # Refresh every minute
+        
+        logger.info(
+            "insider_signal_strategy_initialized",
+            version=self._version,
+            min_strength=self.min_signal_strength,
+            min_confidence=self.min_confidence,
+            paper_trading=self._paper_trading_mode,
+        )
     
     @property
     def name(self) -> str:
@@ -101,6 +168,42 @@ class InsiderSignalStrategy(BaseStrategy):
     def version(self) -> str:
         """Strategy version."""
         return self._version
+    
+    def _get_thresholds_for_source(self, source_type: Optional[str]) -> Dict[str, Any]:
+        """Get thresholds specific to a signal source type.
+        
+        Args:
+            source_type: The signal source type (fresh_wallet, cluster, etc.)
+            
+        Returns:
+            Dictionary of thresholds to use
+        """
+        # Get source-specific config or use defaults
+        source_config = self._source_configs.get(source_type or "", {})
+        
+        # Merge with defaults (source-specific takes precedence)
+        thresholds = {
+            "min_signal_strength": source_config.get("min_signal_strength", self.min_signal_strength),
+            "min_confidence": source_config.get("min_confidence", self.min_confidence),
+            "max_fp_probability": source_config.get("max_false_positive_probability", self.max_fp_probability),
+            "max_position_pct": source_config.get("max_position_pct", self.max_position_pct),
+            "min_liquidity_usd": source_config.get("min_liquidity_usd", self.min_liquidity_usd),
+            "time_horizon_hours": source_config.get("default_time_horizon_hours", 72),
+            "stop_loss_pct": source_config.get("stop_loss_pct", 0.50),
+            "take_profit_pct": source_config.get("take_profit_pct", 0.80),
+        }
+        
+        # Apply paper trading scaling if enabled
+        if self._paper_trading_mode:
+            scale = self._paper_trading_config.get("position_scale", 0.5)
+            thresholds["max_position_pct"] *= scale
+            
+            # Check if this source type is disabled in paper trading
+            disabled_sources = self._paper_trading_config.get("disabled_source_types", [])
+            if source_type in disabled_sources:
+                thresholds["disabled"] = True
+        
+        return thresholds
     
     def analyze(
         self,
@@ -128,34 +231,50 @@ class InsiderSignalStrategy(BaseStrategy):
                 reason="No active insider signal for this market",
             )
         
-        # Validate signal parameters
-        if insider_signal.get("strength", 0) < self.min_signal_strength:
+        # Get source-type-specific thresholds
+        source_type = insider_signal.get("source_type", "default")
+        thresholds = self._get_thresholds_for_source(source_type)
+        
+        # Check if disabled in current mode
+        if thresholds.get("disabled"):
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Signal strength too low: {insider_signal.get('strength')}",
+                reason=f"Source type {source_type} disabled in current mode",
             )
         
-        if insider_signal.get("confidence", 0) < self.min_confidence:
+        # Validate signal parameters against source-specific thresholds
+        signal_strength = insider_signal.get("strength", 0)
+        if signal_strength < thresholds["min_signal_strength"]:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Signal confidence too low: {insider_signal.get('confidence')}",
+                reason=f"Signal strength too low for {source_type}: {signal_strength:.2f} < {thresholds['min_signal_strength']:.2f}",
             )
         
-        if insider_signal.get("false_positive_probability", 1) > self.max_fp_probability:
+        signal_confidence = insider_signal.get("confidence", 0)
+        if signal_confidence < thresholds["min_confidence"]:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"FP probability too high: {insider_signal.get('false_positive_probability')}",
+                reason=f"Signal confidence too low for {source_type}: {signal_confidence:.2f} < {thresholds['min_confidence']:.2f}",
+            )
+        
+        fp_prob = insider_signal.get("false_positive_probability", 1)
+        if fp_prob > thresholds["max_fp_probability"]:
+            return StrategyResult.no_signal(
+                strategy_name=self.name,
+                market_id=market.id,
+                reason=f"FP probability too high for {source_type}: {fp_prob:.2f} > {thresholds['max_fp_probability']:.2f}",
             )
         
         # Check market liquidity
-        if market.liquidity and market.liquidity < self.min_liquidity_usd:
+        min_liquidity = thresholds["min_liquidity_usd"]
+        if market.liquidity and market.liquidity < min_liquidity:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 market_id=market.id,
-                reason=f"Market liquidity too low: {market.liquidity}",
+                reason=f"Market liquidity too low for {source_type}: {market.liquidity} < {min_liquidity}",
             )
         
         # Check signal hasn't expired
@@ -212,9 +331,12 @@ class InsiderSignalStrategy(BaseStrategy):
         # Calculate expected edge
         expected_edge = insider_signal.get("expected_edge", 0.05)
         
-        # Calculate position size
+        # Calculate position size (use source-specific max)
         position_pct = insider_signal.get("suggested_position_pct", 0.02)
-        position_pct = min(float(position_pct), self.max_position_pct)
+        position_pct = min(float(position_pct), thresholds["max_position_pct"])
+        
+        # Get source-specific time horizon
+        time_horizon_hours = insider_signal.get("time_horizon_hours") or thresholds["time_horizon_hours"]
         
         # Get current price
         current_price = float(target_outcome.price) if target_outcome.price else 0.5
@@ -232,17 +354,22 @@ class InsiderSignalStrategy(BaseStrategy):
             strategy=self.name,
             strategy_version=self.version,
             timestamp=datetime.utcnow(),
-            ttl=timedelta(hours=insider_signal.get("time_horizon_hours", 72)),
+            ttl=timedelta(hours=time_horizon_hours),
             metadata={
-                "source_type": insider_signal.get("source_type"),
+                "source_type": source_type,
                 "signal_id": insider_signal.get("id"),
                 "fresh_wallet_score": insider_signal.get("fresh_wallet_score"),
                 "cluster_score": insider_signal.get("cluster_score"),
                 "volume_anomaly_score": insider_signal.get("volume_anomaly_score"),
                 "timing_score": insider_signal.get("timing_score"),
                 "position_pct": position_pct,
-                "insider_strength": insider_signal.get("strength"),
-                "insider_confidence": insider_signal.get("confidence"),
+                "insider_strength": signal_strength,
+                "insider_confidence": signal_confidence,
+                "thresholds_used": {
+                    "min_strength": thresholds["min_signal_strength"],
+                    "min_confidence": thresholds["min_confidence"],
+                    "max_position_pct": thresholds["max_position_pct"],
+                },
             }
         )
         
@@ -260,8 +387,10 @@ class InsiderSignalStrategy(BaseStrategy):
             metadata={
                 "expected_edge": expected_edge,
                 "position_pct": position_pct,
-                "time_horizon_hours": insider_signal.get("time_horizon_hours", 72),
-                "fp_probability": insider_signal.get("false_positive_probability"),
+                "time_horizon_hours": time_horizon_hours,
+                "fp_probability": fp_prob,
+                "source_type": source_type,
+                "paper_trading_mode": self._paper_trading_mode,
             },
             timestamp=datetime.utcnow(),
         )

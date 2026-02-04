@@ -58,7 +58,7 @@ class RuinCalculator:
         Returns:
             Probability of ruin (0-1). Target: < 0.001 (0.1%).
         """
-        if edge <= 0 or kelly_fraction <= 0:
+        if edge <= 0 or kelly_fraction <= 0 or kelly_fraction >= 1.0:
             return 1.0  # Negative edge = certain ruin eventually
         
         # Adjust for correlation (correlation increases risk)
@@ -204,7 +204,7 @@ class RuinCalculator:
         Returns:
             Probability of exceeding drawdown threshold.
         """
-        if edge <= 0 or kelly_fraction <= 0:
+        if edge <= 0 or kelly_fraction <= 0 or kelly_fraction >= 1.0:
             return 1.0
         
         # Use Monte Carlo simulation for drawdown probability

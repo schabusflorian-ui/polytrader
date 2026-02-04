@@ -287,8 +287,8 @@ async def test_trade_planning(request: TestTradePlanningRequest):
     for order in orders:
         order_responses.append(
             OrderResponse(
-                id=order.id or "",
-                market_id=order.market_id or "",
+                id=order.id,
+                market_id=order.market_id,
                 outcome_id=order.outcome_id,
                 side=order.side.name,
                 order_type=order.order_type.value,

@@ -181,3 +181,195 @@ class RiskControlStatus(StrEnum):
     TRIGGERED = "triggered"
     CANCELLED = "cancelled"
     EXPIRED = "expired"
+
+
+# =============================================================================
+# Market Regime Types (Unified)
+# =============================================================================
+
+
+class MarketRegime(StrEnum):
+    """
+    Unified market regime classification for strategy adaptation.
+    
+    Consolidates regime definitions from:
+    - signals/polymarket/regime_detector.py
+    - analytics/factors/regime_detector.py
+    - backtest/regime_detector.py
+    - analytics/regime/markov_regime_model.py
+    
+    Categories:
+    - Volatility-based: CALM, VOLATILE, HIGH_VOLATILITY, LOW_VOLATILITY, STABLE
+    - Trend-based: TRENDING, TRENDING_UP, TRENDING_DOWN, MEAN_REVERTING
+    - Market efficiency: EFFICIENT, INEFFICIENT
+    - Risk states: CRISIS, STRESS, BREAKOUT
+    - Default: NORMAL, UNKNOWN
+    """
+    # Volatility regimes
+    CALM = "calm"
+    VOLATILE = "volatile"
+    HIGH_VOLATILITY = "high_volatility"
+    LOW_VOLATILITY = "low_volatility"
+    STABLE = "stable"
+    
+    # Trend regimes
+    TRENDING = "trending"
+    TRENDING_UP = "trending_up"
+    TRENDING_DOWN = "trending_down"
+    MEAN_REVERTING = "mean_reverting"
+    TRENDING_VOLATILE = "trending_volatile"
+    
+    # Market efficiency regimes
+    EFFICIENT = "efficient"
+    INEFFICIENT = "inefficient"
+    
+    # Risk regimes
+    CRISIS = "crisis"
+    STRESS = "stress"
+    BREAKOUT = "breakout"
+    
+    # Default/unknown
+    NORMAL = "normal"
+    UNKNOWN = "unknown"
+    
+    @classmethod
+    def from_legacy_string(cls, value: str) -> "MarketRegime":
+        """Convert legacy string regime to MarketRegime enum.
+        
+        Handles various string formats from different implementations.
+        
+        Args:
+            value: Legacy string regime value.
+            
+        Returns:
+            Corresponding MarketRegime enum value.
+        """
+        # Normalize to lowercase
+        normalized = value.lower().strip()
+        
+        # Direct mapping
+        try:
+            return cls(normalized)
+        except ValueError:
+            pass
+        
+        # Legacy mappings
+        legacy_map = {
+            "high_vol": cls.HIGH_VOLATILITY,
+            "low_vol": cls.LOW_VOLATILITY,
+            "default": cls.NORMAL,
+        }
+        
+        return legacy_map.get(normalized, cls.UNKNOWN)
+
+
+class RiskRegime(StrEnum):
+    """
+    Risk-focused regime for dynamic limit adjustment.
+    
+    Used by DynamicLimitAdjuster to scale position limits based on
+    market stress conditions.
+    
+    Scaling factors:
+    - NORMAL: 100% of base limits
+    - ELEVATED: 85% of base limits
+    - VOLATILE: 75% of base limits
+    - STRESS: 50% of base limits
+    - CRISIS: 25% of base limits
+    """
+    NORMAL = "normal"
+    ELEVATED = "elevated"
+    VOLATILE = "volatile"
+    STRESS = "stress"
+    CRISIS = "crisis"
+    
+    def get_limit_multiplier(self) -> float:
+        """Get position limit multiplier for this regime.
+        
+        Returns:
+            Multiplier to apply to base position limits (0.25 to 1.0).
+        """
+        multipliers = {
+            RiskRegime.NORMAL: 1.0,
+            RiskRegime.ELEVATED: 0.85,
+            RiskRegime.VOLATILE: 0.75,
+            RiskRegime.STRESS: 0.5,
+            RiskRegime.CRISIS: 0.25,
+        }
+        return multipliers.get(self, 1.0)
+    
+    @classmethod
+    def from_volatility(cls, volatility: float) -> "RiskRegime":
+        """Determine risk regime from volatility measure.
+        
+        Args:
+            volatility: Volatility measure (0.0 to 1.0+).
+            
+        Returns:
+            Appropriate RiskRegime based on volatility thresholds.
+        """
+        if volatility >= 0.6:
+            return cls.CRISIS
+        elif volatility >= 0.4:
+            return cls.STRESS
+        elif volatility >= 0.25:
+            return cls.VOLATILE
+        elif volatility >= 0.15:
+            return cls.ELEVATED
+        else:
+            return cls.NORMAL
+
+
+class KellyRegime(StrEnum):
+    """
+    Kelly sizing regime for bet size adjustment.
+    
+    Used by Kelly engine to scale position sizes based on market conditions.
+    
+    Scaling factors:
+    - CALM: 100% of calculated Kelly fraction
+    - VOLATILE: 70% of calculated Kelly fraction
+    - CRISIS: 40% of calculated Kelly fraction
+    """
+    CALM = "calm"
+    VOLATILE = "volatile"
+    CRISIS = "crisis"
+    
+    def get_kelly_multiplier(self) -> float:
+        """Get Kelly fraction multiplier for this regime.
+        
+        Returns:
+            Multiplier to apply to calculated Kelly fraction (0.4 to 1.0).
+        """
+        multipliers = {
+            KellyRegime.CALM: 1.0,
+            KellyRegime.VOLATILE: 0.7,
+            KellyRegime.CRISIS: 0.4,
+        }
+        return multipliers.get(self, 1.0)
+    
+    @classmethod
+    def from_market_regime(cls, regime: MarketRegime) -> "KellyRegime":
+        """Convert MarketRegime to KellyRegime.
+        
+        Args:
+            regime: MarketRegime to convert.
+            
+        Returns:
+            Corresponding KellyRegime.
+        """
+        # Crisis indicators
+        if regime in (MarketRegime.CRISIS, MarketRegime.STRESS):
+            return cls.CRISIS
+        
+        # Volatile indicators
+        if regime in (
+            MarketRegime.VOLATILE,
+            MarketRegime.HIGH_VOLATILITY,
+            MarketRegime.TRENDING_VOLATILE,
+            MarketRegime.BREAKOUT,
+        ):
+            return cls.VOLATILE
+        
+        # Calm indicators (default)
+        return cls.CALM

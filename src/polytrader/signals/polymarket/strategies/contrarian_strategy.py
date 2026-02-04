@@ -25,6 +25,7 @@ from polytrader.signals.polymarket.strategies.adaptive_parameters import (
     AdaptiveParameterOptimizer,
     MarketRegime,
 )
+from polytrader.risk.polymarket.edge_types import EdgeType
 
 logger = get_logger(__name__)
 
@@ -64,9 +65,9 @@ class ContrarianStrategy(BaseStrategy):
         rsi_overbought: float = 70.0,
         rsi_oversold: float = 30.0,
         require_rsi_confirmation: bool = True,
-        min_liquidity: Decimal = Decimal("5000"),
+        min_liquidity: Decimal = Decimal("500"),  # Reduced from 5000 for more market coverage
         lookback_bars: int = 50,  # Need history for RSI
-        blocked_categories: Optional[Sequence[str]] = ("sports",),
+        blocked_categories: Optional[Sequence[str]] = (),  # Removed default sports exclusion
         allowed_categories: Optional[Sequence[str]] = (),
         use_regime_filter: bool = True,
     ):
@@ -109,6 +110,16 @@ class ContrarianStrategy(BaseStrategy):
     def version(self) -> str:
         """Strategy version."""
         return "1.0.0"
+    
+    @property
+    def edge_type(self) -> EdgeType:
+        """Edge type for this strategy.
+        
+        BEHAVIORAL edge: Exploits market overreaction at extremes.
+        Edge = deviation from extreme threshold (not probability estimation).
+        CLV tracking validates whether contrarian signals produce positive edge.
+        """
+        return EdgeType.BEHAVIORAL
 
     def analyze(
         self,

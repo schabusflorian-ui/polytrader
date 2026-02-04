@@ -1,0 +1,227 @@
+# Blue-Green Deployment Docker Compose Configuration
+#
+# This configuration supports zero-downtime deployments by running two
+# parallel environments (blue and green) with traffic routing through nginx.
+#
+# Usage:
+#   # Initial deployment (blue active)
+#   docker-compose -f docker-compose.blue-green.yml up -d
+#
+#   # Deploy new version to green
+#   docker-compose -f docker-compose.blue-green.yml up -d api-green trading-green
+#
+#   # Switch traffic to green
+#   # (Update ACTIVE_SLOT=green and reload nginx)
+#
+#   # Rollback to blue
+#   # (Update ACTIVE_SLOT=blue and reload nginx)
+
+version: '3.8'
+
+services:
+  # ==========================================================================
+  # Load Balancer / Traffic Router
+  # ==========================================================================
+  
+  nginx:
+    image: nginx:alpine
+    container_name: polytrader-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx-${ACTIVE_SLOT:-blue}.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - api-blue
+    restart: unless-stopped
+    networks:
+      - frontend
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ==========================================================================
+  # Blue Environment
+  # ==========================================================================
+  
+  api-blue:
+    image: ${POLYTRADER_IMAGE_BLUE:-polytrader:latest}
+    container_name: polytrader-api-blue
+    command: >
+      uvicorn polytrader.api.main:app
+      --host 0.0.0.0
+      --port 8000
+      --workers 2
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-polytrader}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-polytrader}
+      - REDIS_URL=redis://redis:6379
+      - DEPLOYMENT_SLOT=blue
+    env_file:
+      - ../../.env
+    networks:
+      - frontend
+      - backend
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+    profiles:
+      - blue
+      - all
+
+  trading-blue:
+    image: ${POLYTRADER_IMAGE_BLUE:-polytrader:latest}
+    container_name: polytrader-trading-blue
+    command: python -m polytrader.orchestration.trading_loop
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-polytrader}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-polytrader}
+      - REDIS_URL=redis://redis:6379
+      - DEPLOYMENT_SLOT=blue
+    env_file:
+      - ../../.env
+    volumes:
+      - trading-state-blue:/app/state
+    networks:
+      - backend
+    depends_on:
+      api-blue:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '3.0'
+          memory: 4G
+    profiles:
+      - blue
+      - all
+
+  # ==========================================================================
+  # Green Environment
+  # ==========================================================================
+  
+  api-green:
+    image: ${POLYTRADER_IMAGE_GREEN:-polytrader:latest}
+    container_name: polytrader-api-green
+    command: >
+      uvicorn polytrader.api.main:app
+      --host 0.0.0.0
+      --port 8000
+      --workers 2
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-polytrader}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-polytrader}
+      - REDIS_URL=redis://redis:6379
+      - DEPLOYMENT_SLOT=green
+    env_file:
+      - ../../.env
+    networks:
+      - frontend
+      - backend
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+    profiles:
+      - green
+      - all
+
+  trading-green:
+    image: ${POLYTRADER_IMAGE_GREEN:-polytrader:latest}
+    container_name: polytrader-trading-green
+    command: python -m polytrader.orchestration.trading_loop
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-polytrader}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-polytrader}
+      - REDIS_URL=redis://redis:6379
+      - DEPLOYMENT_SLOT=green
+    env_file:
+      - ../../.env
+    volumes:
+      - trading-state-green:/app/state
+    networks:
+      - backend
+    depends_on:
+      api-green:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '3.0'
+          memory: 4G
+    profiles:
+      - green
+      - all
+
+  # ==========================================================================
+  # Shared Data Services
+  # ==========================================================================
+  
+  postgres:
+    image: timescale/timescaledb:latest-pg15
+    container_name: polytrader-postgres
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-polytrader}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}
+      - POSTGRES_DB=${POSTGRES_DB:-polytrader}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-polytrader}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 4G
+
+  redis:
+    image: redis:7-alpine
+    container_name: polytrader-redis
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+# =============================================================================
+# Volumes
+# =============================================================================
+
+volumes:
+  postgres-data:
+  redis-data:
+  trading-state-blue:
+  trading-state-green:
+
+# =============================================================================
+# Networks
+# =============================================================================
+
+networks:
+  frontend:
+    driver: bridge
+  backend:
+    driver: bridge
+    internal: true

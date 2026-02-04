@@ -2,134 +2,33 @@
 Regime-Aware Dynamic Limits.
 
 Adjusts risk limits based on market volatility and regime detection.
+
+This module uses the canonical RegimeDetector from signals/polymarket/regime_detector.py
+for regime classification.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from decimal import Decimal
-from enum import Enum
 from typing import Optional
 
 from polytrader.core.logging import get_logger
 from polytrader.risk.polymarket.risk_policy import RiskPolicy, RiskPolicyManager
+from polytrader.signals.polymarket.regime_detector import (
+    RegimeDetector,
+    RiskMarketRegime as MarketRegime,
+    RiskRegimeMetrics as RegimeMetrics,
+)
 
 logger = get_logger(__name__)
 
-
-class MarketRegime(str, Enum):
-    """Market regime classification."""
-
-    NORMAL = "normal"
-    """Normal market conditions."""
-
-    VOLATILE = "volatile"
-    """Elevated volatility."""
-
-    STRESS = "stress"
-    """Market stress conditions."""
-
-    CRISIS = "crisis"
-    """Market crisis conditions."""
-
-
-@dataclass
-class RegimeMetrics:
-    """Market regime metrics."""
-
-    regime: MarketRegime
-    """Current regime."""
-
-    volatility: float
-    """Current volatility (0.0 to 1.0)."""
-
-    stress_score: float
-    """Stress score (0.0 to 1.0, higher = more stress)."""
-
-    confidence: float
-    """Regime classification confidence (0.0 to 1.0)."""
-
-
-class RegimeDetector:
-    """Detect market regimes for dynamic risk adjustment.
-
-    Uses volatility and market conditions to classify regimes.
-    """
-
-    def __init__(
-        self,
-        volatility_threshold_normal: float = 0.2,
-        volatility_threshold_volatile: float = 0.4,
-        volatility_threshold_stress: float = 0.6,
-        stress_window_days: int = 7,
-    ):
-        """Initialize regime detector.
-
-        Args:
-            volatility_threshold_normal: Volatility threshold for normal regime.
-            volatility_threshold_volatile: Volatility threshold for volatile regime.
-            volatility_threshold_stress: Volatility threshold for stress regime.
-            stress_window_days: Days to look back for stress calculation.
-        """
-        self.volatility_threshold_normal = volatility_threshold_normal
-        self.volatility_threshold_volatile = volatility_threshold_volatile
-        self.volatility_threshold_stress = volatility_threshold_stress
-        self.stress_window_days = stress_window_days
-
-    def detect_regime(
-        self,
-        current_volatility: Optional[float] = None,
-        historical_volatility: Optional[list[float]] = None,
-    ) -> RegimeMetrics:
-        """Detect current market regime.
-
-        Args:
-            current_volatility: Current volatility (0.0 to 1.0).
-            historical_volatility: Historical volatility series.
-
-        Returns:
-            RegimeMetrics with regime classification.
-        """
-        if current_volatility is None:
-            # Default to normal if no data
-            return RegimeMetrics(
-                regime=MarketRegime.NORMAL,
-                volatility=0.2,
-                stress_score=0.0,
-                confidence=0.5,
-            )
-
-        # Classify regime based on volatility
-        if current_volatility >= self.volatility_threshold_stress:
-            regime = MarketRegime.CRISIS
-        elif current_volatility >= self.volatility_threshold_volatile:
-            regime = MarketRegime.STRESS
-        elif current_volatility >= self.volatility_threshold_normal:
-            regime = MarketRegime.VOLATILE
-        else:
-            regime = MarketRegime.NORMAL
-
-        # Calculate stress score (0.0 to 1.0)
-        if historical_volatility:
-            avg_volatility = sum(historical_volatility) / len(historical_volatility)
-            stress_score = min(1.0, current_volatility / max(avg_volatility, 0.1))
-        else:
-            stress_score = current_volatility
-
-        # Calculate confidence (higher if volatility is well above/below thresholds)
-        if regime == MarketRegime.NORMAL:
-            confidence = 1.0 - min(1.0, current_volatility / self.volatility_threshold_normal)
-        elif regime == MarketRegime.CRISIS:
-            confidence = min(1.0, (current_volatility - self.volatility_threshold_stress) / 0.2)
-        else:
-            confidence = 0.7  # Medium confidence for intermediate regimes
-
-        return RegimeMetrics(
-            regime=regime,
-            volatility=current_volatility,
-            stress_score=stress_score,
-            confidence=confidence,
-        )
+# Re-export for backward compatibility
+__all__ = [
+    "MarketRegime",
+    "RegimeMetrics",
+    "RegimeDetector",
+    "DynamicLimitAdjuster",
+]
 
 
 class DynamicLimitAdjuster:
@@ -173,7 +72,9 @@ class DynamicLimitAdjuster:
 
         # Detect regime if not provided
         if regime is None:
-            regime_metrics = self.regime_detector.detect_regime(current_volatility=volatility)
+            regime_metrics = self.regime_detector.get_risk_regime(
+                current_volatility=volatility
+            )
             regime = regime_metrics.regime
 
         # Scaling factors based on regime
@@ -230,4 +131,3 @@ class DynamicLimitAdjuster:
             True if exposure should be reduced.
         """
         return regime in [MarketRegime.VOLATILE, MarketRegime.STRESS, MarketRegime.CRISIS]
-

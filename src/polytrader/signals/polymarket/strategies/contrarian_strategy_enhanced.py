@@ -62,9 +62,9 @@ class ContrarianStrategyEnhanced(BaseStrategy):
         require_rsi_confirmation: bool = False,
         rsi_period: int = 14,
         require_volume_confirmation: bool = True,
-        min_liquidity: Decimal = Decimal("5000"),
+        min_liquidity: Decimal = Decimal("500"),  # Reduced from 5000 for more market coverage
         use_adaptive_parameters: bool = True,
-        blocked_categories: Optional[Sequence[str]] = ("sports",),
+        blocked_categories: Optional[Sequence[str]] = (),  # Removed default sports exclusion
         allowed_categories: Optional[Sequence[str]] = (),
     ):
         """Initialize enhanced contrarian strategy.

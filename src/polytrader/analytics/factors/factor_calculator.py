@@ -42,6 +42,10 @@ from polytrader.analytics.factors.smart_money_momentum import SmartMoneyMomentum
 from polytrader.analytics.factors.tier_performance import TierPerformanceAnalyzer
 from polytrader.data.storage.models import MarketMetricsModel
 
+# Import Phase 5 Sharp Money Intelligence services (Cross-Domain Alpha)
+from polytrader.analytics.factors.steam_move_detector import SteamMoveDetector
+from polytrader.analytics.factors.flow_tracker import ReverseLineMovementDetector
+
 logger = get_logger(__name__)
 
 
@@ -97,6 +101,10 @@ class MarketFactors:
     liquidity_score: Optional[float] = None  # Overall liquidity quality (0-1)
     toxicity_score: Optional[float] = None  # Flow toxicity/adverse selection (0-1)
     
+    # Sharp Money Intelligence Factors (NEW - Cross-Domain Alpha Phase 5)
+    steam_move_factor: Optional[float] = None  # 0-1, rapid price movement intensity (sports betting inspired)
+    reverse_line_factor: Optional[float] = None  # 0-1, price vs public flow divergence (sharp money)
+    
     # Percentile ranks (0-100, populated during cross-sectional ranking)
     liquidity_percentile: Optional[float] = None
     volume_percentile: Optional[float] = None
@@ -141,6 +149,10 @@ class FactorCalculator:
         self.crowding_detector = CrowdingDetector(session)
         self.smart_money_momentum = SmartMoneyMomentumCalculator(session)
         self.tier_performance = TierPerformanceAnalyzer(session)
+        
+        # Initialize Phase 5 Sharp Money Intelligence services (Cross-Domain Alpha)
+        self.steam_move_detector = SteamMoveDetector(session)
+        self.reverse_line_detector = ReverseLineMovementDetector(session)
 
     async def calculate_factors(
         self,
@@ -199,6 +211,10 @@ class FactorCalculator:
         smart_money_momentum = None
         tier_performance = None
         
+        # Initialize Phase 5 Sharp Money Intelligence factors as None
+        steam_move = None
+        reverse_line = None
+        
         # Calculate Phase 2 factors if requested
         if include_phase2_factors:
             try:
@@ -240,6 +256,19 @@ class FactorCalculator:
                     price_impact_asym = None
                     liquidity_score_micro = None
                     toxicity_score_micro = None
+                
+                # NEW: Phase 5 Sharp Money Intelligence factors (Cross-Domain Alpha)
+                try:
+                    steam_move = await self._calculate_steam_move_factor(market.id, outcome_id)
+                    reverse_line = await self._calculate_reverse_line_factor(market.id, outcome_id)
+                except Exception as sharp_money_error:
+                    self.logger.debug(
+                        "sharp_money_factors_unavailable",
+                        market_id=market.id,
+                        error=str(sharp_money_error)
+                    )
+                    steam_move = None
+                    reverse_line = None
                     
             except Exception as e:
                 self.logger.warning(
@@ -287,6 +316,9 @@ class FactorCalculator:
             price_impact_asymmetry=price_impact_asym if 'price_impact_asym' in locals() else None,
             liquidity_score=liquidity_score_micro if 'liquidity_score_micro' in locals() else None,
             toxicity_score=toxicity_score_micro if 'toxicity_score_micro' in locals() else None,
+            # NEW: Phase 5 Sharp Money Intelligence factors (Cross-Domain Alpha)
+            steam_move_factor=steam_move,
+            reverse_line_factor=reverse_line,
         )
 
     async def _get_market_metrics(
@@ -1538,6 +1570,103 @@ class FactorCalculator:
                 error=str(e)
             )
             return None
+
+    # ========================================
+    # PHASE 5 SHARP MONEY INTELLIGENCE FACTORS (Cross-Domain Alpha)
+    # ========================================
+    
+    async def _calculate_steam_move_factor(
+        self,
+        market_id: str,
+        outcome_id: str
+    ) -> Optional[float]:
+        """
+        Calculate steam move factor (0-1).
+        
+        Detects rapid price movements indicating sharp money action,
+        inspired by sports betting steam move detection.
+        
+        Higher values = more significant steam move activity.
+        
+        Args:
+            market_id: Market ID
+            outcome_id: Outcome ID
+            
+        Returns:
+            Factor score from 0 (no steam moves) to 1 (high intensity)
+        """
+        try:
+            factor = await self.steam_move_detector.calculate_steam_move_factor(
+                market_id=market_id,
+                outcome_id=outcome_id
+            )
+            
+            self.logger.debug(
+                "steam_move_factor_calculated",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                factor=factor
+            )
+            
+            return factor
+            
+        except Exception as e:
+            self.logger.warning(
+                "steam_move_factor_calculation_failed",
+                market_id=market_id,
+                error=str(e)
+            )
+            return None
+    
+    async def _calculate_reverse_line_factor(
+        self,
+        market_id: str,
+        outcome_id: str
+    ) -> Optional[float]:
+        """
+        Calculate reverse line movement factor (0-1).
+        
+        Detects when price moves opposite to public flow direction,
+        indicating sharp/smart money action against the crowd.
+        
+        Inspired by sports betting Closing Line Value and reverse
+        line movement analysis.
+        
+        Higher values = stronger divergence between price and public flow.
+        
+        Args:
+            market_id: Market ID
+            outcome_id: Outcome ID
+            
+        Returns:
+            Factor score from 0 (no reverse movement) to 1 (strong activity)
+        """
+        try:
+            factor = await self.reverse_line_detector.calculate_reverse_line_factor(
+                market_id=market_id,
+                outcome_id=outcome_id
+            )
+            
+            self.logger.debug(
+                "reverse_line_factor_calculated",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                factor=factor
+            )
+            
+            return factor
+            
+        except Exception as e:
+            self.logger.warning(
+                "reverse_line_factor_calculation_failed",
+                market_id=market_id,
+                error=str(e)
+            )
+            return None
+    
+    # ========================================
+    # END PHASE 5 FACTOR METHODS
+    # ========================================
 
     async def store_factors(
         self,

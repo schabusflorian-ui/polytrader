@@ -188,10 +188,11 @@ class LiquidityModel:
         max_size = market.liquidity * Decimal(str(self.min_liquidity_ratio))
 
         # Also check impact-based limit
+        from polytrader.core.types import OrderSide
         dummy_order = Order(
             market_id=market.id,
-            outcome_id="",
-            side=None,  # type: ignore
+            outcome_id="dummy",
+            side=OrderSide.BUY,  # Use buy side for max position estimation
             order_type=OrderType.LIMIT,
             quantity=max_size,
             price=Decimal("0.5"),

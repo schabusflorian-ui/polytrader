@@ -91,7 +91,7 @@ class TraderDetectorRunner:
     async def setup(self) -> None:
         """Setup the detector."""
         database = get_database()
-        async with database.get_session() as session:
+        async with database.async_session() as session:
             self.detector = await create_new_trader_detector(
                 session=session,
                 poll_interval_seconds=self.poll_interval,
@@ -194,7 +194,7 @@ class TraderDetectorRunner:
             try:
                 # Poll and detect
                 database = get_database()
-                async with database.get_session() as session:
+                async with database.async_session() as session:
                     self.detector.session = session
                     
                     new_traders = await self.detector.poll_and_detect()
@@ -269,7 +269,7 @@ class TraderDetectorRunner:
             
             # Get database session
             database = get_database()
-            async with database.get_session() as session:
+            async with database.async_session() as session:
                 self.detector.session = session
                 
                 result = await self.detector.process_realtime_trade(trade)

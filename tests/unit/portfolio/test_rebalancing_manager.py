@@ -106,13 +106,13 @@ class TestRebalancingManager:
             Position(
                 market_id="market1",
                 outcome_id="yes",
-                size=Decimal("100"),
+                quantity=Decimal("100"),
                 entry_price=Decimal("0.5"),
             ),
             Position(
                 market_id="market2",
                 outcome_id="yes",
-                size=Decimal("50"),
+                quantity=Decimal("50"),
                 entry_price=Decimal("0.5"),
             ),
         ]

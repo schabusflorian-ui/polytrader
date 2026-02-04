@@ -243,7 +243,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
             "categories_excluded": None,
             "min_volume_24h": Decimal("1000"),
             "max_volume_24h": Decimal("100000"),
-            "min_liquidity": Decimal("5000"),
+            "min_liquidity": Decimal("500"),  # Reduced from 5000 for more market coverage
             "max_liquidity": Decimal("50000"),
             "min_time_to_close_hours": self.min_time_to_close_hours,
             "max_time_to_close_hours": self.max_time_to_close_hours,

@@ -3,6 +3,9 @@ Portfolio construction and optimization.
 
 This module provides Hierarchical Risk Parity (HRP) portfolio optimization
 and related portfolio construction tools.
+
+Also includes Universa-style barbell portfolio construction and theta decay management
+for tail risk strategies.
 """
 
 from polytrader.portfolio.category_diversification import CategoryDiversificationFilter
@@ -22,6 +25,22 @@ from polytrader.portfolio.strategy_context import (
     StrategyFeedbackManager,
     feedback_manager,
     get_portfolio_state_from_positions,
+)
+
+# Universa-style barbell portfolio construction (Cross-Domain Alpha)
+from polytrader.portfolio.barbell_constructor import (
+    BarbellPortfolioConstructor,
+    BarbellAllocation,
+    PositionType,
+)
+from polytrader.portfolio.theta_decay_manager import (
+    ThetaDecayManager,
+    ThetaAnalysis,
+    PortfolioThetaMetrics,
+)
+from polytrader.portfolio.loss_reserving import (
+    LossReserving,
+    ReserveAnalysis,
 )
 
 __all__ = [
@@ -45,4 +64,15 @@ __all__ = [
     "StrategyFeedbackManager",
     "feedback_manager",
     "get_portfolio_state_from_positions",
+    # Universa-style Barbell Portfolio (Cross-Domain Alpha)
+    "BarbellPortfolioConstructor",
+    "BarbellAllocation",
+    "PositionType",
+    # Theta Decay Management
+    "ThetaDecayManager",
+    "ThetaAnalysis",
+    "PortfolioThetaMetrics",
+    # Loss Reserving (Insurance Concepts)
+    "LossReserving",
+    "ReserveAnalysis",
 ]

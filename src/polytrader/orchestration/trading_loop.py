@@ -11,7 +11,7 @@ import os
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Optional, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 
 import yaml
 
@@ -38,11 +38,33 @@ from polytrader.orchestration.live_performance_monitor import AlertThresholds
 # Risk monitoring system
 from polytrader.execution.risk_monitoring import PositionMonitoringService
 
+# Tail position monitoring (Taleb-style optionality exits)
+from polytrader.orchestration.tail_position_monitor import (
+    TailPositionMonitorService,
+    create_tail_position_monitor,
+)
+
+# Dynamic recalibration pipeline (Bill Benter concept)
+from polytrader.orchestration.recalibration_orchestrator import (
+    RecalibrationOrchestrator,
+    RecalibrationConfig,
+    create_recalibration_orchestrator,
+)
+
 # Agent 10 & 12 integration
 from polytrader.orchestration.outcome_tracker import OutcomeTracker, initialize_outcome_tracker
 from polytrader.orchestration.ic_computation_service import ICComputationService, initialize_ic_service
 from polytrader.data.storage.outcome_store import OutcomeStore, initialize_outcome_store
 from polytrader.analytics.ic_calculator import ICCalculator
+
+# Health check / heartbeat for container orchestration
+from polytrader.orchestration.health import HeartbeatManager
+
+# Market Context Service (unified factors + metrics + exploitability)
+from polytrader.analytics.context import (
+    MarketContextService,
+    create_market_context_service,
+)
 
 if TYPE_CHECKING:
     from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
@@ -183,7 +205,7 @@ class TradingOrchestrator:
             )
 
         # Initialize risk dashboard (lazy-load)
-        self.risk_dashboard: Optional[any] = None  # type: ignore[type-arg]
+        self.risk_dashboard: Optional[Any] = None
 
         # PHASE 1: Initialize autonomous optimization system (monitoring only)
         self.autonomous_system = self._initialize_autonomous_system()
@@ -212,12 +234,93 @@ class TradingOrchestrator:
         # Initialize Agent 10 & 12 infrastructure
         self._initialize_agent_infrastructure()
 
+        # Initialize tail position monitor (Taleb-style optionality exits)
+        self.tail_position_monitor = None
+        if self.settings.tail_position_monitoring_enabled:
+            self.tail_position_monitor = create_tail_position_monitor(
+                database=self.database,
+                event_bus=self.event_bus,
+                execution_service=self.execution_service,
+                max_daily_bleed_pct=getattr(self.settings, 'tail_max_daily_bleed_pct', 0.002),
+                min_optionality_theta_ratio=getattr(self.settings, 'tail_min_optionality_ratio', 5.0),
+                auto_execute_exits=getattr(self.settings, 'tail_auto_execute_exits', False),
+            )
+            logger.info("tail_position_monitor_initialized")
+
+        # Initialize recalibration orchestrator (Bill Benter dynamic recalibration)
+        self.recalibration_orchestrator = None
+        if getattr(self.settings, 'recalibration_enabled', True):
+            self.recalibration_orchestrator = create_recalibration_orchestrator(
+                database=self.database,
+                config=RecalibrationConfig(
+                    ic_check_interval_hours=getattr(self.settings, 'recalibration_ic_check_hours', 1.0),
+                    weight_update_interval_hours=getattr(self.settings, 'recalibration_weight_update_hours', 24.0),
+                    factor_retirement_interval_hours=getattr(self.settings, 'recalibration_retirement_check_hours', 168.0),
+                    ic_drift_threshold=getattr(self.settings, 'recalibration_ic_drift_threshold', 0.15),
+                    enabled=True,
+                    dry_run=getattr(self.settings, 'recalibration_dry_run', False),
+                ),
+            )
+            logger.info("recalibration_orchestrator_initialized")
+
+        # Initialize Market Context Service (unified factors + metrics + exploitability)
+        # Provides tiered calculation: Tier 1 (top 100 markets every 15 min), Tier 2 (all active markets every 60 min)
+        self.market_context_service: Optional[MarketContextService] = None
+        if getattr(self.settings, 'market_context_enabled', True):
+            try:
+                self.market_context_service = create_market_context_service(
+                    database=self.database,
+                    cache_ttl_seconds=getattr(self.settings, 'market_context_cache_ttl', 300),
+                    tier1_market_count=getattr(self.settings, 'market_context_tier1_count', 100),
+                )
+                logger.info(
+                    "market_context_service_initialized",
+                    cache_ttl=getattr(self.settings, 'market_context_cache_ttl', 300),
+                    tier1_count=getattr(self.settings, 'market_context_tier1_count', 100),
+                )
+            except Exception as e:
+                logger.warning(
+                    "market_context_service_init_failed",
+                    error=str(e),
+                    continuing_without_context=True,
+                )
+
+        # Resolution Path Service (Markov chain for market resolution dynamics)
+        # Provides time-to-resolution estimates and exit recommendations
+        self.resolution_path_service: Optional[ResolutionPathService] = None
+        self.position_lifecycle_manager: Optional[PositionLifecycleManager] = None
+        if getattr(self.settings, 'resolution_path_enabled', True):
+            try:
+                self.resolution_path_service = create_resolution_service()
+                self.position_lifecycle_manager = create_lifecycle_manager()
+                
+                # Wire lifecycle manager to execution service
+                if self.execution_service and self.position_lifecycle_manager:
+                    self.execution_service.lifecycle_manager = self.position_lifecycle_manager
+                    
+                logger.info("resolution_path_service_initialized")
+            except Exception as e:
+                logger.warning(
+                    "resolution_path_service_init_failed",
+                    error=str(e),
+                    continuing_without_resolution_path=True,
+                )
+
         # State tracking
         self.running = False
         self.loop_interval = self.settings.trading_loop_interval_seconds
         self.last_market_discovery: Optional[datetime] = None
         self.last_signal_generation: Optional[datetime] = None
         self.last_resolution_check: Optional[datetime] = None
+        
+        # Initialize heartbeat manager for container health checks
+        heartbeat_dir = os.environ.get("HEARTBEAT_DIR", "/app/state")
+        self.heartbeat = HeartbeatManager(
+            service_name="trading-loop",
+            heartbeat_dir=heartbeat_dir,
+            max_age_seconds=300,  # 5 minutes
+        )
+        logger.info("heartbeat_manager_initialized", heartbeat_dir=heartbeat_dir)
 
         # Task intervals
         self.market_discovery_interval = timedelta(
@@ -544,11 +647,12 @@ class TradingOrchestrator:
                 interval_seconds=86400,  # 24 hours
             )
             
-            # NEW: Historical whale snapshot collection (every 6 hours)
+            # Whale snapshot collection for real-time tracking (every 15 minutes)
+            # Increased frequency from 6h to 15min for better whale signal freshness
             self.scheduler.add_periodic_task(
                 task_id="whale_snapshot_collection",
                 func=self._collect_whale_snapshots,
-                interval_seconds=21600,  # 6 hours
+                interval_seconds=900,  # 15 minutes (was 6 hours)
             )
             
             # NEW: Trader performance history (daily at 2 AM UTC)
@@ -570,6 +674,77 @@ class TradingOrchestrator:
             func=self._check_ohlcv_health,
             interval_seconds=1800,  # 30 minutes
         )
+
+        # Tail position monitoring (Taleb-style optionality exits) - every 30 minutes
+        if self.tail_position_monitor:
+            self.scheduler.add_periodic_task(
+                task_id="tail_position_monitoring",
+                func=self._check_tail_positions_task,
+                interval_seconds=1800,  # 30 minutes
+            )
+            logger.info("tail_position_monitoring_scheduled")
+
+        # Dynamic recalibration pipeline (Bill Benter concept)
+        if self.recalibration_orchestrator:
+            # Hourly IC check (global)
+            self.scheduler.add_periodic_task(
+                task_id="recalibration_ic_check",
+                func=self._run_ic_check_task,
+                interval_seconds=3600,  # 1 hour
+            )
+            
+            # Daily weight optimization (global)
+            self.scheduler.add_periodic_task(
+                task_id="recalibration_daily",
+                func=self._run_daily_recalibration_task,
+                interval_seconds=86400,  # 24 hours
+            )
+            
+            # Daily category-specific recalibration (runs after global)
+            self.scheduler.add_periodic_task(
+                task_id="recalibration_categories",
+                func=self._run_category_recalibration_task,
+                interval_seconds=86400,  # 24 hours
+            )
+            
+            # Weekly factor retirement check
+            self.scheduler.add_periodic_task(
+                task_id="recalibration_retirement",
+                func=self._run_retirement_check_task,
+                interval_seconds=604800,  # 7 days
+            )
+            
+            logger.info("recalibration_tasks_scheduled")
+
+        # Market Context Service scheduled tasks (tiered calculation)
+        if self.market_context_service:
+            # Tier 1: Top 100 markets (by volume) every 15 minutes
+            self.scheduler.add_periodic_task(
+                task_id="market_context_tier1",
+                func=self._calculate_market_context_tier1_task,
+                interval_seconds=900,  # 15 minutes
+            )
+            
+            # Tier 2: All active markets every 60 minutes
+            self.scheduler.add_periodic_task(
+                task_id="market_context_tier2",
+                func=self._calculate_market_context_tier2_task,
+                interval_seconds=3600,  # 60 minutes
+            )
+            
+            # Daily cleanup of old context records (90 day retention)
+            self.scheduler.add_periodic_task(
+                task_id="market_context_cleanup",
+                func=self._cleanup_market_context_task,
+                interval_seconds=86400,  # 24 hours
+            )
+            
+            logger.info(
+                "market_context_tasks_scheduled",
+                tier1_interval_minutes=15,
+                tier2_interval_minutes=60,
+                cleanup_interval_hours=24,
+            )
 
         logger.info("scheduled_tasks_setup_completed")
 
@@ -610,6 +785,12 @@ class TradingOrchestrator:
                     # Calculate loop duration
                     loop_duration = (datetime.utcnow() - loop_start).total_seconds()
 
+                    # Record heartbeat for container health checks
+                    self.heartbeat.beat(
+                        cycle_duration_seconds=loop_duration,
+                        metadata={"cycle_type": "trading"},
+                    )
+
                     # Log loop completion
                     logger.debug(
                         "trading_loop_iteration_completed",
@@ -628,6 +809,9 @@ class TradingOrchestrator:
                         error=str(e),
                         exc_info=True,
                     )
+                    # Record error in heartbeat
+                    self.heartbeat.record_error(str(e))
+                    
                     await self.event_bus.publish(
                         EventType.ERROR,
                         {"error": str(e), "source": "trading_loop"},
@@ -639,6 +823,10 @@ class TradingOrchestrator:
         finally:
             # Shutdown
             self.running = False
+            
+            # Remove heartbeat file on graceful shutdown
+            self.heartbeat.remove()
+            
             await self.lifecycle.shutdown()
             await self.event_bus.publish(
                 EventType.SYSTEM_STOPPED,
@@ -777,6 +965,10 @@ class TradingOrchestrator:
 
             self.last_signal_generation = datetime.utcnow()
 
+            # Filter orders by resolution path analysis (avoid near-resolution markets)
+            if orders and self.resolution_path_service:
+                orders = await self._filter_orders_by_resolution_path(orders)
+
             if orders:
                 logger.info("orders_planned", count=len(orders))
 
@@ -851,6 +1043,97 @@ class TradingOrchestrator:
     async def _generate_signals_task(self) -> None:
         """Scheduled task for signal generation."""
         await self._generate_signals_and_execute()
+
+    async def _filter_orders_by_resolution_path(self, orders: list) -> list:
+        """Filter orders using resolution path analysis.
+        
+        Removes orders for markets in extreme states (near resolution)
+        or with poor time-to-resolution characteristics.
+        
+        Args:
+            orders: List of planned orders.
+            
+        Returns:
+            Filtered list of orders suitable for execution.
+        """
+        if not self.resolution_path_service:
+            return orders
+        
+        filtered_orders = []
+        
+        for order in orders:
+            try:
+                # Get market info for resolution analysis
+                market_price = 0.5  # Default
+                category = None
+                
+                # Try to get market details
+                with self.database.session() as session:
+                    market_repo = MarketRepository(session)
+                    db_market = market_repo.get(order.market_id)
+                    if db_market:
+                        # Use last known price or default
+                        if hasattr(db_market, 'last_price') and db_market.last_price:
+                            market_price = float(db_market.last_price)
+                        category = db_market.category
+                
+                # Analyze resolution path
+                analysis = self.resolution_path_service.analyze_market(
+                    market_id=order.market_id,
+                    current_price=market_price,
+                    category=category,
+                )
+                
+                if analysis.should_enter:
+                    # Add resolution info to order metadata
+                    if not hasattr(order, 'metadata') or order.metadata is None:
+                        order.metadata = {}
+                    order.metadata['resolution_state'] = analysis.current_state.value
+                    order.metadata['time_to_resolution_hours'] = analysis.time_to_resolution_hours
+                    order.metadata['position_size_multiplier'] = analysis.position_size_multiplier
+                    
+                    # Apply position size adjustment
+                    if analysis.position_size_multiplier < 1.0:
+                        original_quantity = order.quantity
+                        order.quantity = order.quantity * Decimal(str(analysis.position_size_multiplier))
+                        logger.info(
+                            "order_quantity_adjusted_by_resolution_path",
+                            market_id=order.market_id,
+                            original_quantity=str(original_quantity),
+                            adjusted_quantity=str(order.quantity),
+                            multiplier=analysis.position_size_multiplier,
+                            resolution_state=analysis.current_state.value,
+                        )
+                    
+                    filtered_orders.append(order)
+                else:
+                    logger.info(
+                        "order_filtered_by_resolution_path",
+                        market_id=order.market_id,
+                        reason=analysis.reasoning,
+                        resolution_state=analysis.current_state.value,
+                        time_to_resolution_hours=analysis.time_to_resolution_hours,
+                    )
+                    
+            except Exception as e:
+                logger.warning(
+                    "resolution_path_analysis_failed",
+                    market_id=order.market_id,
+                    error=str(e),
+                    including_order=True,
+                )
+                # Include order if analysis fails (fail open for resilience)
+                filtered_orders.append(order)
+        
+        if len(filtered_orders) < len(orders):
+            logger.info(
+                "orders_filtered_by_resolution_path",
+                original_count=len(orders),
+                filtered_count=len(filtered_orders),
+                removed_count=len(orders) - len(filtered_orders),
+            )
+        
+        return filtered_orders
 
     async def _monitor_resolutions(self) -> None:
         """Monitor market resolutions."""
@@ -1096,47 +1379,46 @@ class TradingOrchestrator:
             from polytrader.data.storage.repositories.ohlcv_repository import OHLCVBarRepository
             from datetime import datetime, timedelta
             
-            async with self.database.session() as session:
+            with self.database.session() as session:
                 ohlcv_repo = OHLCVBarRepository(session)
                 
                 # Check for recent OHLCV bars (last 15 minutes)
                 since = datetime.utcnow() - timedelta(minutes=15)
                 
-                # Sample a few markets to check
-                with self.database.session() as market_session:
-                    from polytrader.data.storage.repositories import MarketRepository
-                    market_repo = MarketRepository(market_session)
-                    sample_markets = market_repo.list_open(limit=5)
-                    
-                    if not sample_markets:
-                        logger.warning("ohlcv_health_check_no_markets")
-                        return
-                    
-                    markets_with_recent_data = 0
-                    total_recent_bars = 0
-                    
-                    for market in sample_markets:
-                        recent_bars = ohlcv_repo.get_recent(
-                            market_id=market.id,
-                            since=since,
-                            limit=10
-                        )
-                        if recent_bars:
-                            markets_with_recent_data += 1
-                            total_recent_bars += len(recent_bars)
-                    
-                    if markets_with_recent_data == 0:
-                        logger.warning(
-                            "ohlcv_collection_stalled",
-                            message="No OHLCV bars in last 15 minutes. Check if start_realtime_collection.py is running."
-                        )
-                    else:
-                        logger.info(
-                            "ohlcv_collection_healthy",
-                            markets_with_data=markets_with_recent_data,
-                            total_markets_checked=len(sample_markets),
-                            recent_bars=total_recent_bars
-                        )
+                # Sample a few markets to check (use same session)
+                from polytrader.data.storage.repositories import MarketRepository
+                market_repo = MarketRepository(session)
+                sample_markets = market_repo.list_open(limit=5)
+                
+                if not sample_markets:
+                    logger.warning("ohlcv_health_check_no_markets")
+                    return
+                
+                markets_with_recent_data = 0
+                total_recent_bars = 0
+                
+                for market in sample_markets:
+                    recent_bars = ohlcv_repo.get_recent(
+                        market_id=market.id,
+                        since=since,
+                        limit=10
+                    )
+                    if recent_bars:
+                        markets_with_recent_data += 1
+                        total_recent_bars += len(recent_bars)
+                
+                if markets_with_recent_data == 0:
+                    logger.warning(
+                        "ohlcv_collection_stalled",
+                        message="No OHLCV bars in last 15 minutes. Check if start_realtime_collection.py is running."
+                    )
+                else:
+                    logger.info(
+                        "ohlcv_collection_healthy",
+                        markets_with_data=markets_with_recent_data,
+                        total_markets_checked=len(sample_markets),
+                        recent_bars=total_recent_bars
+                    )
                         
         except Exception as e:
             logger.error("ohlcv_health_check_failed", error=str(e), exc_info=True)
@@ -1151,6 +1433,7 @@ class TradingOrchestrator:
                 execution_service=self.execution_service,
                 database=self.database,
                 account_id="default",
+                lifecycle_manager=self.position_lifecycle_manager,
             )
 
             # Check and protect
@@ -1268,7 +1551,7 @@ class TradingOrchestrator:
             
             logger.info("whale_monitoring_starting")
             
-            async with self.database.session() as session:
+            async with self.database.async_session() as session:
                 monitor = WhalePositionMonitor(session)
                 changes = await monitor.monitor_all_whales(
                     alert_threshold=Decimal(str(self.settings.whale_alert_threshold_usd))
@@ -1308,7 +1591,7 @@ class TradingOrchestrator:
             
             logger.info("trader_profile_update_starting")
             
-            async with self.database.session() as session:
+            async with self.database.async_session() as session:
                 profiler = TraderProfiler(session)
                 updated_count = await profiler.update_all_trader_profiles(lookback_days=90)
                 
@@ -1321,14 +1604,14 @@ class TradingOrchestrator:
             logger.error("trader_profile_update_failed", error=str(e), exc_info=True)
     
     async def _collect_whale_snapshots(self) -> None:
-        """Collect whale position snapshots for historical tracking (scheduled task - every 6 hours)."""
+        """Collect whale position snapshots for real-time tracking (scheduled task - every 15 minutes)."""
         try:
             from polytrader.analytics.factors.whale_position_monitor import WhalePositionMonitor
             from polytrader.data.polymarket.data_client import DataClient
             
             logger.info("whale_snapshot_collection_starting")
             
-            async with self.database.session() as session:
+            async with self.database.async_session() as session:
                 data_client = DataClient()
                 monitor = WhalePositionMonitor(session, data_client)
                 
@@ -1355,7 +1638,7 @@ class TradingOrchestrator:
             
             logger.info("trader_performance_history_starting")
             
-            async with self.database.session() as session:
+            async with self.database.async_session() as session:
                 ranker = PerformanceRanker(session)
                 
                 # Calculate rankings and save history
@@ -1369,6 +1652,309 @@ class TradingOrchestrator:
                 
         except Exception as e:
             logger.error("trader_performance_history_failed", error=str(e), exc_info=True)
+
+    async def _check_tail_positions_task(self) -> None:
+        """Scheduled task for tail position monitoring (Taleb-style optionality exits).
+        
+        This implements Taleb/Spitznagel's principle:
+        - NO price-based exits (stop-loss defeats the purpose of tail positions)
+        - Exit based on optionality exhaustion
+        - Monitor portfolio-level theta bleed
+        """
+        if not self.tail_position_monitor:
+            return
+        
+        try:
+            logger.info("tail_position_check_starting")
+            
+            # Get account equity for bleed calculations
+            try:
+                account = self.account_service.get_account("default")
+                total_capital = float(account.equity)
+            except Exception as e:
+                logger.warning("failed_to_get_account_equity", error=str(e), using_default=True)
+                total_capital = 10000.0  # Fallback
+            
+            # Run the check
+            status = await self.tail_position_monitor.check_tail_positions(
+                total_capital=total_capital
+            )
+            
+            # Log high-priority exit triggers
+            for trigger in status.exit_triggers:
+                if trigger.urgency == "HIGH":
+                    logger.warning(
+                        "tail_position_exit_recommended",
+                        market_id=trigger.market_id,
+                        exit_reason=trigger.exit_reason,
+                        trigger_type=trigger.trigger_type,
+                        optionality_theta_ratio=trigger.optionality_theta_ratio,
+                        days_to_resolution=trigger.days_to_resolution,
+                    )
+            
+            # Log bleed alerts
+            if status.bleed_alert:
+                logger.warning(
+                    "tail_portfolio_bleed_alert",
+                    daily_bleed_pct=f"{status.daily_bleed_pct:.4%}",
+                    message=status.bleed_alert_message,
+                    positions_affected=status.total_tail_positions,
+                )
+            
+            logger.info(
+                "tail_position_check_completed",
+                total_positions=status.total_tail_positions,
+                positions_to_exit=status.positions_to_exit,
+                daily_bleed_pct=f"{status.daily_bleed_pct:.4%}",
+            )
+            
+        except Exception as e:
+            logger.error("tail_position_check_failed", error=str(e), exc_info=True)
+
+    # =========================================================================
+    # RECALIBRATION TASKS (Bill Benter Dynamic Recalibration)
+    # =========================================================================
+
+    async def _run_ic_check_task(self) -> None:
+        """Scheduled task for hourly IC check (recalibration pipeline).
+        
+        Monitors factor IC performance and triggers weight adjustments
+        when drift exceeds threshold.
+        """
+        if not self.recalibration_orchestrator:
+            return
+        
+        try:
+            logger.info("recalibration_ic_check_starting")
+            
+            event = await self.recalibration_orchestrator.run_hourly_ic_check()
+            
+            if event.changes_made:
+                logger.info(
+                    "recalibration_ic_check_changes",
+                    changes=event.changes_made,
+                )
+            
+            # Publish event if significant drift detected
+            if event.details.get("should_update_weights"):
+                await self.event_bus.publish(
+                    EventType.ANOMALY_DETECTED,
+                    data={
+                        "type": "ic_drift_detected",
+                        "drift": event.details.get("ic_drift", {}),
+                        "update_reason": event.details.get("update_reason"),
+                    },
+                    source="recalibration_orchestrator",
+                )
+            
+            logger.info(
+                "recalibration_ic_check_completed",
+                success=event.success,
+            )
+            
+        except Exception as e:
+            logger.error("recalibration_ic_check_failed", error=str(e), exc_info=True)
+
+    async def _run_daily_recalibration_task(self) -> None:
+        """Scheduled task for daily recalibration (weight optimization).
+        
+        Runs full IC analysis and optimizes factor weights.
+        """
+        if not self.recalibration_orchestrator:
+            return
+        
+        try:
+            logger.info("recalibration_daily_starting")
+            
+            event = await self.recalibration_orchestrator.run_daily_recalibration()
+            
+            if event.changes_made:
+                logger.info(
+                    "recalibration_daily_changes",
+                    changes=event.changes_made,
+                )
+                
+                # Publish event for weight updates
+                await self.event_bus.publish(
+                    EventType.SIGNAL_GENERATED,
+                    data={
+                        "type": "factor_weights_updated",
+                        "new_weights": event.details.get("optimized_weights", {}),
+                        "recent_ics": event.details.get("recent_ics", {}),
+                    },
+                    source="recalibration_orchestrator",
+                )
+            
+            logger.info(
+                "recalibration_daily_completed",
+                success=event.success,
+            )
+            
+        except Exception as e:
+            logger.error("recalibration_daily_failed", error=str(e), exc_info=True)
+
+    async def _run_retirement_check_task(self) -> None:
+        """Scheduled task for weekly factor retirement check.
+        
+        Retires factors with consistently low IC.
+        """
+        if not self.recalibration_orchestrator:
+            return
+        
+        try:
+            logger.info("recalibration_retirement_check_starting")
+            
+            event = await self.recalibration_orchestrator.run_weekly_retirement_check()
+            
+            if event.changes_made:
+                logger.warning(
+                    "recalibration_factor_retirement",
+                    changes=event.changes_made,
+                )
+                
+                # Publish event for factor retirement
+                await self.event_bus.publish(
+                    EventType.ANOMALY_DETECTED,
+                    data={
+                        "type": "factor_retirement",
+                        "retired_factors": event.details.get("retired_this_check", []),
+                        "at_risk_factors": event.details.get("at_risk_factors", []),
+                    },
+                    source="recalibration_orchestrator",
+                )
+            
+            logger.info(
+                "recalibration_retirement_check_completed",
+                success=event.success,
+            )
+            
+        except Exception as e:
+            logger.error("recalibration_retirement_check_failed", error=str(e), exc_info=True)
+
+    async def _run_category_recalibration_task(self) -> None:
+        """Scheduled task for category-specific recalibration.
+        
+        Runs IC analysis and weight optimization for each market category
+        (crypto, politics, sports, etc.) separately.
+        """
+        if not self.recalibration_orchestrator:
+            return
+        
+        try:
+            logger.info("recalibration_category_starting")
+            
+            results = await self.recalibration_orchestrator.run_all_category_recalibration()
+            
+            # Aggregate results
+            categories_updated = []
+            for category, event in results.items():
+                if event.changes_made:
+                    categories_updated.append(category)
+                    logger.info(
+                        "category_weights_updated",
+                        category=category,
+                        changes=event.changes_made,
+                    )
+            
+            if categories_updated:
+                # Publish event for category weight updates
+                await self.event_bus.publish(
+                    EventType.SIGNAL_GENERATED,
+                    data={
+                        "type": "category_weights_updated",
+                        "categories_updated": categories_updated,
+                        "all_weights": self.recalibration_orchestrator.get_all_category_weights(),
+                    },
+                    source="recalibration_orchestrator",
+                )
+            
+            logger.info(
+                "recalibration_category_completed",
+                total_categories=len(results),
+                categories_updated=len(categories_updated),
+            )
+            
+        except Exception as e:
+            logger.error("recalibration_category_failed", error=str(e), exc_info=True)
+
+    # =========================================
+    # Market Context Service Scheduled Tasks
+    # =========================================
+
+    async def _calculate_market_context_tier1_task(self) -> None:
+        """Scheduled task for Tier 1 market context calculation (every 15 min).
+        
+        Calculates unified context (factors + metrics + exploitability) for top 100 markets by volume.
+        """
+        if not self.market_context_service:
+            return
+        
+        try:
+            # Ensure service is initialized
+            if not self.market_context_service.is_initialized():
+                await self.market_context_service.initialize()
+            
+            logger.debug("market_context_tier1_calculation_starting")
+            
+            count = await self.market_context_service.calculate_tier1_markets()
+            
+            logger.info(
+                "market_context_tier1_calculation_completed",
+                markets_processed=count,
+            )
+            
+        except Exception as e:
+            logger.error("market_context_tier1_calculation_failed", error=str(e), exc_info=True)
+
+    async def _calculate_market_context_tier2_task(self) -> None:
+        """Scheduled task for Tier 2 market context calculation (every 60 min).
+        
+        Calculates unified context for all active markets.
+        """
+        if not self.market_context_service:
+            return
+        
+        try:
+            # Ensure service is initialized
+            if not self.market_context_service.is_initialized():
+                await self.market_context_service.initialize()
+            
+            logger.debug("market_context_tier2_calculation_starting")
+            
+            count = await self.market_context_service.calculate_tier2_markets()
+            
+            logger.info(
+                "market_context_tier2_calculation_completed",
+                markets_processed=count,
+            )
+            
+        except Exception as e:
+            logger.error("market_context_tier2_calculation_failed", error=str(e), exc_info=True)
+
+    async def _cleanup_market_context_task(self) -> None:
+        """Scheduled task for daily cleanup of old market context records.
+        
+        Removes context records older than 90 days to manage database size.
+        """
+        if not self.market_context_service:
+            return
+        
+        try:
+            logger.debug("market_context_cleanup_starting")
+            
+            # Default retention of 90 days
+            retention_days = getattr(self.settings, 'market_context_retention_days', 90)
+            
+            count = await self.market_context_service.cleanup_old_records(retention_days)
+            
+            logger.info(
+                "market_context_cleanup_completed",
+                records_deleted=count,
+                retention_days=retention_days,
+            )
+            
+        except Exception as e:
+            logger.error("market_context_cleanup_failed", error=str(e), exc_info=True)
 
     async def stop(self) -> None:
         """Stop the orchestrator."""

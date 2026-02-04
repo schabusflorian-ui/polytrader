@@ -67,25 +67,16 @@ class UMASignalGenerator:
         if risk_assessment.dispute_probability >= self.high_risk_threshold:
             if current_position and current_position > 0:
                 # Reduce position
-                signal = Signal(
-                    signal_id=f"uma_pre_dispute_{market_id}_{outcome_id}_{datetime.utcnow().timestamp()}",
-                    market_id=market_id,
+                signal = Signal(                    market_id=market_id,
                     outcome_id=outcome_id,
-                    direction=SignalDirection.SELL,
-                    confidence=risk_assessment.dispute_probability,
+                    direction=SignalDirection.SHORT,
                     strength=risk_assessment.dispute_probability,
-                    strategy_name="uma_pre_dispute_risk",
-                    timestamp=datetime.utcnow(),
-                    reasoning=[
-                        f"High dispute probability: {risk_assessment.dispute_probability:.1%}",
-                        f"Risk factors: {', '.join(risk_assessment.risk_factors)}",
-                        "Reducing position to limit resolution risk",
-                    ],
-                    metadata={
-                        "dispute_probability": risk_assessment.dispute_probability,
-                        "ambiguity_score": risk_assessment.ambiguity_score,
-                        "controversy_level": risk_assessment.controversy_level,
-                        "risk_factors": risk_assessment.risk_factors,
+                    source="uma_pre_dispute_risk",
+                    timestamp=datetime.utcnow(),                    metadata={
+                        "dispute_probability": str(risk_assessment.dispute_probability),
+                        "ambiguity_score": str(risk_assessment.ambiguity_score),
+                        "controversy_level": str(risk_assessment.controversy_level),
+                        "risk_factors": ",".join(risk_assessment.risk_factors),
                     },
                 )
                 signals.append(signal)
@@ -145,7 +136,6 @@ class UMASignalGenerator:
             logger.debug(
                 "uma_dispute_low_confidence",
                 dispute_id=dispute.dispute_id,
-                confidence=prediction.confidence,
             )
             return signals
 
@@ -183,29 +173,18 @@ class UMASignalGenerator:
         if abs(edge) >= 0.10:  # 10% edge
             direction = SignalDirection.LONG if edge > 0 else SignalDirection.SHORT
 
-            signal = Signal(
-                signal_id=f"uma_dispute_{dispute.dispute_id}_{outcome_id}_{datetime.utcnow().timestamp()}",
-                market_id=dispute.market_id,
+            signal = Signal(                market_id=dispute.market_id,
                 outcome_id=outcome_id,
                 direction=direction,
-                confidence=prediction.confidence,
                 strength=min(abs(edge), 1.0),
-                strategy_name="uma_dispute_arbitrage",
-                timestamp=datetime.utcnow(),
-                reasoning=[
-                    f"Dispute outcome prediction: {predicted_prob:.1%}",
-                    f"Current price: {current_price:.2%}",
-                    f"Edge: {edge:+.1%}",
-                    f"Revealed votes: {prediction.revealed_vote_ratio:.1%}",
-                    *prediction.key_factors,
-                ],
-                metadata={
+                source="uma_dispute_arbitrage",
+                timestamp=datetime.utcnow(),                metadata={
                     "dispute_id": dispute.dispute_id,
-                    "predicted_probability": predicted_prob,
-                    "current_price": float(current_price),
-                    "edge": edge,
-                    "confidence": prediction.confidence,
-                    "revealed_vote_ratio": prediction.revealed_vote_ratio,
+                    "predicted_probability": str(predicted_prob),
+                    "current_price": str(float(current_price)),
+                    "edge": str(edge),
+                    "confidence": str(prediction.confidence),
+                    "revealed_vote_ratio": str(prediction.revealed_vote_ratio),
                 },
             )
             signals.append(signal)
@@ -217,7 +196,6 @@ class UMASignalGenerator:
                 outcome_id=outcome_id,
                 direction=direction.value,
                 edge=edge,
-                confidence=prediction.confidence,
             )
 
         return signals

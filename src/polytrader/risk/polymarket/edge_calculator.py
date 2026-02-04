@@ -61,11 +61,12 @@ class EdgeCalculator:
     This is the foundation for proper Kelly bet sizing.
     """
 
-    def __init__(self, min_edge_threshold: float = 0.05):
+    def __init__(self, min_edge_threshold: float = 5.0):
         """Initialize edge calculator.
         
         Args:
-            min_edge_threshold: Minimum edge percentage to consider a value bet (default 5%).
+            min_edge_threshold: Minimum edge percentage to consider a value bet.
+                Pass as percent (5.0 = 5%, not 0.05). Default is 5%.
         """
         self.min_edge_threshold = min_edge_threshold
 
@@ -122,7 +123,8 @@ class EdgeCalculator:
             edge_percentage = float('inf') if edge > 0 else float('-inf')
 
         # Check if this is a value bet
-        threshold = min_edge_threshold or self.min_edge_threshold
+        # threshold is in percent form (5.0 = 5%), edge_percentage is also in percent form (5.0 = 5%)
+        threshold = min_edge_threshold if min_edge_threshold is not None else self.min_edge_threshold
         is_value_bet = expected_value > 0 and abs(edge_percentage) >= threshold
 
         # Zero edge detection and warning

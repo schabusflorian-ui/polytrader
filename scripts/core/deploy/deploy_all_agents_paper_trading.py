@@ -38,6 +38,11 @@ from polytrader.data.polymarket.gamma_client import GammaClient
 from polytrader.data.storage.repositories.market_repository import MarketRepository
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext, RiskLimits
+from polytrader.risk.polymarket.clv_service import CLVService, get_clv_service, EdgeValidationStatus
+from polytrader.risk.polymarket.kelly.config import KellyConfig
+from polytrader.risk.polymarket.kelly.engine import KellyBetSizingEngine
+from polytrader.risk.polymarket.risk_manager import PolymarketRiskManager
+from polytrader.execution.polymarket.resolution_monitor import ResolutionMonitor
 import sqlalchemy as sa
 
 setup_logging()
@@ -47,20 +52,59 @@ logger = get_logger(__name__)
 DEBUG_SIGNALS = False
 
 
+def _minimal_factor_scores(whale_activity: Optional[dict] = None):
+    """Build minimal factor scores for strategy context.
+    When whale_activity is present, use it; otherwise use zeros so factor-dependent
+    strategies run instead of returning 'Factor scores not available'.
+    """
+    from dataclasses import dataclass
+
+    @dataclass
+    class MinimalFactorScores:
+        """Minimal factor scores for Agent 04 / factor-based strategies."""
+        smart_money_factor: float = 0.0
+        whale_activity_factor: float = 0.0
+        composite_score: float = 0.0
+        flow_imbalance_factor: float = 0.0
+        liquidity_factor: float = 0.0
+        quality_factor: float = 0.0
+        momentum_factor: float = 0.0
+
+    if whale_activity:
+        return MinimalFactorScores(
+            smart_money_factor=whale_activity.get("consensus_strength", 0.0),
+            whale_activity_factor=min(whale_activity.get("total_size", 0.0) / 100000.0, 1.0),
+            composite_score=whale_activity.get("consensus_strength", 0.0) * 0.8,
+            flow_imbalance_factor=0.0,
+            liquidity_factor=0.5,
+            quality_factor=0.5,
+            momentum_factor=0.0,
+        )
+    return MinimalFactorScores()
+
+
 class PaperTradingOrchestrator:
-    """Orchestrates paper trading across all agent strategies."""
+    """Orchestrates paper trading across all agent strategies.
     
-    def __init__(self, initial_capital: Decimal = Decimal("10000")):
+    Full integration includes:
+    - Kelly bet sizing engine for position sizing
+    - CLV tracking for edge validation
+    - Resolution monitoring for closing line updates
+    """
+    
+    def __init__(self, initial_capital: Decimal = Decimal("10000"), enable_kelly: bool = True):
         """Initialize orchestrator.
         
         Args:
             initial_capital: Starting capital per agent in USD
+            enable_kelly: Enable Kelly bet sizing and CLV tracking (recommended)
         """
         self.initial_capital = initial_capital
         self.database = get_database()
         self.gamma_client = GammaClient()
         self.registry = get_default_registry()
         self.whale_manager = None  # Optional; if set, whale data is loaded for Agents 02/04
+        self.enable_kelly = enable_kelly
 
         # Track agent portfolios
         self.agent_portfolios = {}
@@ -70,6 +114,56 @@ class PaperTradingOrchestrator:
         # Performance metrics
         self.start_time = datetime.now()
         self.cycle_count = 0
+        
+        # Initialize CLV service (shared across all agents)
+        self.clv_service = get_clv_service()
+        
+        # Initialize Kelly engine and risk manager if enabled
+        self.kelly_engine = None
+        self.risk_manager = None
+        self.resolution_monitor = None
+        
+        if enable_kelly:
+            try:
+                # Create Kelly config with conservative settings for paper trading
+                kelly_config = KellyConfig(
+                    base_fraction=0.25,  # Conservative quarter Kelly
+                    min_edge_threshold=0.02,
+                    max_bet_fraction=0.05,
+                    use_enhanced_edge=True,
+                    use_conservative_edge=True,
+                )
+                
+                # Create risk manager
+                self.risk_manager = PolymarketRiskManager(
+                    database=self.database,
+                )
+                
+                # Create Kelly engine with CLV tracking
+                self.kelly_engine = KellyBetSizingEngine(
+                    config=kelly_config,
+                    risk_manager=self.risk_manager,
+                    database=self.database,
+                )
+                
+                # Create resolution monitor (for closing line updates)
+                self.resolution_monitor = ResolutionMonitor(
+                    database=self.database,
+                    gamma_client=self.gamma_client,
+                    kelly_engine=self.kelly_engine,
+                )
+                
+                logger.info("kelly_engine_initialized", base_fraction=kelly_config.base_fraction)
+            except Exception as e:
+                logger.warning(
+                    "kelly_engine_init_failed",
+                    error=str(e),
+                    continuing_without_kelly=True,
+                )
+                self.enable_kelly = False
+        
+        # Track markets with open positions (for resolution monitoring)
+        self._markets_with_positions: set[str] = set()
 
         # Per-cycle signal-generation diagnostics (reset each cycle, printed at end)
         self._cycle_diagnostics = {
@@ -221,6 +315,20 @@ class PaperTradingOrchestrator:
         
         # Print signal-generation health (potential issues we've had: missing outcomes, no signals)
         self._print_signal_generation_health()
+        
+        # Check for market resolutions (update CLV with closing prices)
+        if self.enable_kelly and self.resolution_monitor and self._markets_with_positions:
+            try:
+                resolved_count = await asyncio.to_thread(
+                    self.resolution_monitor.monitor_resolutions,
+                    list(self._markets_with_positions)
+                )
+                if resolved_count > 0:
+                    print(f"\n🎯 {resolved_count} markets resolved - CLV updated")
+                    # Remove resolved markets from tracking
+                    # (resolution_monitor removes positions internally)
+            except Exception as e:
+                logger.debug("resolution_monitoring_error", error=str(e))
         
         # Print cycle summary
         cycle_duration = (datetime.now() - cycle_start).total_seconds()
@@ -437,26 +545,11 @@ class PaperTradingOrchestrator:
                             max_drawdown=Decimal("0.15"),  # 15% max drawdown
                         )
                         
-                        # Create minimal factor_scores for information edge strategies (Agent 04)
-                        factor_scores = None
+                        # Always provide minimal factor_scores so factor-dependent strategies run
+                        # (otherwise they return "Factor scores not available")
                         whale_act = getattr(market_data, "whale_activity", None)
-                        if whale_act:
-                            # Create a minimal factor scores object with whale data
-                            from dataclasses import dataclass, field
-                            
-                            @dataclass
-                            class MinimalFactorScores:
-                                """Minimal factor scores with whale data for Agent 04 strategies."""
-                                smart_money_factor: float = 0.0
-                                whale_activity_factor: float = 0.0
-                                composite_score: float = 0.0
-                                
-                            factor_scores = MinimalFactorScores(
-                                smart_money_factor=whale_act.get("consensus_strength", 0.0),
-                                whale_activity_factor=min(whale_act.get("total_size", 0.0) / 100000.0, 1.0),  # Normalize to 0-1
-                                composite_score=whale_act.get("consensus_strength", 0.0) * 0.8,  # Weighted score
-                            )
-                        
+                        factor_scores = _minimal_factor_scores(whale_act)
+
                         # Set market_data.factors for strategies that read it (e.g. whale_following_enhanced)
                         market_data.factors = factor_scores
                         
@@ -508,13 +601,57 @@ class PaperTradingOrchestrator:
                                     continue
                                 signals_this_cycle += 1
                                 agent['signals_generated'] += 1
-                                self.agent_signals[agent_num].append({
+                                
+                                # Record signal for tracking
+                                signal_record = {
                                     'strategy': metadata.name,
                                     'market_id': market_id,
+                                    'outcome_id': sig.outcome_id if hasattr(sig, 'outcome_id') else None,
                                     'signal': sig.direction.name,
                                     'confidence': result.confidence,
                                     'timestamp': datetime.now(),
-                                })
+                                    'entry_price': None,
+                                }
+                                
+                                # Get entry price from outcome
+                                if mock_market.outcomes:
+                                    for outcome in mock_market.outcomes:
+                                        if isinstance(outcome, dict):
+                                            outcome_id = outcome.get('id')
+                                            price = outcome.get('price', 0.5)
+                                        else:
+                                            outcome_id = getattr(outcome, 'id', None)
+                                            price = float(getattr(outcome, 'price', Decimal('0.5')))
+                                        if sig.outcome_id and str(outcome_id) == str(sig.outcome_id):
+                                            signal_record['entry_price'] = price
+                                            signal_record['outcome_id'] = str(outcome_id)
+                                            break
+                                    # Fallback to first outcome
+                                    if signal_record['entry_price'] is None and mock_market.outcomes:
+                                        first = mock_market.outcomes[0]
+                                        if isinstance(first, dict):
+                                            signal_record['entry_price'] = first.get('price', 0.5)
+                                            signal_record['outcome_id'] = str(first.get('id', ''))
+                                        else:
+                                            signal_record['entry_price'] = float(getattr(first, 'price', Decimal('0.5')))
+                                            signal_record['outcome_id'] = str(getattr(first, 'id', ''))
+                                
+                                self.agent_signals[agent_num].append(signal_record)
+                                
+                                # Record CLV entry (track for closing line value)
+                                if self.enable_kelly and self.kelly_engine and signal_record['entry_price']:
+                                    try:
+                                        bet_id = f"{market_id}_{signal_record['outcome_id']}"
+                                        self.kelly_engine.clv_tracker.record_entry(
+                                            bet_id=bet_id,
+                                            entry_price=Decimal(str(signal_record['entry_price'])),
+                                            strategy_name=metadata.name,
+                                        )
+                                        # Track market for resolution monitoring
+                                        self._markets_with_positions.add(market_id)
+                                    except Exception as clv_err:
+                                        logger.debug("clv_entry_record_failed", error=str(clv_err))
+                                
                                 print(f"   📶 {metadata.name[:30]:30} | {question[:40]:40} | {sig.direction.name:4} | {result.confidence:.2f}")
                     
                     except Exception as e:
@@ -547,6 +684,51 @@ class PaperTradingOrchestrator:
                 print(f"      - {msg[:80]}")
         if d["strategy_invocations"] > 0 and d["result_with_signals"] == 0 and d["result_none"] == 0:
             print(f"   ℹ️  All results had empty signals (strategies ran but found no opportunities)")
+    
+    def _print_clv_summary(self):
+        """Print CLV tracking summary."""
+        print(f"\n📈 CLV Tracking Summary:")
+        
+        # Get CLV stats from Kelly engine's CLV tracker
+        if not self.kelly_engine or not self.kelly_engine.clv_tracker:
+            print("   ℹ️  CLV tracking not initialized")
+            return
+        
+        clv_tracker = self.kelly_engine.clv_tracker
+        
+        # Count tracked bets by strategy
+        strategy_counts = {}
+        for bet_id, metrics in clv_tracker._bet_clv.items():
+            # We don't have strategy name in CLVMetrics, so count by bet
+            strategy_counts['all'] = strategy_counts.get('all', 0) + 1
+        
+        # Get strategy-level CLV
+        strategy_clv = clv_tracker._strategy_clv
+        
+        if not strategy_clv:
+            print(f"   ℹ️  {strategy_counts.get('all', 0)} bets tracked, awaiting closing prices for CLV")
+            return
+        
+        print(f"   {'Strategy':<30} {'Avg CLV':>10} {'Samples':>10}")
+        print(f"   {'-'*50}")
+        
+        for strategy_name, clv_list in sorted(strategy_clv.items()):
+            if clv_list:
+                avg_clv = sum(clv_list) / len(clv_list)
+                print(f"   {strategy_name[:30]:<30} {avg_clv:>9.2%} {len(clv_list):>10}")
+        
+        # Use global CLV service for validation status
+        try:
+            for strategy_name in strategy_clv.keys():
+                has_edge, status, explanation = self.clv_service.validate_strategy_edge(strategy_name)
+                if status == EdgeValidationStatus.VALIDATED:
+                    print(f"   ✅ {strategy_name}: VALIDATED EDGE")
+                elif status == EdgeValidationStatus.PROMISING:
+                    print(f"   📊 {strategy_name}: Promising (need more samples)")
+                elif status == EdgeValidationStatus.DEGRADING:
+                    print(f"   ⚠️  {strategy_name}: Edge degrading")
+        except Exception as e:
+            logger.debug("clv_validation_error", error=str(e))
     
     def print_summary(self):
         """Print overall performance summary."""
@@ -599,6 +781,10 @@ class PaperTradingOrchestrator:
         
         if not all_signals:
             print("  ℹ️  No signals generated yet")
+        
+        # Print CLV summary if Kelly enabled
+        if self.enable_kelly and self.kelly_engine:
+            self._print_clv_summary()
 
 
 async def main():

@@ -21,7 +21,11 @@ logger = get_logger(__name__)
 
 
 class DatabaseRecorder:
-    """Database recorder for Agent 01 backtest results."""
+    """Database recorder for Agent 01 backtest results.
+    
+    Uses context managers for proper session lifecycle management.
+    Each operation gets a fresh session that is automatically closed.
+    """
 
     def __init__(self, database: Optional[Database] = None):
         """Initialize database recorder.
@@ -30,13 +34,6 @@ class DatabaseRecorder:
             database: Database instance. If None, uses get_database().
         """
         self.database = database or get_database()
-        self._session = None
-    
-    def _get_session(self):
-        """Get database session."""
-        if self._session is None:
-            self._session = self.database.get_session()
-        return self._session
     
     def save_backtest_result(
         self,
@@ -78,40 +75,43 @@ class DatabaseRecorder:
         Returns:
             Created BacktestResultModel.
         """
-        session = self._get_session()
-        repo = BacktestResultRepository(session)
-        
-        try:
-            result = repo.save_result(
-                agent_name="agent_01_value",
-                strategy_name=strategy_name,
-                start_date=start_date,
-                end_date=end_date,
-                metrics=metrics,
-                parameters=parameters,
-                validation=validation,
-                factor_analysis=factor_analysis,
-                regime_analysis=regime_analysis,
-                category_analysis=category_analysis,
-                execution_analysis=execution_analysis,
-                learnings=learnings,
-                recommendations=recommendations,
-                warnings=warnings,
-                trades=trades,
-                notes=notes,
-            )
+        with self.database.session() as session:
+            repo = BacktestResultRepository(session)
             
-            logger.info(
-                "backtest_result_saved",
-                run_id=str(result.run_id),
-                strategy=strategy_name,
-                sharpe=float(result.sharpe_ratio) if result.sharpe_ratio else None,
-            )
-            
-            return result
-        except Exception as e:
-            logger.error("failed_to_save_backtest_result", error=str(e), exc_info=True)
-            raise
+            try:
+                result = repo.save_result(
+                    agent_name="agent_01_value",
+                    strategy_name=strategy_name,
+                    start_date=start_date,
+                    end_date=end_date,
+                    metrics=metrics,
+                    parameters=parameters,
+                    validation=validation,
+                    factor_analysis=factor_analysis,
+                    regime_analysis=regime_analysis,
+                    category_analysis=category_analysis,
+                    execution_analysis=execution_analysis,
+                    learnings=learnings,
+                    recommendations=recommendations,
+                    warnings=warnings,
+                    trades=trades,
+                    notes=notes,
+                )
+                
+                session.commit()
+                
+                logger.info(
+                    "backtest_result_saved",
+                    run_id=str(result.run_id),
+                    strategy=strategy_name,
+                    sharpe=float(result.sharpe_ratio) if result.sharpe_ratio else None,
+                )
+                
+                return result
+            except Exception as e:
+                session.rollback()
+                logger.error("failed_to_save_backtest_result", error=str(e), exc_info=True)
+                raise
     
     def query_recent_results(
         self,
@@ -129,15 +129,15 @@ class DatabaseRecorder:
         Returns:
             List of BacktestResultModel.
         """
-        session = self._get_session()
-        repo = BacktestResultRepository(session)
-        
-        since = datetime.utcnow() - timedelta(days=days)
-        
-        if strategy_name:
-            return repo.get_by_strategy(strategy_name, agent_name="agent_01_value", limit=limit)
-        else:
-            return repo.get_by_agent("agent_01_value", limit=limit, since=since)
+        with self.database.session() as session:
+            repo = BacktestResultRepository(session)
+            
+            since = datetime.utcnow() - timedelta(days=days)
+            
+            if strategy_name:
+                return repo.get_by_strategy(strategy_name, agent_name="agent_01_value", limit=limit)
+            else:
+                return repo.get_by_agent("agent_01_value", limit=limit, since=since)
     
     def get_parameter_history(
         self,
@@ -247,16 +247,16 @@ class DatabaseRecorder:
         Returns:
             List of BacktestResultModel sorted by metric.
         """
-        session = self._get_session()
-        repo = BacktestResultRepository(session)
-        
-        return repo.get_best_results(
-            agent_name="agent_01_value",
-            strategy_name=strategy_name,
-            metric=metric,
-            min_trades=min_trades,
-            limit=limit,
-        )
+        with self.database.session() as session:
+            repo = BacktestResultRepository(session)
+            
+            return repo.get_best_results(
+                agent_name="agent_01_value",
+                strategy_name=strategy_name,
+                metric=metric,
+                min_trades=min_trades,
+                limit=limit,
+            )
     
     def get_recent_with_learnings(
         self,
@@ -270,13 +270,7 @@ class DatabaseRecorder:
         Returns:
             List of BacktestResultModel with learnings.
         """
-        session = self._get_session()
-        repo = BacktestResultRepository(session)
-        
-        return repo.get_recent_with_learnings("agent_01_value", days=days)
-    
-    def close(self):
-        """Close database session."""
-        if self._session:
-            self._session.close()
-            self._session = None
+        with self.database.session() as session:
+            repo = BacktestResultRepository(session)
+            
+            return repo.get_recent_with_learnings("agent_01_value", days=days)

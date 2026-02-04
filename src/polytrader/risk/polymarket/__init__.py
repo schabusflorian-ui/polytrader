@@ -18,6 +18,19 @@ from polytrader.risk.polymarket.edge_calculator import EdgeCalculator as BaseEdg
 from polytrader.risk.polymarket.enhanced_edge_calculator import EnhancedEdgeCalculator
 from polytrader.risk.polymarket.edge_estimation_models import EdgeEstimate, EdgeContext, CalibratedEdge
 from polytrader.risk.polymarket.dynamic_limits import DynamicLimitAdjuster, MarketRegime, RegimeDetector
+# CLV-based edge validation (recommended approach)
+from polytrader.risk.polymarket.clv_service import (
+    CLVService,
+    CLVStatistics,
+    EdgeValidationStatus,
+    get_clv_service,
+)
+from polytrader.risk.polymarket.edge_types import (
+    EdgeType,
+    get_edge_type,
+    get_strategies_by_edge_type,
+    register_strategy_edge_type,
+)
 
 # Export EnhancedEdgeCalculator as default EdgeCalculator
 EdgeCalculator = EnhancedEdgeCalculator
@@ -70,6 +83,7 @@ def __getattr__(name: str):
 
 __all__ = [
     "PolymarketRiskManager",
+    # Edge calculators (legacy - kept for backward compatibility)
     "EdgeCalculator",  # Now points to EnhancedEdgeCalculator
     "BaseEdgeCalculator",  # Original simple calculator
     "EnhancedEdgeCalculator",
@@ -77,17 +91,31 @@ __all__ = [
     "EdgeEstimate",
     "EdgeContext",
     "CalibratedEdge",
+    # CLV-based edge validation (RECOMMENDED approach)
+    "CLVService",
+    "CLVStatistics",
+    "EdgeValidationStatus",
+    "get_clv_service",
+    # Edge type classification
+    "EdgeType",
+    "get_edge_type",
+    "get_strategies_by_edge_type",
+    "register_strategy_edge_type",
+    # Tail risk
     "TailRiskCalculator",
     "TailRiskMetrics",
+    # Risk policy
     "RiskPolicy",
     "RiskPolicyManager",
     "RiskEnforcer",
     "LimitSeverity",
     "RiskLimitSet",
+    # Performance
     "PerformanceAttributor",
     "PerformanceMetrics",
     "RiskBudgetManager",
     "StrategyRiskBudget",
+    # Regime and limits
     "DynamicLimitAdjuster",
     "MarketRegime",
     "RegimeDetector",

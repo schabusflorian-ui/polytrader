@@ -136,9 +136,10 @@ class WebSocketClient:
         # Polymarket WebSocket subscription format
         # According to docs: send subscription message with assets_ids array
         # The message should be sent after connecting to /ws/market
+        # Polymarket WebSocket: use "operation" for dynamic subscriptions
+        # Format: {"operation": "subscribe", "assets_ids": [...]}
         message = {
-            "type": "subscribe",
-            "channel": "market",
+            "operation": "subscribe",
             "assets_ids": [outcome_id],  # Use clobTokenId (outcome_id) in assets_ids
         }
 
