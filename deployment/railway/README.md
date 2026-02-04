@@ -64,6 +64,7 @@ The first service (from your repo) will be the API:
    ```
    bash scripts/railway/start-collection.sh
    ```
+   This runs collection with **capped limits** (500 OHLCV, 500 orderbook). Do **not** use `--all` in production (see [OHLCV_ORDERBOOK_ZERO_ROOT_CAUSE.md](../../docs/OHLCV_ORDERBOOK_ZERO_ROOT_CAUSE.md)).
 4. Go to **"Variables"** → **"Add Reference"** → select PostgreSQL `DATABASE_URL`
 5. Add variables:
    - `PYTHONPATH` = `/app/src`
@@ -121,6 +122,15 @@ Railway Project
     ├── Polymarket Subgraph: OI, whale positions, trades
     └── Alchemy: Polygon RPC/WebSocket for real-time
 ```
+
+## Troubleshooting: OHLCV / orderbook stay at 0
+
+If the collection service runs but **orderbook_snapshots** and **ohlcv_bars** remain 0:
+
+1. **Schema**: Bootstrap must include `volume_24h` on `markets`. Each deploy runs `bootstrap-database.py`, which now adds missing columns. If you deployed before the schema update, redeploy the collection service so bootstrap runs again.
+2. **Start command**: Use `bash scripts/railway/start-collection.sh` (or the Procfile `collection` line). Do **not** use `--all`.
+3. **Discovery**: Market discovery runs in the same process and must succeed first so `markets` and `outcomes` are populated. Check collection logs for `market_discovery_complete` or `market_discovery_error`.
+4. **Full checklist**: See [docs/OHLCV_ORDERBOOK_ZERO_ROOT_CAUSE.md](../../docs/OHLCV_ORDERBOOK_ZERO_ROOT_CAUSE.md).
 
 ## Common Operations
 

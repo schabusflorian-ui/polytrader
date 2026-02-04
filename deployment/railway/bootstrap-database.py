@@ -35,19 +35,24 @@ CREATE TABLE IF NOT EXISTS _migrations (
 -- ============================================================================
 
 -- Markets (core entity)
+-- Align with migrations/001_add_polymarket_schema.sql so collection and discovery work.
 CREATE TABLE IF NOT EXISTS markets (
     id VARCHAR(255) PRIMARY KEY,
+    slug VARCHAR(255),
     question TEXT NOT NULL,
     description TEXT,
     category VARCHAR(255),
-    status VARCHAR(50) DEFAULT 'active',
+    status VARCHAR(50) DEFAULT 'open',
     market_type VARCHAR(50) DEFAULT 'binary',
     volume NUMERIC(20,8) DEFAULT 0,
+    volume_total NUMERIC(20,8) DEFAULT 0,
+    volume_24h NUMERIC(20,8) DEFAULT 0,
     liquidity NUMERIC(20,8) DEFAULT 0,
     start_date TIMESTAMP,
     end_date TIMESTAMP,
     resolution_date TIMESTAMP,
     resolved_outcome VARCHAR(255),
+    resolved_outcome_id VARCHAR(255),
     condition_id VARCHAR(255),
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW(),
@@ -60,6 +65,8 @@ CREATE TABLE IF NOT EXISTS outcomes (
     market_id VARCHAR(255) NOT NULL REFERENCES markets(id) ON DELETE CASCADE,
     name VARCHAR(255) NOT NULL,
     price NUMERIC(10,6) DEFAULT 0.5,
+    resolved_price NUMERIC(5,4),
+    is_winning BOOLEAN,
     clob_token_id VARCHAR(255),
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
@@ -438,6 +445,18 @@ CREATE TABLE IF NOT EXISTS cross_platform_prices (
     price_differential NUMERIC(10,6),
     created_at TIMESTAMP DEFAULT NOW()
 );
+
+-- ============================================================================
+-- ADD MISSING COLUMNS (existing DBs that ran bootstrap before schema update)
+-- Required for collection: _get_active_markets() uses volume_24h, slug, etc.
+-- ============================================================================
+
+ALTER TABLE markets ADD COLUMN IF NOT EXISTS slug VARCHAR(255);
+ALTER TABLE markets ADD COLUMN IF NOT EXISTS volume_total NUMERIC(20,8) DEFAULT 0;
+ALTER TABLE markets ADD COLUMN IF NOT EXISTS volume_24h NUMERIC(20,8) DEFAULT 0;
+ALTER TABLE markets ADD COLUMN IF NOT EXISTS resolved_outcome_id VARCHAR(255);
+ALTER TABLE outcomes ADD COLUMN IF NOT EXISTS resolved_price NUMERIC(5,4);
+ALTER TABLE outcomes ADD COLUMN IF NOT EXISTS is_winning BOOLEAN;
 
 -- ============================================================================
 -- INDEXES
