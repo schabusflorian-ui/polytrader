@@ -246,9 +246,36 @@ async def run_missing_migrations():
                 "CREATE INDEX IF NOT EXISTS idx_composite_scores_score "
                 "ON trader_composite_scores(composite_score DESC)"
             ))
+            # Add trader_profiles columns expected by API (bootstrap uses different names)
+            for stmt in [
+                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS first_seen_timestamp TIMESTAMP DEFAULT NOW()",
+                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS api_last_updated TIMESTAMP DEFAULT NOW()",
+                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS is_fresh_wallet BOOLEAN DEFAULT FALSE",
+                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS wallet_age_hours DECIMAL(10,2)",
+                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS total_volume_traded NUMERIC(20,8)",
+                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS total_trades INTEGER DEFAULT 0",
+                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS trader_tier VARCHAR(50)",
+            ]:
+                try:
+                    conn.execute(text(stmt))
+                except Exception:
+                    pass  # Column may exist with different type
+            # Backfill from bootstrap column names (first_seen_at, last_active_at, total_volume, trade_count, tier)
+            try:
+                conn.execute(text("""
+                    UPDATE trader_profiles SET
+                        first_seen_timestamp = COALESCE(first_seen_timestamp, first_seen_at),
+                        api_last_updated = COALESCE(api_last_updated, last_active_at),
+                        total_volume_traded = COALESCE(total_volume_traded, total_volume),
+                        total_trades = COALESCE(total_trades, trade_count),
+                        trader_tier = COALESCE(trader_tier, tier)
+                    WHERE (first_seen_at IS NOT NULL OR last_active_at IS NOT NULL OR total_volume IS NOT NULL OR trade_count IS NOT NULL OR tier IS NOT NULL)
+                """))
+            except Exception:
+                pass  # Schema may not have bootstrap column names
             conn.commit()
         logger.info("migration_run", table="trader_composite_scores", status="ok")
-        return {"ok": True, "message": "trader_composite_scores table created or already exists"}
+        return {"ok": True, "message": "trader_composite_scores and trader_profiles columns created or updated"}
     except Exception as e:
         logger.error("migration_failed", error=str(e), exc_info=True)
         return {"ok": False, "error": str(e)}
