@@ -2,6 +2,7 @@
 Strategy registry for plugin-style strategy discovery and management.
 
 Allows dynamic registration, discovery, and instantiation of strategies.
+Integrates with StrategyLifecycleTracker for survivorship bias prevention.
 """
 
 from __future__ import annotations
@@ -15,6 +16,15 @@ from polytrader.signals.polymarket.market_conditions import MarketConditions
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 
 logger = get_logger(__name__)
+
+
+def _get_lifecycle_tracker():
+    """Lazy import to avoid circular dependency."""
+    try:
+        from polytrader.signals.polymarket.strategy_lifecycle import get_lifecycle_tracker
+        return get_lifecycle_tracker()
+    except Exception:
+        return None
 
 
 class StrategyMetadata:
@@ -167,6 +177,16 @@ class StrategyRegistry:
             temp_instance = strategy_class()
             strategy_name = name or temp_instance.name
         except Exception as e:
+            # Track registration failure
+            lifecycle_tracker = _get_lifecycle_tracker()
+            if lifecycle_tracker:
+                lifecycle_tracker.record_registration(
+                    strategy_name=name or strategy_class.__name__,
+                    success=False,
+                    error_message=str(e),
+                    error_type=type(e).__name__,
+                    triggered_by="strategy_registry",
+                )
             raise ValueError(f"Cannot instantiate strategy to get name: {e}")
 
         if strategy_name in self._strategies:
@@ -201,6 +221,21 @@ class StrategyRegistry:
             max_time_to_close_hours=max_time_to_close_hours,
             min_time_to_close_hours=min_time_to_close_hours,
         )
+
+        # Track successful registration
+        lifecycle_tracker = _get_lifecycle_tracker()
+        if lifecycle_tracker:
+            lifecycle_tracker.record_registration(
+                strategy_name=strategy_name,
+                version=extracted_version,
+                success=True,
+                triggered_by="strategy_registry",
+                metadata={
+                    "description": description,
+                    "tags": tags or [],
+                    "categories_preferred": categories_preferred,
+                },
+            )
 
         logger.info(
             "strategy_registered",
@@ -327,17 +362,38 @@ class StrategyRegistry:
             "is_stateful": metadata.strategy_class().is_stateful if hasattr(metadata.strategy_class(), 'is_stateful') else False,
         }
 
-    def unregister(self, name: str) -> bool:
+    def unregister(self, name: str, reason: Optional[str] = None) -> bool:
         """Unregister a strategy.
         
         Args:
             name: Strategy name.
+            reason: Optional reason for unregistration.
             
         Returns:
             True if strategy was removed, False if not found.
         """
         if name in self._strategies:
+            # Get version before deletion
+            version = self._strategies[name].version
+            
             del self._strategies[name]
-            logger.info("strategy_unregistered", strategy_name=name)
+            
+            # Track unregistration
+            lifecycle_tracker = _get_lifecycle_tracker()
+            if lifecycle_tracker:
+                try:
+                    from polytrader.signals.polymarket.strategy_lifecycle import LifecycleEvent, LifecycleEventType
+                    lifecycle_tracker.record_event(LifecycleEvent(
+                        strategy_name=name,
+                        strategy_version=version,
+                        event_type=LifecycleEventType.UNREGISTERED,
+                        success=True,
+                        error_message=reason,
+                        triggered_by="strategy_registry",
+                    ))
+                except Exception as e:
+                    logger.warning("failed_to_track_unregistration", error=str(e))
+            
+            logger.info("strategy_unregistered", strategy_name=name, reason=reason)
             return True
         return False

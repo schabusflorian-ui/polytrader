@@ -42,7 +42,8 @@ echo "🚀 Starting Agent 03..."
 echo ""
 
 # Start Agent 03
-cd /Users/florianschabus/polytrader
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR/.." || exit 1
 python3 scripts/agent_03_live.py
 
 # Exit code

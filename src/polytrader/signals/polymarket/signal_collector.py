@@ -117,6 +117,10 @@ class SignalCollector:
                 self._collect_momentum_signals(market_id, outcome_id),
                 "price_momentum"
             ),
+            self._with_timeout(
+                self._collect_fresh_wallet_signals(market_id, outcome_id),
+                "fresh_wallet_activity"
+            ),
         ]
         
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -129,6 +133,7 @@ class SignalCollector:
             "market_intelligence",
             "strategy_signals",
             "price_momentum",
+            "fresh_wallet_activity",
         ]
         
         for source_id, result in zip(source_ids, results):
@@ -527,4 +532,127 @@ class SignalCollector:
             
         except Exception as e:
             self.logger.error("momentum_signal_collection_failed", error=str(e))
+            return None
+    
+    async def _collect_fresh_wallet_signals(
+        self,
+        market_id: str,
+        outcome_id: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Collect fresh wallet activity signals.
+        
+        Queries fresh_wallet_alerts and insider_trading_signals tables
+        for recent fresh wallet activity on this market.
+        
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+            
+        Returns:
+            Fresh wallet signal data or None if unavailable.
+        """
+        try:
+            from sqlalchemy import text
+            
+            async with self.database.async_session() as session:
+                # First check insider_trading_signals for active fresh wallet signals
+                signal_result = await session.execute(
+                    text("""
+                        SELECT 
+                            id,
+                            direction,
+                            strength,
+                            confidence,
+                            fresh_wallet_score,
+                            expected_edge,
+                            suggested_position_pct,
+                            generated_at,
+                            expires_at
+                        FROM insider_trading_signals
+                        WHERE market_id = :market_id
+                          AND source_type = 'fresh_wallet'
+                          AND status = 'active'
+                          AND (expires_at IS NULL OR expires_at > NOW())
+                        ORDER BY strength DESC, generated_at DESC
+                        LIMIT 1
+                    """),
+                    {"market_id": market_id}
+                )
+                
+                signal_row = signal_result.fetchone()
+                
+                if signal_row:
+                    # Calculate age
+                    age_seconds = (datetime.utcnow() - signal_row.generated_at).total_seconds()
+                    
+                    # Score is positive for BUY, negative for SELL
+                    score = float(signal_row.strength or 0.5)
+                    if signal_row.direction == "SELL":
+                        score = -score
+                    
+                    return {
+                        "score": score,
+                        "strength": float(signal_row.strength or 0.5),
+                        "confidence": float(signal_row.confidence or 0.5),
+                        "direction": signal_row.direction,
+                        "fresh_wallet_score": float(signal_row.fresh_wallet_score) if signal_row.fresh_wallet_score else None,
+                        "expected_edge": float(signal_row.expected_edge) if signal_row.expected_edge else 0.05,
+                        "suggested_position_pct": float(signal_row.suggested_position_pct) if signal_row.suggested_position_pct else 0.02,
+                        "signal_id": signal_row.id,
+                        "age_seconds": age_seconds,
+                        "timestamp": signal_row.generated_at,
+                    }
+                
+                # If no active signal, check recent alerts
+                alert_result = await session.execute(
+                    text("""
+                        SELECT 
+                            id,
+                            suspicion_score,
+                            confidence,
+                            trade_size_usd,
+                            trade_price,
+                            alert_type,
+                            created_at
+                        FROM fresh_wallet_alerts
+                        WHERE market_id = :market_id
+                          AND created_at > NOW() - INTERVAL '24 hours'
+                          AND suspicion_score >= 0.5
+                        ORDER BY suspicion_score DESC, created_at DESC
+                        LIMIT 1
+                    """),
+                    {"market_id": market_id}
+                )
+                
+                alert_row = alert_result.fetchone()
+                
+                if alert_row:
+                    # Calculate age
+                    age_seconds = (datetime.utcnow() - alert_row.created_at).total_seconds()
+                    
+                    # Determine direction from price (>0.5 = bullish)
+                    trade_price = float(alert_row.trade_price) if alert_row.trade_price else 0.5
+                    direction = "BUY" if trade_price > 0.5 else "SELL"
+                    
+                    # Score is positive for BUY, negative for SELL
+                    score = float(alert_row.suspicion_score or 0.5)
+                    if direction == "SELL":
+                        score = -score
+                    
+                    return {
+                        "score": score,
+                        "strength": float(alert_row.suspicion_score or 0.5),
+                        "confidence": float(alert_row.confidence or 0.5),
+                        "direction": direction,
+                        "alert_type": alert_row.alert_type,
+                        "trade_size_usd": float(alert_row.trade_size_usd) if alert_row.trade_size_usd else None,
+                        "alert_id": alert_row.id,
+                        "age_seconds": age_seconds,
+                        "timestamp": alert_row.created_at,
+                    }
+                
+                return None
+                
+        except Exception as e:
+            self.logger.error("fresh_wallet_signal_collection_failed", error=str(e))
             return None

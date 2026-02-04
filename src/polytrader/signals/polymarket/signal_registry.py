@@ -73,12 +73,13 @@ class SignalRegistry:
     
     # CONSERVATIVE INITIAL WEIGHTS (sum to 1.0)
     # These are FIXED and will NOT change during initial 30-day validation period
+    # Updated 2026-02: Added fresh_wallet_activity source, redistributed weights
     SOURCES: Dict[str, SignalSourceMetadata] = {
         "whale_net_flow": SignalSourceMetadata(
             source_id="whale_net_flow",
             name="Whale Net Flow",
             category="whale",
-            weight=0.15,  # FIXED - moderate weight
+            weight=0.14,  # FIXED - moderate weight
             latency_ms=100,
             reliability=0.75,  # PLACEHOLDER - will measure in production
             required_data=["whale_positions"],
@@ -89,7 +90,7 @@ class SignalRegistry:
             source_id="insider_risk",
             name="Insider Risk Score",
             category="intelligence",
-            weight=0.10,  # FIXED - lower weight (needs validation)
+            weight=0.09,  # FIXED - lower weight (needs validation)
             latency_ms=150,
             reliability=0.70,  # PLACEHOLDER
             required_data=["trader_profiles"],
@@ -100,7 +101,7 @@ class SignalRegistry:
             source_id="orderbook_imbalance",
             name="Orderbook Imbalance",
             category="microstructure",
-            weight=0.20,  # FIXED - highest weight (most reliable)
+            weight=0.18,  # FIXED - highest weight (most reliable)
             latency_ms=50,
             reliability=0.80,  # PLACEHOLDER
             required_data=["orderbook"],
@@ -111,7 +112,7 @@ class SignalRegistry:
             source_id="smart_money_factor",
             name="Smart Money Factor",
             category="whale",
-            weight=0.15,  # FIXED
+            weight=0.14,  # FIXED
             latency_ms=100,
             reliability=0.75,  # PLACEHOLDER
             required_data=["trader_history"],
@@ -122,7 +123,7 @@ class SignalRegistry:
             source_id="market_intelligence",
             name="Market Quality Score",
             category="intelligence",
-            weight=0.10,  # FIXED
+            weight=0.09,  # FIXED
             latency_ms=200,
             reliability=0.65,  # PLACEHOLDER
             required_data=["market_history"],
@@ -133,7 +134,7 @@ class SignalRegistry:
             source_id="strategy_signals",
             name="Strategy Consensus",
             category="strategy",
-            weight=0.20,  # FIXED - equal to orderbook
+            weight=0.18,  # FIXED - equal to orderbook
             latency_ms=100,
             reliability=0.70,  # PLACEHOLDER
             required_data=["ohlcv", "market"],
@@ -144,12 +145,23 @@ class SignalRegistry:
             source_id="price_momentum",
             name="Price Momentum",
             category="technical",
-            weight=0.10,  # FIXED
+            weight=0.08,  # FIXED
             latency_ms=50,
             reliability=0.65,  # PLACEHOLDER
             required_data=["ohlcv"],
             ttl_seconds=300,  # 5 minutes
             description="Price trend and momentum indicators",
+        ),
+        "fresh_wallet_activity": SignalSourceMetadata(
+            source_id="fresh_wallet_activity",
+            name="Fresh Wallet Activity",
+            category="intelligence",
+            weight=0.10,  # FIXED - moderate weight for new insider detection
+            latency_ms=100,
+            reliability=0.70,  # PLACEHOLDER - needs validation
+            required_data=["trader_profiles", "fresh_wallet_alerts"],
+            ttl_seconds=1800,  # 30 minutes
+            description="Fresh wallet large trades indicating potential insider activity",
         ),
         # NOTE: Sentiment excluded - user will implement separately
     }

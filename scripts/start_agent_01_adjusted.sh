@@ -1,8 +1,8 @@
 #!/bin/bash
 # Start Agent 01 with adjusted thresholds
 
-cd /Users/florianschabus/polytrader
-
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR/.." || exit 1
 echo "Starting Agent 01 with adjusted thresholds..."
 echo ""
 echo "Configuration:"

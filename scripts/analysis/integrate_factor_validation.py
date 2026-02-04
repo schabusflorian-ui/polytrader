@@ -32,7 +32,7 @@ async def test_prediction_recording():
     
     db = get_database()
     
-    async with db.session() as session:
+    async with db.async_session() as session:
         from polytrader.data.storage.models import MarketModel
         
         # Get a sample market
@@ -85,7 +85,7 @@ async def test_factor_health_check():
     
     db = get_database()
     
-    async with db.session() as session:
+    async with db.async_session() as session:
         validator = FactorOutcomeValidator(session)
         
         # Get current factor performance
@@ -139,7 +139,7 @@ async def test_leaderboard_verification():
     
     db = get_database()
     
-    async with db.session() as session:
+    async with db.async_session() as session:
         verifier = LeaderboardVerifier(session)
         
         # Get a sample trader

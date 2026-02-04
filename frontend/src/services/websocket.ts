@@ -1,3 +1,5 @@
+import React from 'react'
+
 type WebSocketChannel = 'positions' | 'alerts' | 'signals' | 'risk' | 'markets' | 'orders' | 'performance' | 'pnl' | 'strategy_status'
 
 interface WebSocketMessage {
@@ -9,6 +11,33 @@ interface WebSocketMessage {
 
 type MessageCallback = (message: WebSocketMessage) => void
 
+// Get WebSocket URL from environment or construct from API URL
+function getWebSocketUrl(): string {
+  // First check for explicit WS URL
+  const wsUrl = import.meta.env.VITE_WS_URL
+  if (wsUrl) {
+    return wsUrl
+  }
+  
+  // Try to construct from API URL
+  const apiUrl = import.meta.env.VITE_API_URL
+  if (apiUrl) {
+    // Convert http(s) to ws(s)
+    const wsProtocol = apiUrl.startsWith('https') ? 'wss' : 'ws'
+    const baseUrl = apiUrl.replace(/^https?:\/\//, '').replace(/\/api$/, '')
+    return `${wsProtocol}://${baseUrl}/ws`
+  }
+  
+  // Development fallback
+  if (typeof window !== 'undefined') {
+    const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
+    const host = window.location.host
+    return `${protocol}://${host}/ws`
+  }
+  
+  return 'ws://localhost:8000/ws'
+}
+
 class WebSocketService {
   private ws: WebSocket | null = null
   private subscribers: Map<WebSocketChannel, Set<MessageCallback>> = new Map()
@@ -18,8 +47,8 @@ class WebSocketService {
   private url: string
   private isIntentionallyClosed = false
 
-  constructor(url: string = 'ws://localhost:8000/ws') {
-    this.url = url
+  constructor(url?: string) {
+    this.url = url || getWebSocketUrl()
   }
 
   connect() {
@@ -34,7 +63,7 @@ class WebSocketService {
       this.ws = new WebSocket(this.url)
 
       this.ws.onopen = () => {
-        console.log('WebSocket connected')
+        console.log('WebSocket connected to', this.url)
         this.reconnectAttempts = 0
         
         // Resubscribe to all channels
@@ -166,6 +195,3 @@ export function useWebSocket(channel: WebSocketChannel, callback: MessageCallbac
 
 // For non-React usage
 export default websocketService
-
-// Note: React import for the hook
-import React from 'react'

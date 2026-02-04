@@ -16,8 +16,11 @@ from polytrader.signals.polymarket.market_conditions import MarketConditions
 
 if TYPE_CHECKING:
     from polytrader.analytics.factors.factor_calculator import MarketFactors
+    from polytrader.analytics.factors.open_interest_factor import OpenInterestFactors
     from polytrader.analytics.ic_calculator import ICAnalysis
     from polytrader.portfolio.strategy_context import PortfolioState
+    from polytrader.analytics.biases.exploitability_service import MarketExploitabilityMetrics
+    from polytrader.analytics.context.models import MarketContext
 
 
 @dataclass
@@ -127,6 +130,104 @@ class StrategyContext:
     """(earliest, latest) recommended entry window. Set when entry timing is used."""
     expected_hold_time: Optional[timedelta] = None
     """Expected hold time for positions in this market. Set when entry timing is used."""
+
+    # Exploitability metrics (Cluster 4 - poker/sports betting concepts)
+    # DEPRECATED: Use market_context.exploitability instead
+    exploitability_metrics: Optional["MarketExploitabilityMetrics"] = None
+    """Exploitability metrics for the current market.
+    
+    DEPRECATED: Use market_context.exploitability instead for unified access.
+    
+    Available when ExploitabilityService is enabled in TradePlanner.
+    Provides:
+    - exploitability_score: Overall score (0-100)
+    - dominant_bias: "flb", "recency", "herding", etc.
+    - cascade_active: Whether information cascade is detected
+    - cascade_stage: "EARLY", "MIDDLE", "LATE", "EXHAUSTED"
+    - cascade_recommended_action: "FOLLOW", "WAIT", "FADE"
+    - squeeze_risk: Risk of getting squeezed (0-1)
+    - recommended_strategies: List of recommended strategies
+    """
+
+    # Open Interest factors from subgraph (for crowding/conviction signals)
+    open_interest: Optional["OpenInterestFactors"] = None
+    """Open interest factors from Polymarket subgraph.
+    
+    Available when subgraph integration is enabled. Provides:
+    - current_oi_usd: Current open interest in USD
+    - oi_change_rate_1h, oi_change_rate_24h: OI momentum
+    - oi_concentration: Market's share of global OI
+    - crowding_score: How crowded the trade appears (0-1)
+    - is_crowded: True if crowding_score > 0.7
+    
+    Usage:
+        if context.open_interest and context.open_interest.is_crowded:
+            # Reduce position size in crowded markets
+            size_multiplier = 0.5
+        
+        if context.open_interest and context.open_interest.oi_change_rate_24h > 0.1:
+            # Momentum in OI - conviction increasing
+            pass
+    """
+    
+    # Whale benchmark data (for relative performance)
+    whale_avg_pnl_in_market: Optional[Decimal] = None
+    """Average whale P&L in this specific market (from subgraph).
+    
+    Can be used to assess if whales are winning/losing in this market.
+    Positive = whales profitable, negative = whales losing.
+    """
+    
+    whale_count_in_market: Optional[int] = None
+    """Number of whales active in this market (from subgraph).
+    
+    Higher whale count may indicate:
+    - More conviction in market direction
+    - More competition for alpha
+    - Better liquidity
+    """
+
+    # Unified Market Context (NEW - combines factors, metrics, exploitability)
+    market_context: Optional["MarketContext"] = None
+    """Unified market context combining all contextual information.
+    
+    This is the recommended way to access market information. It provides:
+    
+    1. Factor Scores (market_context.factors):
+       - liquidity_factor, volume_factor, momentum_factor
+       - smart_money_factor, whale_activity_factor
+       - steam_move_factor, reverse_line_factor
+       - composite_score
+    
+    2. Calculated Metrics (market_context.metrics):
+       - edge, value_ratio, kelly_fraction
+       - sharpe_ratio, mispricing_score
+       - calibration_accuracy, days_to_resolution
+    
+    3. Exploitability (market_context.exploitability):
+       - exploitability_score (0-100)
+       - bias_score, dominant_bias
+       - cascade (active, direction, stage, confidence)
+       - squeeze_risk, crowding_risk
+    
+    4. Composite Scores:
+       - trade_quality_score (0-100)
+       - risk_adjusted_opportunity
+    
+    Usage:
+        # Check if market is exploitable
+        if context.market_context and context.market_context.is_exploitable(60):
+            # High exploitability market
+            pass
+        
+        # Check for cascade
+        if context.market_context and context.market_context.has_cascade():
+            action = context.market_context.get_recommended_action()
+        
+        # Use edge
+        if context.market_context and context.market_context.has_edge(0.03):
+            kelly = context.market_context.metrics.kelly_fraction
+    """
 
     def get_position(self, market_id: str) -> Optional[Position]:
         """Get position for a specific market.

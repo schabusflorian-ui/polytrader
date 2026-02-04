@@ -261,6 +261,36 @@ CREATE TABLE IF NOT EXISTS whale_position_snapshots (
     created_at TIMESTAMP DEFAULT NOW()
 );
 
+-- Trader composite scores (for whale rankings)
+CREATE TABLE IF NOT EXISTS trader_composite_scores (
+    trader_id VARCHAR(255) PRIMARY KEY REFERENCES trader_profiles(trader_id) ON DELETE CASCADE,
+    composite_score DECIMAL(10,4) NOT NULL,
+    pnl_score DECIMAL(5,2),
+    winrate_score DECIMAL(5,2),
+    roi_score DECIMAL(5,2),
+    sharpe_score DECIMAL(5,2),
+    consistency_score DECIMAL(5,2),
+    volume_score DECIMAL(5,2),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_composite_scores_score ON trader_composite_scores(composite_score DESC);
+
+-- Trader performance rankings
+CREATE TABLE IF NOT EXISTS trader_performance_rankings (
+    id SERIAL PRIMARY KEY,
+    trader_id VARCHAR(255) NOT NULL REFERENCES trader_profiles(trader_id) ON DELETE CASCADE,
+    ranking_type VARCHAR(50) NOT NULL,
+    rank INT NOT NULL,
+    score DECIMAL(20,8) NOT NULL,
+    percentile DECIMAL(5,2),
+    calculated_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    created_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE(trader_id, ranking_type, calculated_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_performance_rankings_type_rank ON trader_performance_rankings(ranking_type, rank);
+
 -- Factor metrics
 CREATE TABLE IF NOT EXISTS factor_metrics (
     id SERIAL PRIMARY KEY,

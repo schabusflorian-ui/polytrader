@@ -32,9 +32,9 @@ if TYPE_CHECKING:
     from polytrader.risk.polymarket import PolymarketRiskManager
     from polytrader.signals.polymarket.signal_to_order import SignalToOrderPipeline
     from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
+    from polytrader.signals.polymarket.signal_aggregator import SignalAggregator
 
 from polytrader.signals.polymarket.market_filter import MarketFilter
-from polytrader.signals.polymarket.signal_aggregator import SignalAggregator
 from polytrader.signals.polymarket.signal_engine import SignalEngine
 from polytrader.signals.polymarket.signal_generator import (
     PolymarketSignalGenerator,  # Keep for backward compatibility
@@ -135,6 +135,18 @@ class TradePlanner:
             except Exception as e:
                 logger.warning("uma_signal_service_initialization_failed", error=str(e))
                 self.uma_signal_service = None
+        
+        # Initialize Open Interest factor service (subgraph-based)
+        self.oi_factor_service = None
+        self.enable_oi_factors = os.environ.get("USE_OPEN_INTEREST_FACTORS", "true").lower() == "true"
+        if self.enable_oi_factors:
+            try:
+                from polytrader.analytics.factors.open_interest_factor import OpenInterestFactor
+                self.oi_factor_service = OpenInterestFactor()
+                logger.info("oi_factor_service_enabled", source="subgraph")
+            except Exception as e:
+                logger.warning("oi_factor_service_initialization_failed", error=str(e))
+                self.oi_factor_service = None
         
         # Initialize HRP components if enabled
         if enable_hrp:
@@ -247,6 +259,16 @@ class TradePlanner:
                 logger.info("value_hunter_strategies_registered_for_planner")
             except Exception as e:
                 logger.warning("failed_to_register_value_hunter_strategies", error=str(e))
+
+            # Open Interest Strategy (Subgraph-based)
+            try:
+                from polytrader.signals.polymarket.strategies.open_interest_strategy import (
+                    register_open_interest_strategy,
+                )
+                register_open_interest_strategy(self.strategy_registry)
+                logger.info("open_interest_strategy_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_open_interest_strategy", error=str(e))
 
             # Sentiment Trader (Agent 02)
             try:
@@ -371,6 +393,8 @@ class TradePlanner:
                 persist_results=True,  # Enable result persistence
                 factor_service=self.factor_service,  # Pass factor service for context enrichment
             )
+            # Lazy import to avoid circular dependency
+            from polytrader.signals.polymarket.signal_aggregator import SignalAggregator
             self.signal_aggregator = SignalAggregator(
                 orderbook_weight=0.15,  # 15% weight for orderbook signals
             )
@@ -471,6 +495,67 @@ class TradePlanner:
                 integrated_evaluator=integrated_evaluator,
                 use_integrated_evaluation=True,  # Enable integrated evaluation
             )
+            
+            # Initialize ExploitabilityService (Cluster 4 - poker/sports betting concepts)
+            # This service provides market selection based on exploitability scores and
+            # cascade detection for entry/exit timing
+            self.exploitability_service = None
+            enable_exploitability = os.environ.get("USE_EXPLOITABILITY_SERVICE", "true").lower() == "true"
+            
+            if enable_exploitability:
+                try:
+                    from polytrader.analytics.biases.exploitability_service import (
+                        ExploitabilityService,
+                    )
+                    
+                    # Get min exploitability score from config (default 30)
+                    min_exploit_score = float(os.environ.get("MIN_EXPLOITABILITY_SCORE", "30.0"))
+                    
+                    self.exploitability_service = ExploitabilityService(
+                        database=self.database,
+                        min_exploitability_score=min_exploit_score,
+                        enable_cascade_detection=True,
+                    )
+                    logger.info(
+                        "exploitability_service_configured",
+                        min_score=min_exploit_score,
+                        cascade_detection=True,
+                    )
+                except Exception as e:
+                    logger.warning(
+                        "exploitability_service_initialization_failed",
+                        error=str(e),
+                        continuing_without_exploitability=True,
+                    )
+            
+            # Initialize Unified MarketContextService (combines factors + metrics + exploitability)
+            self.market_context_service = None
+            enable_unified_context = os.environ.get("USE_MARKET_CONTEXT_SERVICE", "true").lower() == "true"
+            
+            if enable_unified_context:
+                try:
+                    from polytrader.analytics.context import (
+                        MarketContextService,
+                        create_market_context_service,
+                    )
+                    
+                    cache_ttl = int(os.environ.get("CONTEXT_CACHE_TTL_SECONDS", "300"))
+                    
+                    self.market_context_service = create_market_context_service(
+                        database=self.database,
+                        cache_ttl_seconds=cache_ttl,
+                        tier1_market_count=100,
+                    )
+                    logger.info(
+                        "market_context_service_configured",
+                        cache_ttl_seconds=cache_ttl,
+                    )
+                except Exception as e:
+                    logger.warning(
+                        "market_context_service_initialization_failed",
+                        error=str(e),
+                        continuing_without_unified_context=True,
+                    )
         else:
             # Backward compatibility: use old signal generator
             self.signal_generator = PolymarketSignalGenerator(database)
@@ -707,7 +792,17 @@ class TradePlanner:
             "signal_aggregation": 0,
             "order_creation": 0,
             "hrp_optimization": 0,
+            "exploitability_check": 0,
         }
+        
+        # Initialize ExploitabilityService if configured but not yet initialized
+        if self.exploitability_service and not self.exploitability_service.is_initialized():
+            try:
+                async with self.database.async_session() as session:
+                    await self.exploitability_service.initialize(session)
+                    logger.info("exploitability_service_initialized_for_planning")
+            except Exception as e:
+                logger.warning("exploitability_service_init_failed", error=str(e))
         
         # Get current positions
         t0 = time.time()
@@ -770,6 +865,116 @@ class TradePlanner:
                 # Step 2: Analyze market conditions
                 conditions = self.market_condition_analyzer.analyze(market)
                 context.market_conditions = conditions
+                
+                # Step 2b: Enrich context with unified MarketContext (preferred)
+                # Falls back to exploitability_metrics for backward compatibility
+                t0_context = time.time()
+                
+                if self.market_context_service:
+                    try:
+                        # Initialize service if needed
+                        if not self.market_context_service.is_initialized():
+                            await self.market_context_service.initialize()
+                        
+                        # Get unified context (uses cache)
+                        market_ctx = await self.market_context_service.get_context(
+                            market_id=market.id,
+                            use_cache=True,
+                        )
+                        
+                        if market_ctx:
+                            context.market_context = market_ctx
+                            
+                            # Also populate legacy exploitability_metrics for backward compatibility
+                            if market_ctx.exploitability:
+                                from polytrader.analytics.biases.exploitability_service import MarketExploitabilityMetrics
+                                context.exploitability_metrics = MarketExploitabilityMetrics(
+                                    market_id=market.id,
+                                    exploitability_score=market_ctx.exploitability.exploitability_score,
+                                    bias_score=market_ctx.exploitability.bias_score,
+                                    dominant_bias=market_ctx.exploitability.biases.dominant_bias,
+                                    cascade_active=market_ctx.exploitability.cascade.active,
+                                    cascade_direction=market_ctx.exploitability.cascade.direction,
+                                    cascade_stage=market_ctx.exploitability.cascade.stage,
+                                    cascade_recommended_action=market_ctx.get_recommended_action(),
+                                    squeeze_risk=market_ctx.exploitability.squeeze_risk,
+                                    crowding_risk=market_ctx.exploitability.crowding_risk,
+                                )
+                            
+                            # Log if cascade detected
+                            if market_ctx.has_cascade():
+                                logger.info(
+                                    "cascade_detected_in_market",
+                                    market_id=market.id,
+                                    cascade_stage=market_ctx.exploitability.cascade.stage,
+                                    cascade_action=market_ctx.get_recommended_action(),
+                                )
+                    except Exception as e:
+                        logger.debug("market_context_enrichment_failed", market_id=market.id, error=str(e))
+                        context.market_context = None
+                
+                # Fallback to old ExploitabilityService if unified context not available
+                elif self.exploitability_service and self.exploitability_service.is_initialized():
+                    try:
+                        # Get first outcome for cascade detection
+                        outcome_id = market.outcomes[0].id if market.outcomes else None
+                        
+                        exploit_metrics = await self.exploitability_service.get_market_exploitability(
+                            market_id=market.id,
+                            outcome_id=outcome_id,
+                            category=getattr(market, 'category', None),
+                        )
+                        context.exploitability_metrics = exploit_metrics
+                        
+                        # Log if cascade detected
+                        if exploit_metrics.cascade_active:
+                            logger.info(
+                                "cascade_detected_in_market",
+                                market_id=market.id,
+                                cascade_stage=exploit_metrics.cascade_stage,
+                                cascade_action=exploit_metrics.cascade_recommended_action,
+                            )
+                    except Exception as e:
+                        logger.debug("exploitability_enrichment_failed", market_id=market.id, error=str(e))
+                        context.exploitability_metrics = None
+                
+                timings["exploitability_check"] += time.time() - t0_context
+                
+                # Step 2c: Enrich context with Open Interest factors (subgraph)
+                if self.oi_factor_service:
+                    try:
+                        # Use condition_id if available, otherwise market_id
+                        condition_id = getattr(market, 'condition_id', None) or market.id
+                        
+                        # Get 24h volume for OI/volume ratio
+                        volume_24h = getattr(market, 'volume_24h', None)
+                        
+                        # Get current price for crowding calculation
+                        current_price = None
+                        if market.outcomes:
+                            current_price = float(market.outcomes[0].price or 0.5)
+                        
+                        # Fetch OI factors (async)
+                        oi_factors = await self.oi_factor_service.get_factors(
+                            condition_id=condition_id,
+                            volume_24h=volume_24h,
+                            current_price=current_price,
+                        )
+                        
+                        if oi_factors:
+                            context.open_interest = oi_factors
+                            
+                            # Log if market is crowded
+                            if oi_factors.is_crowded:
+                                logger.debug(
+                                    "crowded_market_detected",
+                                    market_id=market.id,
+                                    crowding_score=oi_factors.crowding_score,
+                                    oi_usd=float(oi_factors.current_oi_usd),
+                                )
+                    except Exception as e:
+                        logger.debug("oi_factor_enrichment_failed", market_id=market.id, error=str(e))
+                        context.open_interest = None
 
                 # Step 3: Select optimal strategies
                 t0 = time.time()
@@ -1171,7 +1376,10 @@ class TradePlanner:
                 )
 
                 # Validate risk
-                self.risk_manager.validate_order(order, market)
+                _, adjusted_quantity = self.risk_manager.validate_order(order, market)
+                # Apply adjusted quantity if drawdown protection reduced it
+                if adjusted_quantity is not None:
+                    order.quantity = adjusted_quantity
 
                 planned_orders.append(order)
 
@@ -1179,7 +1387,7 @@ class TradePlanner:
                     "trade_planned",
                     market_id=market.id,
                     outcome_id=outcome.id,
-                    position_size=str(position_size),
+                    position_size=str(order.quantity),
                     signal_strength=signal.strength,
                 )
 

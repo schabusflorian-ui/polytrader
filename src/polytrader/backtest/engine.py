@@ -44,9 +44,20 @@ logger = get_logger(__name__)
 
 @dataclass
 class BacktestConfig:
-    """Configuration for backtest execution."""
+    """Configuration for backtest execution.
+    
+    Default slippage is set to 20bps (0.2%) which is more conservative than
+    the previous 10bps. This accounts for:
+    - Execution lag between signal and fill
+    - Market impact of our orders
+    - Wider spreads during volatile periods
+    - Partial fills requiring multiple attempts
+    
+    A conservative slippage estimate helps prevent overfitting to unrealistic
+    execution assumptions.
+    """
 
-    slippage_bps: int = 10  # Slippage in basis points (default 0.1%)
+    slippage_bps: int = 20  # Slippage in basis points (default 0.2% - conservative)
     fee_rate: Decimal = Decimal("0.025")  # Trading fee rate (2.5%)
     gas_fee_per_trade: Decimal = Decimal("0.05")  # Gas fee per trade (default $0.05 for Polygon)
     risk_free_rate: float = 0.02  # Risk-free rate for Sharpe calculation (2%)
@@ -54,7 +65,9 @@ class BacktestConfig:
     enable_slippage: bool = True  # Enable slippage simulation
     enable_fees: bool = True  # Enable fee calculation
     enable_gas_fees: bool = True  # Enable gas fee calculation
+    enable_market_impact_feedback: bool = True  # Enable market impact feedback loop
     min_liquidity: Decimal = Decimal("100")  # Minimum liquidity for trading
+    min_price_levels: int = 3  # Minimum unique price levels (skip flat-price markets)
     timeframe: Timeframe = Timeframe.HOUR_1  # Default timeframe for OHLCV data (most common in DB)
     kelly_config: Optional[KellyConfig] = None  # Kelly bet sizing configuration
     use_entry_timing_optimizer: bool = False  # Agent 08: gate orders by ENTER/WAIT/SKIP
@@ -82,11 +95,57 @@ class BacktestEngine:
             fee_rate=self.config.fee_rate,
             enable_slippage=self.config.enable_slippage,
             enable_fees=self.config.enable_fees,
+            enable_impact_feedback=self.config.enable_market_impact_feedback,
             gas_fee_per_trade=self.config.gas_fee_per_trade if self.config.enable_gas_fees else Decimal("0"),
         )
         self.results_calculator = ResultsCalculator(
             risk_free_rate=self.config.risk_free_rate
         )
+        
+        # Threshold for requiring nested CV
+        self.max_params_without_nested_cv = 3
+
+    def _validate_strategy_parameters(
+        self,
+        strategies: list[BaseStrategy],
+    ) -> None:
+        """Validate strategies for parameter overfitting risk.
+        
+        Strategies with >3 tunable parameters are flagged for requiring
+        nested cross-validation to prevent overfitting during parameter tuning.
+        
+        Args:
+            strategies: List of strategies to validate.
+            
+        Raises:
+            ValueError: If a strategy has too many parameters without proper validation.
+        """
+        for strategy in strategies:
+            tunable_params = getattr(strategy, 'tunable_parameters', {})
+            param_count = len(tunable_params)
+            
+            if param_count > self.max_params_without_nested_cv:
+                logger.warning(
+                    "strategy_has_many_tunable_parameters",
+                    strategy_name=strategy.name,
+                    param_count=param_count,
+                    parameters=list(tunable_params.keys()),
+                    recommendation="Use nested cross-validation for parameter optimization",
+                    max_without_cv=self.max_params_without_nested_cv,
+                )
+                
+                # Add warning metadata to strategy if possible
+                if hasattr(strategy, 'metadata'):
+                    strategy.metadata = strategy.metadata or {}
+                    strategy.metadata['nested_cv_recommended'] = True
+                    strategy.metadata['tunable_param_count'] = param_count
+            
+            elif param_count > 0:
+                logger.debug(
+                    "strategy_parameter_validation_passed",
+                    strategy_name=strategy.name,
+                    param_count=param_count,
+                )
 
     def run_backtest(
         self,
@@ -121,6 +180,9 @@ class BacktestEngine:
             markets_override=markets_override is not None,
             max_markets=max_markets,
         )
+        
+        # Validate strategies for parameter overfitting risk
+        self._validate_strategy_parameters(strategies)
 
         # Load markets active in time range (or use override)
         markets = (
@@ -130,7 +192,9 @@ class BacktestEngine:
                 start_date, 
                 end_date, 
                 max_markets=max_markets,
-                require_ohlcv_data=max_markets is not None,  # Only filter if limiting
+                require_ohlcv_data=True,  # Always require OHLCV for backtesting
+                min_liquidity=self.config.min_liquidity,
+                min_price_levels=self.config.min_price_levels,
             )
         )
         if not markets:
@@ -799,8 +863,18 @@ class BacktestEngine:
                 ):
                     trade_record.exit_time = resolution_time
                     trade_record.exit_price = resolution_price
-                    trade_record.pnl = pnl
-                    trade_record.is_winning = pnl > 0
+                    # Calculate PnL for THIS specific trade (not position-level pnl)
+                    if trade_record.entry_price:
+                        trade_qty = getattr(trade_record, 'quantity', Decimal("0"))
+                        if trade_record.side == "BUY":
+                            trade_pnl = (resolution_price - trade_record.entry_price) * trade_qty
+                        else:  # SELL
+                            trade_pnl = (trade_record.entry_price - resolution_price) * trade_qty
+                        trade_record.pnl = trade_pnl
+                        trade_record.is_winning = trade_pnl > 0
+                    else:
+                        trade_record.pnl = pnl  # Fallback to position pnl
+                        trade_record.is_winning = pnl > 0
                     
                     # Calculate CLV (Closing Line Value)
                     if trade_record.entry_price and trade_record.entry_price > 0:

@@ -3,12 +3,14 @@ Paper trading execution service for Polymarket.
 
 Simulates order execution without calling the CLOB API.
 Perfect for testing and development, especially when CLOB API is geo-restricted.
+
+Includes CLV tracking integration for edge validation.
 """
 
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 from datetime import datetime
 import uuid
 
@@ -20,18 +22,30 @@ from polytrader.core.types import OrderSide, OrderStatus, OrderType, RiskControl
 from polytrader.data.storage import Database, OrderRepository, PositionRepository, TradeRepository, get_database
 from polytrader.data.storage.repositories import OrderbookSnapshotRepository, RiskControlRepository
 from polytrader.backtest.simulator import Simulator, FillResult
+from polytrader.risk.polymarket.clv_service import CLVService, get_clv_service
+
+if TYPE_CHECKING:
+    from polytrader.risk.polymarket.kelly.engine import KellyBetSizingEngine
 
 logger = get_logger(__name__)
 
 
 class PaperExecutionService:
-    """Paper trading execution service that simulates orders without CLOB API."""
+    """Paper trading execution service that simulates orders without CLOB API.
+    
+    Includes CLV tracking for edge validation:
+    - Records entry prices when orders are filled
+    - Integrates with Kelly engine for CLV updates on resolution
+    - Reports CLV statistics via CLV service
+    """
 
     def __init__(
         self,
         database: Optional[Database] = None,
         slippage_bps: int = 10,
         fee_rate: Decimal = Decimal("0.025"),
+        kelly_engine: Optional["KellyBetSizingEngine"] = None,
+        clv_service: Optional[CLVService] = None,
     ) -> None:
         """Initialize paper execution service.
 
@@ -39,6 +53,8 @@ class PaperExecutionService:
             database: Database instance (uses global if None).
             slippage_bps: Slippage in basis points (default 10 = 0.1%).
             fee_rate: Trading fee rate (default 0.025 = 2.5%).
+            kelly_engine: Optional Kelly bet sizing engine for CLV tracking.
+            clv_service: Optional CLV service (uses global if None and kelly_engine provided).
         """
         self.database = database or get_database()
         self.account_service = AccountService(database=self.database)
@@ -48,6 +64,13 @@ class PaperExecutionService:
             enable_slippage=True,
             enable_fees=True,
         )
+        
+        # CLV tracking integration
+        self.kelly_engine = kelly_engine
+        self.clv_service = clv_service or (get_clv_service() if kelly_engine else None)
+        
+        # Track bet entries for CLV (bet_id -> entry info)
+        self._bet_entries: dict[str, dict] = {}
 
     def execute_order(
         self,
@@ -205,6 +228,13 @@ class PaperExecutionService:
                     market_id=market.id,
                     outcome_id=order.outcome_id,
                 )
+                
+                # Record CLV entry for edge tracking
+                self._record_clv_entry(
+                    market=market,
+                    order=order,
+                    trade=trade,
+                )
 
                 logger.info(
                     "paper_order_execution_completed",
@@ -327,6 +357,157 @@ class PaperExecutionService:
                 strategy_id=trade.strategy_id,  # Propagate strategy_id from trade
             )
             position_repo.create(position)
+
+    def _record_clv_entry(
+        self,
+        market: Market,
+        order: Order,
+        trade: Trade,
+    ) -> None:
+        """Record CLV entry for edge tracking.
+        
+        Args:
+            market: Market being traded.
+            order: Executed order.
+            trade: Executed trade.
+        """
+        try:
+            bet_id = f"{market.id}_{order.outcome_id}"
+            
+            # Get strategy name from order metadata
+            strategy_name = "unknown"
+            if hasattr(order, "metadata") and order.metadata:
+                strategy_name = order.metadata.get("strategy_name", order.strategy_id or "unknown")
+            elif order.strategy_id:
+                strategy_name = order.strategy_id
+            
+            # Store entry info
+            self._bet_entries[bet_id] = {
+                "market_id": market.id,
+                "outcome_id": order.outcome_id,
+                "entry_price": trade.price,
+                "quantity": trade.quantity,
+                "side": order.side.name.lower(),
+                "strategy_name": strategy_name,
+                "timestamp": trade.timestamp,
+                "category": market.category if hasattr(market, "category") else None,
+            }
+            
+            # Record in Kelly engine's CLV tracker if available
+            if self.kelly_engine and hasattr(self.kelly_engine, "clv_tracker"):
+                self.kelly_engine.clv_tracker.record_entry(
+                    bet_id=bet_id,
+                    entry_price=trade.price,
+                    strategy_name=strategy_name,
+                )
+            
+            logger.debug(
+                "clv_entry_recorded",
+                bet_id=bet_id,
+                entry_price=float(trade.price),
+                strategy=strategy_name,
+            )
+            
+        except Exception as e:
+            logger.warning(
+                "clv_entry_recording_failed",
+                error=str(e),
+                market_id=market.id,
+            )
+    
+    def record_clv_closing(
+        self,
+        market_id: str,
+        outcome_id: str,
+        closing_price: Decimal,
+    ) -> Optional[dict]:
+        """Record closing price and calculate CLV.
+        
+        Call this when a market resolves or when updating closing line.
+        
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+            closing_price: Final/closing price.
+            
+        Returns:
+            CLV record dict if entry was found, None otherwise.
+        """
+        bet_id = f"{market_id}_{outcome_id}"
+        entry_info = self._bet_entries.get(bet_id)
+        
+        if not entry_info:
+            logger.debug("clv_closing_no_entry", bet_id=bet_id)
+            return None
+        
+        try:
+            entry_price = entry_info["entry_price"]
+            strategy_name = entry_info["strategy_name"]
+            quantity = entry_info["quantity"]
+            side = entry_info["side"]
+            category = entry_info.get("category")
+            
+            # Update Kelly engine CLV tracker
+            if self.kelly_engine and hasattr(self.kelly_engine, "clv_tracker"):
+                self.kelly_engine.clv_tracker.update_closing_line(
+                    bet_id=bet_id,
+                    closing_price=closing_price,
+                    strategy_name=strategy_name,
+                )
+            
+            # Record in CLV service for aggregated statistics
+            if self.clv_service:
+                clv_record = self.clv_service.record_clv(
+                    bet_id=bet_id,
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    strategy_name=strategy_name,
+                    entry_price=entry_price,
+                    closing_price=closing_price,
+                    bet_size=quantity * entry_price,
+                    side=side,
+                    category=category,
+                )
+                
+                logger.info(
+                    "clv_closing_recorded",
+                    bet_id=bet_id,
+                    entry_price=float(entry_price),
+                    closing_price=float(closing_price),
+                    clv=clv_record.clv,
+                    strategy=strategy_name,
+                )
+                
+                # Clean up entry
+                del self._bet_entries[bet_id]
+                
+                return {
+                    "bet_id": bet_id,
+                    "clv": clv_record.clv,
+                    "clv_dollars": float(clv_record.clv_dollars),
+                    "is_positive": clv_record.is_positive,
+                }
+            
+            return None
+            
+        except Exception as e:
+            logger.warning(
+                "clv_closing_recording_failed",
+                error=str(e),
+                bet_id=bet_id,
+            )
+            return None
+    
+    def get_pending_clv_entries(self) -> list[dict]:
+        """Get list of bets waiting for closing prices.
+        
+        Returns:
+            List of pending entry dicts.
+        """
+        return [
+            {"bet_id": bet_id, **info}
+            for bet_id, info in self._bet_entries.items()
+        ]
 
     def cancel_order(self, order_id: str) -> bool:
         """Cancel a paper trading order.

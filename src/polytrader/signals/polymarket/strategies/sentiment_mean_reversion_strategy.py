@@ -64,10 +64,11 @@ class SentimentMeanReversionStrategy(BaseStrategy):
         min_sentiment_divergence: float = 0.2,
         require_sentiment_alignment: bool = False,  # Make optional by default
         use_orderbook_pressure: bool = True,
-        min_liquidity: Decimal = Decimal("5000"),
-        blocked_categories: Optional[Sequence[str]] = ("sports",),
+        min_liquidity: Decimal = Decimal("500"),  # Reduced from $5000 - data provider already filters
+        blocked_categories: Optional[Sequence[str]] = (),  # Removed default sports exclusion
         allowed_categories: Optional[Sequence[str]] = (),
         use_regime_filter: bool = True,
+        backtest_mode: bool = False,
     ):
         """Initialize sentiment mean reversion strategy.
         
@@ -82,6 +83,7 @@ class SentimentMeanReversionStrategy(BaseStrategy):
             blocked_categories: Market categories to skip (e.g. sports).
             allowed_categories: If non-empty, only trade these categories.
             use_regime_filter: Skip or down-weight trending regimes.
+            backtest_mode: If True, use relaxed thresholds to generate more signals for analysis.
         """
         super().__init__()
         
@@ -95,7 +97,18 @@ class SentimentMeanReversionStrategy(BaseStrategy):
         self.blocked_categories = tuple(blocked_categories or ())
         self.allowed_categories = tuple(allowed_categories or ())
         self.use_regime_filter = use_regime_filter
+        self.backtest_mode = backtest_mode
         self._param_optimizer = AdaptiveParameterOptimizer() if use_regime_filter else None
+        
+        # Z-score thresholds (relaxed in backtest mode to generate more signals)
+        if backtest_mode:
+            self.z_score_hard_block = 0.1  # Was 0.3
+            self.z_score_outside_bands = 0.3  # Was 0.5
+            self.z_score_inside_bands = 0.4  # Was 0.7
+        else:
+            self.z_score_hard_block = 0.3
+            self.z_score_outside_bands = 0.5
+            self.z_score_inside_bands = 0.7
 
     @property
     def name(self) -> str:
@@ -190,24 +203,22 @@ class SentimentMeanReversionStrategy(BaseStrategy):
         price_outside_bands = (current_price < lower_band or current_price > upper_band)
         
         # Determine minimum Z-score required
-        # Slightly raised to maintain quality while still generating signals
+        # Use instance thresholds (relaxed in backtest_mode)
         if price_outside_bands:
-            # Price outside bands - permissive (0.5 std devs from mean, was 0.4)
-            min_z_required = 0.5
+            min_z_required = self.z_score_outside_bands
         else:
-            # Price within bands - moderate threshold (0.7, was 0.6)
-            # This allows signals when price is meaningfully away from mean
-            min_z_required = 0.7
+            min_z_required = self.z_score_inside_bands
         
-        # Quality check: Don't allow signals with very weak Z-scores (< 0.3)
+        # Quality check: Don't allow signals with very weak Z-scores
         # This prevents "stupid bets" on markets with no meaningful deviation
-        if abs(z_score) < 0.3:
+        if abs(z_score) < self.z_score_hard_block:
             return self._empty_result(
                 "z_score_too_weak",
                 metadata={
                     "z_score": z_score,
-                    "min_z_required": 0.3,
+                    "min_z_required": self.z_score_hard_block,
                     "note": "preventing_weak_signals",
+                    "backtest_mode": self.backtest_mode,
                 }
             )
         
@@ -221,6 +232,7 @@ class SentimentMeanReversionStrategy(BaseStrategy):
                     "z_score": z_score,
                     "min_z_required": min_z_required,
                     "price_outside_bands": price_outside_bands,
+                    "backtest_mode": self.backtest_mode,
                 }
             )
         

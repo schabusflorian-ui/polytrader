@@ -2,6 +2,14 @@
 Market Regime Detector - Detect market regime changes for adaptive factor weighting.
 
 Detects: TRENDING, MEAN_REVERTING, HIGH_VOL, LOW_VOL regimes.
+
+This is a SPECIALIZED regime detector for factor analysis that provides:
+- Hurst exponent calculation for trend vs mean-reversion detection
+- Factor weight recommendations per regime
+
+For the canonical regime detector, see: polytrader.signals.polymarket.regime_detector
+
+Unified regime types are defined in: polytrader.core.types
 """
 
 from __future__ import annotations
@@ -15,9 +23,37 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from polytrader.core.logging import get_logger
+from polytrader.core.types import MarketRegime as UnifiedMarketRegime
 from polytrader.data.storage.models import MarketModel, OHLCVBarModel
 
 logger = get_logger(__name__)
+
+
+# Regime string constants (for backward compatibility)
+REGIME_TRENDING = "TRENDING"
+REGIME_MEAN_REVERTING = "MEAN_REVERTING"
+REGIME_HIGH_VOL = "HIGH_VOL"
+REGIME_LOW_VOL = "LOW_VOL"
+REGIME_DEFAULT = "DEFAULT"
+
+
+def regime_to_unified(regime: str) -> UnifiedMarketRegime:
+    """Convert local string regime to unified MarketRegime.
+    
+    Args:
+        regime: Local regime string (TRENDING, MEAN_REVERTING, etc.).
+        
+    Returns:
+        Equivalent unified MarketRegime value.
+    """
+    mapping = {
+        REGIME_TRENDING: UnifiedMarketRegime.TRENDING,
+        REGIME_MEAN_REVERTING: UnifiedMarketRegime.MEAN_REVERTING,
+        REGIME_HIGH_VOL: UnifiedMarketRegime.HIGH_VOLATILITY,
+        REGIME_LOW_VOL: UnifiedMarketRegime.LOW_VOLATILITY,
+        REGIME_DEFAULT: UnifiedMarketRegime.NORMAL,
+    }
+    return mapping.get(regime, UnifiedMarketRegime.UNKNOWN)
 
 
 class MarketRegimeDetector:
@@ -297,3 +333,21 @@ class MarketRegimeDetector:
         )
         
         return weights.copy()
+    
+    async def detect_regime_unified(
+        self,
+        lookback_days: int = 30,
+        category: Optional[str] = None
+    ) -> UnifiedMarketRegime:
+        """
+        Detect current market regime and return as unified type.
+        
+        Args:
+            lookback_days: Number of days to analyze
+            category: Optional category filter
+        
+        Returns:
+            UnifiedMarketRegime enum value
+        """
+        regime_str = await self.detect_regime(lookback_days, category)
+        return regime_to_unified(regime_str)

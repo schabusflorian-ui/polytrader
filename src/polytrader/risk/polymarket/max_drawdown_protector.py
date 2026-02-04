@@ -17,6 +17,7 @@ from polytrader.risk.polymarket.drawdown_protection import DrawdownProtection, D
 
 if TYPE_CHECKING:
     from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
+    from polytrader.analytics.regime.integration import PositionLifecycleManager
 
 logger = get_logger(__name__)
 
@@ -35,6 +36,7 @@ class MaximumDrawdownProtector:
         execution_service: Optional[PolymarketExecutionService] = None,
         database: Optional[Database] = None,
         account_id: str = "default",
+        lifecycle_manager: Optional["PositionLifecycleManager"] = None,
     ):
         """Initialize drawdown protector.
 
@@ -44,10 +46,12 @@ class MaximumDrawdownProtector:
             execution_service: Execution service for closing positions (optional).
             database: Database instance (uses global if None).
             account_id: Account identifier.
+            lifecycle_manager: Position lifecycle manager for state tracking (optional).
         """
         self.drawdown_protection = drawdown_protection or DrawdownProtection()
         self.account_service = account_service or AccountService(database=database)
         self.execution_service = execution_service
+        self.lifecycle_manager = lifecycle_manager
         self.database = database or get_database()
         self.account_id = account_id
         self._positions_closed = False
@@ -154,6 +158,23 @@ class MaximumDrawdownProtector:
 
                             # Execute close order
                             self.execution_service.execute_order(close_order, market_model)
+
+                            # Update lifecycle state if manager available
+                            if self.lifecycle_manager:
+                                try:
+                                    position_id = f"{position.market_id}_{position.outcome_id}"
+                                    self.lifecycle_manager.trigger_stop_loss(position_id)
+                                    logger.debug(
+                                        "position_lifecycle_stop_loss_triggered",
+                                        position_id=position_id,
+                                        reason="max_drawdown_protection",
+                                    )
+                                except Exception as lifecycle_err:
+                                    logger.warning(
+                                        "position_lifecycle_update_failed",
+                                        position_id=position.id,
+                                        error=str(lifecycle_err),
+                                    )
 
                             logger.info(
                                 "position_closed_for_drawdown",

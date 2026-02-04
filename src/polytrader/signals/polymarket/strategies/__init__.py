@@ -45,6 +45,16 @@ from polytrader.signals.polymarket.strategies.optimal_timing_strategy import (
 from polytrader.signals.polymarket.strategies.tail_risk_strategy import (
     TailRiskOptionalityStrategy,
 )
+from polytrader.signals.polymarket.strategies.tail_risk_taleb_style import (
+    TalebStyleTailRiskStrategy,
+    TalebStyleConservativeStrategy,
+    TailAnalysis,
+)
+from polytrader.signals.polymarket.strategies.tail_risk_position_manager import (
+    TailRiskPositionManager,
+    TailExitRecommendation,
+    PortfolioBleedStatus,
+)
 from polytrader.signals.polymarket.strategies.technical_pattern_strategy import (
     TechnicalPatternStrategy,
 )
@@ -91,6 +101,13 @@ __all__ = [
     "ConvergenceProfile",
     "MarketCategory",
     "get_calibrator",
+    # Taleb-style tail risk (Cross-Domain Alpha)
+    "TalebStyleTailRiskStrategy",
+    "TalebStyleConservativeStrategy",
+    "TailAnalysis",
+    "TailRiskPositionManager",
+    "TailExitRecommendation",
+    "PortfolioBleedStatus",
 ]
 
 # Auto-register Agent 5 strategies on module import

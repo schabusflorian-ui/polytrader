@@ -23,6 +23,7 @@ from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
+from polytrader.risk.polymarket.edge_types import EdgeType
 
 logger = get_logger(__name__)
 
@@ -61,8 +62,8 @@ class SentimentDivergenceStrategy(BaseStrategy):
         lookback_hours: int = 24,
         use_sentiment_engine: bool = False,  # External sentiment (optional)
         use_orderbook_confirmation: bool = True,
-        min_liquidity: Decimal = Decimal("5000"),
-        blocked_categories: Optional[Sequence[str]] = ("sports",),
+        min_liquidity: Decimal = Decimal("500"),  # Reduced from 5000 for more market coverage
+        blocked_categories: Optional[Sequence[str]] = (),  # Removed default sports exclusion
         allowed_categories: Optional[Sequence[str]] = (),
         use_regime_filter: bool = True,
     ):
@@ -106,6 +107,16 @@ class SentimentDivergenceStrategy(BaseStrategy):
     def version(self) -> str:
         """Strategy version."""
         return "1.0.0"
+    
+    @property
+    def edge_type(self) -> EdgeType:
+        """Edge type for this strategy.
+        
+        FLOW edge: Follows whale/smart money positioning.
+        Edge = divergence magnitude (not probability estimation).
+        CLV tracking validates whether following whales produces positive edge.
+        """
+        return EdgeType.FLOW
 
     def analyze(
         self,

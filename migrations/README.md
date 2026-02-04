@@ -2,6 +2,29 @@
 
 This directory contains SQL migration scripts for the polytrader database schema.
 
+## Important: Migration Naming Convention
+
+**For new migrations:** Always use the next sequential number (e.g., `041_`, `042_`, etc.).
+
+### Historical Note on File Naming
+
+Some migrations have letter suffixes (e.g., `006b_`, `014b_`, `025c_`) due to migrations being added concurrently during development. These suffixes ensure deterministic ordering when sorted alphabetically:
+
+- `006_add_alerts_table.sql` runs before `006b_add_strategy_tracking.sql`
+- `025_add_alternative_data_tables.sql` runs before `025c_add_ic_metrics_table.sql`
+
+**Do NOT rename existing migrations** - this could break databases that have already recorded which migrations have been applied.
+
+### Recommended Future Convention
+
+For new migrations, use timestamp-based names to avoid conflicts:
+
+```
+YYYYMMDD_NNN_description.sql
+```
+
+Example: `20260202_001_add_new_feature.sql`
+
 ## Migration Order
 
 Run migrations in this order:

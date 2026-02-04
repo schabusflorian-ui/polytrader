@@ -58,7 +58,7 @@ def register_agent06_strategies(registry: StrategyRegistry) -> int:
             tags=["orderbook", "microstructure", "flow", "market-making", "agent06"],
             categories_preferred=["crypto", "sports"],
             market_types_preferred=[MarketType.BINARY],
-            min_liquidity=Decimal("50000"),
+            min_liquidity=Decimal("1000"),  # Reduced from 50000 for more market coverage
             min_time_to_close_hours=2.0,
             max_time_to_close_hours=24.0,
         )
@@ -81,7 +81,7 @@ def register_agent06_strategies(registry: StrategyRegistry) -> int:
             tags=["spread", "market-making", "liquidity", "agent06"],
             categories_preferred=["crypto", "sports", "politics"],
             market_types_preferred=[MarketType.BINARY],
-            min_liquidity=Decimal("50000"),
+            min_liquidity=Decimal("1000"),  # Reduced from 50000 for more market coverage
             min_time_to_close_hours=0.5,
             max_time_to_close_hours=720.0,
         )
@@ -105,8 +105,8 @@ def register_agent06_strategies(registry: StrategyRegistry) -> int:
             tags=["liquidity", "farming", "diversification", "market-making", "agent06"],
             categories_preferred=["crypto", "sports", "politics"],
             market_types_preferred=[MarketType.BINARY],
-            min_liquidity=Decimal("25000"),
-            min_volume_24h=Decimal("10000"),
+            min_liquidity=Decimal("1000"),  # Reduced from 25000 for more market coverage
+            min_volume_24h=Decimal("1000"),  # Reduced from 10000
             min_time_to_close_hours=4.0,
             max_time_to_close_hours=168.0,  # 1 week
         )
@@ -132,7 +132,7 @@ def register_agent06_strategies(registry: StrategyRegistry) -> int:
             tags=["bonding", "near-settlement", "low-risk", "market-making", "agent06"],
             categories_preferred=["sports", "politics", "crypto"],
             market_types_preferred=[MarketType.BINARY],
-            min_liquidity=Decimal("10000"),
+            min_liquidity=Decimal("1000"),  # Reduced from 10000 for more market coverage
             min_time_to_close_hours=3.0,
             max_time_to_close_hours=12.0,
         )

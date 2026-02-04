@@ -82,7 +82,7 @@ class SignalResponse(BaseModel):
     """Signal information response."""
 
     id: Optional[int] = None
-    market_id: str
+    market_id: Optional[str] = None  # Optional to align with core model
     outcome_id: Optional[str] = None
     direction: str  # LONG, SHORT
     strength: float
@@ -94,8 +94,8 @@ class SignalResponse(BaseModel):
 class OrderResponse(BaseModel):
     """Order information response."""
 
-    id: str
-    market_id: str
+    id: Optional[str] = None  # Optional for new orders that haven't been assigned an ID yet
+    market_id: Optional[str] = None  # Optional to align with core model
     outcome_id: Optional[str] = None
     side: str  # BUY, SELL
     order_type: str  # LIMIT, MARKET
@@ -110,9 +110,9 @@ class OrderResponse(BaseModel):
 class TradeResponse(BaseModel):
     """Trade information response."""
 
-    id: str
-    order_id: str
-    market_id: str
+    id: Optional[str] = None
+    order_id: Optional[str] = None
+    market_id: Optional[str] = None  # Optional to align with core model
     outcome_id: Optional[str] = None
     side: str
     quantity: Decimal
@@ -124,8 +124,8 @@ class TradeResponse(BaseModel):
 class PositionResponse(BaseModel):
     """Position information response."""
 
-    id: str
-    market_id: str
+    id: Optional[str] = None
+    market_id: Optional[str] = None  # Optional to align with core model
     outcome_id: Optional[str] = None
     quantity: Decimal
     entry_price: Decimal

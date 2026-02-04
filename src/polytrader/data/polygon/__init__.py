@@ -1,7 +1,9 @@
 """
-Polygon blockchain data providers.
+Polygon blockchain data integration.
 
-Real-time event subscription for Polymarket CTF Exchange trades.
+Provides:
+- Real-time event subscription via Alchemy WebSocket
+- Trade detection from CTF Exchange contracts
 """
 
 from polytrader.data.polygon.event_subscriber import (

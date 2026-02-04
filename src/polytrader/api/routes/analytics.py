@@ -11,8 +11,9 @@ Provides endpoints for:
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from polytrader.analytics.factors.factor_calculator import FactorCalculator
 from polytrader.analytics.factors.regression_engine import FactorRegressionEngine
@@ -21,10 +22,18 @@ from polytrader.data.storage import get_database
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 
+async def get_session() -> AsyncSession:
+    """Get database session for analytics routes."""
+    db = get_database()
+    async with db.async_session() as session:
+        yield session
+
+
 @router.get("/factors/market/{market_id}")
 async def get_market_factors(
     market_id: str,
     date: Optional[str] = Query(None, description="Date in YYYY-MM-DD format"),
+    session: AsyncSession = Depends(get_session),
 ):
     """
     Get factor scores for a specific market.
@@ -94,6 +103,7 @@ async def get_top_markets_by_factor(
     factor: str = Query(..., description="Factor name (liquidity, volume, momentum, volatility, composite)"),
     limit: int = Query(20, ge=1, le=100),
     date: Optional[str] = Query(None, description="Date in YYYY-MM-DD format"),
+    session: AsyncSession = Depends(get_session),
 ):
     """
     Get top markets ranked by a specific factor.
@@ -167,6 +177,7 @@ async def get_top_markets_by_factor(
 async def get_daily_factor_returns(
     start_date: str = Query(..., description="Start date in YYYY-MM-DD format"),
     end_date: str = Query(..., description="End date in YYYY-MM-DD format"),
+    session: AsyncSession = Depends(get_session),
 ):
     """
     Get daily factor returns for a date range.
@@ -216,6 +227,7 @@ async def get_market_factor_exposure(
     market_id: str,
     lookback_days: int = Query(30, ge=7, le=365),
     date: Optional[str] = Query(None, description="Analysis date in YYYY-MM-DD format"),
+    session: AsyncSession = Depends(get_session),
 ):
     """
     Get factor regression results (exposures) for a market.
@@ -287,6 +299,7 @@ async def get_market_factor_exposure(
 @router.post("/factors/calculate")
 async def calculate_factors(
     min_liquidity: float = Query(100.0, ge=0),
+    session: AsyncSession = Depends(get_session),
 ):
     """
     Calculate factors for all active markets.
@@ -319,6 +332,7 @@ async def calculate_factors(
 @router.get("/factors/summary")
 async def get_factor_summary(
     date: Optional[str] = Query(None, description="Date in YYYY-MM-DD format"),
+    session: AsyncSession = Depends(get_session),
 ):
     """
     Get summary statistics for factor scores across all markets.

@@ -78,15 +78,18 @@ All services will auto-deploy when you push to GitHub. For initial deployment:
 
 ## Environment Variables Summary
 
-| Variable | API | Trading | Collection | Value |
-|----------|-----|---------|------------|-------|
-| PYTHONPATH | Yes | Yes | Yes | `/app/src` |
-| DATABASE_URL | Ref | Ref | Ref | Reference to PostgreSQL |
-| PAPER_TRADING | Yes | Yes | No | `true` |
-| ENABLE_LIVE_TRADING | Yes | Yes | No | `false` |
-| BROKER_API_KEY | No | Yes | No | Your Polymarket API key |
-| BROKER_API_SECRET | No | Yes | No | Your Polymarket API secret |
-| BROKER_API_PASSPHRASE | No | Yes | No | Your Polymarket passphrase |
+| Variable | API | Trading | Collection | Whales | Value |
+|----------|-----|---------|------------|--------|-------|
+| PYTHONPATH | Yes | Yes | Yes | Yes | `/app/src` |
+| DATABASE_URL | Ref | Ref | Ref | Ref | Reference to PostgreSQL |
+| PAPER_TRADING | Yes | Yes | No | No | `true` |
+| ENABLE_LIVE_TRADING | Yes | Yes | No | No | `false` |
+| BROKER_API_KEY | No | Yes | No | No | Your Polymarket API key |
+| BROKER_API_SECRET | No | Yes | No | No | Your Polymarket API secret |
+| BROKER_API_PASSPHRASE | No | Yes | No | No | Your Polymarket passphrase |
+| USE_OPEN_INTEREST_FACTORS | No | Yes | No | Yes | `true` |
+| ALCHEMY_API_KEY | No | Yes | No | Yes | Your Alchemy API key |
+| SUBGRAPH_API_KEY | No | Yes | No | Yes | (Optional) The Graph API key |
 
 ## Architecture
 
@@ -99,14 +102,24 @@ Railway Project
 │
 ├── trading-loop (Worker)
 │   ├── Runs: Signal generation, trade execution
+│   ├── Uses: Subgraph OI factors, whale data
 │   └── Logs: Visible in Railway dashboard
 │
 ├── data-collection (Worker)
 │   ├── Runs: OHLCV, orderbook, market discovery
 │   └── Logs: Visible in Railway dashboard
 │
-└── PostgreSQL (Database)
-    └── Connection: Auto-injected DATABASE_URL
+├── whales (Worker) [Optional]
+│   ├── Runs: Whale position tracking (every 15 min)
+│   ├── Uses: Polymarket subgraph via Alchemy
+│   └── Start: bash deployment/railway/start-whales.sh
+│
+├── PostgreSQL (Database)
+│   └── Connection: Auto-injected DATABASE_URL
+│
+└── External Services
+    ├── Polymarket Subgraph: OI, whale positions, trades
+    └── Alchemy: Polygon RPC/WebSocket for real-time
 ```
 
 ## Common Operations

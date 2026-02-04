@@ -58,7 +58,7 @@ async def calculate_ic_from_resolutions(min_predictions: int = 30) -> dict:
     }
     
     try:
-        async with db.session() as session:
+        async with db.async_session() as session:
             # Step 1: Check how many resolved markets we have
             from sqlalchemy import text
             

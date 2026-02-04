@@ -46,7 +46,7 @@ def register_value_hunter_strategies(registry: StrategyRegistry) -> int:
                 "margin_of_safety": 0.2,
                 "min_edge_threshold": 0.05,
                 "min_confidence": 0.7,
-                "min_liquidity": 10000,
+                "min_liquidity": 500,  # Reduced from 10000
                 "lookback_period": 20,
             },
             description="Value-based market selection identifying mispriced markets",
@@ -68,7 +68,7 @@ def register_value_hunter_strategies(registry: StrategyRegistry) -> int:
                 "max_margin": 0.15,
                 "min_probability": 0.75,
                 "min_edge_threshold": 0.05,
-                "min_liquidity": 10000,
+                "min_liquidity": 500,  # Reduced from 10000
             },
             description="Clear win detection for heavily favored outcomes",
             tags=["value-based", "value-hunter", "clear-win"],
@@ -91,7 +91,7 @@ def register_value_hunter_strategies(registry: StrategyRegistry) -> int:
                 "mean_reversion_pct": 0.8,
                 "min_edge_threshold": 0.05,
                 "min_confidence": 0.65,
-                "min_liquidity": 10000,
+                "min_liquidity": 500,  # Reduced from 10000
                 "lookback_period": 20,
             },
             description="Mean reversion value strategy - fade overreactions",
@@ -115,7 +115,7 @@ def register_value_hunter_strategies(registry: StrategyRegistry) -> int:
                 "min_volume_confirmation": 1.5,
                 "min_edge_threshold": 0.05,
                 "min_confidence": 0.65,
-                "min_liquidity": 10000,
+                "min_liquidity": 500,  # Reduced from 10000
                 "lookback_period": 15,
             },
             description="Momentum value strategy - ride the trend with positive expected value",
@@ -140,7 +140,7 @@ def register_value_hunter_strategies(registry: StrategyRegistry) -> int:
                 "min_trend_strength": 0.02,
                 "min_edge_threshold": 0.05,
                 "min_confidence": 0.65,
-                "min_liquidity": 10000,
+                "min_liquidity": 500,  # Reduced from 10000
                 "lookback_period": 15,
             },
             description="Time decay value strategy - exploit uncertainty reduction near expiry",

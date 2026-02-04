@@ -19,6 +19,7 @@ from polytrader.data.storage import Database, MarketRepository, OutcomeRepositor
 from polytrader.data.storage.models import PositionModel, SignalModel
 from polytrader.data.storage.repositories.signal_repository import SignalRepository
 from polytrader.orchestration.outcome_tracker import get_outcome_tracker
+from polytrader.risk.polymarket.clv_service import get_clv_service, CLVService
 from datetime import datetime, timedelta
 
 if TYPE_CHECKING:
@@ -35,6 +36,7 @@ class ResolutionMonitor:
         database: Optional[Database] = None, 
         gamma_client: Optional[GammaClient] = None,
         kelly_engine: Optional["BetSizingEngine"] = None,
+        clv_service: Optional[CLVService] = None,
     ) -> None:
         """Initialize resolution monitor.
 
@@ -42,11 +44,13 @@ class ResolutionMonitor:
             database: Database instance (uses global if None).
             gamma_client: Gamma API client (creates new if None).
             kelly_engine: Kelly bet sizing engine for learning from outcomes (optional).
+            clv_service: CLV service for edge tracking (uses global if None).
         """
         self.database = database or get_database()
         self.gamma_client = gamma_client or GammaClient()
         self.account_service = AccountService(database=self.database)
         self.kelly_engine = kelly_engine
+        self.clv_service = clv_service or get_clv_service()
 
     def _get_original_signal(
         self,
@@ -261,6 +265,37 @@ class ResolutionMonitor:
                     realized_pnl=str(realized_pnl),
                     cash_credit=str(cash_credit),
                 )
+                
+                # Record CLV in unified CLV service
+                if self.clv_service and position.entry_price and position.outcome_id:
+                    try:
+                        strategy_name = getattr(position, 'strategy_id', None) or "unknown"
+                        bet_size = position.outcome_token_quantity or position.quantity or Decimal("0")
+                        
+                        self.clv_service.record_clv(
+                            bet_id=f"{market_id}_{position.outcome_id}",
+                            market_id=market_id,
+                            outcome_id=position.outcome_id,
+                            strategy_name=strategy_name,
+                            entry_price=position.entry_price,
+                            closing_price=position_resolved_price,
+                            bet_size=bet_size * position.entry_price,
+                            side="buy" if position.quantity > 0 else "sell",
+                            category=getattr(position, 'category', None),
+                        )
+                        
+                        logger.debug(
+                            "clv_recorded_on_resolution",
+                            market_id=market_id,
+                            outcome_id=position.outcome_id,
+                            strategy=strategy_name,
+                        )
+                    except Exception as clv_err:
+                        logger.warning(
+                            "clv_recording_failed_on_resolution",
+                            error=str(clv_err),
+                            market_id=market_id,
+                        )
                 
                 # Notify Kelly engine of bet settlement (for learning loop)
                 if self.kelly_engine and position.outcome_id:

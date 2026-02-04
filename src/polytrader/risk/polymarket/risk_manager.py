@@ -118,23 +118,23 @@ class PolymarketRiskManager:
                 # Scale by signal strength
                 adjusted_risk = base_risk * Decimal(str(signal_strength))
 
-        # For prediction markets, max loss = position size
-        # If buying at price P, max loss = P * quantity (if outcome loses, price goes to 0)
-        # If selling at price P, max loss = (1 - P) * quantity (if outcome wins, price goes to 1)
+            # For prediction markets, max loss = position size
+            # If buying at price P, max loss = P * quantity (if outcome loses, price goes to 0)
+            # If selling at price P, max loss = (1 - P) * quantity (if outcome wins, price goes to 1)
 
-        # For LONG positions (buying outcome tokens):
-        # Max loss = entry_price * quantity
-        # quantity = adjusted_risk / entry_price
+            # For LONG positions (buying outcome tokens):
+            # Max loss = entry_price * quantity
+            # quantity = adjusted_risk / entry_price
 
-        # For SHORT positions (selling outcome tokens):
-        # Max loss = (1 - entry_price) * quantity
-        # quantity = adjusted_risk / (1 - entry_price)
+            # For SHORT positions (selling outcome tokens):
+            # Max loss = (1 - entry_price) * quantity
+            # quantity = adjusted_risk / (1 - entry_price)
 
-        # For now, assume LONG position
-        if entry_price > 0:
-            position_size = adjusted_risk / entry_price
-        else:
-            position_size = Decimal("0")
+            # For now, assume LONG position
+            if entry_price > 0:
+                position_size = adjusted_risk / entry_price
+            else:
+                position_size = Decimal("0")
 
         # Apply maximum position size limit
         max_size = self.settings.max_position_size
@@ -256,7 +256,7 @@ class PolymarketRiskManager:
         if time_to_close is None:
             return True  # No end date, no time decay risk
 
-        hours_to_close = time_to_close / 3600
+        hours_to_close = time_to_close.total_seconds() / 3600
         min_hours = 1.0  # Minimum hours before resolution to allow trading
 
         if hours_to_close < min_hours:
@@ -294,7 +294,7 @@ class PolymarketRiskManager:
         order: Order,
         market: Market,
         current_equity: Optional[Decimal] = None,
-    ) -> bool:
+    ) -> tuple[bool, Optional[Decimal]]:
         """Validate order against all risk rules.
 
         Args:
@@ -303,11 +303,14 @@ class PolymarketRiskManager:
             current_equity: Current account equity (for drawdown check).
 
         Returns:
-            True if order passes all risk checks.
+            Tuple of (is_valid, adjusted_quantity). adjusted_quantity is set if
+            drawdown protection reduced the position size.
 
         Raises:
             RiskLimitExceededError: If order fails risk checks.
         """
+        adjusted_quantity: Optional[Decimal] = None
+        
         # Check drawdown protection (if equity provided)
         if current_equity is not None:
             drawdown_state = self.drawdown_protection.update_equity(current_equity)
@@ -319,14 +322,16 @@ class PolymarketRiskManager:
                     f"New positions not allowed."
                 )
             
-            # Apply position size multiplier if in warning
+            # Calculate adjusted quantity if in warning (don't mutate order)
             if self.drawdown_protection.should_reduce_positions(drawdown_state):
                 multiplier = self.drawdown_protection.get_position_size_multiplier(drawdown_state)
                 if multiplier < 1.0:
-                    order.quantity = order.quantity * Decimal(str(multiplier))
+                    adjusted_quantity = order.quantity * Decimal(str(multiplier))
                     logger.warning(
                         "position_size_reduced_for_drawdown",
                         order_id=order.id,
+                        original_quantity=str(order.quantity),
+                        adjusted_quantity=str(adjusted_quantity),
                         multiplier=multiplier,
                         drawdown=drawdown_state.current_drawdown,
                     )
@@ -334,8 +339,9 @@ class PolymarketRiskManager:
         # Check time decay risk
         self.check_time_decay_risk(market)
 
-        # Check liquidity risk
-        self.check_liquidity_risk(market, order.quantity)
+        # Check liquidity risk (use adjusted quantity if available)
+        quantity_to_check = adjusted_quantity if adjusted_quantity is not None else order.quantity
+        self.check_liquidity_risk(market, quantity_to_check)
 
         # Check position limits
         with self.database.session() as session:
@@ -345,10 +351,15 @@ class PolymarketRiskManager:
                 outcome_id=order.outcome_id,
             )
 
-            new_position_size = order.quantity
-            if current_position:
-                # Add to existing position
-                new_position_size = current_position.quantity + order.quantity
+            # Calculate new position size (accounting for order side)
+            if order.side == OrderSide.BUY:
+                new_position_size = order.quantity
+                if current_position:
+                    new_position_size = current_position.quantity + order.quantity
+            else:  # SELL
+                new_position_size = -order.quantity
+                if current_position:
+                    new_position_size = current_position.quantity - order.quantity
 
             self.check_position_limits(
                 order.market_id,
@@ -361,8 +372,13 @@ class PolymarketRiskManager:
         if market.category:
             self.check_category_exposure(market.category, order.quantity)
 
-        logger.info("order_risk_validated", order_id=order.id, market_id=market.id)
-        return True
+        logger.info(
+            "order_risk_validated", 
+            order_id=order.id, 
+            market_id=market.id,
+            adjusted_quantity=str(adjusted_quantity) if adjusted_quantity else None,
+        )
+        return True, adjusted_quantity
 
     def _calculate_market_exposure(self, market_id: str) -> Decimal:
         """Calculate total exposure for a market.

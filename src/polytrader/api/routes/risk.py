@@ -517,7 +517,7 @@ async def get_market_regime(volatility: Optional[float] = Query(None, descriptio
     """
     try:
         adjuster = get_dynamic_limit_adjuster()
-        regime_metrics = adjuster.regime_detector.detect_regime(current_volatility=volatility)
+        regime_metrics = adjuster.regime_detector.get_risk_regime(current_volatility=volatility)
         adjusted_limits = adjuster.get_adjusted_limits(volatility=volatility)
 
         return {

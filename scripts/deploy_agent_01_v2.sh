@@ -2,8 +2,8 @@
 # Deploy Agent 01 with Adjusted Thresholds (Version 2)
 # Based on diagnostic findings: lowered min liquidity from $10k to $1k
 
-cd /Users/florianschabus/polytrader
-
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR/.." || exit 1
 echo "================================================================================"
 echo "AGENT 01 - VALUE HUNTER (Adjusted Thresholds)"
 echo "================================================================================"

@@ -133,13 +133,13 @@ class RebalancingManager:
             return 0.0
         
         # Calculate current weights
-        total_value = sum(float(p.size) for p in current_positions)
+        total_value = sum(float(p.quantity) for p in current_positions)
         
         if total_value == 0:
             return 0.0
         
         current_weights = {
-            f"{p.market_id}_{p.outcome_id}": float(p.size) / total_value
+            f"{p.market_id}_{p.outcome_id}": float(p.quantity) / total_value
             for p in current_positions
         }
         

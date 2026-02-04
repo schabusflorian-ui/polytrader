@@ -1,0 +1,29 @@
+# Railway Configuration for Polytrader Frontend
+# https://docs.railway.app/reference/config-as-code
+#
+# This file configures Railway to build and deploy the React frontend.
+# The frontend is a static site served via `serve` package.
+#
+# SETUP:
+# 1. Create a new service in Railway
+# 2. Connect to the same GitHub repo
+# 3. Set Root Directory to "frontend"
+# 4. Add environment variables:
+#    - VITE_API_URL=https://[your-api-service].railway.app/api
+#    - VITE_WS_URL=wss://[your-api-service].railway.app/ws
+
+[build]
+# Use nixpacks for Node.js build
+builder = "nixpacks"
+
+[deploy]
+# Single replica is sufficient for static frontend
+numReplicas = 1
+
+# Restart on failure
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
+
+# Health check for the static server
+healthcheckPath = "/"
+healthcheckTimeout = 10

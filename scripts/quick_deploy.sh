@@ -3,8 +3,17 @@
 # Quick Deployment Script for Polytrader
 # Starts API server and trading loop
 
-cd /Users/florianschabus/polytrader
-source .venv/bin/activate
+# Navigate to project root (relative to script location)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$PROJECT_ROOT" || exit 1
+
+# Activate virtual environment if it exists
+if [ -f .venv/bin/activate ]; then
+    source .venv/bin/activate
+elif [ -f venv/bin/activate ]; then
+    source venv/bin/activate
+fi
 
 # Create logs directory if it doesn't exist
 mkdir -p logs

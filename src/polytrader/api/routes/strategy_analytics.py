@@ -269,7 +269,7 @@ async def get_signal_lifecycle(
             lifecycle_items.append(SignalLifecycleItem(
                 signal_id=signal.id,
                 strategy_name=name,
-                market_id=signal.market_id or "",
+                market_id=signal.market_id,
                 direction=signal.direction,
                 strength=float(signal.strength),
                 timestamp=signal.timestamp.isoformat(),

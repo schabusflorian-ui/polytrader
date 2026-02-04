@@ -67,7 +67,7 @@ def register_agent07_strategies(registry: StrategyRegistry) -> int:
             categories_excluded=None,
             market_types_preferred=[MarketType.BINARY],
             min_volume_24h=Decimal("1000"),
-            min_liquidity=Decimal("5000"),
+            min_liquidity=Decimal("500"),
             min_time_to_close_hours=24.0,
             max_time_to_close_hours=96.0,
         )

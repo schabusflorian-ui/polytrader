@@ -207,7 +207,13 @@ class Position(BaseModel):
         Returns:
             LONG, SHORT, or FLAT based on quantity.
         """
-        return PositionDirection.from_quantity(float(self.quantity))
+        # Compare directly with Decimal zero to avoid float precision loss
+        if self.quantity > Decimal("0"):
+            return PositionDirection.LONG
+        elif self.quantity < Decimal("0"):
+            return PositionDirection.SHORT
+        else:
+            return PositionDirection.FLAT
 
     def is_flat(self) -> bool:
         """Check if position is flat (no position).

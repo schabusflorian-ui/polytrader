@@ -64,8 +64,8 @@ class WhaleFollowingStrategy(BaseStrategy):
         min_whale_volume: float = 50000.0,
         whale_consensus_count: int = 2,
         min_composite_score: float = 0.7,
-        min_whale_activity: float = 0.5,
-        min_smart_money: float = 0.6,
+        min_whale_activity: float = 0.3,  # Reduced from 0.5 for more signals
+        min_smart_money: float = 0.4,  # Reduced from 0.6 for more signals
         confidence_multiplier: float = 1.2,
     ):
         """Initialize Whale Following Strategy.

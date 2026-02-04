@@ -1,0 +1,16 @@
+[Unit]
+Description=Polytrader Daily Database Backup Timer
+Documentation=https://github.com/polytrader/polytrader
+
+[Timer]
+# Run daily at 2:00 AM UTC
+OnCalendar=*-*-* 02:00:00 UTC
+# Randomize start time by up to 30 minutes to avoid thundering herd
+RandomizedDelaySec=1800
+# Persist timer across reboots
+Persistent=true
+# Run immediately if last scheduled time was missed
+OnBootSec=15min
+
+[Install]
+WantedBy=timers.target

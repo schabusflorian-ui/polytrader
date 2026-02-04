@@ -2,6 +2,7 @@
 Agent backtest runner.
 
 Runs backtests for agents and generates comparison reports.
+Integrates with StrategyLifecycleTracker for survivorship bias prevention.
 """
 
 from __future__ import annotations
@@ -21,6 +22,15 @@ from polytrader.agents.registry import AgentStrategyRegistry
 from polytrader.agents.competition import AgentCompetition, Leaderboard
 
 logger = get_logger(__name__)
+
+
+def _get_lifecycle_tracker():
+    """Lazy import to avoid circular dependency."""
+    try:
+        from polytrader.signals.polymarket.strategy_lifecycle import get_lifecycle_tracker
+        return get_lifecycle_tracker()
+    except Exception:
+        return None
 
 
 @dataclass
@@ -153,7 +163,21 @@ class AgentBacktestRunner:
         walk_forward_results = {}
         overfitting_warnings = {}
         
+        lifecycle_tracker = _get_lifecycle_tracker()
+        
         for agent_name in agent_names:
+            # Track backtest started
+            if lifecycle_tracker:
+                lifecycle_tracker.record_backtest_started(
+                    strategy_name=agent_name,
+                    triggered_by="backtest_runner",
+                    metadata={
+                        "start_date": config.start_date.isoformat(),
+                        "end_date": config.end_date.isoformat(),
+                        "initial_capital": str(config.initial_capital),
+                    },
+                )
+            
             try:
                 result = self.run_agent(
                     agent_name=agent_name,
@@ -187,6 +211,21 @@ class AgentBacktestRunner:
                             "test_sharpe": wf_result.avg_test_sharpe,
                         }
                 
+                # Track backtest completed
+                if lifecycle_tracker:
+                    lifecycle_tracker.record_backtest_completed(
+                        strategy_name=agent_name,
+                        sharpe_ratio=result.sharpe_ratio,
+                        total_return=result.total_return_pct,
+                        win_rate=result.win_rate,
+                        total_trades=result.total_trades,
+                        triggered_by="backtest_runner",
+                        metadata={
+                            "max_drawdown": result.max_drawdown_pct,
+                            "overfitting_score": walk_forward_results.get(agent_name).overfitting_score if agent_name in walk_forward_results else None,
+                        },
+                    )
+                
                 logger.info(
                     "agent_backtest_completed",
                     agent=agent_name,
@@ -195,6 +234,15 @@ class AgentBacktestRunner:
                     overfitting_score=walk_forward_results.get(agent_name).overfitting_score if agent_name in walk_forward_results else None,
                 )
             except Exception as e:
+                # Track backtest failed
+                if lifecycle_tracker:
+                    lifecycle_tracker.record_backtest_failed(
+                        strategy_name=agent_name,
+                        error_message=str(e),
+                        error_type=type(e).__name__,
+                        triggered_by="backtest_runner",
+                    )
+                
                 logger.error(
                     "agent_backtest_failed",
                     agent=agent_name,

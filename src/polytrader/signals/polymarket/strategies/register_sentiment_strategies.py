@@ -64,12 +64,12 @@ def register_sentiment_strategies(registry: StrategyRegistry) -> int:
                 "lookback_hours": 24,
                 "use_sentiment_engine": False,
                 "use_orderbook_confirmation": True,
-                "min_liquidity": 5000,
+                "min_liquidity": 500,  # Reduced from 5000
             },
             description="Trade on whale vs retail sentiment divergence",
             tags=["sentiment", "sentiment-trader", "whale-following"],
             # Market preferences
-            min_liquidity=Decimal("5000"),
+            min_liquidity=Decimal("500"),
             min_volume_24h=Decimal("10000"),
         )
         registered += 1
@@ -91,13 +91,13 @@ def register_sentiment_strategies(registry: StrategyRegistry) -> int:
                 "rsi_overbought": 70.0,
                 "rsi_oversold": 30.0,
                 "require_rsi_confirmation": True,
-                "min_liquidity": 5000,
+                "min_liquidity": 500,  # Reduced from 5000
                 "lookback_bars": 50,
             },
             description="Trade against sentiment extremes and market overreaction",
             tags=["sentiment", "sentiment-trader", "contrarian", "mean-reversion"],
             # Market preferences
-            min_liquidity=Decimal("5000"),
+            min_liquidity=Decimal("500"),
             min_volume_24h=Decimal("10000"),
         )
         registered += 1
@@ -119,12 +119,12 @@ def register_sentiment_strategies(registry: StrategyRegistry) -> int:
                 "min_sentiment_divergence": 0.2,
                 "require_sentiment_alignment": True,
                 "use_orderbook_pressure": True,
-                "min_liquidity": 5000,
+                "min_liquidity": 500,  # Reduced from 5000
             },
             description="Bollinger Bands mean reversion enhanced by sentiment divergence",
             tags=["sentiment", "sentiment-trader", "mean-reversion", "technical"],
             # Market preferences
-            min_liquidity=Decimal("5000"),
+            min_liquidity=Decimal("500"),
             min_volume_24h=Decimal("10000"),
         )
         registered += 1
@@ -145,12 +145,12 @@ def register_sentiment_strategies(registry: StrategyRegistry) -> int:
                 "spread_threshold_tight": 0.02,
                 "spread_threshold_wide": 0.10,
                 "sentiment_uncertainty_threshold": 0.3,
-                "min_liquidity": 5000,
+                "min_liquidity": 500,  # Reduced from 5000
             },
             description="Trade volatility mispricing based on sentiment uncertainty",
             tags=["sentiment", "sentiment-trader", "volatility", "arbitrage"],
             # Market preferences
-            min_liquidity=Decimal("5000"),
+            min_liquidity=Decimal("500"),
             min_volume_24h=Decimal("10000"),
         )
         registered += 1
@@ -173,12 +173,12 @@ def register_sentiment_strategies(registry: StrategyRegistry) -> int:
                 "require_regime_filter": True,
                 "adx_threshold": 20.0,
                 "require_sentiment_alignment": True,
-                "min_liquidity": 5000,
+                "min_liquidity": 500,  # Reduced from 5000
                 "use_adaptive_parameters": True,
             },
             description="Bollinger Bands mean reversion enhanced with dynamic bands and regime filter",
             tags=["sentiment", "sentiment-trader", "mean-reversion", "technical", "agent02"],
-            min_liquidity=Decimal("5000"),
+            min_liquidity=Decimal("500"),
             min_volume_24h=Decimal("10000"),
         )
         registered += 1
@@ -200,12 +200,12 @@ def register_sentiment_strategies(registry: StrategyRegistry) -> int:
                 "require_rsi_confirmation": False,
                 "rsi_period": 14,
                 "require_volume_confirmation": True,
-                "min_liquidity": 5000,
+                "min_liquidity": 500,  # Reduced from 5000
                 "use_adaptive_parameters": True,
             },
             description="Trade against sentiment extremes with dynamic thresholds and volume confirmation",
             tags=["sentiment", "sentiment-trader", "contrarian", "mean-reversion", "agent02"],
-            min_liquidity=Decimal("5000"),
+            min_liquidity=Decimal("500"),
             min_volume_24h=Decimal("10000"),
         )
         registered += 1

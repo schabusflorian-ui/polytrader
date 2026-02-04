@@ -9,6 +9,15 @@ Analyzes historical data to identify market regimes:
 - Breakout: Transitioning between regimes
 
 Uses multiple indicators to classify market state and help strategies adapt.
+
+This is a SPECIALIZED regime detector for backtesting that provides:
+- ADX (Average Directional Index) calculation
+- Hurst exponent calculation
+- Strategy suggestions per regime
+
+For the canonical regime detector, see: polytrader.signals.polymarket.regime_detector
+
+Unified regime types are defined in: polytrader.core.types
 """
 
 from __future__ import annotations
@@ -22,12 +31,17 @@ import numpy as np
 import pandas as pd
 
 from polytrader.core.logging import get_logger
+from polytrader.core.types import MarketRegime as UnifiedMarketRegime
 
 logger = get_logger(__name__)
 
 
 class MarketRegime(Enum):
-    """Market regime classifications."""
+    """Market regime classifications for backtesting.
+    
+    Note: This is a local enum for backtesting. Use UnifiedMarketRegime
+    from polytrader.core.types for cross-module compatibility.
+    """
     TRENDING_UP = "trending_up"
     TRENDING_DOWN = "trending_down"
     MEAN_REVERTING = "mean_reverting"
@@ -35,6 +49,23 @@ class MarketRegime(Enum):
     LOW_VOLATILITY = "low_volatility"
     BREAKOUT = "breakout"
     UNKNOWN = "unknown"
+    
+    def to_unified(self) -> UnifiedMarketRegime:
+        """Convert to unified MarketRegime type.
+        
+        Returns:
+            Equivalent UnifiedMarketRegime value.
+        """
+        mapping = {
+            MarketRegime.TRENDING_UP: UnifiedMarketRegime.TRENDING_UP,
+            MarketRegime.TRENDING_DOWN: UnifiedMarketRegime.TRENDING_DOWN,
+            MarketRegime.MEAN_REVERTING: UnifiedMarketRegime.MEAN_REVERTING,
+            MarketRegime.HIGH_VOLATILITY: UnifiedMarketRegime.HIGH_VOLATILITY,
+            MarketRegime.LOW_VOLATILITY: UnifiedMarketRegime.LOW_VOLATILITY,
+            MarketRegime.BREAKOUT: UnifiedMarketRegime.BREAKOUT,
+            MarketRegime.UNKNOWN: UnifiedMarketRegime.UNKNOWN,
+        }
+        return mapping.get(self, UnifiedMarketRegime.UNKNOWN)
 
 
 @dataclass

@@ -410,16 +410,22 @@ class ClearWinDetection(BaseStrategy):
                 in_optimal_window=calibration_result["in_optimal_window"],
             )
         else:
-            # Fallback to original logic
-            # For high prices: true_prob = top_price * 1.1 (max 0.95) - market inefficiency
-            # For low prices: true_prob = top_price * 1.15 (min 0.20) - might be underpriced
-            # For "clear win" scenarios, we expect price to converge toward certainty
+            # Statistical convergence-based edge (NOT price markup)
+            # For "clear win" scenarios, we use margin-based edge:
+            # - Low margin = high confidence in outcome = expect price to converge toward 1.0
+            # - The edge is the DISTANCE from current price to convergence target
+            # 
+            # This is NOT "price * 1.1" which creates fake edge - instead we estimate
+            # convergence based on market structure (margin between outcomes)
             if is_single_outcome and is_extreme_low:
-                # Very low price - might be underpriced, true prob could be higher
-                estimated_true_prob = min(0.90, top_price * 1.15)
+                # Low price with high margin gap - expect convergence toward historical base rate
+                # Conservative: use price + small edge based on extreme deviation
+                estimated_true_prob = min(0.35, top_price + 0.08)  # Max 8% edge
             else:
-                # High price - likely even higher in reality
-                estimated_true_prob = min(0.95, top_price * 1.1)
+                # High price, low margin - expect convergence toward certainty
+                # Edge = small fixed amount based on margin compression
+                convergence_edge = max(0.02, 0.05 * (1 - margin))  # 2-5% based on margin
+                estimated_true_prob = min(0.98, top_price + convergence_edge)
         
         # Determine signal direction
         if is_single_outcome and is_extreme_low:

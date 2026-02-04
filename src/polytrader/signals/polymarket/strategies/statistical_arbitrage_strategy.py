@@ -78,7 +78,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
     def __init__(
         self,
         min_deviation: float = 0.02,
-        min_liquidity: float = 10000.0,
+        min_liquidity: float = 1000.0,  # Reduced from $10000 - data provider already filters
         max_time_to_close_hours: float = 168.0,
         min_outcomes: int = 2,
         enable_dynamic_thresholds: bool = True,

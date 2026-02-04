@@ -45,7 +45,7 @@ def register_orderflow_strategy(registry: StrategyRegistry) -> int:
             # Market preferences
             categories_preferred=["crypto", "sports"],
             market_types_preferred=[MarketType.BINARY],
-            min_liquidity=Decimal("50000"),  # HIGH tier only
+            min_liquidity=Decimal("1000"),  # Reduced from 50000 for more market coverage
             min_time_to_close_hours=2.0,
             max_time_to_close_hours=24.0,
         )

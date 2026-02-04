@@ -85,7 +85,7 @@ class ArbitrageOpportunityResponse(BaseModel):
 async def get_session() -> AsyncSession:
     """Get database session."""
     db = get_database()
-    async with db.session() as session:
+    async with db.async_session() as session:
         yield session
 
 

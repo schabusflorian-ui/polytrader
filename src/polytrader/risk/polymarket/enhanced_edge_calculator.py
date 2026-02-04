@@ -60,6 +60,10 @@ class EnhancedEdgeCalculator:
         self.bayesian_calibrator = bayesian_calibrator or BayesianEdgeCalibrator()
         self.base_calculator = base_calculator or EdgeCalculator(min_edge_threshold)
         
+        # Regime adjustment factors (for efficient/semi-efficient markets)
+        self.efficient_regime_factor = 0.5  # Reduce edge estimate in efficient markets
+        self.semi_efficient_regime_factor = 0.75  # Moderate reduction in semi-efficient markets
+        
         # Historical edge tracking (for calibration)
         self._historical_edges: dict[str, HistoricalEdgeMetrics] = {}
     
@@ -285,9 +289,7 @@ class EnhancedEdgeCalculator:
         if context.liquidity_tier == LiquidityTier.HIGH:
             adjustment_factor *= 1.0
         elif context.liquidity_tier == LiquidityTier.MEDIUM:
-            adjustment_factor *= 0.95
-        elif context.liquidity_tier == LiquidityTier.MEDIUM:
-            adjustment_factor *= 0.85
+            adjustment_factor *= 0.9  # Single MEDIUM handling
             reasons.append("medium_liquidity")
         elif context.liquidity_tier == LiquidityTier.LOW:
             adjustment_factor *= 0.7
@@ -425,8 +427,7 @@ class EnhancedEdgeCalculator:
         liquidity_scores = {
             LiquidityTier.HIGH: 1.0,
             LiquidityTier.MEDIUM: 0.9,
-            LiquidityTier.LOW: 0.7,
-            LiquidityTier.LOW: 0.5,
+            LiquidityTier.LOW: 0.6,  # Single LOW entry
             LiquidityTier.FILTER: 0.2,
         }
         liquidity_confidence = liquidity_scores.get(context.liquidity_tier, 0.5)

@@ -17,7 +17,7 @@ async def view_sample_data():
     print("SAMPLE DATA FROM DATABASE")
     print("="*70)
     
-    async with db.session() as session:
+    async with db.async_session() as session:
         # 1. View active markets with keywords
         print("\n1. MARKETS WITH EXTRACTED KEYWORDS")
         print("-" * 70)

@@ -76,7 +76,7 @@ def register_arbitrage_strategies(registry: StrategyRegistry | None = None) -> i
             default_config={
                 "mispricing_threshold": 0.05,  # 5% minimum mispricing
                 "min_correlation": 0.3,  # Only trade corr > 0.3
-                "min_liquidity": 10000.0,  # $10k minimum
+                "min_liquidity": 500.0,  # Reduced from $10k
                 "max_time_to_close_hours": 168.0,  # 1 week max
             },
             description=(
@@ -103,7 +103,7 @@ def register_arbitrage_strategies(registry: StrategyRegistry | None = None) -> i
             strategy_class=CrossPlatformArbitrageStrategy,
             default_config={
                 "min_net_profit": 0.03,  # 3% minimum after costs
-                "min_liquidity": 10000.0,  # $10k minimum
+                "min_liquidity": 500.0,  # Reduced from $10k
                 "max_position_size": 50000.0,  # $50k max position
                 "max_time_to_close_hours": 168.0,  # 1 week max
             },
@@ -131,7 +131,7 @@ def register_arbitrage_strategies(registry: StrategyRegistry | None = None) -> i
             strategy_class=TriangularArbitrageStrategy,
             default_config={
                 "min_edge": 0.03,
-                "min_liquidity": 5000,
+                "min_liquidity": 500,  # Reduced from 5000
                 "max_markets_per_cluster": 5,
                 "min_confidence_for_logical": 0.8,
             },

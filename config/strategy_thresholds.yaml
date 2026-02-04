@@ -19,10 +19,10 @@ global:
 # Strategy-specific overrides
 strategies:
   value_based_market_selection:
-    min_edge_threshold: 0.005  # 0.5% (very permissive for testing)
-    min_confidence: 0.1  # 10% (very permissive for testing)
-    min_liquidity: 10  # $10 (very permissive for testing - lowered from $500)
-    margin_of_safety: 0.05  # 5% (very permissive for testing)
+    min_edge_threshold: 0.05  # 5% edge required (realistic threshold)
+    min_confidence: 0.3  # 30% confidence (moderate threshold)
+    min_liquidity: 100  # $100 (allow smaller markets for testing)
+    margin_of_safety: 0.10  # 10% margin of safety (moderate)
   
   orderflow_strategy:
     MIN_IMBALANCE_RATIO: 1.5  # 1.5:1 (was 2.0)

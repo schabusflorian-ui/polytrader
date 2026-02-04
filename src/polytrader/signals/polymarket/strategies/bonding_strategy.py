@@ -115,15 +115,16 @@ class BondingStrategy(BaseStrategy):
         metadata = {}
 
         try:
-            # Check time to close
+            # Check time to close (bonding strategy requires end_date to work)
             if not market.end_date:
-                logger.debug("no_end_date", market_id=market.id)
+                # Skip gracefully - no signal without end_date (this strategy requires it)
+                logger.debug("no_end_date_skipping", market_id=market.id)
                 return StrategyResult(
                     strategy_name=self.name,
                     signals=[],
                     confidence=0.0,
-                    market_conditions={"error": "no_end_date"},
-                    metadata={},
+                    market_conditions={"skipped": True, "reason": "no_end_date"},
+                    metadata={"note": "bonding_strategy_requires_end_date"},
                     timestamp=datetime.utcnow(),
                 )
 

@@ -6,7 +6,8 @@
 
 set -e  # Exit on error
 
-WORKSPACE="/Users/florianschabus/polytrader"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKSPACE="$(cd "$SCRIPT_DIR/.." && pwd)"
 LOG_DIR="$WORKSPACE/logs"
 PID_DIR="$WORKSPACE/pids"
 

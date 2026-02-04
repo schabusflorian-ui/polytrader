@@ -1,11 +1,13 @@
 """
 Register Agent 04 (Information Edge) Strategies.
 
-Registers all four information-based strategies for Agent 4:
+Registers all information-based strategies for Agent 4:
 1. Information Asymmetry Detection
 2. Whale Following
 3. Information Flow Analysis
 4. Predictive Order Flow
+5. Enhanced Whale Following
+6. Insider Signal Strategy (fresh wallet detection)
 """
 
 from __future__ import annotations
@@ -25,6 +27,9 @@ from polytrader.signals.polymarket.strategies.predictive_orderflow_strategy impo
 )
 from polytrader.signals.polymarket.strategies.whale_following_enhanced import (
     EnhancedWhaleFollowingStrategy,
+)
+from polytrader.signals.polymarket.strategies.insider_signal_strategy import (
+    InsiderSignalStrategy,
 )
 from polytrader.signals.polymarket.strategies.strategy_registry import StrategyRegistry
 
@@ -184,10 +189,39 @@ def register_agent04_strategies(registry: StrategyRegistry) -> int:
             error=str(e),
         )
     
+    # 6. Insider Signal Strategy (Fresh Wallet Detection)
+    try:
+        registry.register(
+            InsiderSignalStrategy,
+            default_config={
+                # Thresholds loaded from config/insider_strategy_thresholds.yaml
+                "min_signal_strength": 0.60,
+                "min_confidence": 0.50,
+                "max_position_pct": 0.05,
+                "default_time_horizon_hours": 72,
+                "max_fp_probability": 0.30,
+                "min_liquidity_usd": 5000.0,
+            },
+            description="Trade on fresh wallet insider signals with configurable thresholds",
+            tags=["insider", "fresh-wallet", "information", "agent04"],
+        )
+        registered_count += 1
+        logger.info(
+            "strategy_registered",
+            strategy="insider_signal",
+            agent="agent04",
+        )
+    except Exception as e:
+        logger.error(
+            "strategy_registration_failed",
+            strategy="insider_signal",
+            error=str(e),
+        )
+    
     logger.info(
         "agent04_strategies_registered",
         count=registered_count,
-        total_expected=5,
+        total_expected=6,
     )
     
     return registered_count
@@ -208,3 +242,5 @@ if __name__ == "__main__":
     print("  2. whale_following - Follow high-performing whales")
     print("  3. information_flow - Detect trader cascades")
     print("  4. predictive_orderflow - Predict from order flow")
+    print("  5. enhanced_whale_following - Whale following with quality scoring")
+    print("  6. insider_signal - Fresh wallet insider detection")

@@ -549,10 +549,37 @@ class HRPTradePlanner:
         price_history = self._get_price_history(market_ids)
         
         # Run async optimization in sync context
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
+        # Use asyncio.run() which is the preferred pattern in Python 3.10+
         try:
-            allocation = loop.run_until_complete(
+            # Check if already in an event loop (e.g., called from FastAPI)
+            asyncio.get_running_loop()
+            # Already in async context - need nest_asyncio or refactor caller
+            # For now, log warning and try with nest_asyncio if available
+            try:
+                import nest_asyncio
+                nest_asyncio.apply()
+                loop = asyncio.get_event_loop()
+                allocation = loop.run_until_complete(
+                    self.portfolio_optimizer.optimize_portfolio(
+                        signals=signals,
+                        markets=markets,
+                        current_positions=current_positions,
+                        bankroll=bankroll,
+                        price_history=price_history,
+                    )
+                )
+                return allocation
+            except ImportError:
+                from polytrader.core.logging import get_logger
+                logger = get_logger(__name__)
+                logger.warning(
+                    "hrp_optimization_skipped_nested_loop",
+                    reason="Called from async context without nest_asyncio installed"
+                )
+                return None
+        except RuntimeError:
+            # No running loop - safe to use asyncio.run()
+            return asyncio.run(
                 self.portfolio_optimizer.optimize_portfolio(
                     signals=signals,
                     markets=markets,
@@ -561,9 +588,6 @@ class HRPTradePlanner:
                     price_history=price_history,
                 )
             )
-            return allocation
-        finally:
-            loop.close()
     
     def _allocation_to_orders(
         self,

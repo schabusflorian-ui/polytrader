@@ -1,0 +1,495 @@
+"""
+Fresh Wallet Signal Converter.
+
+Converts fresh_wallet_alerts into insider_trading_signals that can be
+consumed by the InsiderSignalStrategy for actual trading.
+
+This bridges the gap between the real-time detection system (NewTraderDetector,
+FreshWalletAlerter) and the trading strategy layer.
+
+Usage:
+    converter = FreshWalletSignalConverter(session)
+    
+    # Convert pending alerts to signals
+    signals_created = await converter.convert_pending_alerts()
+    
+    # Or run continuously
+    await converter.run()
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Optional, List, Dict, Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from polytrader.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class ConversionConfig:
+    """Configuration for signal conversion."""
+    
+    # Minimum thresholds to convert
+    min_suspicion_score: float = 0.60
+    min_confidence: float = 0.50
+    min_trade_size_usd: Decimal = Decimal("5000")
+    
+    # Position sizing (conservative)
+    base_position_pct: float = 0.01  # 1% base
+    max_position_pct: float = 0.03   # 3% max
+    position_scale_factor: float = 2.0  # Scale with suspicion score
+    
+    # Risk parameters
+    default_time_horizon_hours: int = 48
+    stop_loss_pct: float = 0.50  # 50% stop loss
+    take_profit_pct: float = 0.30  # 30% take profit
+    
+    # Expiry
+    signal_ttl_hours: int = 24  # Signal expires after 24h
+    
+    # Processing
+    batch_size: int = 50
+    poll_interval_seconds: int = 30
+
+
+class FreshWalletSignalConverter:
+    """
+    Converts fresh wallet alerts into actionable trading signals.
+    
+    The converter:
+    1. Reads unprocessed alerts from fresh_wallet_alerts
+    2. Applies filtering (min score, min size, etc.)
+    3. Creates insider_trading_signals records
+    4. Marks alerts as processed
+    
+    This enables the InsiderSignalStrategy to trade on fresh wallet activity
+    detected by the real-time NewTraderDetector.
+    """
+    
+    def __init__(
+        self,
+        session: AsyncSession,
+        config: Optional[ConversionConfig] = None,
+    ):
+        """
+        Initialize the converter.
+        
+        Args:
+            session: Database session
+            config: Conversion configuration
+        """
+        self.session = session
+        self.config = config or ConversionConfig()
+        self.logger = logger
+        
+        # Stats
+        self.stats = {
+            "alerts_processed": 0,
+            "signals_created": 0,
+            "alerts_filtered": 0,
+            "errors": 0,
+        }
+        
+        self._running = False
+    
+    async def convert_pending_alerts(self) -> int:
+        """
+        Convert all pending fresh wallet alerts to trading signals.
+        
+        Returns:
+            Number of signals created
+        """
+        # Fetch unprocessed alerts above threshold
+        alerts = await self._fetch_pending_alerts()
+        
+        if not alerts:
+            return 0
+        
+        signals_created = 0
+        
+        for alert in alerts:
+            try:
+                if await self._should_convert(alert):
+                    signal_id = await self._create_trading_signal(alert)
+                    if signal_id:
+                        await self._mark_alert_processed(alert["id"], signal_id)
+                        signals_created += 1
+                        self.stats["signals_created"] += 1
+                else:
+                    await self._mark_alert_filtered(alert["id"])
+                    self.stats["alerts_filtered"] += 1
+                
+                self.stats["alerts_processed"] += 1
+                
+            except Exception as e:
+                self.logger.error(
+                    "convert_alert_failed",
+                    alert_id=alert["id"],
+                    error=str(e),
+                )
+                self.stats["errors"] += 1
+        
+        await self.session.commit()
+        
+        if signals_created > 0:
+            self.logger.info(
+                "alerts_converted_to_signals",
+                alerts_processed=len(alerts),
+                signals_created=signals_created,
+            )
+        
+        return signals_created
+    
+    async def _fetch_pending_alerts(self) -> List[Dict]:
+        """Fetch unprocessed high-suspicion alerts."""
+        query = text("""
+            SELECT 
+                id,
+                trader_address,
+                market_id,
+                outcome_id,
+                alert_type,
+                trade_size_usd,
+                trade_price,
+                wallet_age_hours,
+                market_question,
+                market_category,
+                market_volume_24h,
+                position_pct_of_liquidity,
+                suspicion_score,
+                confidence,
+                contributing_factors,
+                trade_timestamp,
+                created_at
+            FROM fresh_wallet_alerts
+            WHERE processed = FALSE
+              AND signal_generated = FALSE
+              AND suspicion_score >= :min_score
+              AND confidence >= :min_confidence
+              AND trade_size_usd >= :min_trade_size
+            ORDER BY suspicion_score DESC, trade_size_usd DESC
+            LIMIT :batch_size
+        """)
+        
+        result = await self.session.execute(query, {
+            "min_score": self.config.min_suspicion_score,
+            "min_confidence": self.config.min_confidence,
+            "min_trade_size": float(self.config.min_trade_size_usd),
+            "batch_size": self.config.batch_size,
+        })
+        
+        rows = result.fetchall()
+        
+        return [
+            {
+                "id": row.id,
+                "trader_address": row.trader_address,
+                "market_id": row.market_id,
+                "outcome_id": row.outcome_id,
+                "alert_type": row.alert_type,
+                "trade_size_usd": Decimal(str(row.trade_size_usd)) if row.trade_size_usd else Decimal("0"),
+                "trade_price": float(row.trade_price) if row.trade_price else None,
+                "wallet_age_hours": float(row.wallet_age_hours) if row.wallet_age_hours else None,
+                "market_question": row.market_question,
+                "market_category": row.market_category,
+                "market_volume_24h": Decimal(str(row.market_volume_24h)) if row.market_volume_24h else None,
+                "position_pct_of_liquidity": float(row.position_pct_of_liquidity) if row.position_pct_of_liquidity else None,
+                "suspicion_score": float(row.suspicion_score),
+                "confidence": float(row.confidence),
+                "contributing_factors": row.contributing_factors,
+                "trade_timestamp": row.trade_timestamp,
+                "created_at": row.created_at,
+            }
+            for row in rows
+        ]
+    
+    async def _should_convert(self, alert: Dict) -> bool:
+        """
+        Determine if an alert should be converted to a signal.
+        
+        Additional filtering beyond the SQL query.
+        """
+        # Skip if alert is too old
+        if alert["created_at"]:
+            age = datetime.utcnow() - alert["created_at"]
+            if age > timedelta(hours=self.config.signal_ttl_hours):
+                return False
+        
+        # Skip if market_id is missing or invalid
+        if not alert.get("market_id"):
+            return False
+        
+        # Check if we already have an active signal for this market
+        existing = await self._check_existing_signal(
+            alert["market_id"],
+            alert.get("outcome_id"),
+        )
+        if existing:
+            return False
+        
+        return True
+    
+    async def _check_existing_signal(
+        self,
+        market_id: str,
+        outcome_id: Optional[str],
+    ) -> bool:
+        """Check if there's already an active signal for this market."""
+        query = text("""
+            SELECT 1 FROM insider_trading_signals
+            WHERE market_id = :market_id
+              AND (:outcome_id IS NULL OR outcome_id = :outcome_id)
+              AND status = 'active'
+              AND source_type = 'fresh_wallet'
+            LIMIT 1
+        """)
+        
+        result = await self.session.execute(query, {
+            "market_id": market_id,
+            "outcome_id": outcome_id,
+        })
+        
+        return result.fetchone() is not None
+    
+    async def _create_trading_signal(self, alert: Dict) -> Optional[int]:
+        """
+        Create an insider_trading_signal from a fresh wallet alert.
+        
+        Returns:
+            Signal ID if created, None otherwise
+        """
+        # Determine direction from trade price
+        # Price > 0.5 = buying YES = LONG
+        # Price < 0.5 = buying NO = SHORT
+        trade_price = alert.get("trade_price") or 0.5
+        direction = "BUY" if trade_price > 0.5 else "SELL"
+        
+        # Calculate strength and confidence
+        strength = alert["suspicion_score"]
+        confidence = alert["confidence"]
+        
+        # Calculate expected edge
+        # Higher suspicion = higher expected edge
+        # But account for false positive probability
+        false_positive_prob = 1.0 - confidence
+        expected_edge = strength * (1 - false_positive_prob) * 0.15  # Max 15% edge
+        
+        # Position sizing based on score
+        # Higher score = larger position (within limits)
+        position_pct = min(
+            self.config.max_position_pct,
+            self.config.base_position_pct * (1 + (strength - 0.5) * self.config.position_scale_factor)
+        )
+        
+        # Calculate position in USD (assuming $10k base capital for suggestion)
+        base_capital = Decimal("10000")
+        suggested_position_usd = base_capital * Decimal(str(position_pct))
+        
+        # Calculate max position based on market liquidity
+        if alert.get("market_volume_24h"):
+            # Don't take more than 5% of daily volume
+            max_position_usd = min(
+                suggested_position_usd * 2,
+                alert["market_volume_24h"] * Decimal("0.05")
+            )
+        else:
+            max_position_usd = suggested_position_usd * 2
+        
+        # Calculate entry/exit prices
+        entry_price = trade_price
+        if direction == "BUY":
+            take_profit_price = min(0.95, entry_price * (1 + self.config.take_profit_pct))
+            stop_loss_price = max(0.05, entry_price * (1 - self.config.stop_loss_pct))
+        else:
+            take_profit_price = max(0.05, entry_price * (1 - self.config.take_profit_pct))
+            stop_loss_price = min(0.95, entry_price * (1 + self.config.stop_loss_pct))
+        
+        # Calculate liquidity risk
+        if alert.get("position_pct_of_liquidity"):
+            liquidity_risk = min(1.0, alert["position_pct_of_liquidity"] * 5)  # Scale up
+        else:
+            liquidity_risk = 0.5  # Unknown = medium risk
+        
+        # Expiry
+        expires_at = datetime.utcnow() + timedelta(hours=self.config.signal_ttl_hours)
+        
+        # Insert signal
+        import json
+        
+        query = text("""
+            INSERT INTO insider_trading_signals (
+                source_type,
+                source_id,
+                market_id,
+                outcome_id,
+                market_question,
+                direction,
+                strength,
+                confidence,
+                expected_edge,
+                fresh_wallet_score,
+                cluster_score,
+                volume_anomaly_score,
+                timing_score,
+                category_accuracy_score,
+                factor_weights,
+                false_positive_probability,
+                liquidity_risk,
+                suggested_position_pct,
+                suggested_position_usd,
+                max_position_usd,
+                entry_price_target,
+                take_profit_price,
+                stop_loss_price,
+                time_horizon_hours,
+                status,
+                expires_at,
+                generated_at
+            ) VALUES (
+                'fresh_wallet',
+                :source_id,
+                :market_id,
+                :outcome_id,
+                :market_question,
+                :direction,
+                :strength,
+                :confidence,
+                :expected_edge,
+                :fresh_wallet_score,
+                NULL,
+                NULL,
+                NULL,
+                NULL,
+                :factor_weights,
+                :false_positive_probability,
+                :liquidity_risk,
+                :suggested_position_pct,
+                :suggested_position_usd,
+                :max_position_usd,
+                :entry_price_target,
+                :take_profit_price,
+                :stop_loss_price,
+                :time_horizon_hours,
+                'active',
+                :expires_at,
+                NOW()
+            )
+            RETURNING id
+        """)
+        
+        result = await self.session.execute(query, {
+            "source_id": alert["id"],
+            "market_id": alert["market_id"],
+            "outcome_id": alert.get("outcome_id"),
+            "market_question": alert.get("market_question"),
+            "direction": direction,
+            "strength": strength,
+            "confidence": confidence,
+            "expected_edge": expected_edge,
+            "fresh_wallet_score": strength,  # Use suspicion score as fresh wallet score
+            "factor_weights": json.dumps({
+                "fresh_wallet": 1.0,  # 100% weight to fresh wallet for these signals
+            }),
+            "false_positive_probability": false_positive_prob,
+            "liquidity_risk": liquidity_risk,
+            "suggested_position_pct": position_pct,
+            "suggested_position_usd": float(suggested_position_usd),
+            "max_position_usd": float(max_position_usd),
+            "entry_price_target": entry_price,
+            "take_profit_price": take_profit_price,
+            "stop_loss_price": stop_loss_price,
+            "time_horizon_hours": self.config.default_time_horizon_hours,
+            "expires_at": expires_at,
+        })
+        
+        row = result.fetchone()
+        return row[0] if row else None
+    
+    async def _mark_alert_processed(self, alert_id: int, signal_id: int) -> None:
+        """Mark an alert as processed with signal generated."""
+        query = text("""
+            UPDATE fresh_wallet_alerts
+            SET processed = TRUE,
+                signal_generated = TRUE,
+                signal_id = :signal_id
+            WHERE id = :alert_id
+        """)
+        
+        await self.session.execute(query, {
+            "alert_id": alert_id,
+            "signal_id": signal_id,
+        })
+    
+    async def _mark_alert_filtered(self, alert_id: int) -> None:
+        """Mark an alert as processed but filtered (no signal)."""
+        query = text("""
+            UPDATE fresh_wallet_alerts
+            SET processed = TRUE,
+                signal_generated = FALSE
+            WHERE id = :alert_id
+        """)
+        
+        await self.session.execute(query, {"alert_id": alert_id})
+    
+    async def run(self) -> None:
+        """
+        Run the converter continuously.
+        
+        Polls for new alerts and converts them to signals.
+        """
+        self._running = True
+        self.logger.info(
+            "fresh_wallet_signal_converter_started",
+            min_score=self.config.min_suspicion_score,
+            min_confidence=self.config.min_confidence,
+            poll_interval=self.config.poll_interval_seconds,
+        )
+        
+        while self._running:
+            try:
+                signals_created = await self.convert_pending_alerts()
+                
+                if signals_created > 0:
+                    self.logger.debug(
+                        "conversion_cycle_complete",
+                        signals_created=signals_created,
+                    )
+                
+            except Exception as e:
+                self.logger.error("conversion_cycle_failed", error=str(e))
+                self.stats["errors"] += 1
+            
+            await asyncio.sleep(self.config.poll_interval_seconds)
+    
+    def stop(self) -> None:
+        """Stop the converter."""
+        self._running = False
+        self.logger.info("fresh_wallet_signal_converter_stopped")
+    
+    def get_stats(self) -> Dict[str, Any]:
+        """Get converter statistics."""
+        return {
+            **self.stats,
+            "is_running": self._running,
+            "config": {
+                "min_suspicion_score": self.config.min_suspicion_score,
+                "min_confidence": self.config.min_confidence,
+                "min_trade_size_usd": float(self.config.min_trade_size_usd),
+                "base_position_pct": self.config.base_position_pct,
+                "max_position_pct": self.config.max_position_pct,
+            },
+        }
+
+
+async def run_signal_converter(session: AsyncSession) -> None:
+    """Convenience function to run the signal converter."""
+    converter = FreshWalletSignalConverter(session)
+    await converter.run()

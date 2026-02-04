@@ -1,13 +1,13 @@
 {
-  "tournament_id": "20260202_182506",
-  "run_date": "2026-02-02T18:27:22.484971",
+  "tournament_id": "20260204_081041",
+  "run_date": "2026-02-04T08:13:04.615816",
   "start_date": "2026-01-24T00:00:00",
   "end_date": "2026-01-25T00:00:00",
   "initial_capital": 10000,
   "strategies_entered": 5,
-  "strategies_completed": 4,
-  "strategies_failed": 1,
-  "total_run_time_seconds": 135.6,
+  "strategies_completed": 5,
+  "strategies_failed": 0,
+  "total_run_time_seconds": 143.3,
   "leaderboard": [
     {
       "strategy_name": "orderflow_strategy",
@@ -19,7 +19,7 @@
       "profit_factor": 0.0,
       "sortino_ratio": 0.0,
       "composite_score": 0.2,
-      "run_time_seconds": 27.7,
+      "run_time_seconds": 24.2,
       "error": null
     },
     {
@@ -32,7 +32,7 @@
       "profit_factor": 0.0,
       "sortino_ratio": 0.0,
       "composite_score": 0.2,
-      "run_time_seconds": 33.8,
+      "run_time_seconds": 24.5,
       "error": null
     },
     {
@@ -45,7 +45,7 @@
       "profit_factor": 0.0,
       "sortino_ratio": 0.0,
       "composite_score": 0.2,
-      "run_time_seconds": 43.3,
+      "run_time_seconds": 23.4,
       "error": null
     },
     {
@@ -58,7 +58,20 @@
       "profit_factor": 0.0,
       "sortino_ratio": 0.0,
       "composite_score": 0.2,
-      "run_time_seconds": 30.7,
+      "run_time_seconds": 38.5,
+      "error": null
+    },
+    {
+      "strategy_name": "imbalance_reversion",
+      "sharpe_ratio": 0.0,
+      "total_return_pct": 0.0,
+      "max_drawdown_pct": 0.0,
+      "win_rate": 0.0,
+      "total_trades": 0,
+      "profit_factor": 0.0,
+      "sortino_ratio": 0.0,
+      "composite_score": 0.2,
+      "run_time_seconds": 32.5,
       "error": null
     }
   ],
@@ -68,8 +81,8 @@
     "value_based_market_selection"
   ],
   "bottom_3": [
-    "spread_capture_strategy",
     "value_based_market_selection",
-    "statistical_arbitrage"
+    "statistical_arbitrage",
+    "imbalance_reversion"
   ]
 }

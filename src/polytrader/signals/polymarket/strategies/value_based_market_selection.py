@@ -102,11 +102,11 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
             if min_edge_threshold is None:
                 min_edge_threshold = 0.05
             if min_confidence is None:
-                min_confidence = 0.7
+                min_confidence = 0.5  # Reduced from 0.7 for more signals
             if min_liquidity is None:
-                min_liquidity = Decimal("10000")
+                min_liquidity = Decimal("500")  # Reduced from 10000 for more market coverage
             if margin_of_safety is None:
-                margin_of_safety = 0.2
+                margin_of_safety = 0.15  # Reduced from 0.2 for more signals
         
         self.margin_of_safety = margin_of_safety
         self.min_edge_threshold = min_edge_threshold
@@ -251,25 +251,35 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                         adjusted_prob=estimated_prob,
                     )
         
-        # Enhanced Heuristic 2: Momentum-based adjustment (20% weight)
+        # Enhanced Heuristic 2: Momentum-based adjustment (CONSERVATIVE)
+        # IMPORTANT: Momentum in prediction markets is NOT a reliable edge signal
+        # Price momentum doesn't indicate outcome probability - markets can trend
+        # up for days and still resolve to 0 (outcome didn't happen)
+        # Only apply small adjustment for very strong, consistent momentum
         if features and features.momentum_strength is not None:
-            # Strong positive momentum -> increase probability
-            # Strong negative momentum -> decrease probability
-            momentum_adjustment = features.momentum_strength * 0.5
-            
-            # Apply momentum consistency as a confidence multiplier
-            if features.momentum_consistency is not None and features.momentum_consistency > 0.7:
-                momentum_adjustment *= features.momentum_consistency
-            
-            estimated_prob += momentum_adjustment
-            confidence += 0.2  # 20% weight to momentum
-            
-            logger.debug(
-                "applied_momentum_adjustment",
-                momentum_strength=features.momentum_strength,
-                momentum_consistency=features.momentum_consistency,
-                adjustment=momentum_adjustment,
-            )
+            # Require BOTH strong momentum AND high consistency
+            if (abs(features.momentum_strength) > 0.15 and 
+                features.momentum_consistency is not None and 
+                features.momentum_consistency > 0.8):
+                # Very conservative multiplier (0.1 instead of 0.5)
+                # Max adjustment: 0.15 * 0.1 * 0.8 = 0.012 (1.2% - tiny)
+                momentum_adjustment = features.momentum_strength * 0.1 * features.momentum_consistency
+                estimated_prob += momentum_adjustment
+                confidence += 0.05  # Much lower weight (5% instead of 20%)
+                
+                logger.debug(
+                    "applied_momentum_adjustment",
+                    momentum_strength=features.momentum_strength,
+                    momentum_consistency=features.momentum_consistency,
+                    adjustment=momentum_adjustment,
+                )
+            else:
+                logger.debug(
+                    "momentum_skipped_insufficient",
+                    momentum_strength=features.momentum_strength,
+                    momentum_consistency=features.momentum_consistency,
+                    reason="Momentum not strong or consistent enough for prediction markets",
+                )
         
         # Enhanced Heuristic 3: Volume trend (15% weight)
         if features and features.volume_trend is not None:
@@ -283,30 +293,48 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                     estimated_prob += volume_signal
                     confidence += 0.15  # 15% weight to volume
         
-        # Heuristic 4: Market fundamentals
-        # FIX 2: Always apply market fundamentals (remove liquidity check)
+        # Heuristic 4: Statistical deviation-based edge (NOT price markup)
+        # Edge comes from price deviating from historical mean, not from multiplying price
         market = market_data.market
         
-        # Apply price-level adjustments based on mean reversion principles
-        # Very low prices tend to regress upward, very high prices downward
-        if current_price < 0.2:
-            # Very low price - likely undervalued (regression to mean)
-            estimated_prob = max(estimated_prob, current_price * 1.15)  # 15% upward
-            confidence += 0.05
-            logger.debug(
-                "low_price_adjustment",
-                price=current_price,
-                adjusted=estimated_prob,
-            )
-        elif current_price > 0.8:
-            # Very high price - likely overvalued
-            estimated_prob = min(estimated_prob, current_price * 0.92)  # 8% downward
-            confidence += 0.05
-            logger.debug(
-                "high_price_adjustment",
-                price=current_price,
-                adjusted=estimated_prob,
-            )
+        # Calculate Z-score if we have historical data
+        z_score = None
+        historical_mean = None
+        if market_data.ohlcv is not None and "close" in market_data.ohlcv.columns:
+            prices = market_data.ohlcv["close"].dropna()
+            if len(prices) >= 5:
+                historical_mean = float(prices.mean())
+                historical_std = float(prices.std())
+                if historical_std > 0.01:  # Avoid division by small numbers
+                    z_score = (current_price - historical_mean) / historical_std
+        
+        # Apply statistical deviation-based adjustment (NOT price * X)
+        if z_score is not None and historical_mean is not None:
+            # If price is significantly below mean (z < -1), expect reversion UP
+            # If price is significantly above mean (z > 1), expect reversion DOWN
+            if z_score < -1.0:
+                # Price significantly below mean - expect upward reversion
+                # Edge = deviation from mean, NOT price * 1.15
+                deviation_edge = min(0.10, abs(z_score) * 0.03)  # Max 10% edge
+                estimated_prob = max(estimated_prob, historical_mean - abs(z_score) * 0.02)
+                confidence += 0.05
+                logger.debug(
+                    "statistical_low_deviation",
+                    price=current_price,
+                    historical_mean=historical_mean,
+                    z_score=z_score,
+                    deviation_edge=deviation_edge,
+                )
+            elif z_score > 1.0:
+                # Price significantly above mean - expect downward reversion
+                estimated_prob = min(estimated_prob, historical_mean + abs(z_score) * 0.02)
+                confidence += 0.05
+                logger.debug(
+                    "statistical_high_deviation",
+                    price=current_price,
+                    historical_mean=historical_mean,
+                    z_score=z_score,
+                )
         elif 0.4 < current_price < 0.6:
             # Near 50/50 - add small mean reversion adjustment
             # BUT: Only apply if it creates positive edge for LONG
@@ -396,116 +424,58 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
             if features.margin_to_second is not None and features.margin_to_second > 0.3:
                 confidence *= 1.1
         
-        # FIX 3: Add fallback when ALL adjustments fail
-        # If estimated_prob still equals market price, apply conservative edge detection
+        # Fallback: Use statistical approach when no adjustments worked
+        # IMPORTANT: Do NOT use price * X patterns - this creates synthetic edge
+        # Instead, use momentum/trend as the edge signal
         if abs(estimated_prob - current_price) < 0.001:
-            # No adjustments worked - try to find edge using price extremes and OHLCV data
-            # Strategy: Very low prices might be undervalued, very high might be overvalued
             has_ohlcv_data = market_data.ohlcv is not None and len(market_data.ohlcv) > 0
             
-            if current_price < 0.3:
-                # Very low price - might be undervalued (conservative upward adjustment)
-                # If we have OHLCV data, use it to confirm trend
-                if has_ohlcv_data and "close" in market_data.ohlcv.columns:
-                    prices = market_data.ohlcv["close"].dropna()
-                    if len(prices) >= 2:
-                        # Check if price is rising (bullish) or falling (bearish)
-                        price_trend = prices.iloc[-1] - prices.iloc[0]
-                        if price_trend > 0:
-                            # Rising price - increase probability more
-                            estimated_prob = current_price * 1.08  # 8% upward
-                        else:
-                            # Falling price - smaller adjustment
-                            estimated_prob = current_price * 1.03  # 3% upward
-                else:
-                    estimated_prob = current_price * 1.05  # 5% upward (default)
-                confidence = max(0.1, confidence)
-                logger.debug(
-                    "using_fallback_low_price",
-                    market_id=market.id if market else None,
-                    original_price=current_price,
-                    adjusted_prob=estimated_prob,
-                    reason="Very low price, applying conservative upward adjustment",
-                    data_available={
-                        "has_category_prior": category_prior is not None,
-                        "has_ohlcv": has_ohlcv_data,
-                        "has_features": features is not None,
-                        "ohlcv_bars": len(market_data.ohlcv) if market_data.ohlcv is not None else 0,
-                    }
-                )
-            elif current_price > 0.7:
-                # Very high price - might be overvalued
-                # For LONG signals, we can't use this (would create negative edge)
-                # Keep estimated_prob = current_price, which will result in no signal
-                # (SHORT signals will handle this later)
-                logger.debug(
-                    "using_fallback_high_price",
-                    market_id=market.id if market else None,
-                    original_price=current_price,
-                    adjusted_prob=estimated_prob,
-                    reason="Very high price, no LONG edge available (SHORT would be appropriate)",
-                    data_available={
-                        "has_category_prior": category_prior is not None,
-                        "has_ohlcv": has_ohlcv_data,
-                        "has_features": features is not None,
-                        "ohlcv_bars": len(market_data.ohlcv) if market_data.ohlcv is not None else 0,
-                    }
-                )
-            else:
-                # Price near middle (0.3-0.7) - try to create small edge using OHLCV if available
-                if has_ohlcv_data and "close" in market_data.ohlcv.columns:
-                    prices = market_data.ohlcv["close"].dropna()
-                    if len(prices) >= 2:
-                        # Use price trend to create edge
-                        price_trend = prices.iloc[-1] - prices.iloc[0]
-                        # If price is rising, slightly increase probability (for LONG)
-                        if price_trend > 0.01:  # Significant upward trend
-                            estimated_prob = current_price * 1.02  # 2% upward
+            if has_ohlcv_data and "close" in market_data.ohlcv.columns:
+                prices = market_data.ohlcv["close"].dropna()
+                if len(prices) >= 3:
+                    # Use momentum-based edge (NOT price markup)
+                    # Edge = trend direction * trend strength
+                    recent_mean = float(prices.tail(3).mean())
+                    older_mean = float(prices.head(max(1, len(prices) - 3)).mean()) if len(prices) > 3 else recent_mean
+                    
+                    momentum = recent_mean - older_mean
+                    if abs(momentum) > 0.01:  # Meaningful trend
+                        # Trend continuation: expect price to continue in trend direction
+                        trend_edge = min(0.05, abs(momentum))  # Cap at 5%
+                        if momentum > 0:
+                            # Upward trend - add trend edge
+                            estimated_prob = current_price + trend_edge
                             confidence = max(0.12, confidence)
                             logger.debug(
-                                "using_ohlcv_trend_for_edge",
+                                "momentum_edge_applied",
                                 market_id=market.id if market else None,
-                                price_trend=price_trend,
-                                adjusted_prob=estimated_prob,
-                                reason="Rising price trend detected, creating small LONG edge",
-                            )
-                        elif price_trend < -0.01:  # Significant downward trend
-                            # For LONG, falling price is bad - keep no edge
-                            logger.debug(
-                                "using_ohlcv_trend_no_long_edge",
-                                market_id=market.id if market else None,
-                                price_trend=price_trend,
-                                reason="Falling price trend, no LONG edge available",
+                                momentum=momentum,
+                                trend_edge=trend_edge,
+                                reason="Upward momentum detected",
                             )
                         else:
-                            # Small/no trend - apply conservative mean reversion
-                            estimated_prob = current_price * 1.01  # 1% upward (very conservative)
-                            confidence = max(0.11, confidence)
+                            # Downward trend - no LONG edge
                             logger.debug(
-                                "using_conservative_edge",
+                                "no_long_edge_downtrend",
                                 market_id=market.id if market else None,
-                                adjusted_prob=estimated_prob,
-                                reason="Small trend, applying conservative 1% edge",
+                                momentum=momentum,
+                                reason="Downward momentum, no LONG edge",
                             )
-                    else:
-                        # Not enough bars for trend
-                        estimated_prob = current_price * 1.01  # 1% upward (very conservative)
-                        confidence = max(0.1, confidence)
                 else:
-                    # No OHLCV data - keep no edge
+                    # Not enough data for momentum calculation
                     logger.debug(
-                        "using_fallback_no_edge",
+                        "insufficient_data_for_edge",
                         market_id=market.id if market else None,
-                        original_price=current_price,
-                        adjusted_prob=estimated_prob,
-                        reason="No data available, no clear edge detected",
-                        data_available={
-                            "has_category_prior": category_prior is not None,
-                            "has_ohlcv": has_ohlcv_data,
-                            "has_features": features is not None,
-                            "ohlcv_bars": len(market_data.ohlcv) if market_data.ohlcv is not None else 0,
-                        }
+                        bars=len(prices),
+                        reason="Need at least 3 bars for momentum",
                     )
+            else:
+                # No OHLCV data - cannot calculate edge
+                logger.debug(
+                    "no_ohlcv_for_edge",
+                    market_id=market.id if market else None,
+                    reason="No OHLCV data available",
+                )
         
         # Normalize probability to [0, 1]
         estimated_prob = max(0.01, min(0.99, estimated_prob))
@@ -801,6 +771,54 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                     timestamp=datetime.utcnow(),
                 )
 
+        # CRITICAL: Avoid low-probability traps
+        # For low-probability outcomes (price < 0.20), the expected loss from
+        # the event not happening vastly outweighs the small edge from "undervaluation"
+        # These markets resolve to 0 most of the time, causing consistent losses
+        if current_price < 0.20 and estimated_prob < 0.25:
+            logger.debug(
+                "low_probability_trap_avoided",
+                market_id=market.id,
+                current_price=current_price,
+                estimated_prob=estimated_prob,
+                reason="Low-probability outcomes rarely happen - edge is illusory",
+            )
+            return StrategyResult(
+                strategy_name=self.name,
+                signals=[],
+                confidence=0.0,
+                market_conditions={"low_probability_trap": True},
+                metadata={
+                    "current_price": str(current_price),
+                    "estimated_prob": str(estimated_prob),
+                    "reason": "Low-probability outcomes (<20%) rarely resolve favorably",
+                },
+                timestamp=datetime.utcnow(),
+            )
+        
+        # Similarly, avoid betting on very high probability outcomes (price > 0.85)
+        # The expected loss if the event doesn't happen outweighs the small gain
+        if current_price > 0.85 and estimated_prob > 0.75:
+            logger.debug(
+                "high_probability_trap_avoided",
+                market_id=market.id,
+                current_price=current_price,
+                estimated_prob=estimated_prob,
+                reason="High-probability outcomes have limited upside vs downside",
+            )
+            return StrategyResult(
+                strategy_name=self.name,
+                signals=[],
+                confidence=0.0,
+                market_conditions={"high_probability_trap": True},
+                metadata={
+                    "current_price": str(current_price),
+                    "estimated_prob": str(estimated_prob),
+                    "reason": "High-probability outcomes (>85%) have poor risk/reward",
+                },
+                timestamp=datetime.utcnow(),
+            )
+        
         # Generate LONG signal (buying undervalued outcome)
         signal_strength = min(1.0, abs(edge_calc.edge_percentage) / 20.0)  # Scale to [0, 1]
         confidence = min(1.0, prob_confidence * signal_strength)

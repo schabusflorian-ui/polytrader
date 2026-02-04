@@ -206,7 +206,7 @@ class CrossPlatformArbitrageService:
     
     async def _get_verified_matches(self) -> list:
         """Get verified active market matches from database."""
-        async with self.database.session() as session:
+        async with self.database.async_session() as session:
             query = text("""
                 SELECT 
                     id,
@@ -246,7 +246,7 @@ class CrossPlatformArbitrageService:
     
     async def _store_price(self, price: CrossPlatformPrice):
         """Store price snapshot in database."""
-        async with self.database.session() as session:
+        async with self.database.async_session() as session:
             # Find cross_platform_market_id
             query = text("""
                 SELECT id FROM cross_platform_markets
@@ -310,7 +310,7 @@ class CrossPlatformArbitrageService:
     
     async def _store_opportunity(self, opp: ArbitrageOpportunity):
         """Store arbitrage opportunity in database."""
-        async with self.database.session() as session:
+        async with self.database.async_session() as session:
             insert = text("""
                 INSERT INTO arbitrage_opportunities (
                     opportunity_id, market_match_id, detected_at, expires_at,
