@@ -267,12 +267,19 @@ class MarketDiscoveryService:
             # Pagination loop: continue until we reach max_markets or API returns empty
             while synced_count < max_markets_target:
                 # Fetch batch from Gamma API
-                markets_data = self.gamma_client.get_markets(
-                    status=status,
-                    category=category,
-                    limit=batch_size,
-                    offset=current_offset,
-                )
+                # Use get_active_markets for open markets (correct endpoint)
+                if status == "open":
+                    markets_data = self.gamma_client.get_active_markets(
+                        limit=batch_size,
+                        offset=current_offset,
+                    )
+                else:
+                    markets_data = self.gamma_client.get_markets(
+                        status=status,
+                        category=category,
+                        limit=batch_size,
+                        offset=current_offset,
+                    )
 
                 if not markets_data:
                     logger.info("no_more_markets_from_api", offset=current_offset)
