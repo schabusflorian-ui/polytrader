@@ -208,6 +208,52 @@ async def liveness_check():
     return {"alive": True}
 
 
+@router.post("/migrate")
+async def run_missing_migrations():
+    """One-time: create missing tables (e.g. trader_composite_scores) if they don't exist.
+    
+    Safe to call multiple times (idempotent). Use after deploying to Railway
+    when the DB was bootstrapped before these tables were added.
+    
+    Example:
+        curl -X POST https://your-api.railway.app/health/migrate
+    """
+    try:
+        from sqlalchemy import create_engine, text
+        from polytrader.core.config import get_settings
+        settings = get_settings()
+        database_url = getattr(settings, "database_url", None) or ""
+        if not database_url:
+            return {"ok": False, "error": "DATABASE_URL not configured"}
+        if database_url.startswith("postgres://"):
+            database_url = database_url.replace("postgres://", "postgresql://", 1)
+        engine = create_engine(database_url)
+        with engine.connect() as conn:
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS trader_composite_scores (
+                    trader_id VARCHAR(255) PRIMARY KEY REFERENCES trader_profiles(trader_id) ON DELETE CASCADE,
+                    composite_score DECIMAL(10,4) NOT NULL,
+                    pnl_score DECIMAL(5,2),
+                    winrate_score DECIMAL(5,2),
+                    roi_score DECIMAL(5,2),
+                    sharpe_score DECIMAL(5,2),
+                    consistency_score DECIMAL(5,2),
+                    volume_score DECIMAL(5,2),
+                    updated_at TIMESTAMP DEFAULT NOW()
+                )
+            """))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS idx_composite_scores_score "
+                "ON trader_composite_scores(composite_score DESC)"
+            ))
+            conn.commit()
+        logger.info("migration_run", table="trader_composite_scores", status="ok")
+        return {"ok": True, "message": "trader_composite_scores table created or already exists"}
+    except Exception as e:
+        logger.error("migration_failed", error=str(e), exc_info=True)
+        return {"ok": False, "error": str(e)}
+
+
 @router.get("/cache")
 async def cache_health():
     """Cache health check with detailed status.
