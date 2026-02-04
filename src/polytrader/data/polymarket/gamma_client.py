@@ -139,6 +139,71 @@ class GammaClient:
             logger.error("api_request_failed", endpoint="/events", error=str(e))
             raise BrokerConnectionError(f"Failed to connect to Gamma API: {e}") from e
 
+    def get_active_markets(
+        self,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        """Fetch active (tradeable) markets directly from /markets endpoint.
+        
+        This uses the correct API endpoint for getting current tradeable markets,
+        which is different from the /events endpoint used by get_markets().
+        
+        Args:
+            limit: Maximum number of results.
+            offset: Pagination offset.
+            
+        Returns:
+            List of market dictionaries.
+        """
+        try:
+            return self.circuit_breaker.call(
+                self._get_active_markets_impl, limit, offset
+            )
+        except CircuitBreakerOpenError:
+            logger.warning(
+                "gamma_api_circuit_breaker_open",
+                message="Gamma API circuit breaker is open",
+            )
+            raise
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def _get_active_markets_impl(
+        self,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        """Internal implementation of get_active_markets."""
+        params: dict[str, Any] = {
+            "active": "true",
+            "closed": "false",
+            "limit": limit,
+            "offset": offset,
+        }
+
+        try:
+            response = self.client.get(f"{self.base_url}/markets", params=params)
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}/markets",
+                status_code=response.status_code,
+                **params,
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                return data if isinstance(data, list) else data.get("data", [])
+            elif response.status_code == 404:
+                return []
+            else:
+                raise DataError(f"Failed to fetch active markets: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint="/markets", error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to Gamma API: {e}") from e
+
+
     def get_market(self, market_id: str, use_cache: bool = True) -> dict[str, Any]:
         """Fetch market details by ID with caching.
 
