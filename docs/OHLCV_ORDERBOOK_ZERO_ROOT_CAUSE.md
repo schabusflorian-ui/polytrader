@@ -2,10 +2,29 @@
 
 ## Summary
 
-Both collectors run successfully (health shows ✓) but **orderbook_snapshots** and **ohlcv_bars** remain 0 because:
+**orderbook_snapshots** and **ohlcv_bars** can remain 0 for several reasons:
 
-1. **Orderbook**: CLOB API circuit breaker is **OPEN**. We call `get_orderbook` for ~31k outcomes every 300s → rate limit / errors → circuit opens → all calls fail fast.
-2. **OHLCV**: WebSocket **keeps disconnecting** (~1 min). We subscribe to ~31k tokens (one message per token) → connection closes before we receive enough price updates to flush bars.
+0. **Railway bootstrap schema**: If only `bootstrap-database.py` was run (no full migrations), the `markets` table may have lacked `volume_24h`. The collection query then fails with "column volume_24h does not exist" or returns no rows. **Fix**: Bootstrap schema has been updated to include `volume_24h`, `volume_total`, `resolved_outcome_id`, and `slug`. Re-run `bootstrap-database.py` on existing DBs so the embedded `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` statements add the missing columns.
+1. **Orderbook**: CLOB API circuit breaker is **OPEN** when using unlimited markets. We call `get_orderbook` for ~31k outcomes every 300s → rate limit / errors → circuit opens → all calls fail fast.
+2. **OHLCV**: WebSocket **keeps disconnecting** (~1 min) when subscribing to ~31k tokens → connection closes before we receive enough price updates to flush bars.
+
+**Railway**: The Procfile and `scripts/railway/start-collection.sh` / `deployment/railway/start-collection.sh` use **capped limits** (`--ohlcv-limit 500 --orderbook-limit 500`). Do **not** use `--all` in production.
+
+---
+
+## 0. Bootstrap Schema Missing volume_24h (Railway)
+
+### What happens
+
+- On Railway, services run `deployment/railway/bootstrap-database.py` (not full migrations). The **original** bootstrap created `markets` with `volume` and `liquidity` only, and no `volume_24h`.
+- `_get_active_markets()` in `start_unified_collection.py` queries `m.volume_24h` and orders by `m.volume_24h`. If the column does not exist, PostgreSQL raises an error and collection fails (or returns no rows).
+- Result: **ohlcv_no_markets** / **orderbook_no_markets** or a Python traceback, and **orderbook_snapshots** / **ohlcv_bars** stay 0.
+
+### Fix
+
+- The bootstrap schema in `deployment/railway/bootstrap-database.py` has been updated to add `slug`, `volume_24h`, `volume_total`, `resolved_outcome_id` to `markets`, and `resolved_price`, `is_winning` to `outcomes`.
+- The bootstrap script also runs `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` for these columns, so **existing** Railway DBs that already ran the old bootstrap will get the new columns on the next bootstrap run (e.g. on next deploy).
+- Re-run bootstrap (or redeploy the collection service so it runs bootstrap on startup). Then verify: `SELECT column_name FROM information_schema.columns WHERE table_name = 'markets' AND column_name = 'volume_24h';` should return one row.
 
 ---
 
@@ -36,8 +55,7 @@ clob_api_circuit_breaker_open  message='CLOB API circuit breaker is open, fallin
   `CircuitBreakerConfig(failure_threshold=10, timeout_seconds=60)`
 - **Orderbook collector**: `scripts/core/start/start_unified_collection.py`  
   `_run_orderbook_collector()` → `_get_active_markets(limit=self.orderbook_limit)` then one `ingest_snapshot()` per outcome.
-- **Railway start**: `deployment/railway/start-collection.sh`  
-  `--all` → no cap on number of markets.
+- **Railway start**: Use `scripts/railway/start-collection.sh` or the Procfile `collection` line; both pass `--ohlcv-limit 500 --orderbook-limit 500` (no `--all`). If you override the start command, do not use `--all`.
 
 ---
 
@@ -76,7 +94,7 @@ This pattern repeats every ~1 minute: connect → reconnect shortly after.
   `subscribe_price` sends one message per outcome; reconnection logic resubscribes all.
 - **OHLCV collector**: `scripts/core/start/start_unified_collection.py`  
   `_run_ohlcv_collector()` → `_get_active_markets(limit=self.ohlcv_limit)` → `ingestion.start(market_outcomes=...)`.
-- **Railway start**: same `--all` → no cap.
+- **Railway start**: Use capped limits (see above); do not use `--all`.
 
 ---
 
@@ -108,5 +126,7 @@ This pattern repeats every ~1 minute: connect → reconnect shortly after.
 
 ## 5. Verification After Applying Caps
 
+- **Schema (Railway)**: `SELECT column_name FROM information_schema.columns WHERE table_name = 'markets' AND column_name = 'volume_24h';` should return one row. If not, re-run `bootstrap-database.py`.
+- **Markets in DB**: Discovery must run first. `SELECT COUNT(*) FROM markets;` and `SELECT COUNT(*) FROM outcomes WHERE clob_token_id IS NOT NULL;` should be > 0.
 - **Orderbook**: Logs should show `orderbook_cycle_complete` with `snapshots > 0` and no constant `orderbook_ingestion_failed` / `Circuit breaker 'clob_api' is OPEN`. DB: `SELECT COUNT(*) FROM orderbook_snapshots` should increase over time.
 - **OHLCV**: Logs should show fewer `websocket_connection_closed` / `websocket_reconnecting` and eventually `ohlcv_bars_saved`. DB: `SELECT COUNT(*) FROM ohlcv_bars` should increase after 5+ minutes of stable connection.

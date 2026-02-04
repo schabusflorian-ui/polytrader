@@ -508,6 +508,10 @@ class UnifiedCollectionService:
                         outcome = outcome_repo.get(outcome_id)
                         if not outcome or not outcome.clob_token_id:
                             continue
+                        # CLOB API expects condition/token id; skip if clob_token_id looks like outcome_id (long decimal)
+                        tid = str(outcome.clob_token_id).strip()
+                        if tid.isdigit() and len(tid) > 50:
+                            continue
 
                         try:
                             success = ingestion.ingest_snapshot(market_id, outcome.clob_token_id)
@@ -541,7 +545,9 @@ class UnifiedCollectionService:
                 logger.info("market_discovery_starting")
                 
                 # Discover new markets (returns count of new markets found)
-                new_count = await discovery.discover_markets(
+                # discover_markets is sync; run in thread to avoid blocking and "await int" error
+                new_count = await asyncio.to_thread(
+                    discovery.discover_markets,
                     status="open",  # Focus on open markets
                     incremental=True,  # Skip existing markets
                 )
