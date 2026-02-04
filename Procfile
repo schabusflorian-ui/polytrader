@@ -17,8 +17,8 @@ api: python deployment/railway/bootstrap-database.py && uvicorn polytrader.api.m
 trading: python deployment/railway/bootstrap-database.py && python -m polytrader.orchestration.trading_loop
 
 # Data Collection - Background worker for OHLCV, orderbook, and market discovery
-# Uses --all flag for unlimited collection (all active markets meeting liquidity threshold)
-collection: python deployment/railway/bootstrap-database.py && python scripts/core/start/start_unified_collection.py --all --min-liquidity 500 --ohlcv-interval 5 --orderbook-interval 300 --discovery-interval 15
+# Capped to 500 markets to avoid CLOB rate limit and WebSocket overload. See docs/OHLCV_ORDERBOOK_ZERO_ROOT_CAUSE.md
+collection: python deployment/railway/bootstrap-database.py && python scripts/core/start/start_unified_collection.py --min-liquidity 500 --ohlcv-limit 500 --orderbook-limit 500 --ohlcv-interval 5 --orderbook-interval 300 --discovery-interval 15
 
 # ANALYTICS SERVICES (Recommended for full functionality):
 # ========================================================

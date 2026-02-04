@@ -1,6 +1,7 @@
 #!/bin/bash
 # Start script for data-collection service on Railway
-# Bootstraps database, then starts data collection with NO LIMITS
+# Capped to 500 markets to avoid CLOB rate limit and WebSocket overload.
+# See docs/OHLCV_ORDERBOOK_ZERO_ROOT_CAUSE.md
 
 set -e
 
@@ -15,12 +16,12 @@ python deployment/railway/bootstrap-database.py || {
 }
 echo ""
 
-# Start data collection with NO LIMITS (--all flag)
-# Collects for all active markets meeting minimum liquidity threshold
-echo "Starting data collection (unlimited mode)..."
+# Start data collection with caps (500 OHLCV, 500 orderbook)
+echo "Starting data collection (ohlcv_limit=500, orderbook_limit=500)..."
 exec python scripts/core/start/start_unified_collection.py \
-    --all \
     --min-liquidity 500 \
+    --ohlcv-limit 500 \
+    --orderbook-limit 500 \
     --ohlcv-interval 5 \
     --orderbook-interval 300 \
     --discovery-interval 15
