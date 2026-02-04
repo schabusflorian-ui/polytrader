@@ -333,7 +333,7 @@ class UnifiedCollectionService:
                     COALESCE(m.liquidity, 0) >= :min_liquidity
                     OR COALESCE(m.volume_24h, 0) > :min_volume
                 )
-                ORDER BY COALESCE(m.volume_24h, 0) DESC, COALESCE(m.liquidity, 0) DESC
+                ORDER BY m.volume_24h DESC NULLS LAST, m.liquidity DESC NULLS LAST
             """)
             
             if limit > 0:
