@@ -463,11 +463,12 @@ class GammaClient:
         # If status is missing but market has resolution indicators, mark as resolved
         if not status_str:
             # Market is resolved if it has any of these indicators:
-            # - resolved_outcome_id
-            # - resolution_date
-            # - resolvedBy field (address that resolved it)
+            # - resolved_outcome_id (actual resolution outcome set)
+            # - resolution_date (market has been resolved)
             # - closed=True with closedTime (indicates market closed/resolved)
-            if resolved_outcome_id or resolution_date or resolved_by or (closed and closed_time):
+            # NOTE: Do NOT use resolvedBy - that's the designated resolver ADDRESS,
+            # not an indicator that resolution has occurred
+            if resolved_outcome_id or resolution_date or (closed and closed_time):
                 status_str = "resolved"
             else:
                 status_str = "open"
