@@ -468,8 +468,8 @@ async def get_insider_alerts(limit: int = Query(20, ge=1, le=100, description="M
             LIMIT :limit
         """)
         
-        with database.session() as session:
-            result = session.execute(query, {"limit": limit})
+        async with database.async_session() as session:
+            result = await session.execute(query, {"limit": limit})
             rows = result.fetchall()
             
             alerts = []
@@ -529,8 +529,8 @@ async def get_top_whales(limit: int = Query(50, ge=1, le=100, description="Numbe
             LIMIT :limit
         """)
         
-        with database.session() as session:
-            result = session.execute(query, {"limit": limit})
+        async with database.async_session() as session:
+            result = await session.execute(query, {"limit": limit})
             rows = result.fetchall()
             
             whales = []
