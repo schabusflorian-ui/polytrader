@@ -257,7 +257,7 @@ class UnifiedCollectionService:
                 self.collector_stats[name].last_start = datetime.utcnow()
 
                 logger.info(f"collector_starting", collector=name)
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Starting {config.name}...")
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Starting {config.name}...", flush=True)
 
                 # Run the actual collector
                 if name == "ohlcv":
@@ -309,23 +309,24 @@ class UnifiedCollectionService:
         self.restart_times[name] = recent_restarts  # Cleanup old entries
         return len(recent_restarts) < config.max_restarts_per_hour
 
-    def _get_active_markets(self, limit: int = 0) -> list:
+    def _get_active_markets(self, limit: int = 0) -> list[tuple[str, str, str]]:
         """Get active markets meeting quality thresholds.
-        
-        Args:
-            limit: Maximum markets (0 = no limit).
-            
-        Returns:
-            List of (market_id, outcome_id) tuples for markets with valid clob_token_id.
+
+        Returns (market_id, outcome_id, clob_token_id). Use clob_token_id for
+        WebSocket subscriptions and CLOB API calls; use outcome_id for DB lookups.
+
+        If the strict filter (liquidity >= min_liquidity OR volume_24h > min_volume)
+        returns no rows, runs a fallback query: open markets with clob_token_id only.
+        That allows OHLCV/orderbook collection to start before discovery has populated
+        liquidity/volume_24h (e.g. fresh Railway deploy).
         """
         from polytrader.data.storage import MarketRepository, OutcomeRepository
         from sqlalchemy import text
-        
-        market_outcomes = []
-        
+
+        market_outcomes: list[tuple[str, str, str]] = []
+
         with self.database.session() as session:
-            # Query markets with quality filters - no hard limit unless specified
-            # Includes markets with: liquidity >= min OR volume_24h > 0
+            # Strict: require liquidity or volume so we prefer liquid markets
             query = text("""
                 SELECT DISTINCT m.id, m.slug, m.liquidity, m.volume_24h, o.id as outcome_id, o.clob_token_id
                 FROM markets m
@@ -338,18 +339,36 @@ class UnifiedCollectionService:
                 )
                 ORDER BY m.volume_24h DESC NULLS LAST, m.liquidity DESC NULLS LAST
             """)
-            
             if limit > 0:
                 query = text(str(query) + f" LIMIT {limit}")
-            
             result = session.execute(query, {
                 "min_liquidity": self.min_liquidity_usd,
                 "min_volume": self.min_volume_24h,
             })
-            
             for row in result:
-                market_outcomes.append((row.id, row.outcome_id))
-        
+                market_outcomes.append((row.id, row.outcome_id, str(row.clob_token_id)))
+
+            # Fallback: if no markets pass liquidity/volume filter (e.g. fresh DB), use open + clob only
+            if not market_outcomes:
+                fallback = text("""
+                    SELECT DISTINCT m.id, m.slug, m.liquidity, m.volume_24h, o.id as outcome_id, o.clob_token_id
+                    FROM markets m
+                    JOIN outcomes o ON o.market_id = m.id
+                    WHERE m.status = 'open'
+                    AND o.clob_token_id IS NOT NULL
+                    ORDER BY m.volume_24h DESC NULLS LAST, m.liquidity DESC NULLS LAST
+                """)
+                if limit > 0:
+                    fallback = text(str(fallback) + f" LIMIT {limit}")
+                result_fallback = session.execute(fallback, {})
+                for row in result_fallback:
+                    market_outcomes.append((row.id, row.outcome_id, str(row.clob_token_id)))
+                if market_outcomes:
+                    logger.info(
+                        "active_markets_fallback_used",
+                        count=len(market_outcomes),
+                        reason="strict liquidity/volume filter returned 0 rows",
+                    )
         return market_outcomes
 
     async def _run_ohlcv_collector(self) -> None:
@@ -358,15 +377,41 @@ class UnifiedCollectionService:
         from polytrader.data.storage import MarketRepository, OutcomeRepository
 
         self.collector_status["ohlcv"] = CollectorStatus.RUNNING
+        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV collector task started, fetching markets...", flush=True)
 
-        # Get markets using smart filtering (no hard limit by default)
-        market_outcomes = self._get_active_markets(limit=self.ohlcv_limit)
+        # Wait for markets (e.g. after discovery has run). Retry so Railway doesn't give up when OHLCV starts before discovery.
+        market_outcomes: list[tuple[str, str, str]] = []
+        wait_attempts, max_wait_attempts = 0, 10  # ~5 min at 30s each
+        while self.running and wait_attempts < max_wait_attempts:
+            try:
+                market_outcomes = self._get_active_markets(limit=self.ohlcv_limit)
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV _get_active_markets returned {len(market_outcomes)} markets", flush=True)
+            except Exception as e:
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV _get_active_markets failed: {e}", flush=True)
+                logger.exception("ohlcv_get_active_markets_error")
+                market_outcomes = []
+            if market_outcomes:
+                break
+            wait_attempts += 1
+            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV waiting for markets (attempt {wait_attempts}/{max_wait_attempts})", flush=True)
+            logger.info(
+                "ohlcv_waiting_for_markets",
+                attempt=wait_attempts,
+                max_attempts=max_wait_attempts,
+                message="No open markets with clob_token_id yet; waiting for discovery",
+            )
+            await asyncio.sleep(30)
 
         if not market_outcomes:
+            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV: no markets after wait, sleeping 60s", flush=True)
             logger.warning("ohlcv_no_markets", min_liquidity=self.min_liquidity_usd)
             await asyncio.sleep(60)
             return
 
+        # Polymarket WebSocket expects assets_ids = CLOB token IDs, not our DB outcome ids
+        subscription_list = [(m, ct) for m, _o, ct in market_outcomes]
+
+        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV collector starting with {len(market_outcomes)} markets", flush=True)
         logger.info(
             "ohlcv_collector_starting",
             markets=len(market_outcomes),
@@ -379,15 +424,17 @@ class UnifiedCollectionService:
         from decimal import Decimal
 
         from polytrader.core.types import Timeframe
-        from polytrader.data.storage import OHLCVBarRepository
+        from polytrader.data.storage import OHLCVBarRepository, OutcomeRepository
 
         ingestion = RealtimeIngestionService(self.database)
         price_buffer: dict[str, list[tuple[datetime, Decimal]]] = defaultdict(list)
         last_save = datetime.utcnow()
         save_interval = timedelta(minutes=self.ohlcv_interval)
+        first_price_logged = False
 
         async def handle_price(data: dict) -> None:
             """Handle price update."""
+            nonlocal first_price_logged
             try:
                 outcome_id = data.get("asset") or data.get("asset_id") or data.get("outcome_id") or data.get("token_id")
                 price = data.get("price")
@@ -403,6 +450,15 @@ class UnifiedCollectionService:
                 if outcome_id and price is not None:
                     price_buffer[outcome_id].append((datetime.utcnow(), Decimal(str(price))))
                     self.collector_stats["ohlcv"].data_points_collected += 1
+                    if not first_price_logged:
+                        first_price_logged = True
+                        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV first price received (WebSocket OK)", flush=True)
+                        logger.info(
+                            "ohlcv_first_price_received",
+                            outcome_id=str(outcome_id)[:32],
+                            price=float(price),
+                            message="WebSocket price updates are reaching the collector",
+                        )
 
             except Exception as e:
                 logger.debug("price_handler_error", error=str(e))
@@ -415,28 +471,48 @@ class UnifiedCollectionService:
                 return
 
             bars_created = 0
+            keys = [str(k) for k, ticks in price_buffer.items() if ticks]
+            if not keys:
+                return
 
             try:
                 with self.database.session() as session:
                     bar_repo = OHLCVBarRepository(session)
                     outcome_repo = OutcomeRepository(session)
 
+                    # Batch-resolve outcome keys (WebSocket sends id or clob_token_id) to avoid N queries and log flood
+                    from sqlalchemy import or_
+                    from polytrader.data.storage import OutcomeModel
+
+                    outcomes_list = (
+                        session.query(OutcomeModel)
+                        .filter(or_(OutcomeModel.id.in_(keys), OutcomeModel.clob_token_id.in_(keys)))
+                        .all()
+                    )
+                    outcomes_by_key: dict[str, OutcomeModel] = {}
+                    for o in outcomes_list:
+                        outcomes_by_key[o.id] = o
+                        if o.clob_token_id:
+                            outcomes_by_key[str(o.clob_token_id)] = o
+
+                    unresolved: list[str] = []
                     for outcome_id, ticks in list(price_buffer.items()):
                         if not ticks:
                             continue
-
-                        outcome = outcome_repo.get(outcome_id)
+                        # Lookup by str so int/str from WebSocket both work
+                        outcome = outcomes_by_key.get(str(outcome_id))
                         if not outcome:
+                            unresolved.append(str(outcome_id)[:32])
                             continue
 
                         prices = [p for _, p in ticks]
                         timestamps = [t for t, _ in ticks]
 
-                        from polytrader.core.models_polymarket import OHLCVBar
+                        from polytrader.core.models import OHLCVBar
 
                         bar = OHLCVBar(
                             market_id=outcome.market_id,
-                            outcome_id=outcome_id,
+                            outcome_id=outcome.id,
                             timeframe=Timeframe.MINUTE_5,
                             timestamp=timestamps[0],
                             open=prices[0],
@@ -451,15 +527,30 @@ class UnifiedCollectionService:
 
                     session.commit()
 
+                logger.info(
+                    "ohlcv_save_bars_run",
+                    buffer_keys=len(keys),
+                    resolved=len(outcomes_by_key),
+                    bars_created=bars_created,
+                    unresolved_sample=unresolved[:5] if unresolved else None,
+                )
+                if unresolved:
+                    logger.warning(
+                        "ohlcv_outcomes_unresolved",
+                        count=len(unresolved),
+                        sample=unresolved[:5],
+                        message="Buffer keys not found in outcomes table (id or clob_token_id); check DB vs WebSocket ids",
+                    )
                 if bars_created > 0:
+                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV bars saved: {bars_created}", flush=True)
                     logger.info("ohlcv_bars_saved", count=bars_created)
 
             except Exception as e:
                 logger.error("ohlcv_save_error", error=str(e))
 
-        # Start ingestion
+        # Start ingestion (subscription_list uses CLOB token IDs for assets_ids)
         await ingestion.start(
-            market_outcomes=market_outcomes,
+            market_outcomes=subscription_list,
             on_price_update=handle_price,
         )
 
@@ -475,56 +566,81 @@ class UnifiedCollectionService:
     async def _run_orderbook_collector(self) -> None:
         """Run orderbook snapshot collector."""
         from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
-        from polytrader.data.storage import OutcomeRepository
 
         self.collector_status["orderbook"] = CollectorStatus.RUNNING
+        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook collector task started, fetching markets...", flush=True)
 
         ingestion = OrderbookIngestionService(self.database)
 
+        # Wait for markets (e.g. after discovery has run). Retry so Railway doesn't loop on empty DB.
+        wait_attempts, max_wait_attempts = 0, 10  # ~5 min at 30s each
+        market_outcomes: list[tuple[str, str, str]] = []
+        while self.running and self.collector_status["orderbook"] == CollectorStatus.RUNNING and wait_attempts < max_wait_attempts:
+            try:
+                market_outcomes = self._get_active_markets(limit=self.orderbook_limit)
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook _get_active_markets returned {len(market_outcomes)} markets", flush=True)
+            except Exception as e:
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook _get_active_markets failed: {e}", flush=True)
+                logger.exception("orderbook_get_active_markets_error")
+                market_outcomes = []
+            if market_outcomes:
+                break
+            wait_attempts += 1
+            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook waiting for markets (attempt {wait_attempts}/{max_wait_attempts})", flush=True)
+            logger.info(
+                "orderbook_waiting_for_markets",
+                attempt=wait_attempts,
+                max_attempts=max_wait_attempts,
+                message="No open markets with clob_token_id yet; waiting for discovery",
+            )
+            await asyncio.sleep(30)
+
         while self.running and self.collector_status["orderbook"] == CollectorStatus.RUNNING:
             try:
-                # Get markets using smart filtering (no hard limit by default)
+                # Refresh market list each cycle
                 market_outcomes = self._get_active_markets(limit=self.orderbook_limit)
-                
                 if not market_outcomes:
                     logger.warning("orderbook_no_markets", min_liquidity=self.min_liquidity_usd)
                     await asyncio.sleep(self.orderbook_interval)
                     continue
 
+                snapshots_before = self.collector_stats["orderbook"].data_points_collected
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook cycle: {len(market_outcomes)} markets", flush=True)
                 logger.info(
                     "orderbook_cycle_starting",
                     markets=len(market_outcomes),
                     limit="unlimited" if self.orderbook_limit == 0 else self.orderbook_limit,
                 )
 
-                # Collect orderbook for each market outcome
-                with self.database.session() as session:
-                    outcome_repo = OutcomeRepository(session)
-                    
-                    for market_id, outcome_id in market_outcomes:
-                        if not self.running:
-                            break
+                # Collect orderbook for each (market_id, outcome_id, clob_token_id); CLOB API expects token id
+                for market_id, _outcome_id, clob_token_id in market_outcomes:
+                    if not self.running:
+                        break
 
-                        outcome = outcome_repo.get(outcome_id)
-                        if not outcome or not outcome.clob_token_id:
-                            continue
-                        # CLOB API expects condition/token id; skip if clob_token_id looks like outcome_id (long decimal)
-                        tid = str(outcome.clob_token_id).strip()
-                        if tid.isdigit() and len(tid) > 50:
-                            continue
+                    tid = str(clob_token_id).strip()
+                    if tid.isdigit() and len(tid) > 50:
+                        continue
 
-                        try:
-                            success = ingestion.ingest_snapshot(market_id, outcome.clob_token_id)
-                            if success:
-                                self.collector_stats["orderbook"].data_points_collected += 1
-                        except Exception as e:
-                            logger.debug("orderbook_snapshot_error", market_id=market_id, error=str(e))
+                    try:
+                        success = ingestion.ingest_snapshot(market_id, clob_token_id)
+                        if success:
+                            self.collector_stats["orderbook"].data_points_collected += 1
+                    except Exception as e:
+                        logger.debug("orderbook_snapshot_error", market_id=market_id, error=str(e))
 
+                snapshots_after = self.collector_stats["orderbook"].data_points_collected
                 logger.info(
                     "orderbook_cycle_complete",
-                    snapshots=self.collector_stats["orderbook"].data_points_collected,
+                    snapshots_total=snapshots_after,
+                    snapshots_this_cycle=snapshots_after - snapshots_before,
                     markets_processed=len(market_outcomes),
                 )
+                if len(market_outcomes) > 0 and snapshots_after == snapshots_before:
+                    logger.warning(
+                        "orderbook_cycle_zero_snapshots",
+                        markets=len(market_outcomes),
+                        message="No snapshots saved this cycle; check CLOB API, circuit breaker, and token ids",
+                    )
 
             except Exception as e:
                 logger.error("orderbook_cycle_error", error=str(e))
@@ -596,7 +712,7 @@ class UnifiedCollectionService:
                 status_line.append(f"{emoji} {name}({stats.data_points_collected})")
 
             if status_line:
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Health: {' | '.join(status_line)}")
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Health: {' | '.join(status_line)}", flush=True)
 
     def _print_final_stats(self) -> None:
         """Print final statistics."""
