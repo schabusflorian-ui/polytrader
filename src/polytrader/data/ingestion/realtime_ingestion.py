@@ -10,6 +10,7 @@ import asyncio
 from typing import Callable, Optional
 
 from polytrader.core.logging import get_logger
+from polytrader.core.price_message_parsing import parse_price_message
 from polytrader.data.polymarket import WebSocketClient
 from polytrader.data.storage import Database, OrderbookSnapshotRepository, OutcomeRepository, get_database
 
@@ -89,23 +90,7 @@ class RealtimeIngestionService:
         Args:
             data: Price update data.
         """
-        # Polymarket WebSocket uses various field names
-        market_id = data.get("market") or data.get("condition_id")
-        outcome_id = data.get("asset") or data.get("asset_id") or data.get("token_id")
-        
-        # Price can be in different locations depending on message format
-        price = data.get("price")
-        if price is None:
-            # Check for price_change array format (new format as of Sept 2025)
-            price_changes = data.get("price_changes", [])
-            if price_changes and len(price_changes) > 0:
-                # Use first price change
-                price_data = price_changes[0]
-                price = price_data.get("price")
-                if not outcome_id:
-                    outcome_id = price_data.get("asset_id")
-                if not market_id:
-                    market_id = price_data.get("market") or data.get("market")
+        market_id, outcome_id, price = parse_price_message(data)
 
         if not all([market_id, outcome_id, price]):
             logger.debug(
