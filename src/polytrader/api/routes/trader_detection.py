@@ -280,17 +280,17 @@ async def get_trader_profiles(
                 pass
             
             where_clause = " AND ".join(conditions)
-            # Use bootstrap column names so query works on Railway (first_seen_at, last_active_at, total_volume, trade_count, tier)
+            # Try migration 017 schema first (total_trades, total_volume_traded, first_trade_date, last_trade_date, trader_tier)
             query = text(f"""
                 SELECT 
                     trader_id as address,
-                    COALESCE(trade_count, 0) as total_trades,
-                    COALESCE(total_volume, 0) as total_volume,
+                    COALESCE(total_trades, 0) as total_trades,
+                    COALESCE(total_volume_traded, 0) as total_volume,
                     COALESCE(total_pnl, 0) as total_pnl,
                     COALESCE(win_rate, 0) as win_rate,
-                    COALESCE(tier, 'unknown') as tier,
-                    first_seen_at as first_seen,
-                    last_active_at as last_updated,
+                    COALESCE(trader_tier, 'unknown') as tier,
+                    first_trade_date as first_seen,
+                    last_trade_date as last_updated,
                     FALSE as is_fresh_wallet,
                     NULL::decimal as wallet_age_hours
                 FROM trader_profiles
@@ -342,13 +342,13 @@ async def get_trader_profile(address: str):
             query = text("""
                 SELECT 
                     trader_id as address,
-                    COALESCE(trade_count, 0) as total_trades,
-                    COALESCE(total_volume, 0) as total_volume,
+                    COALESCE(total_trades, 0) as total_trades,
+                    COALESCE(total_volume_traded, 0) as total_volume,
                     COALESCE(total_pnl, 0) as total_pnl,
                     COALESCE(win_rate, 0) as win_rate,
-                    COALESCE(tier, 'unknown') as tier,
-                    first_seen_at as first_seen,
-                    last_active_at as last_updated,
+                    COALESCE(trader_tier, 'unknown') as tier,
+                    first_trade_date as first_seen,
+                    last_trade_date as last_updated,
                     FALSE as is_fresh_wallet,
                     NULL::decimal as wallet_age_hours
                 FROM trader_profiles
