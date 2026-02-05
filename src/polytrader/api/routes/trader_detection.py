@@ -276,25 +276,26 @@ async def get_trader_profiles(
                 params["min_pnl"] = min_pnl
             
             if fresh_only:
-                conditions.append("is_fresh_wallet = TRUE")
+                # Omit on bootstrap (no is_fresh_wallet column); full schema would use: is_fresh_wallet = TRUE
+                pass
             
             where_clause = " AND ".join(conditions)
-            
+            # Use bootstrap column names so query works on Railway (first_seen_at, last_active_at, total_volume, trade_count, tier)
             query = text(f"""
                 SELECT 
                     trader_id as address,
-                    total_trades,
-                    COALESCE(total_volume_traded, 0) as total_volume,
+                    COALESCE(trade_count, 0) as total_trades,
+                    COALESCE(total_volume, 0) as total_volume,
                     COALESCE(total_pnl, 0) as total_pnl,
                     COALESCE(win_rate, 0) as win_rate,
-                    trader_tier as tier,
-                    first_seen_timestamp as first_seen,
-                    api_last_updated as last_updated,
-                    COALESCE(is_fresh_wallet, FALSE) as is_fresh_wallet,
-                    wallet_age_hours
+                    COALESCE(tier, 'unknown') as tier,
+                    first_seen_at as first_seen,
+                    last_active_at as last_updated,
+                    FALSE as is_fresh_wallet,
+                    NULL::decimal as wallet_age_hours
                 FROM trader_profiles
                 WHERE {where_clause}
-                ORDER BY total_pnl DESC, win_rate DESC
+                ORDER BY total_pnl DESC NULLS LAST, win_rate DESC NULLS LAST
                 LIMIT :limit
             """)
             
@@ -341,15 +342,15 @@ async def get_trader_profile(address: str):
             query = text("""
                 SELECT 
                     trader_id as address,
-                    total_trades,
-                    COALESCE(total_volume_traded, 0) as total_volume,
+                    COALESCE(trade_count, 0) as total_trades,
+                    COALESCE(total_volume, 0) as total_volume,
                     COALESCE(total_pnl, 0) as total_pnl,
                     COALESCE(win_rate, 0) as win_rate,
-                    trader_tier as tier,
-                    first_seen_timestamp as first_seen,
-                    api_last_updated as last_updated,
-                    COALESCE(is_fresh_wallet, FALSE) as is_fresh_wallet,
-                    wallet_age_hours
+                    COALESCE(tier, 'unknown') as tier,
+                    first_seen_at as first_seen,
+                    last_active_at as last_updated,
+                    FALSE as is_fresh_wallet,
+                    NULL::decimal as wallet_age_hours
                 FROM trader_profiles
                 WHERE trader_id = :address
             """)
