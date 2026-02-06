@@ -278,9 +278,11 @@ def run_migrations():
         print(f"  Errors:  {error_count}")
         print("=" * 60)
         
-        # Return success even with some errors (many are expected)
-        # Only fail if no migrations succeeded
-        return 0 if success_count > 0 or skip_count > 0 else 1
+        # Return non-zero if any migrations failed (errors should be investigated)
+        if error_count > 0:
+            print(f"\nWARNING: {error_count} migration(s) had errors. Check output above.")
+            return 1
+        return 0
         
     except Exception as e:
         print(f"ERROR: {e}")

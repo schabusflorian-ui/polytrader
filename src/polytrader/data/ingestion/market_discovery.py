@@ -368,11 +368,19 @@ class MarketDiscoveryService:
                                     session.commit()
                                 except Exception as commit_error:
                                     session.rollback()
-                                    logger.warning(
-                                        "market_commit_failed",
-                                        market_id=market.id,
-                                        error=str(commit_error),
-                                    )
+                                    error_str = str(commit_error).lower()
+                                    # UniqueViolation is expected during re-discovery cycles
+                                    if "uniqueviolation" in error_str or "duplicate key" in error_str:
+                                        logger.debug(
+                                            "market_commit_duplicate",
+                                            market_id=market.id,
+                                        )
+                                    else:
+                                        logger.warning(
+                                            "market_commit_failed",
+                                            market_id=market.id,
+                                            error=str(commit_error),
+                                        )
                                     continue
 
                                 # If market already existed, count as skipped (but condition_id was updated if needed)

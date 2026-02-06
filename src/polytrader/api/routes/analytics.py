@@ -125,6 +125,8 @@ async def get_top_markets_by_factor(
     }
     
     column_name = column_map[factor]
+    # SAFETY: column_name is always from the whitelist above (validated at line 111-116)
+    assert column_name in column_map.values(), f"Invalid column: {column_name}"
     
     if date:
         try:
@@ -342,32 +344,40 @@ async def get_factor_summary(
             query_date = datetime.fromisoformat(date)
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
-        
-        date_filter = "AND score_date <= :date"
-        params = {"date": query_date}
-    else:
-        date_filter = ""
-        params = {}
-    
-    query = text(f"""
-        SELECT
-            COUNT(*) as market_count,
-            AVG(composite_score) as avg_composite,
-            STDDEV(composite_score) as std_composite,
-            AVG(liquidity_percentile) as avg_liquidity,
-            AVG(volume_percentile) as avg_volume,
-            AVG(momentum_percentile) as avg_momentum,
-            AVG(volatility_percentile) as avg_volatility,
-            MAX(score_date) as latest_date
-        FROM market_factor_scores
-        WHERE score_date = (
-            SELECT MAX(score_date)
+
+        query = text("""
+            SELECT
+                COUNT(*) as market_count,
+                AVG(composite_score) as avg_composite,
+                STDDEV(composite_score) as std_composite,
+                AVG(liquidity_percentile) as avg_liquidity,
+                AVG(volume_percentile) as avg_volume,
+                AVG(momentum_percentile) as avg_momentum,
+                AVG(volatility_percentile) as avg_volatility,
+                MAX(score_date) as latest_date
             FROM market_factor_scores
-            WHERE 1=1 {date_filter}
-        )
-    """)
-    
-    result = await session.execute(query, params)
+            WHERE score_date = (
+                SELECT MAX(score_date)
+                FROM market_factor_scores
+                WHERE score_date <= :date
+            )
+        """)
+        result = await session.execute(query, {"date": query_date})
+    else:
+        query = text("""
+            SELECT
+                COUNT(*) as market_count,
+                AVG(composite_score) as avg_composite,
+                STDDEV(composite_score) as std_composite,
+                AVG(liquidity_percentile) as avg_liquidity,
+                AVG(volume_percentile) as avg_volume,
+                AVG(momentum_percentile) as avg_momentum,
+                AVG(volatility_percentile) as avg_volatility,
+                MAX(score_date) as latest_date
+            FROM market_factor_scores
+            WHERE score_date = (SELECT MAX(score_date) FROM market_factor_scores)
+        """)
+        result = await session.execute(query)
     row = result.fetchone()
     
     if row is None or row.market_count == 0:

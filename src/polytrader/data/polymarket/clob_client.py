@@ -517,18 +517,26 @@ class CLOBClient:
         Returns:
             OrderbookSnapshot model.
         """
-        from decimal import Decimal
+        from decimal import Decimal, InvalidOperation
 
         bids = data.get("bids", [])
         asks = data.get("asks", [])
 
+        # Validate bid/ask entries are [price, size] pairs
+        def _parse_level(level) -> tuple[Optional[Decimal], Optional[Decimal]]:
+            """Parse a [price, size] pair, returning (None, None) on invalid data."""
+            if not isinstance(level, (list, tuple)) or len(level) < 2:
+                return None, None
+            try:
+                return Decimal(str(level[0])), Decimal(str(level[1]))
+            except (InvalidOperation, ValueError, TypeError):
+                return None, None
+
         best_bid = bids[0] if bids else None
         best_ask = asks[0] if asks else None
 
-        best_bid_price = Decimal(str(best_bid[0])) if best_bid else None
-        best_bid_size = Decimal(str(best_bid[1])) if best_bid else None
-        best_ask_price = Decimal(str(best_ask[0])) if best_ask else None
-        best_ask_size = Decimal(str(best_ask[1])) if best_ask else None
+        best_bid_price, best_bid_size = _parse_level(best_bid) if best_bid else (None, None)
+        best_ask_price, best_ask_size = _parse_level(best_ask) if best_ask else (None, None)
 
         midpoint = None
         spread = None
@@ -546,8 +554,18 @@ class CLOBClient:
             best_ask_size=best_ask_size,
             midpoint=midpoint,
             spread=spread,
-            bids=[{"price": Decimal(str(b[0])), "size": Decimal(str(b[1]))} for b in bids],
-            asks=[{"price": Decimal(str(a[0])), "size": Decimal(str(a[1]))} for a in asks],
+            bids=[
+                {"price": str(p), "size": str(s)}
+                for b in bids
+                for p, s in [_parse_level(b)]
+                if p is not None
+            ],
+            asks=[
+                {"price": str(p), "size": str(s)}
+                for a in asks
+                for p, s in [_parse_level(a)]
+                if p is not None
+            ],
         )
 
     @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
