@@ -206,11 +206,14 @@ class LeaderboardVerifier:
                             AND w2.snapshot_timestamp <= m.resolution_date
                       )
                 )
+                -- Polymarket binary resolution: winning outcome pays $1, losing pays $0.
+                -- This is correct for all standard binary markets.
+                -- Voided markets are excluded by the resolved_outcome_id IS NOT NULL filter.
                 SELECT COALESCE(SUM(
-                    CASE 
-                        WHEN outcome_id = resolved_outcome_id 
-                        THEN shares * (1.0 - avg_price)  -- Won: payout - cost
-                        ELSE shares * (0.0 - avg_price)  -- Lost: -cost (outcome worth $0)
+                    CASE
+                        WHEN outcome_id = resolved_outcome_id
+                        THEN shares * (1.0 - avg_price)  -- Won: payout $1 minus cost
+                        ELSE shares * (0.0 - avg_price)  -- Lost: outcome worth $0, lose cost
                     END
                 ), 0) AS verified_pnl
                 FROM trader_positions
