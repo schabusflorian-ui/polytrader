@@ -457,14 +457,8 @@ class TradingOrchestrator:
                 ic_tracking=True,
             )
             
-            # Schedule daily IC computation (Agent 12)
-            # Note: Will need to add daily scheduling support to TaskScheduler
-            # For now, IC can be triggered manually or via periodic task
-            logger.info(
-                "ic_computation_service_ready",
-                note="Run manually: await ic_service.compute_all_strategy_ic()",
-                scheduled="TODO: Add to daily scheduler",
-            )
+            # IC computation is scheduled in _setup_scheduled_tasks()
+            logger.info("ic_computation_service_ready")
             
             logger.info("agent_infrastructure_initialized", agents=["Agent 10", "Agent 12"])
             
@@ -753,6 +747,15 @@ class TradingOrchestrator:
                 tier2_interval_minutes=60,
                 cleanup_interval_hours=24,
             )
+
+        # Daily IC computation (Agent 12 — Information Coefficient)
+        if self.ic_service:
+            self.scheduler.add_periodic_task(
+                task_id="ic_computation_daily",
+                func=self._compute_daily_ic_task,
+                interval_seconds=86400,  # 24 hours
+            )
+            logger.info("ic_computation_scheduled")
 
         logger.info("scheduled_tasks_setup_completed")
 
@@ -1718,6 +1721,37 @@ class TradingOrchestrator:
             
         except Exception as e:
             logger.error("tail_position_check_failed", error=str(e), exc_info=True)
+
+    # =========================================================================
+    # IC COMPUTATION TASK (Agent 12 — Signal Quality Measurement)
+    # =========================================================================
+
+    async def _compute_daily_ic_task(self) -> None:
+        """Scheduled task for daily IC (Information Coefficient) computation.
+
+        Measures signal quality per strategy by comparing predicted vs realized
+        outcomes. Results feed into strategy weighting and recalibration.
+        """
+        if not self.ic_service:
+            return
+
+        try:
+            logger.info("ic_computation_daily_starting")
+
+            results = await self.ic_service.compute_all_strategy_ic(
+                lookback_days=90,
+                min_samples=80,
+            )
+
+            logger.info(
+                "ic_computation_daily_completed",
+                strategies_computed=results.get("strategies_computed", 0),
+                strategies_skipped=results.get("strategies_skipped", 0),
+                errors=results.get("errors", 0),
+            )
+
+        except Exception as e:
+            logger.error("ic_computation_daily_failed", error=str(e), exc_info=True)
 
     # =========================================================================
     # RECALIBRATION TASKS (Bill Benter Dynamic Recalibration)
