@@ -617,24 +617,37 @@ class WhalePositionMonitor:
     
     async def _create_whale_alert(self, change: PositionChange) -> None:
         """Create an alert for a significant position change.
-        
+
         Args:
             change: Position change to alert on
         """
         try:
+            # Verify market exists in our DB before inserting (prevents FK violation spam).
+            # The whale service tracks ALL Polymarket markets but our markets table only has
+            # a subset discovered by the collection service.
+            market_check = text("SELECT 1 FROM markets WHERE id = :market_id LIMIT 1")
+            result = await self.session.execute(market_check, {"market_id": change.market_id})
+            if not result.fetchone():
+                self.logger.debug(
+                    "whale_alert_skipped_unknown_market",
+                    market_id=change.market_id[:40] if change.market_id else None,
+                    address=change.whale_address[:10],
+                )
+                return
+
             # Get trader info for the alert
             query = text("""
                 SELECT win_rate, trader_tier
                 FROM trader_profiles
                 WHERE trader_id = :trader_id
             """)
-            
+
             result = await self.session.execute(query, {"trader_id": change.whale_address})
             row = result.fetchone()
-            
+
             win_rate = row.win_rate if row else None
             trader_tier = row.trader_tier if row else "unknown"
-            
+
             # Insert whale alert
             alert_query = text("""
                 INSERT INTO whale_alerts (
@@ -657,7 +670,7 @@ class WhalePositionMonitor:
                     :timestamp
                 )
             """)
-            
+
             await self.session.execute(alert_query, {
                 "trader_id": change.whale_address,
                 "market_id": change.market_id,
@@ -668,9 +681,9 @@ class WhalePositionMonitor:
                 "trader_win_rate": win_rate,
                 "timestamp": change.timestamp
             })
-            
+
             await self.session.commit()
-            
+
             self.logger.info(
                 "whale_alert_created",
                 address=change.whale_address[:10],
@@ -679,7 +692,7 @@ class WhalePositionMonitor:
                 significance=change.significance,
                 value_delta=float(change.value_delta)
             )
-            
+
         except Exception as e:
             self.logger.error(
                 "whale_alert_creation_failed",

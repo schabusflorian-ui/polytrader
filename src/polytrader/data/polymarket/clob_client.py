@@ -555,13 +555,13 @@ class CLOBClient:
             midpoint=midpoint,
             spread=spread,
             bids=[
-                {"price": p, "size": s}
+                {"price": str(p), "size": str(s)}
                 for b in bids
                 for p, s in [_parse_level(b)]
                 if p is not None
             ],
             asks=[
-                {"price": p, "size": s}
+                {"price": str(p), "size": str(s)}
                 for a in asks
                 for p, s in [_parse_level(a)]
                 if p is not None
