@@ -57,6 +57,32 @@ def add_log_level(logger: logging.Logger, method_name: str, event_dict: EventDic
     return event_dict
 
 
+# Keys to include in one-line message for log UIs that only show message (e.g. Railway)
+_MESSAGE_CONTEXT_KEYS = ("market_id", "error", "outcome_id", "reason", "count")
+
+def add_message_from_event(logger: logging.Logger, method_name: str, event_dict: EventDict) -> EventDict:
+    """Ensure 'message' key exists for log aggregators that display it.
+
+    Structlog uses the first positional arg as 'event'. Many log UIs (e.g. Railway)
+    show the 'message' field; when missing, warnings appear as empty lines.
+    Build a short one-line message from event + key context so it displays correctly.
+    """
+    if "message" in event_dict:
+        return event_dict
+    if "event" not in event_dict:
+        return event_dict
+    event = str(event_dict["event"])
+    parts = [event]
+    for key in _MESSAGE_CONTEXT_KEYS:
+        if key in event_dict:
+            val = event_dict[key]
+            if isinstance(val, str) and len(val) > 40:
+                val = val[:37] + "..."
+            parts.append(f"{key}={val}")
+    event_dict["message"] = " ".join(parts)
+    return event_dict
+
+
 
 
 def setup_logging(log_level: str | None = None) -> None:
@@ -93,6 +119,7 @@ def setup_logging(log_level: str | None = None) -> None:
         structlog.contextvars.merge_contextvars,  # Merge context variables
         add_timestamp,  # Add timestamp
         add_log_level,  # Add log level
+        add_message_from_event,  # So log UIs show event when message is missing
         structlog.stdlib.add_log_level_number,  # Add numeric log level
         structlog.stdlib.add_logger_name,  # Add logger name
         structlog.processors.StackInfoRenderer(),  # Add stack info for exceptions

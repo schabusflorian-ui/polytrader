@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS outcomes (
 -- OHLCV bars (price data)
 CREATE TABLE IF NOT EXISTS ohlcv_bars (
     id SERIAL PRIMARY KEY,
+    symbol VARCHAR(255) NULL,
     outcome_id VARCHAR(255) REFERENCES outcomes(id) ON DELETE CASCADE,
     market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
     timestamp TIMESTAMP NOT NULL,
@@ -267,6 +268,21 @@ CREATE TABLE IF NOT EXISTS whale_position_snapshots (
     unrealized_pnl NUMERIC(20,8),
     created_at TIMESTAMP DEFAULT NOW()
 );
+
+-- Whale aggregate snapshots (one row per whale per time; used by WhalePositionMonitor)
+CREATE TABLE IF NOT EXISTS whale_aggregate_snapshots (
+    id SERIAL PRIMARY KEY,
+    whale_address VARCHAR(255) NOT NULL,
+    snapshot_timestamp TIMESTAMPTZ NOT NULL,
+    positions JSONB NOT NULL DEFAULT '[]'::jsonb,
+    total_value NUMERIC(20,8) NOT NULL DEFAULT 0,
+    total_pnl NUMERIC(20,8) NOT NULL DEFAULT 0,
+    position_count INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (whale_address, snapshot_timestamp)
+);
+CREATE INDEX IF NOT EXISTS idx_whale_aggregate_snapshots_whale ON whale_aggregate_snapshots(whale_address);
+CREATE INDEX IF NOT EXISTS idx_whale_aggregate_snapshots_timestamp ON whale_aggregate_snapshots(snapshot_timestamp DESC);
 
 -- Trader composite scores (for whale rankings)
 CREATE TABLE IF NOT EXISTS trader_composite_scores (

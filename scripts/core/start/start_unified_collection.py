@@ -468,11 +468,13 @@ class UnifiedCollectionService:
             nonlocal last_save, price_buffer
 
             if not price_buffer:
+                logger.debug("ohlcv_save_skipped", reason="buffer_empty")
                 return
 
             bars_created = 0
             keys = [str(k) for k, ticks in price_buffer.items() if ticks]
             if not keys:
+                logger.debug("ohlcv_save_skipped", reason="no_ticks_in_buffer")
                 return
 
             try:
@@ -546,7 +548,13 @@ class UnifiedCollectionService:
                     logger.info("ohlcv_bars_saved", count=bars_created)
 
             except Exception as e:
-                logger.error("ohlcv_save_error", error=str(e))
+                logger.error(
+                    "ohlcv_save_error",
+                    error=str(e),
+                    error_type=type(e).__name__,
+                    message="OHLCV bar write failed; check DB schema (e.g. ohlcv_bars.symbol) and outcome resolution",
+                    exc_info=True,
+                )
 
         # Start ingestion (subscription_list uses CLOB token IDs for assets_ids)
         await ingestion.start(
