@@ -110,51 +110,7 @@ __all__ = [
     "PortfolioBleedStatus",
 ]
 
-# Auto-register Agent 5 strategies on module import
-def _register_agent05_strategies():
-    """Auto-register Agent 5 strategies when module is imported."""
-    try:
-        registry = get_default_registry()
-        
-        # Register TimeDecayStrategy
-        registry.register(
-            TimeDecayStrategy,
-            default_config={
-                "min_signal_strength": 0.6,
-                "min_time_to_close_hours": 1.0,
-                "early_entry_days": 7.0,
-                "exit_before_hours": 1.0,
-                "time_decay_threshold": 0.6,
-            },
-            description="Event-driven time-decay strategy with resolution proximity trading",
-            tags=["timing", "event-driven", "time-decay", "agent05"],
-        )
-        
-        # Register TemporalPatternStrategy
-        registry.register(
-            TemporalPatternStrategy,
-            default_config={
-                "min_signal_strength": 0.65,
-                "min_pattern_confidence": 0.60,
-            },
-            description="Temporal pattern recognition using time-of-day and day-of-week signals",
-            tags=["timing", "patterns", "temporal", "agent05"],
-        )
-        
-        # Register OptimalTimingStrategy
-        registry.register(
-            OptimalTimingStrategy,
-            default_config={
-                "min_signal_strength": 0.65,
-                "min_timing_quality": 0.60,
-                "min_expected_return": 0.05,
-                "max_hold_days": 5.0,
-            },
-            description="Optimal timing strategy using convergence models for entry/exit optimization",
-            tags=["timing", "optimization", "convergence", "agent05"],
-        )
-    except Exception:
-        # Silently fail if registration fails (e.g., during imports before registry is ready)
-        pass
-
-_register_agent05_strategies()
+# NOTE: Agent 5 strategies are registered via get_default_registry() in auto_register.py.
+# A previous module-level _register_agent05_strategies() call here was removed because it
+# triggered the full auto-registration chain during import, causing circular import failures
+# (risk.polymarket ↔ signals.polymarket.strategies). See migration commit for details.
