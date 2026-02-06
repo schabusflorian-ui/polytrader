@@ -527,7 +527,7 @@ class UnifiedCollectionService:
                             close=prices[-1],
                             volume=Decimal(len(ticks)),
                         )
-                        bar_repo.create(bar)
+                        bar_repo.create_or_update(bar)
                         bars_created += 1
                         # Track last known close for gap-fill
                         last_known_close[str(outcome_id)] = (prices[-1], outcome.id, outcome.market_id)
@@ -559,10 +559,10 @@ class UnifiedCollectionService:
                                 close=last_price,
                                 volume=Decimal("0"),  # Synthetic gap-fill bar
                             )
-                            bar_repo.create(gap_bar)
+                            bar_repo.create_or_update(gap_bar)
                             gap_bars += 1
                         except Exception:
-                            pass  # Duplicate key = bar already exists for this interval
+                            pass  # Unexpected error; skip this gap-fill bar
 
                     session.commit()
                     if gap_bars > 0:

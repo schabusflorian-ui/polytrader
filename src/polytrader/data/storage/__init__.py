@@ -41,12 +41,18 @@ from polytrader.data.storage.ic_models import (
     StrategyICDecayModel,
     StrategyICMetricModel,
 )
+from polytrader.data.storage.backtest_models import (
+    BacktestResultModel,
+    BacktestResultTradeModel,
+)
+from polytrader.data.storage.models import RiskControlModel
 # OutcomeStore import removed to avoid circular dependency
 # Import directly from outcome_store module where needed:
 # from polytrader.data.storage.outcome_store import OutcomeStore
 from polytrader.data.storage.repositories import (
     AccountRepository,
     AccountTransactionRepository,
+    BacktestResultRepository,
     MarketRepository,
     OHLCVBarRepository,
     OrderRepository,
@@ -54,6 +60,7 @@ from polytrader.data.storage.repositories import (
     OutcomeRepository,
     PositionRepository,
     ResolutionRiskRepository,
+    RiskControlRepository,
     SignalRepository,
     StrategyExecutionRepository,
     StrategyHealthRepository,
@@ -105,6 +112,9 @@ __all__ = [
     # Models - IC Metrics
     "StrategyICMetricModel",
     "StrategyICDecayModel",
+    # Models - Backtest
+    "BacktestResultModel",
+    "BacktestResultTradeModel",
     # Repositories - Core
     "AccountRepository",
     "AccountTransactionRepository",
@@ -126,6 +136,8 @@ __all__ = [
     "TraderRepository",
     "FactorRepository",
     "ICRepository",
+    # Repositories - Backtest
+    "BacktestResultRepository",
     # Repositories - UMA
     "UMADisputeRepository",
     "UMAVoterRepository",
