@@ -60,7 +60,8 @@ class OrderbookIngestionService:
 
             # Fetch orderbook from CLOB API (outcome_id = CLOB token ID)
             snapshot = self.clob_client.get_orderbook(market_id, outcome_id)
-            snapshot.outcome_id = db_outcome.id
+            # OrderbookSnapshot is frozen; use model_copy to set DB outcome id for FK
+            snapshot = snapshot.model_copy(update={"outcome_id": db_outcome.id})
 
             # Store in database
             with self.database.session() as session:
@@ -88,6 +89,7 @@ class OrderbookIngestionService:
                 market_id=market_id,
                 outcome_id=outcome_id,
                 error=str(e),
+                exception_type=type(e).__name__,
                 exc_info=True,
             )
             return False
