@@ -481,6 +481,7 @@ class UnifiedCollectionService:
 
             bars_created = 0
             keys = [str(k) for k, ticks in price_buffer.items() if ticks]
+            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV save_bars: {len(keys)} buffer keys, {len(last_known_close)} gap-fill candidates", flush=True)
 
             if not keys and not last_known_close:
                 logger.debug("ohlcv_save_skipped", reason="no_ticks_and_no_history")
@@ -506,6 +507,8 @@ class UnifiedCollectionService:
                             outcomes_by_key[o.id] = o
                             if o.clob_token_id:
                                 outcomes_by_key[str(o.clob_token_id)] = o
+
+                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV outcome resolution: {len(outcomes_by_key)} resolved from {len(keys)} buffer keys", flush=True)
 
                     unresolved: list[str] = []
                     for outcome_id, ticks in list(price_buffer.items()):
