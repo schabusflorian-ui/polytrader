@@ -543,7 +543,7 @@ class TradingOrchestrator:
                     logger.info("database_already_populated", market_count=count)
                     
         except Exception as e:
-            logger.warning("database_initialization_failed", error=str(e))
+            logger.error("database_initialization_failed", error=str(e), exc_info=True)
             # Continue startup even if initialization fails
 
     async def _on_shutdown(self) -> None:
@@ -763,6 +763,10 @@ class TradingOrchestrator:
         """Run the main trading loop."""
         logger.info("trading_orchestrator_starting")
 
+        # Circuit breaker: stop trading after too many consecutive errors
+        max_consecutive_errors = getattr(self.settings, 'max_consecutive_loop_errors', 10)
+        consecutive_errors = 0
+
         try:
             # Startup
             await self.lifecycle.startup()
@@ -808,6 +812,9 @@ class TradingOrchestrator:
                         duration_seconds=loop_duration,
                     )
 
+                    # Reset circuit breaker on successful cycle
+                    consecutive_errors = 0
+
                     # Wait before next iteration
                     await asyncio.sleep(self.loop_interval)
 
@@ -815,19 +822,32 @@ class TradingOrchestrator:
                     logger.info("trading_loop_cancelled")
                     break
                 except Exception as e:
+                    consecutive_errors += 1
                     logger.error(
                         "trading_loop_error",
                         error=str(e),
+                        consecutive_errors=consecutive_errors,
+                        max_consecutive_errors=max_consecutive_errors,
                         exc_info=True,
                     )
                     # Record error in heartbeat
                     self.heartbeat.record_error(str(e))
-                    
+
                     await self.event_bus.publish(
                         EventType.ERROR,
-                        {"error": str(e), "source": "trading_loop"},
+                        {"error": str(e), "source": "trading_loop", "consecutive": consecutive_errors},
                         source="orchestrator",
                     )
+
+                    # Circuit breaker: stop if too many consecutive errors
+                    if consecutive_errors >= max_consecutive_errors:
+                        logger.critical(
+                            "trading_loop_circuit_breaker_triggered",
+                            consecutive_errors=consecutive_errors,
+                            action="stopping_loop",
+                        )
+                        break
+
                     # Continue running despite errors
                     await asyncio.sleep(self.loop_interval)
 
