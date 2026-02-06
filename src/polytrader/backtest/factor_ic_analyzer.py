@@ -677,23 +677,31 @@ class FactorICAnalyzer:
         reference_date: datetime
     ) -> List[MarketModel]:
         """Get resolved markets for IC calculation.
-        
+
+        IMPORTANT: Only includes markets resolved AFTER reference_date to avoid
+        look-ahead bias. Factor scores are calculated at reference_date, so the
+        market outcome must not yet be known at that time.
+
         Eagerly loads outcomes to avoid lazy loading issues in async context.
         """
         result = await self.session.execute(
             select(MarketModel)
             .options(selectinload(MarketModel.outcomes))
-            .where(MarketModel.resolved_outcome_id.isnot(None))
+            .where(
+                MarketModel.resolved_outcome_id.isnot(None),
+                # Prevent look-ahead bias: only markets resolved AFTER reference_date
+                MarketModel.resolution_date > reference_date,
+            )
             .order_by(MarketModel.resolution_date)
         )
         markets = result.scalars().all()
-        
+
         # Filter by lookforward period if needed
         if lookforward_period != "to_resolution":
             days = int(lookforward_period.split("_")[0])
             cutoff_date = reference_date + timedelta(days=days)
             markets = [m for m in markets if m.resolution_date and m.resolution_date <= cutoff_date]
-        
+
         return markets
     
     async def _get_resolved_markets_by_category(

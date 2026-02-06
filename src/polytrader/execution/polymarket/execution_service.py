@@ -135,7 +135,8 @@ class PolymarketExecutionService:
                 try:
                     account = self.account_service.get_account("default")
                     current_equity = account.equity
-                except Exception:
+                except Exception as e:
+                    logger.warning("equity_retrieval_failed", error=str(e))
                     current_equity = None
                 
                 # Create risk enforcer with existing risk manager for drawdown checks
@@ -589,24 +590,26 @@ class PolymarketExecutionService:
             if position:
                 # Update existing position
                 if trade.side == OrderSide.BUY:
+                    # Calculate weighted average entry price BEFORE updating quantity
+                    old_quantity = position.quantity
+                    if position.entry_price and old_quantity > 0:
+                        total_cost = (position.entry_price * old_quantity) + (
+                            trade.price * trade.quantity
+                        )
+                        position.entry_price = total_cost / (old_quantity + trade.quantity)
+                    else:
+                        position.entry_price = trade.price
+
                     position.quantity += trade.quantity
                     position.outcome_token_quantity = (
                         (position.outcome_token_quantity or Decimal("0")) + trade.quantity
                     )
                 else:
+                    # SELL: reduce position size, do NOT change entry price
                     position.quantity -= trade.quantity
                     position.outcome_token_quantity = (
                         (position.outcome_token_quantity or Decimal("0")) - trade.quantity
                     )
-
-                # Update entry price (weighted average)
-                if position.entry_price:
-                    total_cost = (position.entry_price * (position.quantity - trade.quantity)) + (
-                        trade.price * trade.quantity
-                    )
-                    position.entry_price = total_cost / position.quantity
-                else:
-                    position.entry_price = trade.price
 
                 position.current_price = trade.price
             else:

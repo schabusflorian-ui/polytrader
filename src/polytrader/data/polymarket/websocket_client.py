@@ -36,7 +36,7 @@ class WebSocketClient:
         self.settings = get_settings()
         self.websocket: Optional[ClientConnection] = None
         self.subscriptions: dict[str, Callable] = {}
-        self.subscription_messages: list[dict[str, Any]] = []  # Store subscription messages for reconnection
+        self.subscription_messages: dict[str, dict[str, Any]] = {}  # Keyed by subscription_id for dedup + reconnection
         self.order_update_handler: Optional[Callable] = None  # Generic handler for all order updates
         self.orderbook_update_handler: Optional[Callable] = None  # Handler for orderbook updates
         self.trade_update_handler: Optional[Callable] = None  # Handler for trade execution events
@@ -148,11 +148,11 @@ class WebSocketClient:
         logger.debug("websocket_subscription_sent", message=message)
         self.subscriptions[subscription_id] = callback
         # Store subscription message for reconnection
-        self.subscription_messages.append({
+        self.subscription_messages[subscription_id] = {
             "message": message,
             "subscription_id": subscription_id,
             "callback": callback,
-        })
+        }
         logger.info("websocket_subscribed", subscription=subscription_id)
 
     async def subscribe_orderbook(
@@ -183,11 +183,11 @@ class WebSocketClient:
         logger.debug("websocket_subscription_sent", subscription=subscription_id, asset_id=outcome_id[:16] + "...")
         self.subscriptions[subscription_id] = callback
         # Store subscription message for reconnection
-        self.subscription_messages.append({
+        self.subscription_messages[subscription_id] = {
             "message": message,
             "subscription_id": subscription_id,
             "callback": callback,
-        })
+        }
         logger.info("websocket_subscribed", subscription=subscription_id)
 
     async def subscribe_trades(
@@ -216,11 +216,11 @@ class WebSocketClient:
         await self.websocket.send(json.dumps(message))
         self.subscriptions[subscription_id] = callback
         # Store subscription message for reconnection
-        self.subscription_messages.append({
+        self.subscription_messages[subscription_id] = {
             "message": message,
             "subscription_id": subscription_id,
             "callback": callback,
-        })
+        }
         logger.info("websocket_subscribed", subscription=subscription_id)
 
     async def subscribe_order_status(
@@ -256,11 +256,11 @@ class WebSocketClient:
         await self.websocket.send(json.dumps(message))
         self.subscriptions[subscription_id] = callback
         # Store subscription message for reconnection
-        self.subscription_messages.append({
+        self.subscription_messages[subscription_id] = {
             "message": message,
             "subscription_id": subscription_id,
             "callback": callback,
-        })
+        }
         logger.info("websocket_subscribed", subscription=subscription_id)
 
     def _find_callback_by_asset_id(self, prefix: str, asset_id: str):
@@ -514,12 +514,12 @@ class WebSocketClient:
             # If we have user subscriptions, use user channel, otherwise market
             channel = "user" if any(
                 sub.get("message", {}).get("type") == "user"
-                for sub in self.subscription_messages
+                for sub in self.subscription_messages.values()
             ) else "market"
             await self.connect(channel=channel)
 
             # Resubscribe to all previous subscriptions
-            for sub_info in self.subscription_messages:
+            for sub_info in self.subscription_messages.values():
                 try:
                     await self.websocket.send(json.dumps(sub_info["message"]))
                     self.subscriptions[sub_info["subscription_id"]] = sub_info["callback"]
