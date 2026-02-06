@@ -394,8 +394,8 @@ class CLOBClient:
         Raises:
             DataError: If request fails.
         """
-        # CLOB API expects tokenId (camelCase) parameter for public book endpoint
-        path = f"/book?tokenId={outcome_id}"
+        # CLOB API expects token_id (snake_case) per docs.polymarket.com/api-reference/orderbook/get-order-book-summary
+        path = f"/book?token_id={outcome_id}"
 
         try:
             response = self.client.get(f"{self.base_url}{path}")
