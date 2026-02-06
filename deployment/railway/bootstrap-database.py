@@ -268,6 +268,7 @@ CREATE TABLE IF NOT EXISTS trader_profiles (
     quality_score NUMERIC(3,2),
     first_trade_date TIMESTAMPTZ,
     last_trade_date TIMESTAMPTZ,
+    api_last_updated TIMESTAMPTZ DEFAULT NOW(),
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW(),
     metadata JSONB DEFAULT '{}'::jsonb
