@@ -433,15 +433,41 @@ class HRPTradePlanner:
         markets = {}
         
         for order in orders:
-            # Reconstruct signal from order
-            # Note: This is a simplified conversion
-            # In production, you'd want to preserve the original signal
+            # Reconstruct signal from order metadata
+            # Order metadata may contain original signal data from the base planner
+            meta = order.metadata or {}
+
+            # Extract probability: metadata → infer from limit price (price ≈ probability
+            # in prediction markets) → fallback
+            probability = meta.get('probability', meta.get('signal_probability'))
+            if probability is None and order.price is not None:
+                # In prediction markets, limit price is the market's implied probability
+                probability = float(order.price)
+            if probability is None:
+                probability = 0.5  # Uninformative prior
+                logger.debug(
+                    "hrp_signal_probability_defaulted",
+                    market_id=order.market_id,
+                )
+
+            # Extract confidence: metadata → signal_strength → fallback
+            confidence = meta.get('confidence', meta.get('signal_confidence',
+                         meta.get('signal_strength')))
+            if confidence is None:
+                confidence = 0.5  # Uninformative prior
+                logger.debug(
+                    "hrp_signal_confidence_defaulted",
+                    market_id=order.market_id,
+                )
+
+            entry_price = float(order.price) if order.price else 0.5
+
             signal = Signal(
                 market_id=order.market_id,
                 outcome_id=order.outcome_id,
-                probability=0.6,  # Placeholder - would come from original signal
-                confidence=0.7,  # Placeholder
-                entry_price=float(order.limit_price) if order.limit_price else 0.5,
+                probability=float(probability),
+                confidence=float(confidence),
+                entry_price=entry_price,
             )
             signals.append(signal)
             

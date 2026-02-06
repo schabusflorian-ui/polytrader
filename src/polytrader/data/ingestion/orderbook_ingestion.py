@@ -47,6 +47,9 @@ class OrderbookIngestionService:
         """
         try:
             # Resolve CLOB token ID to DB outcome id (orderbook_snapshots.outcome_id FK -> outcomes.id)
+            # Extract the id into a local variable BEFORE the session closes to avoid
+            # DetachedInstanceError when accessing ORM attributes outside the session.
+            db_outcome_id: str | None = None
             with self.database.session() as session:
                 outcome_repo = OutcomeRepository(session)
                 db_outcome = outcome_repo.get_by_clob_token_id(outcome_id)
@@ -57,11 +60,12 @@ class OrderbookIngestionService:
                         clob_token_id=outcome_id[:32] + "..." if len(str(outcome_id)) > 32 else outcome_id,
                     )
                     return False
+                db_outcome_id = db_outcome.id
 
             # Fetch orderbook from CLOB API (outcome_id = CLOB token ID)
             snapshot = self.clob_client.get_orderbook(market_id, outcome_id)
             # OrderbookSnapshot is frozen; use model_copy to set DB outcome id for FK
-            snapshot = snapshot.model_copy(update={"outcome_id": db_outcome.id})
+            snapshot = snapshot.model_copy(update={"outcome_id": db_outcome_id})
 
             # Store in database
             with self.database.session() as session:

@@ -44,6 +44,7 @@ class WebSocketClient:
         self.reconnect_attempts = 0
         self.max_reconnect_attempts = 10
         self.reconnect_delay = 1.0  # Initial delay in seconds
+        self._listen_task: Optional[asyncio.Task] = None  # Track listen task to prevent leaks
         
         # Initialize circuit breaker for WebSocket
         self.circuit_breaker = get_circuit_breaker(
@@ -532,8 +533,11 @@ class WebSocketClient:
 
             logger.info("websocket_reconnected")
 
-            # Restart listening
-            asyncio.create_task(self.listen())
+            # Cancel previous listen task if still running
+            if self._listen_task and not self._listen_task.done():
+                self._listen_task.cancel()
+            # Restart listening (store reference to prevent leak)
+            self._listen_task = asyncio.create_task(self.listen())
 
         except Exception as e:
             logger.error("websocket_reconnection_failed", error=str(e))
@@ -564,6 +568,10 @@ class WebSocketClient:
         """Disconnect from WebSocket server."""
         self.running = False
         self.reconnect_attempts = self.max_reconnect_attempts  # Prevent reconnection
+        # Cancel listen task to prevent orphaned coroutines
+        if self._listen_task and not self._listen_task.done():
+            self._listen_task.cancel()
+            self._listen_task = None
         if self.websocket:
             await self.websocket.close()
             logger.info("websocket_disconnected")

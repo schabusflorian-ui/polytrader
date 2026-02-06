@@ -5,7 +5,7 @@ API endpoints for risk control management (stop-loss, take-profit, trailing stop
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -17,10 +17,7 @@ from polytrader.core.logging import get_logger
 from polytrader.core.models import RiskControl
 from polytrader.core.types import RiskControlStatus, RiskControlType
 from polytrader.data.storage import get_database
-# TODO: RiskControlRepository should be split out properly
-# For now, just comment out RiskControlRepository usage
-# from polytrader.data.storage import repositories as _repos
-# RiskControlRepository = _repos.RiskControlRepository
+from polytrader.data.storage.repositories.risk_control_repository import RiskControlRepository
 
 logger = get_logger(__name__)
 
@@ -108,7 +105,7 @@ def create_risk_control(
         time_based_exit_at = None
         if request.time_based_exit_hours:
             time_based_exit_at = datetime.utcnow() + \
-                datetime.timedelta(hours=request.time_based_exit_hours)
+                timedelta(hours=request.time_based_exit_hours)
 
         # Create domain model
         control = RiskControl(

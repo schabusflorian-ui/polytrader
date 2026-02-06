@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS outcomes (
 );
 
 -- OHLCV bars (price data)
+-- Prediction market prices are in [0, 1] range
 CREATE TABLE IF NOT EXISTS ohlcv_bars (
     id SERIAL PRIMARY KEY,
     symbol VARCHAR(255) NULL,
@@ -80,27 +81,29 @@ CREATE TABLE IF NOT EXISTS ohlcv_bars (
     market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
     timestamp TIMESTAMP NOT NULL,
     timeframe VARCHAR(10) DEFAULT '1h',
-    open NUMERIC(10,6),
-    high NUMERIC(10,6),
-    low NUMERIC(10,6),
-    close NUMERIC(10,6),
+    open NUMERIC(10,6) CHECK (open >= 0 AND open <= 1),
+    high NUMERIC(10,6) CHECK (high >= 0 AND high <= 1),
+    low NUMERIC(10,6) CHECK (low >= 0 AND low <= 1),
+    close NUMERIC(10,6) CHECK (close >= 0 AND close <= 1),
     volume NUMERIC(20,8) DEFAULT 0,
     created_at TIMESTAMP DEFAULT NOW(),
-    UNIQUE(outcome_id, timestamp, timeframe)
+    UNIQUE(market_id, outcome_id, timestamp, timeframe)
 );
 
--- Orderbook snapshots
+-- Orderbook snapshots (column names must match ORM model: OrderbookSnapshotModel)
 CREATE TABLE IF NOT EXISTS orderbook_snapshots (
     id SERIAL PRIMARY KEY,
-    outcome_id VARCHAR(255) REFERENCES outcomes(id) ON DELETE CASCADE,
     market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
+    outcome_id VARCHAR(255) REFERENCES outcomes(id) ON DELETE CASCADE,
     timestamp TIMESTAMP NOT NULL,
-    bids JSONB DEFAULT '[]'::jsonb,
-    asks JSONB DEFAULT '[]'::jsonb,
-    best_bid NUMERIC(10,6),
-    best_ask NUMERIC(10,6),
-    spread NUMERIC(10,6),
-    mid_price NUMERIC(10,6),
+    best_bid_price NUMERIC(5,4),
+    best_bid_size NUMERIC(20,8),
+    best_ask_price NUMERIC(5,4),
+    best_ask_size NUMERIC(20,8),
+    midpoint NUMERIC(5,4),
+    spread NUMERIC(5,4),
+    bids JSONB,
+    asks JSONB,
     created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -239,34 +242,54 @@ CREATE TABLE IF NOT EXISTS unified_signals (
 -- ANALYTICS TABLES
 -- ============================================================================
 
--- Trader profiles
+-- Trader profiles (matches ORM: TraderProfileModel)
 CREATE TABLE IF NOT EXISTS trader_profiles (
-    trader_id VARCHAR(255) PRIMARY KEY,
-    wallet_address VARCHAR(255),
-    total_volume NUMERIC(20,8) DEFAULT 0,
-    total_pnl NUMERIC(20,8) DEFAULT 0,
+    id SERIAL PRIMARY KEY,
+    trader_id VARCHAR(255) UNIQUE NOT NULL,
+    total_trades INTEGER DEFAULT 0,
+    profitable_trades INTEGER DEFAULT 0,
+    losing_trades INTEGER DEFAULT 0,
     win_rate NUMERIC(5,4),
-    trade_count INTEGER DEFAULT 0,
-    tier VARCHAR(50),
+    total_pnl NUMERIC(20,8) DEFAULT 0,
+    realized_pnl NUMERIC(20,8) DEFAULT 0,
+    unrealized_pnl NUMERIC(20,8) DEFAULT 0,
+    max_profit NUMERIC(20,8),
+    max_loss NUMERIC(20,8),
+    avg_position_size NUMERIC(20,8),
+    max_position_size NUMERIC(20,8),
+    total_volume_traded NUMERIC(20,8),
+    avg_hold_duration_hours NUMERIC(10,2),
+    median_hold_duration_hours NUMERIC(10,2),
+    trade_frequency_per_day NUMERIC(10,2),
+    preferred_categories TEXT[],
+    trader_tier VARCHAR(20),
+    risk_profile VARCHAR(20),
+    trading_style VARCHAR(20),
     quality_score NUMERIC(3,2),
-    first_seen_at TIMESTAMP DEFAULT NOW(),
-    last_active_at TIMESTAMP DEFAULT NOW(),
+    first_trade_date TIMESTAMPTZ,
+    last_trade_date TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
     metadata JSONB DEFAULT '{}'::jsonb
 );
 
--- Whale positions
+-- Whale positions (matches migration 026d)
 CREATE TABLE IF NOT EXISTS whale_position_snapshots (
-    id SERIAL PRIMARY KEY,
-    trader_id VARCHAR(255) REFERENCES trader_profiles(trader_id) ON DELETE CASCADE,
-    market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
-    outcome_id VARCHAR(255),
-    timestamp TIMESTAMP NOT NULL,
-    position_size NUMERIC(20,8),
-    position_value NUMERIC(20,8),
-    entry_price NUMERIC(10,6),
-    current_price NUMERIC(10,6),
-    unrealized_pnl NUMERIC(20,8),
-    created_at TIMESTAMP DEFAULT NOW()
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    snapshot_timestamp TIMESTAMPTZ NOT NULL,
+    trader_address VARCHAR(255) NOT NULL,
+    market_id VARCHAR(255) NOT NULL,
+    outcome_id VARCHAR(255) NOT NULL,
+    shares NUMERIC NOT NULL,
+    entry_price NUMERIC,
+    current_price NUMERIC NOT NULL,
+    position_value_usd NUMERIC NOT NULL,
+    unrealized_pnl NUMERIC,
+    trader_tier VARCHAR(50),
+    market_title TEXT,
+    outcome_title TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT unique_snapshot UNIQUE (snapshot_timestamp, trader_address, market_id, outcome_id)
 );
 
 -- Whale aggregate snapshots (one row per whale per time; used by WhalePositionMonitor)
@@ -346,18 +369,24 @@ CREATE TABLE IF NOT EXISTS ic_metrics (
 -- RISK & MONITORING TABLES
 -- ============================================================================
 
--- Risk controls
+-- Risk controls (matches ORM: RiskControlModel)
 CREATE TABLE IF NOT EXISTS risk_controls (
-    id SERIAL PRIMARY KEY,
+    control_id VARCHAR(255) PRIMARY KEY,
+    position_id VARCHAR(255) NOT NULL,
+    market_id VARCHAR(255) NOT NULL,
+    outcome_id VARCHAR(255) NOT NULL,
     control_type VARCHAR(50) NOT NULL,
-    market_id VARCHAR(255),
-    status VARCHAR(20) DEFAULT 'active',
-    trigger_price NUMERIC(10,6),
-    trigger_pct NUMERIC(5,4),
-    current_value NUMERIC(20,8),
-    created_at TIMESTAMP DEFAULT NOW(),
-    triggered_at TIMESTAMP,
-    metadata JSONB DEFAULT '{}'::jsonb
+    trigger_price NUMERIC(20,8),
+    trigger_pnl_pct NUMERIC(10,6),
+    trailing_distance NUMERIC(20,8),
+    trailing_high_water_mark NUMERIC(20,8),
+    time_based_exit_at TIMESTAMPTZ,
+    status VARCHAR(50) NOT NULL DEFAULT 'active',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    triggered_at TIMESTAMPTZ,
+    trigger_reason TEXT,
+    exit_order_id VARCHAR(255),
+    metadata JSONB
 );
 
 -- Alerts
@@ -490,8 +519,9 @@ CREATE INDEX IF NOT EXISTS idx_positions_market ON positions(market_id);
 CREATE INDEX IF NOT EXISTS idx_trades_market ON trades(market_id);
 CREATE INDEX IF NOT EXISTS idx_trades_executed ON trades(executed_at);
 CREATE INDEX IF NOT EXISTS idx_unified_signals_market ON unified_signals(market_id, timestamp);
-CREATE INDEX IF NOT EXISTS idx_whale_snapshots_trader ON whale_position_snapshots(trader_id);
-CREATE INDEX IF NOT EXISTS idx_whale_snapshots_market ON whale_position_snapshots(market_id);
+CREATE INDEX IF NOT EXISTS idx_whale_snapshots_timestamp ON whale_position_snapshots(snapshot_timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_whale_snapshots_trader ON whale_position_snapshots(trader_address, snapshot_timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_whale_snapshots_market ON whale_position_snapshots(market_id, snapshot_timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_created ON alerts(created_at);
 CREATE INDEX IF NOT EXISTS idx_news_market ON news_events(market_id);
 CREATE INDEX IF NOT EXISTS idx_news_published ON news_events(published_at);

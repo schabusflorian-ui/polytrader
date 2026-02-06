@@ -428,6 +428,8 @@ class UnifiedCollectionService:
 
         ingestion = RealtimeIngestionService(self.database)
         price_buffer: dict[str, list[tuple[datetime, Decimal]]] = defaultdict(list)
+        # Track last close price per outcome for gap-fill bars (illiquid markets)
+        last_known_close: dict[str, tuple[Decimal, str, str]] = {}  # outcome_key → (price, outcome_id, market_id)
         last_save = datetime.utcnow()
         save_interval = timedelta(minutes=self.ohlcv_interval)
         first_price_logged = False
@@ -464,17 +466,14 @@ class UnifiedCollectionService:
                 logger.debug("price_handler_error", error=str(e))
 
         async def save_bars() -> None:
-            """Save OHLCV bars from buffer."""
+            """Save OHLCV bars from buffer, with gap-fill for illiquid markets."""
             nonlocal last_save, price_buffer
-
-            if not price_buffer:
-                logger.debug("ohlcv_save_skipped", reason="buffer_empty")
-                return
 
             bars_created = 0
             keys = [str(k) for k, ticks in price_buffer.items() if ticks]
-            if not keys:
-                logger.debug("ohlcv_save_skipped", reason="no_ticks_in_buffer")
+
+            if not keys and not last_known_close:
+                logger.debug("ohlcv_save_skipped", reason="no_ticks_and_no_history")
                 return
 
             try:
@@ -486,16 +485,17 @@ class UnifiedCollectionService:
                     from sqlalchemy import or_
                     from polytrader.data.storage import OutcomeModel
 
-                    outcomes_list = (
-                        session.query(OutcomeModel)
-                        .filter(or_(OutcomeModel.id.in_(keys), OutcomeModel.clob_token_id.in_(keys)))
-                        .all()
-                    )
                     outcomes_by_key: dict[str, OutcomeModel] = {}
-                    for o in outcomes_list:
-                        outcomes_by_key[o.id] = o
-                        if o.clob_token_id:
-                            outcomes_by_key[str(o.clob_token_id)] = o
+                    if keys:
+                        outcomes_list = (
+                            session.query(OutcomeModel)
+                            .filter(or_(OutcomeModel.id.in_(keys), OutcomeModel.clob_token_id.in_(keys)))
+                            .all()
+                        )
+                        for o in outcomes_list:
+                            outcomes_by_key[o.id] = o
+                            if o.clob_token_id:
+                                outcomes_by_key[str(o.clob_token_id)] = o
 
                     unresolved: list[str] = []
                     for outcome_id, ticks in list(price_buffer.items()):
@@ -510,24 +510,63 @@ class UnifiedCollectionService:
                         prices = [p for _, p in ticks]
                         timestamps = [t for t, _ in ticks]
 
+                        # Align timestamp to interval boundary (e.g., 14:03:17 → 14:00:00)
+                        bar_start = timestamps[0].replace(second=0, microsecond=0)
+                        bar_start = bar_start - timedelta(minutes=bar_start.minute % self.ohlcv_interval)
+
                         from polytrader.core.models import OHLCVBar
 
                         bar = OHLCVBar(
                             market_id=outcome.market_id,
                             outcome_id=outcome.id,
                             timeframe=Timeframe.MINUTE_5,
-                            timestamp=timestamps[0],
+                            timestamp=bar_start,
                             open=prices[0],
                             high=max(prices),
                             low=min(prices),
                             close=prices[-1],
                             volume=Decimal(len(ticks)),
                         )
-                        bar_repo.create(bar)
+                        bar_repo.create_or_update(bar)
                         bars_created += 1
+                        # Track last known close for gap-fill
+                        last_known_close[str(outcome_id)] = (prices[-1], outcome.id, outcome.market_id)
                         price_buffer[outcome_id].clear()
 
+                    # Gap-fill: create zero-volume bars for outcomes with no new ticks
+                    # These represent illiquid periods where price didn't change.
+                    # `keys` = outcomes that had ticks this interval.
+                    # `last_known_close` = outcomes that previously had real bars.
+                    # Gap-fill targets = last_known_close keys NOT in keys.
+                    gap_bars = 0
+                    keys_set = set(keys)
+                    now = datetime.utcnow()
+                    bar_start_now = now.replace(second=0, microsecond=0)
+                    bar_start_now = bar_start_now - timedelta(minutes=bar_start_now.minute % self.ohlcv_interval)
+                    for key, (last_price, oid, mid) in last_known_close.items():
+                        if key in keys_set:
+                            continue  # Already got a real bar this interval
+                        try:
+                            from polytrader.core.models import OHLCVBar as OHLCVBarModel
+                            gap_bar = OHLCVBarModel(
+                                market_id=mid,
+                                outcome_id=oid,
+                                timeframe=Timeframe.MINUTE_5,
+                                timestamp=bar_start_now,
+                                open=last_price,
+                                high=last_price,
+                                low=last_price,
+                                close=last_price,
+                                volume=Decimal("0"),  # Synthetic gap-fill bar
+                            )
+                            bar_repo.create_or_update(gap_bar)
+                            gap_bars += 1
+                        except Exception:
+                            pass  # Unexpected error; skip this gap-fill bar
+
                     session.commit()
+                    if gap_bars > 0:
+                        logger.info("ohlcv_gap_fill_bars", count=gap_bars)
 
                 logger.info(
                     "ohlcv_save_bars_run",
