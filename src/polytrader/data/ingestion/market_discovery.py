@@ -403,11 +403,20 @@ class MarketDiscoveryService:
                                 except Exception as outcome_error:
                                     # Log but don't fail the whole market sync
                                     session.rollback()
-                                    logger.warning(
-                                        "outcome_sync_failed",
-                                        market_id=market.id,
-                                        error=str(outcome_error),
-                                    )
+                                    err_str = str(outcome_error).lower()
+                                    if "uniqueviolation" in err_str or "duplicate key" in err_str:
+                                        logger.debug(
+                                            "outcome_sync_failed",
+                                            market_id=market.id,
+                                            error=str(outcome_error),
+                                            message="Outcome already exists (idempotent)",
+                                        )
+                                    else:
+                                        logger.warning(
+                                            "outcome_sync_failed",
+                                            market_id=market.id,
+                                            error=str(outcome_error),
+                                        )
 
                                 batch_synced += 1
                                 

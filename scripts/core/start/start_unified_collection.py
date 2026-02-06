@@ -626,7 +626,7 @@ class UnifiedCollectionService:
                         break
 
                     tid = str(clob_token_id).strip()
-                    if tid.isdigit() and len(tid) > 50:
+                    if not tid:
                         continue
 
                     try:
@@ -635,6 +635,7 @@ class UnifiedCollectionService:
                             self.collector_stats["orderbook"].data_points_collected += 1
                     except Exception as e:
                         logger.debug("orderbook_snapshot_error", market_id=market_id, error=str(e))
+                    await asyncio.sleep(0.07)
 
                 snapshots_after = self.collector_stats["orderbook"].data_points_collected
                 logger.info(

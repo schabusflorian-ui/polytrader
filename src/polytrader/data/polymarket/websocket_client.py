@@ -81,7 +81,7 @@ class WebSocketClient:
         
         # Attempt connection
         try:
-            self.websocket = await websockets.connect(url)
+            self.websocket = await websockets.connect(url, ping_interval=30, ping_timeout=10)
             self.running = True
             self.reconnect_attempts = 0
             
@@ -262,6 +262,18 @@ class WebSocketClient:
         })
         logger.info("websocket_subscribed", subscription=subscription_id)
 
+    def _find_callback_by_asset_id(self, prefix: str, asset_id: str):
+        """Find a subscription callback by asset_id (clob_token_id) when exact key fails.
+
+        Polymarket may send market as condition_id (0x...) while we register with numeric
+        market_id; this fallback matches by asset_id so price/orderbook updates are routed.
+        """
+        suffix = f":{asset_id}"
+        for sub_id, cb in self.subscriptions.items():
+            if sub_id.startswith(prefix) and sub_id.endswith(suffix):
+                return sub_id, cb
+        return None
+
     async def listen(self) -> None:
         """Listen for incoming messages and route to callbacks.
 
@@ -367,6 +379,10 @@ class WebSocketClient:
                     if market_id and asset_id and price:
                         subscription_id = f"price:{market_id}:{asset_id}"
                         callback = self.subscriptions.get(subscription_id)
+                        if not callback:
+                            fallback = self._find_callback_by_asset_id("price:", asset_id)
+                            if fallback:
+                                subscription_id, callback = fallback
                         if callback:
                             # Create normalized message for callback
                             normalized_data = {
@@ -409,6 +425,10 @@ class WebSocketClient:
                 if market_id and outcome_id and price:
                     subscription_id = f"price:{market_id}:{outcome_id}"
                     callback = self.subscriptions.get(subscription_id)
+                    if not callback:
+                        fallback = self._find_callback_by_asset_id("price:", outcome_id)
+                        if fallback:
+                            subscription_id, callback = fallback
                     if callback:
                         try:
                             await callback(data)
@@ -422,6 +442,10 @@ class WebSocketClient:
             if market_id and outcome_id:
                 subscription_id = f"orderbook:{market_id}:{outcome_id}"
                 callback = self.subscriptions.get(subscription_id)
+                if not callback:
+                    fallback = self._find_callback_by_asset_id("orderbook:", outcome_id)
+                    if fallback:
+                        subscription_id, callback = fallback
                 if callback:
                     await callback(data)
             # Also call generic orderbook handler if set

@@ -126,6 +126,13 @@ Even with capped limits, **ohlcv_bars** can stay 0 if:
 
 ---
 
+## 4a. Token IDs and orderbook snapshot FK
+
+- **Polymarket CLOB token IDs** are long decimal strings (often 200+ digits). Do **not** filter them by length in the collector (e.g. do not skip `tid` when `len(tid) > 50`); that would skip every valid token and result in 0 orderbook snapshots.
+- **Orderbook snapshots**: The table `orderbook_snapshots` has `outcome_id VARCHAR(255) REFERENCES outcomes(id)`. The CLOB API uses **CLOB token IDs**; the DB FK expects **outcomes.id** (DB primary key). `OrderbookIngestionService.ingest_snapshot` resolves CLOB token ID to DB outcome via `OutcomeRepository.get_by_clob_token_id`, then sets `snapshot.outcome_id = db_outcome.id` before `repo.create(snapshot)` so inserts satisfy the FK.
+
+---
+
 ## 5. Recommended Fixes
 
 1. **Cap number of markets for OHLCV and orderbook**  
@@ -169,10 +176,10 @@ If you see **"Railway rate limit of 500 logs/sec reached"** and hundreds of `SEL
    Logs showed `get(outcome_id)` with ids like `1318162-0`. If the DB uses the same format (Gamma: `id = f"{market_id}-{i}"`), lookups should succeed. If bars stay 0 after deploy: (a) Confirm outcome ids on Railway: `SELECT id, market_id, clob_token_id FROM outcomes LIMIT 5;` (b) Check for insert/commit failures: look for `ohlcv_save_error` in logs or unique/constraint errors. (c) Ensure `ENVIRONMENT=production` so SQL echo is off and logs are readable.
 
 2. **WebSocket disconnects**  
-   If `websocket_connection_closed` / `websocket_reconnecting` still appear often with 500 subscriptions, the server may be closing idle or overloaded connections. Consider fewer subscriptions, or batching subscription messages if the API allows it.
+   If `websocket_connection_closed` / `websocket_reconnecting` still appear often with 500 subscriptions, the server may be closing idle or overloaded connections. Lower `--ohlcv-limit` (e.g. 100–200) to reduce subscription count; the WebSocket client uses `ping_interval=30`, `ping_timeout=10` for keepalive and exponential backoff on reconnect.
 
 3. **Orderbook still 0**  
-   We now pass `clob_token_id` to `ingest_snapshot`. If `orderbook_snapshots` stays 0, check: CLOB circuit breaker open in logs, rate limits (429), and `orderbook_cycle_complete` with `snapshots > 0`. If the breaker keeps opening, lower `--orderbook-limit` or increase circuit breaker `timeout_seconds`.
+   We now pass `clob_token_id` to `ingest_snapshot`. If `orderbook_snapshots` stays 0, check: CLOB circuit breaker open in logs, rate limits (429), and `orderbook_cycle_complete` with `snapshots > 0`. If the breaker keeps opening, lower `--orderbook-limit` (e.g. 100–200) or increase `orderbook-interval`. CLOB client (`clob_client.py`) uses `failure_threshold=10`, `timeout_seconds=60`; get_orderbook is rate-limited (15 req/s) and the collector adds a short delay between calls to stay under CLOB limits.
 
 4. **Config: ENVIRONMENT and echo**  
    Confirm `polytrader.core.config` reads `ENVIRONMENT` (or equivalent) and that `is_development()` is false in production so `polytrader.data.storage.database` uses `echo=False`.

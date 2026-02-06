@@ -377,6 +377,7 @@ class CLOBClient:
             DataError: If request fails.
             CircuitBreakerOpenError: If circuit breaker is open.
         """
+        self.rate_limiter.acquire(tokens=1, blocking=True)
         return self._call_with_circuit_breaker(self._get_orderbook_impl, market_id, outcome_id)
 
     @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)

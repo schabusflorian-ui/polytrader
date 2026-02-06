@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import and_, desc
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from polytrader.core.exceptions import DataNotFoundError
@@ -43,6 +44,13 @@ class MarketRepository:
         Returns:
             Created market model.
         """
+        start_date = market.start_date
+        end_date = market.end_date
+        if start_date is not None and end_date is not None and start_date > end_date:
+            start_date, end_date = end_date, start_date
+        resolution_date = market.resolution_date
+        if end_date is not None and resolution_date is not None and resolution_date < end_date:
+            resolution_date = end_date  # satisfy check_market_resolution_date
         db_market = MarketModel(
             id=market.id,
             slug=market.slug,
@@ -51,9 +59,9 @@ class MarketRepository:
             category=market.category,
             status=market.status.value,
             market_type=market.market_type.value if market.market_type else None,
-            start_date=market.start_date,
-            end_date=market.end_date,
-            resolution_date=market.resolution_date,
+            start_date=start_date,
+            end_date=end_date,
+            resolution_date=resolution_date,
             resolved_outcome_id=market.resolved_outcome_id,
             volume_total=market.volume_total,
             volume_24h=market.volume_24h,
@@ -147,15 +155,22 @@ class MarketRepository:
         if db_market is None:
             raise DataNotFoundError(f"Market not found: {market.id}")
 
+        start_date = market.start_date
+        end_date = market.end_date
+        if start_date is not None and end_date is not None and start_date > end_date:
+            start_date, end_date = end_date, start_date
+        resolution_date = market.resolution_date
+        if end_date is not None and resolution_date is not None and resolution_date < end_date:
+            resolution_date = end_date  # satisfy check_market_resolution_date
         db_market.slug = market.slug
         db_market.question = market.question
         db_market.description = market.description
         db_market.category = market.category
         db_market.status = market.status.value
         db_market.market_type = market.market_type.value if market.market_type else None
-        db_market.start_date = market.start_date
-        db_market.end_date = market.end_date
-        db_market.resolution_date = market.resolution_date
+        db_market.start_date = start_date
+        db_market.end_date = end_date
+        db_market.resolution_date = resolution_date
         db_market.resolved_outcome_id = market.resolved_outcome_id
         db_market.volume_total = market.volume_total
         db_market.volume_24h = market.volume_24h
@@ -219,6 +234,21 @@ class OutcomeRepository:
         """
         return self.session.query(OutcomeModel).filter(OutcomeModel.clob_token_id == clob_token_id).first()
 
+    def get_by_market_and_name(self, market_id: str, name: str) -> Optional[OutcomeModel]:
+        """Get outcome by market_id and name (unique constraint).
+
+        Args:
+            market_id: Market ID.
+            name: Outcome name (e.g. 'Yes', 'No').
+
+        Returns:
+            Outcome model or None if not found.
+        """
+        return (
+            self.session.query(OutcomeModel)
+            .filter(and_(OutcomeModel.market_id == market_id, OutcomeModel.name == name))
+            .first()
+        )
 
     def get_by_market(self, market_id: str) -> list[OutcomeModel]:
         """Get all outcomes for a market.
@@ -261,18 +291,32 @@ class OutcomeRepository:
         return result
 
     def get_or_create(self, outcome: Outcome) -> OutcomeModel:
-        """Get existing outcome or create new one.
+        """Get existing outcome or create new one (idempotent on market_id, name).
 
-        Args:
-            outcome: Outcome model.
-
-        Returns:
-            Outcome model (existing or newly created).
+        Under concurrency, another session may insert the same (market_id, name)
+        before we do; we handle IntegrityError and return the existing row.
         """
         db_outcome = self.get(outcome.id)
         if db_outcome:
             return db_outcome
-        return self.create(outcome)
+        db_outcome = self.get_by_market_and_name(outcome.market_id, outcome.name)
+        if db_outcome:
+            # Optionally refresh price
+            if db_outcome.price != outcome.price:
+                db_outcome.price = outcome.price
+                db_outcome.updated_at = datetime.utcnow()
+            return db_outcome
+        try:
+            return self.create(outcome)
+        except IntegrityError:
+            self.session.rollback()
+            db_outcome = self.get_by_market_and_name(outcome.market_id, outcome.name)
+            if db_outcome:
+                if db_outcome.price != outcome.price:
+                    db_outcome.price = outcome.price
+                    db_outcome.updated_at = datetime.utcnow()
+                return db_outcome
+            raise
 
     def update_price(self, outcome_id: str, price: Decimal) -> OutcomeModel:
         """Update outcome price.
