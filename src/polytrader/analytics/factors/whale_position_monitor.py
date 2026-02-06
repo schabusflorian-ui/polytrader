@@ -473,18 +473,18 @@ class WhalePositionMonitor:
         if whale_address in self._snapshot_cache:
             return self._snapshot_cache[whale_address]
         
-        # Query from database (JSONB schema)
+        # Query from database (per-row schema from migration 026d; aggregate to snapshot)
         try:
             query = text("""
                 SELECT
                     snapshot_timestamp,
-                    whale_address,
-                    positions,
-                    total_value,
-                    total_pnl,
-                    position_count
+                    trader_address,
+                    COUNT(*) as position_count,
+                    COALESCE(SUM(position_value_usd), 0) as total_value,
+                    COALESCE(SUM(unrealized_pnl), 0) as total_pnl
                 FROM whale_position_snapshots
-                WHERE whale_address = :whale_address
+                WHERE trader_address = :whale_address
+                GROUP BY snapshot_timestamp, trader_address
                 ORDER BY snapshot_timestamp DESC
                 LIMIT 1
             """)
@@ -492,17 +492,14 @@ class WhalePositionMonitor:
             row = result.fetchone()
             if not row:
                 return None
-            
-            # Parse JSONB positions
-            positions = row.positions if row.positions else []
-            
+
             snapshot = WhaleSnapshot(
                 whale_address=whale_address,
                 timestamp=row.snapshot_timestamp,
-                positions=positions,
+                positions=[],  # Individual positions not aggregated here
                 total_value=Decimal(str(row.total_value)) if row.total_value else Decimal("0"),
                 total_pnl=Decimal(str(row.total_pnl)) if row.total_pnl else Decimal("0"),
-                position_count=row.position_count or len(positions),
+                position_count=row.position_count or 0,
             )
             self._snapshot_cache[whale_address] = snapshot
             return snapshot
@@ -515,12 +512,14 @@ class WhalePositionMonitor:
             return None
     
     async def _save_snapshot(self, snapshot: WhaleSnapshot) -> None:
-        """Save a whale position snapshot to database (JSONB schema).
-        
+        """Save a whale position snapshot to database (per-row schema from migration 026d).
+
+        Each position is stored as a separate row with trader_address, market_id,
+        outcome_id, shares, current_price, position_value_usd, unrealized_pnl.
+
         Args:
             snapshot: Snapshot to save
         """
-        import json
         try:
             # Round timestamp to nearest 6-hour interval for consistent snapshots
             rounded_hour = (snapshot.timestamp.hour // 6) * 6
@@ -530,39 +529,75 @@ class WhalePositionMonitor:
                 second=0,
                 microsecond=0
             )
-            
-            # Convert positions to JSON-serializable format
-            positions_json = json.dumps(snapshot.positions)
-            
-            insert_query = text("""
-                INSERT INTO whale_position_snapshots (
-                    whale_address,
-                    snapshot_timestamp,
-                    positions,
-                    total_value,
-                    total_pnl,
-                    position_count,
-                    created_at
-                ) VALUES (
-                    :whale_address,
-                    :snapshot_timestamp,
-                    :positions,
-                    :total_value,
-                    :total_pnl,
-                    :position_count,
-                    :created_at
-                )
-            """)
-            
-            await self.session.execute(insert_query, {
-                "whale_address": snapshot.whale_address,
-                "snapshot_timestamp": snapshot_timestamp,
-                "positions": positions_json,
-                "total_value": float(snapshot.total_value),
-                "total_pnl": float(snapshot.total_pnl),
-                "position_count": snapshot.position_count,
-                "created_at": snapshot.timestamp,
-            })
+
+            # Insert per-position rows (skip if no structured positions available)
+            if snapshot.positions:
+                for pos in snapshot.positions:
+                    insert_query = text("""
+                        INSERT INTO whale_position_snapshots (
+                            snapshot_timestamp,
+                            trader_address,
+                            market_id,
+                            outcome_id,
+                            shares,
+                            entry_price,
+                            current_price,
+                            position_value_usd,
+                            unrealized_pnl,
+                            trader_tier,
+                            created_at
+                        ) VALUES (
+                            :snapshot_timestamp,
+                            :trader_address,
+                            :market_id,
+                            :outcome_id,
+                            :shares,
+                            :entry_price,
+                            :current_price,
+                            :position_value_usd,
+                            :unrealized_pnl,
+                            :trader_tier,
+                            :created_at
+                        )
+                        ON CONFLICT (snapshot_timestamp, trader_address, market_id, outcome_id)
+                        DO UPDATE SET
+                            shares = EXCLUDED.shares,
+                            current_price = EXCLUDED.current_price,
+                            position_value_usd = EXCLUDED.position_value_usd,
+                            unrealized_pnl = EXCLUDED.unrealized_pnl
+                    """)
+
+                    # Handle both dict and object positions
+                    if isinstance(pos, dict):
+                        market_id = pos.get("market_id", pos.get("conditionId", ""))
+                        outcome_id = pos.get("outcome_id", pos.get("outcomeId", ""))
+                        shares = pos.get("shares", pos.get("size", 0))
+                        entry_price = pos.get("entry_price", pos.get("avgPrice", 0))
+                        current_price = pos.get("current_price", pos.get("curPrice", 0))
+                        value = pos.get("position_value_usd", pos.get("currentValue", 0))
+                        pnl = pos.get("unrealized_pnl", pos.get("pnl", 0))
+                    else:
+                        market_id = getattr(pos, "market_id", "")
+                        outcome_id = getattr(pos, "outcome_id", "")
+                        shares = getattr(pos, "shares", 0)
+                        entry_price = getattr(pos, "entry_price", 0)
+                        current_price = getattr(pos, "current_price", 0)
+                        value = getattr(pos, "position_value_usd", 0)
+                        pnl = getattr(pos, "unrealized_pnl", 0)
+
+                    await self.session.execute(insert_query, {
+                        "snapshot_timestamp": snapshot_timestamp,
+                        "trader_address": snapshot.whale_address,
+                        "market_id": str(market_id),
+                        "outcome_id": str(outcome_id),
+                        "shares": float(shares) if shares else 0,
+                        "entry_price": float(entry_price) if entry_price else None,
+                        "current_price": float(current_price) if current_price else 0,
+                        "position_value_usd": float(value) if value else 0,
+                        "unrealized_pnl": float(pnl) if pnl else None,
+                        "trader_tier": "whale",
+                        "created_at": snapshot.timestamp,
+                    })
             await self.session.commit()
             self._snapshot_cache[snapshot.whale_address] = snapshot
             self.logger.debug(

@@ -15,9 +15,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import get_database
-# from polytrader.data.storage.models import BacktestResultModel  # TODO: Model not yet created
+from polytrader.data.storage.backtest_models import BacktestResultModel
 
 logger = get_logger(__name__)
+
+
+async def get_session():
+    """Dependency to get async database session."""
+    db = get_database()
+    async with db.async_session() as session:
+        yield session
 router = APIRouter(prefix="/analytics/backtest", tags=["backtest"])
 
 
@@ -43,36 +50,31 @@ class BacktestDetail(BaseModel):
     strategy_name: str
     start_date: datetime
     end_date: datetime
-    config: dict[str, Any]
-    
+    config: dict[str, Any] = {}
+
     # Performance metrics
     initial_capital: float
-    final_equity: float
-    total_return: float
-    total_return_pct: float
-    sharpe_ratio: float
-    sortino_ratio: float
-    max_drawdown: float
-    max_drawdown_pct: float
-    calmar_ratio: float
-    
+    final_equity: Optional[float] = None
+    total_return_pct: Optional[float] = None
+    sharpe_ratio: Optional[float] = None
+    sortino_ratio: Optional[float] = None
+    max_drawdown_pct: Optional[float] = None
+    calmar_ratio: Optional[float] = None
+
     # Trade statistics
-    total_trades: int
-    winning_trades: int
-    losing_trades: int
-    win_rate: float
-    average_win: float
-    average_loss: float
-    profit_factor: float
-    
+    total_trades: int = 0
+    winning_trades: int = 0
+    losing_trades: int = 0
+    win_rate: Optional[float] = None
+    profit_factor: Optional[float] = None
+
     # Risk metrics
     var_95: Optional[float] = None
     cvar_95: Optional[float] = None
-    
-    # Time series data
-    equity_curve: list[dict[str, Any]]
-    trades: list[dict[str, Any]]
-    
+
+    # Trades from relationship
+    trades: list[dict[str, Any]] = []
+
     created_at: datetime
 
 
@@ -149,27 +151,33 @@ async def get_backtest_detail(
             strategy_name=backtest.strategy_name,
             start_date=backtest.start_date,
             end_date=backtest.end_date,
-            config=backtest.config or {},
+            config=backtest.parameters or {},
             initial_capital=float(backtest.initial_capital),
-            final_equity=float(backtest.final_equity),
-            total_return=float(backtest.total_return),
-            total_return_pct=backtest.total_return_pct,
-            sharpe_ratio=backtest.sharpe_ratio,
-            sortino_ratio=backtest.sortino_ratio,
-            max_drawdown=float(backtest.max_drawdown),
-            max_drawdown_pct=backtest.max_drawdown_pct,
-            calmar_ratio=backtest.calmar_ratio,
-            total_trades=backtest.total_trades,
-            winning_trades=backtest.winning_trades,
-            losing_trades=backtest.losing_trades,
-            win_rate=backtest.win_rate,
-            average_win=float(backtest.average_win) if backtest.average_win else 0.0,
-            average_loss=float(backtest.average_loss) if backtest.average_loss else 0.0,
-            profit_factor=backtest.profit_factor,
+            final_equity=float(backtest.final_equity) if backtest.final_equity else None,
+            total_return_pct=float(backtest.total_return_pct) if backtest.total_return_pct else None,
+            sharpe_ratio=float(backtest.sharpe_ratio) if backtest.sharpe_ratio else None,
+            sortino_ratio=float(backtest.sortino_ratio) if backtest.sortino_ratio else None,
+            max_drawdown_pct=float(backtest.max_drawdown_pct) if backtest.max_drawdown_pct else None,
+            calmar_ratio=float(backtest.calmar_ratio) if backtest.calmar_ratio else None,
+            total_trades=backtest.total_trades or 0,
+            winning_trades=backtest.winning_trades or 0,
+            losing_trades=backtest.losing_trades or 0,
+            win_rate=float(backtest.win_rate) if backtest.win_rate else None,
+            profit_factor=float(backtest.profit_factor) if backtest.profit_factor else None,
             var_95=float(backtest.var_95) if backtest.var_95 else None,
             cvar_95=float(backtest.cvar_95) if backtest.cvar_95 else None,
-            equity_curve=backtest.equity_curve or [],
-            trades=backtest.trades or [],
+            trades=[
+                {
+                    "trade_id": t.trade_id,
+                    "market_id": t.market_id,
+                    "entry_time": t.entry_time.isoformat() if t.entry_time else None,
+                    "exit_time": t.exit_time.isoformat() if t.exit_time else None,
+                    "side": t.side,
+                    "pnl": float(t.pnl) if t.pnl else None,
+                    "is_winning": t.is_winning,
+                }
+                for t in (backtest.trades or [])
+            ],
             created_at=backtest.created_at,
         )
         

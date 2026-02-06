@@ -66,6 +66,14 @@ from polytrader.analytics.context import (
     create_market_context_service,
 )
 
+# Resolution Path Service (Markov chain for market resolution dynamics)
+from polytrader.analytics.regime.integration import (
+    ResolutionPathService,
+    PositionLifecycleManager,
+    create_resolution_service,
+    create_lifecycle_manager,
+)
+
 if TYPE_CHECKING:
     from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
     from polytrader.data.intelligence import IntelligenceOrchestrator
@@ -449,14 +457,8 @@ class TradingOrchestrator:
                 ic_tracking=True,
             )
             
-            # Schedule daily IC computation (Agent 12)
-            # Note: Will need to add daily scheduling support to TaskScheduler
-            # For now, IC can be triggered manually or via periodic task
-            logger.info(
-                "ic_computation_service_ready",
-                note="Run manually: await ic_service.compute_all_strategy_ic()",
-                scheduled="TODO: Add to daily scheduler",
-            )
+            # IC computation is scheduled in _setup_scheduled_tasks()
+            logger.info("ic_computation_service_ready")
             
             logger.info("agent_infrastructure_initialized", agents=["Agent 10", "Agent 12"])
             
@@ -541,7 +543,7 @@ class TradingOrchestrator:
                     logger.info("database_already_populated", market_count=count)
                     
         except Exception as e:
-            logger.warning("database_initialization_failed", error=str(e))
+            logger.error("database_initialization_failed", error=str(e), exc_info=True)
             # Continue startup even if initialization fails
 
     async def _on_shutdown(self) -> None:
@@ -746,11 +748,24 @@ class TradingOrchestrator:
                 cleanup_interval_hours=24,
             )
 
+        # Daily IC computation (Agent 12 — Information Coefficient)
+        if self.ic_service:
+            self.scheduler.add_periodic_task(
+                task_id="ic_computation_daily",
+                func=self._compute_daily_ic_task,
+                interval_seconds=86400,  # 24 hours
+            )
+            logger.info("ic_computation_scheduled")
+
         logger.info("scheduled_tasks_setup_completed")
 
     async def run(self) -> None:
         """Run the main trading loop."""
         logger.info("trading_orchestrator_starting")
+
+        # Circuit breaker: stop trading after too many consecutive errors
+        max_consecutive_errors = getattr(self.settings, 'max_consecutive_loop_errors', 10)
+        consecutive_errors = 0
 
         try:
             # Startup
@@ -797,6 +812,9 @@ class TradingOrchestrator:
                         duration_seconds=loop_duration,
                     )
 
+                    # Reset circuit breaker on successful cycle
+                    consecutive_errors = 0
+
                     # Wait before next iteration
                     await asyncio.sleep(self.loop_interval)
 
@@ -804,19 +822,32 @@ class TradingOrchestrator:
                     logger.info("trading_loop_cancelled")
                     break
                 except Exception as e:
+                    consecutive_errors += 1
                     logger.error(
                         "trading_loop_error",
                         error=str(e),
+                        consecutive_errors=consecutive_errors,
+                        max_consecutive_errors=max_consecutive_errors,
                         exc_info=True,
                     )
                     # Record error in heartbeat
                     self.heartbeat.record_error(str(e))
-                    
+
                     await self.event_bus.publish(
                         EventType.ERROR,
-                        {"error": str(e), "source": "trading_loop"},
+                        {"error": str(e), "source": "trading_loop", "consecutive": consecutive_errors},
                         source="orchestrator",
                     )
+
+                    # Circuit breaker: stop if too many consecutive errors
+                    if consecutive_errors >= max_consecutive_errors:
+                        logger.critical(
+                            "trading_loop_circuit_breaker_triggered",
+                            consecutive_errors=consecutive_errors,
+                            action="stopping_loop",
+                        )
+                        break
+
                     # Continue running despite errors
                     await asyncio.sleep(self.loop_interval)
 
@@ -1710,6 +1741,37 @@ class TradingOrchestrator:
             
         except Exception as e:
             logger.error("tail_position_check_failed", error=str(e), exc_info=True)
+
+    # =========================================================================
+    # IC COMPUTATION TASK (Agent 12 — Signal Quality Measurement)
+    # =========================================================================
+
+    async def _compute_daily_ic_task(self) -> None:
+        """Scheduled task for daily IC (Information Coefficient) computation.
+
+        Measures signal quality per strategy by comparing predicted vs realized
+        outcomes. Results feed into strategy weighting and recalibration.
+        """
+        if not self.ic_service:
+            return
+
+        try:
+            logger.info("ic_computation_daily_starting")
+
+            results = await self.ic_service.compute_all_strategy_ic(
+                lookback_days=90,
+                min_samples=80,
+            )
+
+            logger.info(
+                "ic_computation_daily_completed",
+                strategies_computed=results.get("strategies_computed", 0),
+                strategies_skipped=results.get("strategies_skipped", 0),
+                errors=results.get("errors", 0),
+            )
+
+        except Exception as e:
+            logger.error("ic_computation_daily_failed", error=str(e), exc_info=True)
 
     # =========================================================================
     # RECALIBRATION TASKS (Bill Benter Dynamic Recalibration)

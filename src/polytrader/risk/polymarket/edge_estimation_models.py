@@ -10,11 +10,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
 from polytrader.core.models_polymarket import Market
 from polytrader.risk.polymarket.liquidity_tiers import LiquidityTier
-from polytrader.signals.polymarket.strategy_performance import StrategyPerformance
+
+if TYPE_CHECKING:
+    from polytrader.signals.polymarket.strategy_performance import StrategyPerformance
 
 
 @dataclass

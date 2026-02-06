@@ -288,19 +288,17 @@ class IntelligenceCollector:
         try:
             from sqlalchemy import text
             
-            # Query whale positions for this market from snapshots
-            # Note: This requires whale_position_snapshots to contain market info
+            # Query whale positions for this market from snapshots (per-row schema from migration 026d)
             query = text("""
-                SELECT 
-                    COUNT(DISTINCT wps.whale_address) as whale_count,
-                    SUM(wps.total_value) as total_volume,
-                    AVG(wps.total_value / NULLIF(tp.total_volume_traded, 0)) as avg_conviction
+                SELECT
+                    COUNT(DISTINCT wps.trader_address) as whale_count,
+                    SUM(wps.position_value_usd) as total_volume,
+                    AVG(wps.position_value_usd / NULLIF(tp.total_volume_traded, 0)) as avg_conviction
                 FROM whale_position_snapshots wps
-                JOIN trader_profiles tp ON tp.trader_id = wps.whale_address
+                JOIN trader_profiles tp ON tp.trader_id = wps.trader_address
                 WHERE tp.trader_tier = 'whale'
                   AND wps.snapshot_timestamp > NOW() - INTERVAL '24 hours'
-                  AND wps.total_value > 1000
-                GROUP BY 1
+                  AND wps.position_value_usd > 1000
             """)
             
             with self.database.session() as session:
@@ -313,11 +311,11 @@ class IntelligenceCollector:
                 # Determine whale direction from flow
                 # This is simplified - would need more sophisticated analysis
                 flow_query = text("""
-                    SELECT 
-                        SUM(CASE WHEN wps.total_pnl > 0 THEN wps.total_value ELSE 0 END) as buy_volume,
-                        SUM(CASE WHEN wps.total_pnl < 0 THEN wps.total_value ELSE 0 END) as sell_volume
+                    SELECT
+                        SUM(CASE WHEN wps.unrealized_pnl > 0 THEN wps.position_value_usd ELSE 0 END) as buy_volume,
+                        SUM(CASE WHEN wps.unrealized_pnl < 0 THEN wps.position_value_usd ELSE 0 END) as sell_volume
                     FROM whale_position_snapshots wps
-                    JOIN trader_profiles tp ON tp.trader_id = wps.whale_address
+                    JOIN trader_profiles tp ON tp.trader_id = wps.trader_address
                     WHERE tp.trader_tier = 'whale'
                       AND wps.snapshot_timestamp > NOW() - INTERVAL '24 hours'
                 """)

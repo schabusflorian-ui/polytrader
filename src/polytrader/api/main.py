@@ -13,7 +13,7 @@ from polytrader.api.routes import (
     accounts,
     alerts,
     analytics,
-    # backtest,  # TODO: Requires BacktestResultModel
+    backtest,
     bet_results,
     calibration,
     clv,
@@ -30,7 +30,7 @@ from polytrader.api.routes import (
     prometheus_webhook,
     regime,
     risk,
-    # risk_controls,  # TODO: Requires RiskControlRepository implementation
+    risk_controls,
     risk_dashboard,
     strategies,
     strategy_analytics,
@@ -215,14 +215,14 @@ app.include_router(
     prometheus_webhook.router, prefix="/api/prometheus", tags=["prometheus"]
 )  # /api/prometheus/webhook
 app.include_router(risk.router, prefix="/api/risk", tags=["risk"])  # /api/risk/* endpoints
-# app.include_router(risk_controls.router, prefix="/api", tags=["risk-controls"])  # TODO: Requires RiskControlRepository
+app.include_router(risk_controls.router, prefix="/api", tags=["risk-controls"])  # /api/risk-controls/* endpoints
 app.include_router(intelligence.router, prefix="/api", tags=["intelligence"])  # /api/intelligence/* endpoints
 app.include_router(risk_dashboard.router, prefix="/api/risk", tags=["risk-dashboard"])  # /api/risk/ws/risk, /api/risk/heatmap
 app.include_router(unified_signals.router, prefix="/api", tags=["unified-signals"])  # /api/unified-signals/* endpoints
 app.include_router(cross_platform.router, prefix="/api", tags=["cross-platform"])  # /api/cross-platform/* endpoints
 app.include_router(correlation.router, prefix="/api", tags=["correlation"])  # /api/analytics/correlation/* endpoints
 app.include_router(kelly.router, prefix="/api", tags=["kelly"])  # /api/analytics/kelly/* endpoints
-# app.include_router(backtest.router, prefix="/api", tags=["backtest"])  # TODO: Requires BacktestResultModel
+app.include_router(backtest.router, prefix="/api", tags=["backtest"])  # /api/analytics/backtest/* endpoints
 app.include_router(regime.router, prefix="/api", tags=["regime"])  # /api/analytics/regime/* endpoints
 app.include_router(clv.router, prefix="/api", tags=["clv"])  # /api/analytics/clv/* endpoints
 app.include_router(calibration.router, prefix="/api", tags=["calibration"])  # /api/analytics/calibration/* endpoints

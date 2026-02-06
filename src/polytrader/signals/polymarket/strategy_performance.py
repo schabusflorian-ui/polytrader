@@ -203,38 +203,119 @@ class StrategyPerformanceTracker:
         return self._performances.get(strategy_name)
 
     def get_best_strategies(
-        self, market_conditions: Optional[MarketConditions] = None
+        self,
+        market_conditions: Optional[MarketConditions] = None,
+        decay_halflife_days: float = 30.0,
     ) -> list[str]:
-        """Get best performing strategies.
-        
+        """Get best performing strategies with recency weighting.
+
+        Uses exponential decay so recent trades count more than old ones.
+        Half-life of 30 days means a trade from 30 days ago has half the weight
+        of a trade from today.
+
         Args:
             market_conditions: Optional market conditions to filter by.
-        
+            decay_halflife_days: Decay half-life in days (default 30).
+
         Returns:
             List of strategy names sorted by performance.
         """
         if market_conditions is None:
-            # Sort by overall win rate and average P&L
             strategies = list(self._performances.values())
+
+            # Use time-weighted ranking when we have outcome history
+            if self._outcomes:
+                return self._rank_strategies_with_decay(strategies, decay_halflife_days)
+
+            # Fall back to all-time metrics when no outcome history
             strategies.sort(
                 key=lambda p: (p.win_rate, float(p.average_pnl)), reverse=True
             )
             return [p.strategy_name for p in strategies]
-        
-        # Filter by market condition
+
+        # Filter by market condition (also with decay when possible)
         condition_key = market_conditions.market_regime.value
         strategies = []
-        
+
         for perf in self._performances.values():
             if condition_key in perf.performance_by_condition:
                 cond_perf = perf.performance_by_condition[condition_key]
                 if cond_perf["trades"] > 0:
                     win_rate = cond_perf["profitable"] / cond_perf["trades"]
                     strategies.append((perf.strategy_name, win_rate, cond_perf["pnl"]))
-        
+
         # Sort by win rate and P&L
         strategies.sort(key=lambda x: (x[1], x[2]), reverse=True)
         return [s[0] for s in strategies]
+
+    def _rank_strategies_with_decay(
+        self,
+        strategies: list[StrategyPerformance],
+        halflife_days: float,
+    ) -> list[str]:
+        """Rank strategies using exponential decay weighting on recent outcomes.
+
+        Args:
+            strategies: List of strategy performance records.
+            halflife_days: Decay half-life in days.
+
+        Returns:
+            Strategy names sorted by time-weighted performance.
+        """
+        import math
+
+        now = datetime.utcnow()
+        # decay_rate such that weight = 0.5 at halflife_days
+        halflife_seconds = halflife_days * 86400.0
+        decay_rate = math.log(2) / halflife_seconds
+
+        strategy_scores: dict[str, tuple[float, float]] = {}
+
+        for perf in strategies:
+            # Get this strategy's outcomes
+            outcomes = [
+                (outcome, ts) for name, outcome, ts in self._outcomes
+                if name == perf.strategy_name
+            ]
+
+            if not outcomes:
+                # No outcome history — use all-time metrics as-is
+                strategy_scores[perf.strategy_name] = (
+                    perf.win_rate, float(perf.average_pnl)
+                )
+                continue
+
+            # Calculate time-weighted win rate and average P&L
+            weighted_wins = 0.0
+            weighted_pnl = 0.0
+            total_weight = 0.0
+
+            for outcome, ts in outcomes:
+                age_seconds = max(0.0, (now - ts).total_seconds())
+                weight = math.exp(-decay_rate * age_seconds)
+                total_weight += weight
+                if outcome.was_profitable:
+                    weighted_wins += weight
+                weighted_pnl += weight * float(outcome.pnl)
+
+            if total_weight > 0:
+                weighted_win_rate = weighted_wins / total_weight
+                weighted_avg_pnl = weighted_pnl / total_weight
+            else:
+                weighted_win_rate = perf.win_rate
+                weighted_avg_pnl = float(perf.average_pnl)
+
+            strategy_scores[perf.strategy_name] = (
+                weighted_win_rate, weighted_avg_pnl
+            )
+
+        sorted_strategies = sorted(
+            strategy_scores.items(),
+            key=lambda x: (x[1][0], x[1][1]),
+            reverse=True,
+        )
+
+        return [name for name, _ in sorted_strategies]
 
     def _get_or_create_performance(
         self, strategy_name: str

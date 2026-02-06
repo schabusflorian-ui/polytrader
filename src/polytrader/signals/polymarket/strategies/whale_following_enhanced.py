@@ -405,14 +405,26 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         # Get best whale quality (we size based on best whale, not average)
         best_whale = max(whale_qualities, key=lambda q: q.overall_quality_score)
         
-        # Get market liquidity from market data, or use default
+        # Get market liquidity: market field → orderbook depth → default
         if market_data.market and market_data.market.liquidity:
             estimated_liquidity = market_data.market.liquidity
+        elif market_data.orderbook and hasattr(market_data.orderbook, 'total_depth') and market_data.orderbook.total_depth:
+            estimated_liquidity = Decimal(str(market_data.orderbook.total_depth))
         else:
             estimated_liquidity = Decimal("100000")  # $100k default
-        
-        # Get portfolio info from context
-        portfolio_value = Decimal(str(context.portfolio.total_value)) if context.portfolio else Decimal("50000")
+            logger.debug(
+                "whale_liquidity_default_used",
+                market_id=market_data.market.condition_id if market_data.market else "unknown",
+            )
+
+        # Get portfolio value: context portfolio_state → account_equity → default
+        if context.portfolio_state and hasattr(context.portfolio_state, 'total_value') and context.portfolio_state.total_value:
+            portfolio_value = Decimal(str(context.portfolio_state.total_value))
+        elif context.account_equity and context.account_equity > 0:
+            portfolio_value = context.account_equity
+        else:
+            portfolio_value = Decimal("50000")
+            logger.debug("whale_portfolio_default_used")
         
         # Calculate current exposure from open positions
         current_exposure = 0.0
@@ -424,15 +436,18 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             current_exposure = float(total_position_value / portfolio_value)
         
         # Calculate market correlation to existing positions
-        # Use simple heuristic: if we have positions in the same category, assume higher correlation
+        # Use context-provided correlation if available, else category heuristic
         market_correlation = 0.0
-        if market_data.market and market_data.market.category and context.current_positions:
+        if context.correlation_to_portfolio is not None:
+            # Use pre-computed price-based correlation from the pipeline
+            market_correlation = context.correlation_to_portfolio
+        elif market_data.market and market_data.market.category and context.current_positions:
+            # Fall back to category heuristic
             same_category_count = sum(
                 1 for pos in context.current_positions.values()
                 if hasattr(pos, 'category') and pos.category == market_data.market.category
             )
             if same_category_count > 0:
-                # Assume moderate correlation with same-category positions
                 market_correlation = min(0.4 + 0.1 * same_category_count, 0.8)
         
         # Calculate position size
@@ -465,9 +480,11 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         # Estimate parameters
         whale_trade_size = Decimal(str(best_whale_pos["position_size"]))
         
-        # Get market liquidity from market data, or use default
+        # Get market liquidity: market field → orderbook depth → default
         if market_data.market and market_data.market.liquidity:
             market_liquidity = market_data.market.liquidity
+        elif market_data.orderbook and hasattr(market_data.orderbook, 'total_depth') and market_data.orderbook.total_depth:
+            market_liquidity = Decimal(str(market_data.orderbook.total_depth))
         else:
             market_liquidity = Decimal("100000")  # $100k default
         
