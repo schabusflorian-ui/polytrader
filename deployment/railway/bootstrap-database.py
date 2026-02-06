@@ -21,27 +21,21 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / 'src'))
 # All statements are idempotent (safe to re-run).
 # This fixes the problem where CREATE TABLE IF NOT EXISTS doesn't add columns
 # that were added to the schema AFTER the initial bootstrap.
-SCHEMA_REPAIR_SQL = """
--- ohlcv_bars.symbol: ORM model includes symbol in every SELECT/INSERT.
--- If missing, ALL OHLCV bar saves fail with "column does not exist".
-ALTER TABLE ohlcv_bars ADD COLUMN IF NOT EXISTS symbol VARCHAR(255) NULL;
-
--- trader_profiles.api_last_updated: Used by ~15 intelligence queries.
--- If missing, intelligence service cascades into "current transaction aborted".
-ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS api_last_updated TIMESTAMPTZ DEFAULT NOW();
-CREATE INDEX IF NOT EXISTS idx_trader_profiles_api_last_updated ON trader_profiles(api_last_updated);
-UPDATE trader_profiles SET api_last_updated = COALESCE(updated_at, created_at, NOW()) WHERE api_last_updated IS NULL;
-
--- orderbook_snapshots columns (ORM expects these; bootstrap may have created table without them)
-ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS best_bid_price NUMERIC(5,4);
-ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS best_bid_size NUMERIC(20,8);
-ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS best_ask_price NUMERIC(5,4);
-ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS best_ask_size NUMERIC(20,8);
-ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS midpoint NUMERIC(5,4);
-ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS spread NUMERIC(5,4);
-ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS bids JSONB;
-ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS asks JSONB;
-"""
+# Each statement on its own line, NO SQL comments (-- comments break the semicolon splitter).
+SCHEMA_REPAIR_SQL = [
+    "ALTER TABLE ohlcv_bars ADD COLUMN IF NOT EXISTS symbol VARCHAR(255) NULL",
+    "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS api_last_updated TIMESTAMPTZ DEFAULT NOW()",
+    "CREATE INDEX IF NOT EXISTS idx_trader_profiles_api_last_updated ON trader_profiles(api_last_updated)",
+    "UPDATE trader_profiles SET api_last_updated = COALESCE(updated_at, created_at, NOW()) WHERE api_last_updated IS NULL",
+    "ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS best_bid_price NUMERIC(5,4)",
+    "ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS best_bid_size NUMERIC(20,8)",
+    "ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS best_ask_price NUMERIC(5,4)",
+    "ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS best_ask_size NUMERIC(20,8)",
+    "ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS midpoint NUMERIC(5,4)",
+    "ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS spread NUMERIC(5,4)",
+    "ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS bids JSONB",
+    "ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS asks JSONB",
+]
 
 
 BOOTSTRAP_SQL = """
@@ -570,32 +564,34 @@ def _run_schema_repair(engine):
 
     Adds missing columns that the ORM expects but the DB may lack.
     Safe to call on every startup — all statements use IF NOT EXISTS.
+    SCHEMA_REPAIR_SQL is a plain Python list of SQL strings (no parsing needed).
     """
     from sqlalchemy import text
 
-    statements = [s.strip() for s in SCHEMA_REPAIR_SQL.split(';') if s.strip() and not s.strip().startswith('--')]
     repaired = 0
+    errors = 0
 
     with engine.connect() as conn:
-        for stmt in statements:
-            # Skip comment-only
-            lines = [l for l in stmt.split('\n') if l.strip() and not l.strip().startswith('--')]
-            if not lines:
+        for stmt in SCHEMA_REPAIR_SQL:
+            stmt = stmt.strip()
+            if not stmt:
                 continue
             try:
                 conn.execute(text(stmt))
                 conn.commit()
                 repaired += 1
+                print(f"  OK: {stmt[:70]}")
             except Exception as e:
                 conn.rollback()
                 error_msg = str(e).lower()
                 if 'already exists' in error_msg or 'duplicate' in error_msg:
                     repaired += 1
+                    print(f"  OK (exists): {stmt[:70]}")
                 else:
-                    first_line = lines[0][:60] if lines else "unknown"
-                    print(f"  Schema repair warning: {first_line}... — {e}")
+                    errors += 1
+                    print(f"  FAIL: {stmt[:70]} — {e}")
 
-    print(f"  Schema repair: {repaired} statements applied")
+    print(f"  Schema repair: {repaired} applied, {errors} failed")
 
 
 def run_bootstrap():
