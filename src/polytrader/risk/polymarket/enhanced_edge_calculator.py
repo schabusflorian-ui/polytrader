@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot
@@ -28,7 +28,9 @@ from polytrader.risk.polymarket.edge_estimation_models import (
     RegimeAdjustment,
 )
 from polytrader.risk.polymarket.liquidity_tiers import LiquidityTier
-from polytrader.signals.polymarket.strategy_performance import StrategyPerformance
+
+if TYPE_CHECKING:
+    from polytrader.signals.polymarket.strategy_performance import StrategyPerformance
 
 logger = get_logger(__name__)
 
