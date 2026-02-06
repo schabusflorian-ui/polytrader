@@ -16,7 +16,7 @@ import httpx
 from polytrader.core.cache import get_cache
 from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerConfig, CircuitBreakerOpenError
 from polytrader.core.config import get_settings
-from polytrader.core.exceptions import BrokerConnectionError, BrokerTimeoutError, DataError, ExecutionError, OrderRejectedError
+from polytrader.core.exceptions import BrokerConnectionError, BrokerTimeoutError, DataError, DataNotFoundError, ExecutionError, OrderRejectedError
 from polytrader.core.logging import get_logger, log_external_api_call
 from polytrader.core.models import Order, OrderSide, OrderType
 from polytrader.core.models_polymarket import OrderbookSnapshot
@@ -410,6 +410,8 @@ class CLOBClient:
             if response.status_code == 200:
                 data = response.json()
                 return self._parse_orderbook(data, market_id, outcome_id)
+            elif response.status_code == 404:
+                raise DataNotFoundError("Orderbook not found for token")
             else:
                 raise ExecutionError(f"Failed to get orderbook: {response.status_code} - {response.text}")
 

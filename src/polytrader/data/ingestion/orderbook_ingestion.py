@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
+from polytrader.core.exceptions import DataNotFoundError
 from polytrader.core.logging import get_logger
 from polytrader.data.polymarket import CLOBClient
 from polytrader.data.storage import (
@@ -74,6 +75,13 @@ class OrderbookIngestionService:
             )
             return True
 
+        except DataNotFoundError:
+            logger.debug(
+                "orderbook_not_found",
+                market_id=market_id,
+                outcome_id=outcome_id[:32] + "..." if len(str(outcome_id)) > 32 else outcome_id,
+            )
+            return False
         except Exception as e:
             logger.error(
                 "orderbook_ingestion_failed",

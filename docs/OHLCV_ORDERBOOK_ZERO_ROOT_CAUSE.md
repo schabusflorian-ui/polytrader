@@ -133,6 +133,14 @@ Even with capped limits, **ohlcv_bars** can stay 0 if:
 
 ---
 
+## 4b. 404 and circuit breaker
+
+- Some tokens return **404** from CLOB `/book` (no orderbook for that token). Previously every 404 raised `ExecutionError`, which is in the circuit breaker’s `expected_exception` list, so 404s counted toward opening the circuit. After ~10 failures (including 404s) the breaker opened and all orderbook calls failed.
+- **Fix**: CLOB `_get_orderbook_impl` now raises **`DataNotFoundError`** for 404 (not `ExecutionError`). `DataNotFoundError` is **not** in the circuit breaker’s expected exceptions, so 404 does **not** increment the failure count. Orderbook ingestion catches `DataNotFoundError`, logs at debug, and returns `False` (skip that token). This reduces circuit opens and allows successful snapshots for tokens that do have books.
+- **`error=0` in logs**: Some `orderbook_ingestion_failed` entries show `error=0`. That can be the HTTP status code (e.g. truncated message) or an exception that stringifies to `"0"`. If it persists after 404 handling, check CLOB response handling and DB/repo errors (e.g. constraint or type) and log the full exception type and message.
+
+---
+
 ## 5. Recommended Fixes
 
 1. **Cap number of markets for OHLCV and orderbook**  
