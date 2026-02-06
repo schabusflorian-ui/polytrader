@@ -11,7 +11,12 @@ from typing import Optional
 
 from polytrader.core.logging import get_logger
 from polytrader.data.polymarket import CLOBClient
-from polytrader.data.storage import Database, OrderbookSnapshotRepository, get_database
+from polytrader.data.storage import (
+    Database,
+    OrderbookSnapshotRepository,
+    OutcomeRepository,
+    get_database,
+)
 
 logger = get_logger(__name__)
 
@@ -34,14 +39,27 @@ class OrderbookIngestionService:
 
         Args:
             market_id: Market ID.
-            outcome_id: Outcome ID (CLOB token ID).
+            outcome_id: CLOB token ID (used for API); resolved to DB outcome id for FK.
 
         Returns:
             True if snapshot was ingested successfully.
         """
         try:
-            # Fetch orderbook from CLOB API
+            # Resolve CLOB token ID to DB outcome id (orderbook_snapshots.outcome_id FK -> outcomes.id)
+            with self.database.session() as session:
+                outcome_repo = OutcomeRepository(session)
+                db_outcome = outcome_repo.get_by_clob_token_id(outcome_id)
+                if not db_outcome:
+                    logger.debug(
+                        "orderbook_outcome_not_found",
+                        market_id=market_id,
+                        clob_token_id=outcome_id[:32] + "..." if len(str(outcome_id)) > 32 else outcome_id,
+                    )
+                    return False
+
+            # Fetch orderbook from CLOB API (outcome_id = CLOB token ID)
             snapshot = self.clob_client.get_orderbook(market_id, outcome_id)
+            snapshot.outcome_id = db_outcome.id
 
             # Store in database
             with self.database.session() as session:
