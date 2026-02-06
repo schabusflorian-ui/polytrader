@@ -66,6 +66,14 @@ from polytrader.analytics.context import (
     create_market_context_service,
 )
 
+# Resolution Path Service (Markov chain for market resolution dynamics)
+from polytrader.analytics.regime.integration import (
+    ResolutionPathService,
+    PositionLifecycleManager,
+    create_resolution_service,
+    create_lifecycle_manager,
+)
+
 if TYPE_CHECKING:
     from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
     from polytrader.data.intelligence import IntelligenceOrchestrator

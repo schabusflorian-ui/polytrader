@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS outcomes (
 );
 
 -- OHLCV bars (price data)
+-- Prediction market prices are in [0, 1] range
 CREATE TABLE IF NOT EXISTS ohlcv_bars (
     id SERIAL PRIMARY KEY,
     symbol VARCHAR(255) NULL,
@@ -80,10 +81,10 @@ CREATE TABLE IF NOT EXISTS ohlcv_bars (
     market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
     timestamp TIMESTAMP NOT NULL,
     timeframe VARCHAR(10) DEFAULT '1h',
-    open NUMERIC(10,6),
-    high NUMERIC(10,6),
-    low NUMERIC(10,6),
-    close NUMERIC(10,6),
+    open NUMERIC(10,6) CHECK (open >= 0 AND open <= 1),
+    high NUMERIC(10,6) CHECK (high >= 0 AND high <= 1),
+    low NUMERIC(10,6) CHECK (low >= 0 AND low <= 1),
+    close NUMERIC(10,6) CHECK (close >= 0 AND close <= 1),
     volume NUMERIC(20,8) DEFAULT 0,
     created_at TIMESTAMP DEFAULT NOW(),
     UNIQUE(outcome_id, timestamp, timeframe)
