@@ -89,18 +89,20 @@ CREATE TABLE IF NOT EXISTS ohlcv_bars (
     UNIQUE(outcome_id, timestamp, timeframe)
 );
 
--- Orderbook snapshots
+-- Orderbook snapshots (column names must match ORM model: OrderbookSnapshotModel)
 CREATE TABLE IF NOT EXISTS orderbook_snapshots (
     id SERIAL PRIMARY KEY,
-    outcome_id VARCHAR(255) REFERENCES outcomes(id) ON DELETE CASCADE,
     market_id VARCHAR(255) REFERENCES markets(id) ON DELETE CASCADE,
+    outcome_id VARCHAR(255) REFERENCES outcomes(id) ON DELETE CASCADE,
     timestamp TIMESTAMP NOT NULL,
-    bids JSONB DEFAULT '[]'::jsonb,
-    asks JSONB DEFAULT '[]'::jsonb,
-    best_bid NUMERIC(10,6),
-    best_ask NUMERIC(10,6),
-    spread NUMERIC(10,6),
-    mid_price NUMERIC(10,6),
+    best_bid_price NUMERIC(5,4),
+    best_bid_size NUMERIC(20,8),
+    best_ask_price NUMERIC(5,4),
+    best_ask_size NUMERIC(20,8),
+    midpoint NUMERIC(5,4),
+    spread NUMERIC(5,4),
+    bids JSONB,
+    asks JSONB,
     created_at TIMESTAMP DEFAULT NOW()
 );
 
