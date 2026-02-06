@@ -804,7 +804,7 @@ class TradePlanner:
             except Exception as e:
                 logger.warning("exploitability_service_init_failed", error=str(e))
         
-        # Get current positions
+        # Get current positions (expunge from session so attributes remain accessible)
         t0 = time.time()
         current_positions = {}
         with self.database.session() as session:
@@ -813,6 +813,7 @@ class TradePlanner:
             positions = position_repo.get_all_active_positions()
             for pos in positions:
                 if pos.market_id:
+                    session.expunge(pos)
                     current_positions[pos.market_id] = pos
         timings["position_loading"] = time.time() - t0
 

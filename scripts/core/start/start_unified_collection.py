@@ -339,12 +339,14 @@ class UnifiedCollectionService:
                 )
                 ORDER BY m.volume_24h DESC NULLS LAST, m.liquidity DESC NULLS LAST
             """)
-            if limit > 0:
-                query = text(str(query) + f" LIMIT {limit}")
-            result = session.execute(query, {
+            params = {
                 "min_liquidity": self.min_liquidity_usd,
                 "min_volume": self.min_volume_24h,
-            })
+            }
+            if limit > 0:
+                query = text(str(query) + " LIMIT :limit")
+                params["limit"] = int(limit)
+            result = session.execute(query, params)
             for row in result:
                 market_outcomes.append((row.id, row.outcome_id, str(row.clob_token_id)))
 
@@ -358,9 +360,11 @@ class UnifiedCollectionService:
                     AND o.clob_token_id IS NOT NULL
                     ORDER BY m.volume_24h DESC NULLS LAST, m.liquidity DESC NULLS LAST
                 """)
+                fallback_params = {}
                 if limit > 0:
-                    fallback = text(str(fallback) + f" LIMIT {limit}")
-                result_fallback = session.execute(fallback, {})
+                    fallback = text(str(fallback) + " LIMIT :limit")
+                    fallback_params["limit"] = int(limit)
+                result_fallback = session.execute(fallback, fallback_params)
                 for row in result_fallback:
                     market_outcomes.append((row.id, row.outcome_id, str(row.clob_token_id)))
                 if market_outcomes:

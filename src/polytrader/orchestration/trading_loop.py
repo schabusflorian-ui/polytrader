@@ -759,9 +759,22 @@ class TradingOrchestrator:
 
         logger.info("scheduled_tasks_setup_completed")
 
+    def _handle_shutdown_signal(self, sig) -> None:
+        """Handle SIGTERM/SIGINT for graceful shutdown."""
+        import signal as signal_mod
+        sig_name = signal_mod.Signals(sig).name
+        logger.info("shutdown_signal_received", signal=sig_name)
+        self.running = False
+
     async def run(self) -> None:
         """Run the main trading loop."""
         logger.info("trading_orchestrator_starting")
+
+        # Register signal handlers for graceful shutdown (Railway sends SIGTERM)
+        import signal
+        loop = asyncio.get_event_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, self._handle_shutdown_signal, sig)
 
         # Circuit breaker: stop trading after too many consecutive errors
         max_consecutive_errors = getattr(self.settings, 'max_consecutive_loop_errors', 10)

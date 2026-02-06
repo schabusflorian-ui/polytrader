@@ -29,6 +29,7 @@ class RealtimeIngestionService:
         self.database = database or get_database()
         self.websocket_client: Optional[WebSocketClient] = None
         self.running = False
+        self._listen_task: Optional[asyncio.Task] = None
         self._external_price_callback = None
         self._external_orderbook_callback = None
 
@@ -81,8 +82,8 @@ class RealtimeIngestionService:
         self.running = True
         logger.info("realtime_ingestion_started", subscriptions=len(market_outcomes))
 
-        # Start listening in background
-        asyncio.create_task(self.websocket_client.listen())
+        # Start listening in background (store ref to prevent silent GC)
+        self._listen_task = asyncio.create_task(self.websocket_client.listen())
 
     async def _handle_price_update(self, data: dict) -> None:
         """Handle price update from WebSocket.

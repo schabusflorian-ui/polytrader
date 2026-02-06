@@ -362,49 +362,7 @@ class FactorCalculator:
                 error=str(e)
             )
             return None
-    
-    async def _get_market_metrics(
-        self,
-        market_id: str,
-        outcome_id: str
-    ) -> Optional[MarketMetricsModel]:
-        """
-        Fetch precomputed metrics from market_metrics table.
-        
-        This avoids duplicate calculations and leverages existing data pipeline.
-        Returns the most recent metrics for the given market/outcome.
-        """
-        try:
-            query = (
-                select(MarketMetricsModel)
-                .where(
-                    MarketMetricsModel.market_id == market_id,
-                    MarketMetricsModel.outcome_id == outcome_id
-                )
-                .order_by(MarketMetricsModel.timestamp.desc())
-                .limit(1)
-            )
-            result = await self.session.execute(query)
-            metrics = result.scalar_one_or_none()
-            
-            if metrics:
-                self.logger.debug(
-                    "market_metrics_found",
-                    market_id=market_id,
-                    liquidity_score=metrics.liquidity_score,
-                    momentum_score=metrics.momentum_score,
-                    volatility=metrics.volatility_30d
-                )
-            
-            return metrics
-        except Exception as e:
-            self.logger.warning(
-                "market_metrics_fetch_failed",
-                market_id=market_id,
-                error=str(e)
-            )
-            return None
-    
+
     def _calculate_liquidity_factor(
         self,
         market: MarketModel,

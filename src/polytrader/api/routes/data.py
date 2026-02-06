@@ -213,7 +213,7 @@ def _list_orders_sync(market_id: Optional[str], status: Optional[str], limit: in
                 status=order.status,
                 filled_quantity=order.filled_quantity or 0,
                 timestamp=order.created_at,
-                filled_at=order.filled_at,
+                filled_at=getattr(order, 'filled_at', None),
             )
             for order in orders
         ]
