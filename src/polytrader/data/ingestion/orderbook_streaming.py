@@ -111,6 +111,9 @@ class OrderbookStreamingService:
         # Key: (market_id, outcome_id) -> deque of OrderbookSnapshot
         self.snapshot_history: dict[tuple[str, str], deque[OrderbookSnapshot]] = {}
 
+        # Track background DB store tasks to prevent silent GC
+        self._store_tasks: set[asyncio.Task] = set()
+
         # Callbacks
         self.orderbook_handlers: list[Callable[[OrderbookSnapshot], None]] = []
         self.diff_handlers: list[Callable[[OrderbookDiff], None]] = []
@@ -253,8 +256,10 @@ class OrderbookStreamingService:
             history.append(snapshot)
             self.snapshot_history[key] = history
 
-            # Store in database (async in background)
-            asyncio.create_task(self._store_snapshot(snapshot))
+            # Store in database (async in background, tracked to prevent silent GC)
+            task = asyncio.create_task(self._store_snapshot(snapshot))
+            self._store_tasks.add(task)
+            task.add_done_callback(self._store_tasks.discard)
 
             # Notify handlers
             for handler in self.orderbook_handlers:

@@ -56,17 +56,18 @@ def get_timedecay_ready_markets(
     Returns:
         List of market dicts with id, question, end_date, liquidity, category.
     """
-    limit_clause = f"LIMIT {limit}" if limit else ""
-    
+    limit_clause = "LIMIT :limit" if limit else ""
+    fallback_condition = "OR" if use_fallback else "AND FALSE"
+
     query = text(f"""
-        SELECT DISTINCT 
+        SELECT DISTINCT
             m.id,
             m.question,
             m.end_date,
             m.created_at,
             m.liquidity,
             m.category,
-            CASE 
+            CASE
                 WHEN m.end_date IS NOT NULL THEN 'end_date'
                 ELSE 'created_at_fallback'
             END as time_source
@@ -76,20 +77,28 @@ def get_timedecay_ready_markets(
           AND o.price > 0 AND o.price < 1
           AND (
               -- Has end_date in valid range
-              (m.end_date IS NOT NULL 
-               AND m.end_date > NOW() + INTERVAL '{min_time_to_close_hours} hours'
-               AND m.end_date < NOW() + INTERVAL '{max_time_to_close_hours} hours')
-              {'OR' if use_fallback else 'AND FALSE'}
+              (m.end_date IS NOT NULL
+               AND m.end_date > NOW() + MAKE_INTERVAL(hours => :min_hours)
+               AND m.end_date < NOW() + MAKE_INTERVAL(hours => :max_hours))
+              {fallback_condition}
               -- Or has created_at for fallback
-              (m.end_date IS NULL 
-               AND m.created_at IS NOT NULL 
-               AND m.created_at > NOW() - INTERVAL '{fallback_max_age_days} days')
+              (m.end_date IS NULL
+               AND m.created_at IS NOT NULL
+               AND m.created_at > NOW() - MAKE_INTERVAL(days => :fallback_days))
           )
         ORDER BY m.liquidity DESC NULLS LAST
         {limit_clause}
     """)
-    
-    results = session.execute(query).fetchall()
+
+    params = {
+        "min_hours": int(min_time_to_close_hours),
+        "max_hours": int(max_time_to_close_hours),
+        "fallback_days": int(fallback_max_age_days),
+    }
+    if limit:
+        params["limit"] = int(limit)
+
+    results = session.execute(query, params).fetchall()
     
     markets = [
         {
@@ -136,11 +145,11 @@ def get_clearwin_ready_markets(
     Returns:
         List of market dicts with id, question, outcome_count, priced_count, liquidity.
     """
-    limit_clause = f"LIMIT {limit}" if limit else ""
-    
-    # Main query for markets with priced outcomes
-    base_query = f"""
-        SELECT 
+    limit_clause = "LIMIT :limit" if limit else ""
+
+    # Main query for markets with priced outcomes (parameterized)
+    base_query = """
+        SELECT
             m.id,
             m.question,
             m.liquidity,
@@ -152,7 +161,7 @@ def get_clearwin_ready_markets(
         JOIN outcomes o ON o.market_id = m.id
         WHERE m.status = 'open'
         GROUP BY m.id, m.question, m.liquidity, m.category
-        HAVING SUM(CASE WHEN o.price > 0 AND o.price < 1 THEN 1 ELSE 0 END) >= {min_outcomes}
+        HAVING SUM(CASE WHEN o.price > 0 AND o.price < 1 THEN 1 ELSE 0 END) >= :min_outcomes
     """
     
     if include_ohlcv_fallback:
@@ -191,8 +200,12 @@ def get_clearwin_ready_markets(
             {limit_clause}
         """)
     
-    results = session.execute(query).fetchall()
-    
+    params = {"min_outcomes": int(min_outcomes)}
+    if limit:
+        params["limit"] = int(limit)
+
+    results = session.execute(query, params).fetchall()
+
     markets = [
         {
             "id": row[0],

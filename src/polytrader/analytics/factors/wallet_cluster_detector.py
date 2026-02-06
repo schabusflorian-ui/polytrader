@@ -572,39 +572,38 @@ class WalletClusterDetector:
         Returns:
             Enriched WalletCluster
         """
-        # Get aggregate metrics for all members
-        members_placeholder = ", ".join(
-            f"'{addr}'" for addr in cluster.member_addresses
-        )
-        
+        # Get aggregate metrics for all members (parameterized to prevent SQL injection)
+        member_params = {f"addr_{i}": addr for i, addr in enumerate(cluster.member_addresses)}
+        placeholders = ", ".join(f":addr_{i}" for i in range(len(cluster.member_addresses)))
+
         query = text(f"""
-            SELECT 
+            SELECT
                 SUM(total_volume_traded) as total_volume,
                 SUM(total_pnl) as total_pnl,
                 AVG(win_rate) as avg_win_rate,
                 AVG(wallet_age_hours) as avg_age,
                 COUNT(CASE WHEN is_fresh_wallet THEN 1 END) as fresh_count
             FROM trader_profiles
-            WHERE trader_id IN ({members_placeholder})
+            WHERE trader_id IN ({placeholders})
         """)
         
         try:
-            result = await self.session.execute(query)
+            result = await self.session.execute(query, member_params)
             row = result.fetchone()
-            
+
             if row:
                 cluster.total_volume_usd = Decimal(str(row.total_volume or 0))
                 cluster.total_pnl_usd = Decimal(str(row.total_pnl or 0))
                 cluster.combined_win_rate = Decimal(str(row.avg_win_rate or 0))
                 cluster.avg_member_age_hours = Decimal(str(row.avg_age or 0))
-                
+
                 # Boost confidence if cluster has fresh wallets
                 fresh_ratio = (row.fresh_count or 0) / cluster.member_count
                 if fresh_ratio > 0.5:
                     cluster.confidence += Decimal("0.1")
-                
+
                 # Check if this looks like an insider cluster
-                if (cluster.combined_win_rate > Decimal("0.70") and 
+                if (cluster.combined_win_rate > Decimal("0.70") and
                     cluster.total_pnl_usd > Decimal("10000")):
                     cluster.is_insider_cluster = True
                     cluster.insider_score = min(
@@ -612,15 +611,15 @@ class WalletClusterDetector:
                         cluster.confidence + (cluster.combined_win_rate - Decimal("0.50"))
                     )
                     cluster.flagged_for_review = True
-            
-            # Get last activity
+
+            # Get last activity (reuse parameterized placeholders)
             activity_query = text(f"""
                 SELECT MAX(timestamp) as last_trade
                 FROM wallet_trades
-                WHERE trader_address IN ({members_placeholder})
+                WHERE trader_address IN ({placeholders})
             """)
-            
-            activity_result = await self.session.execute(activity_query)
+
+            activity_result = await self.session.execute(activity_query, member_params)
             activity_row = activity_result.fetchone()
             if activity_row and activity_row.last_trade:
                 cluster.last_activity = activity_row.last_trade
