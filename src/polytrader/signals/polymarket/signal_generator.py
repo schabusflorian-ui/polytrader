@@ -141,6 +141,8 @@ class PolymarketSignalGenerator:
         # Calculate price change
         current_price = float(prices[-1])
         past_price = float(prices[-lookback_periods - 1])
+        if past_price == 0:
+            return None
         momentum = (current_price - past_price) / past_price
 
         if abs(momentum) < min_momentum:
