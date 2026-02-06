@@ -432,6 +432,7 @@ class UnifiedCollectionService:
 
         ingestion = RealtimeIngestionService(self.database)
         price_buffer: dict[str, list[tuple[datetime, Decimal]]] = defaultdict(list)
+        MAX_BUFFER_PER_OUTCOME = 10000  # Cap to prevent OOM if saves stall
         # Track last close price per outcome for gap-fill bars (illiquid markets)
         last_known_close: dict[str, tuple[Decimal, str, str]] = {}  # outcome_key → (price, outcome_id, market_id)
         last_save = datetime.utcnow()
@@ -454,7 +455,12 @@ class UnifiedCollectionService:
                             outcome_id = price_data.get("asset_id")
 
                 if outcome_id and price is not None:
-                    price_buffer[outcome_id].append((datetime.utcnow(), Decimal(str(price))))
+                    buf = price_buffer[outcome_id]
+                    buf.append((datetime.utcnow(), Decimal(str(price))))
+                    # Prevent unbounded growth if bar saves are stalling
+                    if len(buf) > MAX_BUFFER_PER_OUTCOME:
+                        # Keep most recent half (preserves open/close accuracy)
+                        price_buffer[outcome_id] = buf[len(buf) // 2:]
                     self.collector_stats["ohlcv"].data_points_collected += 1
                     if not first_price_logged:
                         first_price_logged = True

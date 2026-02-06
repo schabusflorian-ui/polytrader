@@ -59,7 +59,7 @@ class Database:
                 "pool_pre_ping": True,  # Verify connections before using
                 "pool_size": 20,  # Increased for high-frequency writes
                 "max_overflow": 40,  # More overflow for burst traffic
-                "pool_timeout": 30,  # Wait up to 30 seconds for connection
+                "pool_timeout": 300,  # Must be >= statement_timeout (300s) to avoid pool exhaustion
                 "pool_recycle": 3600,  # Recycle connections after 1 hour
             })
         elif is_sqlite:
@@ -93,7 +93,7 @@ class Database:
                 "pool_pre_ping": True,
                 "pool_size": 20,
                 "max_overflow": 40,
-                "pool_timeout": 30,
+                "pool_timeout": 300,  # Must be >= statement_timeout (300s) to avoid pool exhaustion
                 "pool_recycle": 3600,
             })
         

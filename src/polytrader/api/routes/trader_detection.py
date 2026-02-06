@@ -195,7 +195,7 @@ async def _get_recent_from_db(hours: int, limit: int) -> List[DiscoveredTrader]:
         database = get_database()
         async with database.async_session() as session:
             query = text("""
-                SELECT 
+                SELECT
                     wt.trader_address,
                     MIN(wt.timestamp) as first_seen,
                     COUNT(*) as trade_count,
@@ -207,14 +207,14 @@ async def _get_recent_from_db(hours: int, limit: int) -> List[DiscoveredTrader]:
                 FROM wallet_trades wt
                 LEFT JOIN trader_profiles tp ON wt.trader_address = tp.trader_id
                 WHERE wt.is_first_trade = TRUE
-                  AND wt.timestamp > NOW() - INTERVAL :hours_text
+                  AND wt.timestamp > NOW() - MAKE_INTERVAL(hours => :hours)
                 GROUP BY wt.trader_address, tp.win_rate, tp.total_pnl, tp.trader_tier
                 ORDER BY total_volume DESC
                 LIMIT :limit
             """)
-            
+
             result = await session.execute(query, {
-                "hours_text": f"{hours} hours",
+                "hours": int(hours),
                 "limit": limit
             })
             
@@ -260,6 +260,7 @@ async def get_trader_profiles(
         database = get_database()
         async with database.async_session() as session:
             # Build query with filters
+            # SAFETY: All conditions are server-controlled strings; user values are parameterized (:tier, :min_win_rate, etc.)
             conditions = ["1=1"]
             params = {"limit": limit}
             
