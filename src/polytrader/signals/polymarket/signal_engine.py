@@ -297,9 +297,9 @@ class SignalEngine:
                 logger.debug(
                     "using_backtest_market_data_override",
                     market_id=market.id,
-                    outcomes_count=len(market_data.outcomes) if market_data.outcomes else 0,
-                    has_ohlcv=len(market_data.ohlcv_bars) > 0 if market_data.ohlcv_bars else False,
-                    has_orderbook=market_data.orderbook_snapshot is not None,
+                    outcomes_count=len(market_data.all_outcomes) if market_data.all_outcomes else 0,
+                    has_ohlcv=(market_data.ohlcv is not None and len(market_data.ohlcv) > 0),
+                    has_orderbook=market_data.orderbook is not None,
                 )
             else:
                 # Get or load market data from DB (latency tracked by caller)
