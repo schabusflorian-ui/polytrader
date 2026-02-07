@@ -303,12 +303,26 @@ class BacktestEngine:
             )
             entry_timing_optimizer = EntryTimingOptimizer()
 
+        # Build reverse index: timestamp → {market_ids with bars}.
+        # Used to skip signal generation for markets with no new data.
+        bar_ts_index = self.data_provider.build_bar_timestamp_index()
+        # Pre-build a market_id → Market lookup for fast filtering
+        market_by_id: dict[str, Market] = {m.id: m for m in markets}
+
         for current_time in self._generate_timeline(markets, start_date, end_date, timestep):
             # Record equity at this timestep
             equity_curve.append((current_time, account_equity))
 
-            # Process each market
-            for market in markets:
+            # Only process markets that have new bar data at this timestamp.
+            # At daily-midnight equity-sample points the set will be empty,
+            # which is correct — we just record equity and check resolutions.
+            if bar_ts_index:
+                active_ids = bar_ts_index.get(current_time, set())
+                markets_to_process = [market_by_id[mid] for mid in active_ids if mid in market_by_id]
+            else:
+                markets_to_process = markets
+
+            for market in markets_to_process:
                 # Skip if market wasn't active at this time
                 if market.start_date and market.start_date > current_time:
                     continue
