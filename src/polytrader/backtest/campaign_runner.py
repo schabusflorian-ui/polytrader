@@ -33,7 +33,7 @@ from polytrader.backtest.affinity_matrix import AffinityMatrix, AffinityEntry
 from polytrader.backtest.data_provider import DataProvider
 from polytrader.backtest.engine import BacktestConfig, BacktestEngine
 from polytrader.backtest.regime_detector import RegimeDetector
-from polytrader.backtest.results import BacktestResult
+from polytrader.backtest.results import BacktestResult, SignalFunnelTracer
 from polytrader.backtest.universe_screener import (
     ScreeningTier,
     UniverseScreener,
@@ -1074,3 +1074,297 @@ class CampaignRunner:
                     stage=stage_result.stage,
                     error=str(e),
                 )
+
+    # ------------------------------------------------------------------
+    # Diagnostic mode
+    # ------------------------------------------------------------------
+
+    def run_diagnostic(
+        self,
+        max_markets: int = 10,
+        max_strategies: int = 3,
+        time_window_days: int = 30,
+        min_confidence_override: Optional[float] = None,
+    ) -> "DiagnosticReport":
+        """Run a quick diagnostic to identify where signals are being dropped.
+
+        Loads a small sample of markets (with OHLCV data) and a few
+        strategies, runs short backtests, then aggregates the funnel
+        counters to show exactly where the pipeline is losing signals.
+
+        This is designed for rapid iteration — it should finish in seconds,
+        not minutes.
+
+        Args:
+            max_markets: Maximum number of markets to sample (default 10).
+            max_strategies: Maximum number of strategies to test (default 3).
+            time_window_days: Length of backtest window in days (default 30).
+            min_confidence_override: If set, override the configured
+                min_confidence for this diagnostic run.  Try 0.1 to see
+                if signals are being generated at all.
+
+        Returns:
+            DiagnosticReport with aggregated and per-strategy funnel data.
+        """
+        diag_start = time.monotonic()
+
+        # Determine time window (use most recent `time_window_days` days
+        # within the campaign's configured range).
+        end = self.config.end_date
+        start = max(
+            self.config.start_date,
+            end - timedelta(days=time_window_days),
+        )
+
+        min_conf = (
+            min_confidence_override
+            if min_confidence_override is not None
+            else self.config.min_confidence
+        )
+
+        # Load markets that have OHLCV data (skip empty ones)
+        data_provider = DataProvider(database=self.database)
+        markets = data_provider.load_markets(
+            start_date=start,
+            end_date=end,
+            require_ohlcv_data=True,
+            max_markets=max_markets,
+            min_price_levels=self.config.backtest_min_price_levels
+            if hasattr(self.config, "backtest_min_price_levels")
+            else 1,
+        )
+
+        if not markets:
+            logger.warning("diagnostic_no_markets_with_data")
+            return DiagnosticReport(
+                markets_sampled=0,
+                strategies_tested=[],
+                combined_funnel=SignalFunnelTracer(
+                    min_confidence_used=min_conf,
+                ),
+                per_strategy_funnels={},
+                per_strategy_results={},
+                duration_seconds=time.monotonic() - diag_start,
+            )
+
+        market_ids = [m.id for m in markets]
+
+        logger.info(
+            "diagnostic_started",
+            markets=len(markets),
+            time_window=f"{start.date()} to {end.date()}",
+            min_confidence=min_conf,
+        )
+
+        # Resolve strategy names
+        strategy_names = self._resolve_strategy_names(None)
+        if not strategy_names:
+            strategy_names = []
+        strategy_names = strategy_names[:max_strategies]
+
+        # Run one backtest per strategy, collect funnels
+        per_strategy_funnels: dict[str, SignalFunnelTracer] = {}
+        per_strategy_results: dict[str, BacktestResult] = {}
+
+        for strategy_name in strategy_names:
+            backtest_config = BacktestConfig(
+                timeframe=Timeframe.HOUR_1,
+                min_confidence=min_conf,
+                timestep_minutes=60,
+            )
+            engine = BacktestEngine(
+                database=self.database, config=backtest_config,
+            )
+
+            strategies = self._load_strategies(strategy_name)
+            if not strategies:
+                logger.debug(
+                    "diagnostic_strategy_load_failed",
+                    strategy=strategy_name,
+                )
+                continue
+
+            try:
+                result = engine.run_backtest(
+                    strategies=strategies,
+                    start_date=start,
+                    end_date=end,
+                    initial_capital=self.config.initial_capital,
+                    markets_override=markets,
+                )
+                per_strategy_results[strategy_name] = result
+                if result.signal_funnel:
+                    per_strategy_funnels[strategy_name] = result.signal_funnel
+            except Exception as e:
+                logger.warning(
+                    "diagnostic_backtest_failed",
+                    strategy=strategy_name,
+                    error=str(e),
+                )
+            finally:
+                engine.data_provider.clear_prefetch()
+
+        # Aggregate funnels across all strategies
+        combined = SignalFunnelTracer(min_confidence_used=min_conf)
+        for funnel in per_strategy_funnels.values():
+            combined.timestamps_visited += funnel.timestamps_visited
+            combined.markets_evaluated += funnel.markets_evaluated
+            combined.markets_skipped_inactive += funnel.markets_skipped_inactive
+            combined.markets_skipped_no_state += funnel.markets_skipped_no_state
+            combined.markets_with_data += funnel.markets_with_data
+            combined.strategy_calls += funnel.strategy_calls
+            combined.raw_signals_generated += funnel.raw_signals_generated
+            combined.raw_results_empty += funnel.raw_results_empty
+            combined.signals_after_aggregation += funnel.signals_after_aggregation
+            combined.signals_filtered_confidence += funnel.signals_filtered_confidence
+            combined.signals_neutral += funnel.signals_neutral
+            combined.signals_deferred_timing += funnel.signals_deferred_timing
+            combined.signals_skipped_timing += funnel.signals_skipped_timing
+            combined.signals_no_outcome += funnel.signals_no_outcome
+            combined.orders_created += funnel.orders_created
+            combined.orders_rejected_pipeline += funnel.orders_rejected_pipeline
+            combined.fills_executed += funnel.fills_executed
+            combined.fills_rejected_cash += funnel.fills_rejected_cash
+            combined.proxy_orderbook_activations += funnel.proxy_orderbook_activations
+
+        duration = time.monotonic() - diag_start
+
+        report = DiagnosticReport(
+            markets_sampled=len(markets),
+            strategies_tested=list(per_strategy_funnels.keys()),
+            combined_funnel=combined,
+            per_strategy_funnels=per_strategy_funnels,
+            per_strategy_results=per_strategy_results,
+            duration_seconds=duration,
+        )
+
+        # Log the combined summary
+        logger.info(
+            "diagnostic_completed",
+            markets=len(markets),
+            strategies=len(per_strategy_funnels),
+            duration_seconds=round(duration, 2),
+            total_trades=sum(
+                r.total_trades for r in per_strategy_results.values()
+            ),
+        )
+        combined.log_summary(logger)
+
+        return report
+
+
+@dataclass
+class DiagnosticReport:
+    """Result from CampaignRunner.run_diagnostic().
+
+    Provides a quick view of where signals are being lost in the
+    backtest pipeline, without running a full campaign.
+    """
+
+    markets_sampled: int
+    strategies_tested: list[str]
+
+    # Aggregated funnel across all strategy runs
+    combined_funnel: SignalFunnelTracer
+
+    # Per-strategy breakdown
+    per_strategy_funnels: dict[str, SignalFunnelTracer] = field(
+        default_factory=dict,
+    )
+    per_strategy_results: dict[str, BacktestResult] = field(
+        default_factory=dict,
+    )
+
+    duration_seconds: float = 0.0
+
+    def summary(self) -> dict:
+        """Generate a concise summary for display."""
+        combined = self.combined_funnel.summary_dict()
+        per_strat = {}
+        for name, funnel in self.per_strategy_funnels.items():
+            result = self.per_strategy_results.get(name)
+            per_strat[name] = {
+                **funnel.summary_dict(),
+                "total_trades": result.total_trades if result else 0,
+                "total_return_pct": result.total_return_pct if result else 0.0,
+            }
+
+        return {
+            "markets_sampled": self.markets_sampled,
+            "strategies_tested": len(self.strategies_tested),
+            "duration_seconds": round(self.duration_seconds, 2),
+            "combined_funnel": combined,
+            "per_strategy": per_strat,
+        }
+
+    def print_report(self) -> str:
+        """Format a human-readable diagnostic report."""
+        lines = [
+            "=" * 60,
+            "  BACKTEST DIAGNOSTIC REPORT",
+            "=" * 60,
+            f"  Markets sampled:  {self.markets_sampled}",
+            f"  Strategies tested: {len(self.strategies_tested)}",
+            f"  Duration:          {self.duration_seconds:.1f}s",
+            f"  Min confidence:    {self.combined_funnel.min_confidence_used}",
+            "",
+            "  COMBINED SIGNAL FUNNEL",
+            "  " + "-" * 40,
+        ]
+
+        f = self.combined_funnel
+        stages = [
+            ("Timestamps visited", f.timestamps_visited),
+            ("Markets evaluated", f.markets_evaluated),
+            ("  - skipped (inactive)", f.markets_skipped_inactive),
+            ("  - skipped (no state)", f.markets_skipped_no_state),
+            ("Markets with data", f.markets_with_data),
+            ("  Proxy orderbook used", f.proxy_orderbook_activations),
+            ("Strategy calls", f.strategy_calls),
+            ("Raw signals generated", f.raw_signals_generated),
+            ("  - empty results", f.raw_results_empty),
+            ("After aggregation", f.signals_after_aggregation),
+            ("  - neutral", f.signals_neutral),
+            ("  - deferred (timing)", f.signals_deferred_timing),
+            ("  - skipped (timing)", f.signals_skipped_timing),
+            ("  - no outcome", f.signals_no_outcome),
+            ("Orders created", f.orders_created),
+            ("  - rejected (pipeline)", f.orders_rejected_pipeline),
+            ("Fills executed", f.fills_executed),
+            ("  - rejected (cash)", f.fills_rejected_cash),
+        ]
+
+        for label, value in stages:
+            lines.append(f"  {label:<30s} {value:>8d}")
+
+        lines.append("")
+        lines.append(f"  BIGGEST DROP: {f._biggest_drop()}")
+
+        if self.per_strategy_funnels:
+            lines.append("")
+            lines.append("  PER-STRATEGY BREAKDOWN")
+            lines.append("  " + "-" * 40)
+            for name in self.strategies_tested:
+                sf = self.per_strategy_funnels.get(name)
+                res = self.per_strategy_results.get(name)
+                if not sf:
+                    continue
+                trades = res.total_trades if res else 0
+                ret = res.total_return_pct if res else 0.0
+                lines.append(
+                    f"  {name}: "
+                    f"raw={sf.raw_signals_generated} "
+                    f"agg={sf.signals_after_aggregation} "
+                    f"orders={sf.orders_created} "
+                    f"fills={sf.fills_executed} "
+                    f"trades={trades} "
+                    f"return={ret:+.1f}%"
+                )
+
+        lines.append("=" * 60)
+        text = "\n".join(lines)
+
+        # Also log it
+        logger.info("diagnostic_report", report=text)
+
+        return text
