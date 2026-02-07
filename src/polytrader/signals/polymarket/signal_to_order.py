@@ -270,6 +270,7 @@ class SignalToOrderPipeline:
                     market_id=signal.market_id,
                     outcome_id=signal.outcome_id,
                     side=OrderSide.BUY if signal.direction.value > 0 else OrderSide.SELL,
+                    order_type=OrderType.LIMIT,
                     quantity=position_size,
                     price=Decimal(str(entry_price)),
                 )
@@ -418,6 +419,7 @@ class SignalToOrderPipeline:
                         market_id=signal.market_id,
                         outcome_id=signal.outcome_id,
                         side=OrderSide.BUY if signal.direction.value > 0 else OrderSide.SELL,
+                        order_type=OrderType.LIMIT,
                         quantity=Decimal(str(position_size)),
                         price=Decimal(str(entry_price)),
                     ),

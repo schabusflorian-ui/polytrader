@@ -224,6 +224,7 @@ class SignalFunnelTracer:
 
     # Order conversion
     signals_no_outcome: int = 0
+    signals_skipped_existing_position: int = 0  # already have position in same direction
     orders_created: int = 0
     orders_rejected_pipeline: int = 0  # signal_to_order returned None
 
@@ -260,6 +261,7 @@ class SignalFunnelTracer:
             deferred_timing=self.signals_deferred_timing,
             skipped_timing=self.signals_skipped_timing,
             no_outcome=self.signals_no_outcome,
+            skipped_existing_position=self.signals_skipped_existing_position,
             orders_created=self.orders_created,
             orders_rejected=self.orders_rejected_pipeline,
             fills_executed=self.fills_executed,
@@ -280,6 +282,7 @@ class SignalFunnelTracer:
             "markets_with_data": self.markets_with_data,
             "raw_signals": self.raw_signals_generated,
             "after_aggregation": self.signals_after_aggregation,
+            "skipped_existing_position": self.signals_skipped_existing_position,
             "orders_created": self.orders_created,
             "fills_executed": self.fills_executed,
             "fills_failed_no_trade": self.fills_failed_no_trade,
