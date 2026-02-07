@@ -30,6 +30,7 @@ from decimal import Decimal
 from typing import Optional
 
 from polytrader.backtest.affinity_matrix import AffinityMatrix, AffinityEntry
+from polytrader.backtest.data_provider import DataProvider
 from polytrader.backtest.engine import BacktestConfig, BacktestEngine
 from polytrader.backtest.results import BacktestResult
 from polytrader.backtest.universe_screener import (
@@ -39,6 +40,7 @@ from polytrader.backtest.universe_screener import (
     ScreeningConfig,
 )
 from polytrader.core.logging import get_logger
+from polytrader.core.models_polymarket import Market
 from polytrader.core.types import Timeframe
 from polytrader.data.storage import Database, get_database
 
@@ -196,6 +198,8 @@ class CampaignRunner:
         self.affinity_matrix = affinity_matrix or AffinityMatrix(
             database=self.database
         )
+        # Cache of market_id → category, populated during backtest chunks
+        self._market_categories: dict[str, str] = {}
 
     def run_campaign(self) -> CampaignReport:
         """
@@ -380,9 +384,10 @@ class CampaignRunner:
                     sharpe = chunk_result.sharpe_ratio
                     all_sharpes.append(sharpe)
 
-                    # Store result per chunk (keyed by first market in chunk)
-                    chunk_key = chunk_ids[0]
-                    result.market_results[chunk_key] = chunk_result
+                    # Store result keyed by each market so affinity updates
+                    # can look up the correct category per market_id.
+                    for mid in chunk_ids:
+                        result.market_results[mid] = chunk_result
 
                     if (
                         sharpe >= self.config.stage_2_min_sharpe
@@ -632,7 +637,7 @@ class CampaignRunner:
         Run a backtest on a chunk of markets.
 
         Creates a fresh BacktestEngine per chunk to bound memory.
-        The DataProvider prefetches data for the chunk, runs the
+        The engine auto-prefetches data for the chunk, runs the
         backtest, then releases all data.
         """
         start = start_date_override or self.config.start_date
@@ -652,23 +657,41 @@ class CampaignRunner:
         if not strategies:
             return None
 
+        # Load Market objects from IDs — BacktestEngine requires Market, not str
+        data_provider = DataProvider(database=self.database)
+        markets = data_provider.load_markets_by_ids(market_ids)
+        if not markets:
+            logger.warning(
+                "no_markets_loaded_for_chunk",
+                strategy=strategy_name,
+                market_ids_count=len(market_ids),
+            )
+            return None
+
+        # Cache the market_id → category mapping for affinity updates
+        for m in markets:
+            self._market_categories[m.id] = m.category or "unknown"
+
         try:
             result = engine.run_backtest(
                 strategies=strategies,
                 start_date=start,
                 end_date=end,
                 initial_capital=self.config.initial_capital,
-                markets_override=market_ids,
+                markets_override=markets,
             )
             return result
         except Exception as e:
             logger.warning(
                 "chunk_backtest_failed",
                 strategy=strategy_name,
-                markets=len(market_ids),
+                markets=len(markets),
                 error=str(e),
             )
             return None
+        finally:
+            # Release prefetched data to bound memory
+            engine.data_provider.clear_prefetch()
 
     def _load_strategies(self, strategy_name: str) -> list:
         """Load strategy instances from the registry."""
@@ -750,32 +773,48 @@ class CampaignRunner:
         stage_result: StageResult,
         is_recent: bool = False,
     ) -> None:
-        """Update the affinity matrix from stage results."""
+        """Update the affinity matrix from stage results.
+
+        Uses the cached market_id → category mapping built during
+        _backtest_market_chunk() so each (strategy, category) pair gets
+        its own affinity entry instead of lumping everything under "all".
+        """
         if not self.config.update_affinity_matrix:
             return
 
+        # Collect per-category metrics from all market results
+        category_metrics: dict[str, list[BacktestResult]] = {}
         for market_key, bt_result in stage_result.market_results.items():
-            # Extract category from market metadata
-            # For now, use "all" as default category
-            # In production, this would come from the market's metadata
-            category = "all"
+            category = self._market_categories.get(market_key, "unknown")
+            category_metrics.setdefault(category, []).append(bt_result)
 
-            # Try to infer category from trades
-            if bt_result.trades:
-                # Use the market_id from first trade to look up category
-                # This is a simplification; in production, join with markets table
-                pass
+        # If no per-market category info, group all under the first result
+        if not category_metrics and stage_result.market_results:
+            category_metrics["unknown"] = list(
+                stage_result.market_results.values()
+            )
+
+        for category, results in category_metrics.items():
+            total_trades = sum(r.total_trades for r in results)
+            if total_trades == 0:
+                continue
+
+            total_pnl = sum(float(r.total_pnl) for r in results)
+            avg_sharpe = sum(r.sharpe_ratio for r in results) / len(results)
+            avg_win_rate = sum(r.win_rate for r in results) / len(results)
+            avg_pf = sum(r.profit_factor for r in results) / len(results)
+            max_dd = max(r.max_drawdown_pct for r in results)
 
             self.affinity_matrix.update_from_backtest(
                 strategy_name=strategy_name,
                 category=category,
                 regime="all",  # Regime detection per-window is Stage 3+
-                sharpe_ratio=bt_result.sharpe_ratio,
-                win_rate=bt_result.win_rate,
-                avg_pnl=float(bt_result.total_pnl / max(1, bt_result.total_trades)),
-                total_trades=bt_result.total_trades,
-                profit_factor=bt_result.profit_factor,
-                max_drawdown_pct=bt_result.max_drawdown_pct,
+                sharpe_ratio=avg_sharpe,
+                win_rate=avg_win_rate,
+                avg_pnl=total_pnl / max(1, total_trades),
+                total_trades=total_trades,
+                profit_factor=avg_pf,
+                max_drawdown_pct=max_dd,
                 is_recent=is_recent,
             )
 
