@@ -20,6 +20,12 @@ from polytrader.agents.registry import (
     AgentStrategyRegistry,
     AgentMetadata,
 )
+from polytrader.agents.autonomous_learner import (
+    AutonomousLearner,
+    LearnerConfig,
+    LearningAction,
+    ParameterVersion,
+)
 
 __all__ = [
     "AgentCompetition",
@@ -31,4 +37,8 @@ __all__ = [
     "AgentBacktestResult",
     "AgentStrategyRegistry",
     "AgentMetadata",
+    "AutonomousLearner",
+    "LearnerConfig",
+    "LearningAction",
+    "ParameterVersion",
 ]

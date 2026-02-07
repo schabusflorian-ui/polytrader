@@ -45,7 +45,7 @@ from polytrader.data.storage.backtest_models import (
     BacktestResultModel,
     BacktestResultTradeModel,
 )
-from polytrader.data.storage.models import RiskControlModel
+from polytrader.data.storage.models import RiskControlModel, StrategyMarketAffinityModel
 # OutcomeStore import removed to avoid circular dependency
 # Import directly from outcome_store module where needed:
 # from polytrader.data.storage.outcome_store import OutcomeStore
@@ -97,6 +97,7 @@ __all__ = [
     "StrategyExecutionModel",
     "StrategyStateModel",
     "RiskControlModel",
+    "StrategyMarketAffinityModel",
     # Models - Trader Analysis
     "TraderProfileModel",
     "TraderMarketActivityModel",
