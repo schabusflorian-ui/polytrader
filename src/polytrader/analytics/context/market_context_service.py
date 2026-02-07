@@ -448,8 +448,7 @@ class MarketContextService:
             query = text("""
                 SELECT m.*
                 FROM markets m
-                WHERE m.closed_at IS NULL
-                  AND m.resolved_at IS NULL
+                WHERE m.resolved_outcome_id IS NULL
                 ORDER BY COALESCE(m.volume_24h, 0) DESC
                 LIMIT :limit
             """)
@@ -477,8 +476,7 @@ class MarketContextService:
             query = text("""
                 SELECT m.*
                 FROM markets m
-                WHERE m.closed_at IS NULL
-                  AND m.resolved_at IS NULL
+                WHERE m.resolved_outcome_id IS NULL
                 ORDER BY COALESCE(m.volume_24h, 0) DESC
             """)
             
