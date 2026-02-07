@@ -1074,3 +1074,48 @@ class ResolutionRiskAssessmentModel(Base):
         Index("idx_risk_assessments_assessed_at", "assessed_at"),
         Index("idx_risk_assessments_dispute_prob", "dispute_probability"),
     )
+
+
+class StrategyMarketAffinityModel(Base):
+    """SQLAlchemy model for strategy_market_affinity table.
+
+    Tracks strategy performance across market categories and regimes.
+    Updated after backtest runs, queried during market selection.
+    """
+
+    __tablename__ = "strategy_market_affinity"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    strategy_name = Column(String(255), nullable=False)
+    category = Column(String(255), nullable=False)
+    regime = Column(String(100), nullable=False)
+
+    # Performance metrics (EMA-smoothed across backtest windows)
+    sharpe_ratio = Column(Float, default=0.0)
+    win_rate = Column(Float, default=0.0)
+    avg_pnl = Column(Float, default=0.0)
+    total_trades = Column(Integer, default=0)
+    profit_factor = Column(Float, default=0.0)
+    max_drawdown_pct = Column(Float, default=0.0)
+    avg_edge = Column(Float, default=0.0)
+
+    # Statistical confidence
+    sample_size = Column(Integer, default=0)
+    confidence_score = Column(Float, default=0.0)
+
+    # Decay tracking
+    recent_sharpe = Column(Float, default=0.0)
+    baseline_sharpe = Column(Float, default=0.0)
+    edge_decay_rate = Column(Float, default=0.0)
+
+    # Timestamps
+    last_updated = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+
+    __table_args__ = (
+        UniqueConstraint("strategy_name", "category", "regime", name="uq_strategy_category_regime"),
+        Index("idx_affinity_strategy", "strategy_name"),
+        Index("idx_affinity_category", "category"),
+        Index("idx_affinity_sharpe", "sharpe_ratio"),
+        Index("idx_affinity_decay", "edge_decay_rate"),
+    )
