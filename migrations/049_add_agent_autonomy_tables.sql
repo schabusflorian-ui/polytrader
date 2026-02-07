@@ -89,11 +89,12 @@ CREATE TABLE IF NOT EXISTS agent_strategy_parameters (
 
     -- Timestamps
     created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW(),
-
-    -- Ensure only one active parameter set per agent/strategy/regime
-    UNIQUE(agent_name, strategy_name, regime, is_active) WHERE is_active = TRUE
+    updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Partial unique index to ensure only one active parameter set per agent/strategy/regime
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_strategy_params_unique_active
+    ON agent_strategy_parameters(agent_name, strategy_name, COALESCE(regime, '')) WHERE is_active = TRUE;
 
 CREATE INDEX IF NOT EXISTS idx_agent_strategy_params_active ON agent_strategy_parameters(agent_name, strategy_name, regime) WHERE is_active = TRUE;
 CREATE INDEX IF NOT EXISTS idx_agent_strategy_params_version ON agent_strategy_parameters(agent_name, strategy_name, version);
