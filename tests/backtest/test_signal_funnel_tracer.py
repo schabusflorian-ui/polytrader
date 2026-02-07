@@ -64,6 +64,7 @@ class TestSignalFunnelTracerSummaryDict:
             "after_aggregation",
             "orders_created",
             "fills_executed",
+            "proxy_orderbook_activations",
             "biggest_drop",
         }
         assert set(d.keys()) == expected_keys
@@ -193,6 +194,7 @@ class TestLogSummary:
             "orders_rejected",
             "fills_executed",
             "fills_rejected_cash",
+            "proxy_orderbook_activations",
         }
         assert expected_fields == set(call_kwargs.keys())
 

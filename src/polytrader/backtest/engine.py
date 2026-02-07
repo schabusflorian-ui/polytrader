@@ -39,6 +39,19 @@ from .data_provider import DataProvider
 from .results import BacktestResult, ResultsCalculator, SignalFunnelTracer, TradeRecord
 from .simulator import Simulator
 
+# Lazy import to avoid loading proxy module at module level
+_ohlcv_proxy_cls = None
+
+
+def _get_ohlcv_proxy_cls():
+    """Lazy-load OHLCVOrderbookProxy."""
+    global _ohlcv_proxy_cls
+    if _ohlcv_proxy_cls is None:
+        from polytrader.signals.polymarket.orderbook_proxy import OHLCVOrderbookProxy
+        _ohlcv_proxy_cls = OHLCVOrderbookProxy
+    return _ohlcv_proxy_cls
+
+
 logger = get_logger(__name__)
 
 
@@ -72,6 +85,9 @@ class BacktestConfig:
     kelly_config: Optional[KellyConfig] = None  # Kelly bet sizing configuration
     use_entry_timing_optimizer: bool = False  # Agent 08: gate orders by ENTER/WAIT/SKIP
     use_event_driven_stepping: bool = True  # Skip empty timesteps; only visit bar / resolution / daily timestamps
+    use_ohlcv_orderbook_proxy: bool = True  # Fall back to OHLCV-derived orderbook when real data unavailable
+    ohlcv_proxy_min_confidence: float = 0.3  # Minimum proxy confidence to use (0-1)
+    ohlcv_proxy_min_bars: int = 20  # Minimum OHLCV bars needed for proxy
 
 
 class BacktestEngine:
@@ -294,6 +310,15 @@ class BacktestEngine:
         # Signal funnel tracer — always-on, negligible overhead
         funnel = SignalFunnelTracer()
 
+        # OHLCV orderbook proxy: derive orderbook-like data from OHLCV bars
+        # when real orderbook snapshots are unavailable (common in backtests).
+        self._ohlcv_proxy = None
+        if self.config.use_ohlcv_orderbook_proxy:
+            ProxyCls = _get_ohlcv_proxy_cls()
+            self._ohlcv_proxy = ProxyCls(
+                min_bars=self.config.ohlcv_proxy_min_bars,
+            )
+
         # Initialize strategy states
         for strategy in strategies:
             if strategy.is_stateful:
@@ -358,6 +383,8 @@ class BacktestEngine:
                 market_data = self._build_market_data(
                     market, outcomes, ohlcv_bars, orderbook, current_time
                 )
+                if market_data.orderbook_is_proxy:
+                    funnel.proxy_orderbook_activations += 1
 
                 # Build StrategyContext
                 context = StrategyContext(
@@ -952,13 +979,105 @@ class BacktestEngine:
                 ohlcv_df = ohlcv_df.sort_values("timestamp")
                 ohlcv_df = ohlcv_df.set_index("timestamp")
 
+        # OHLCV orderbook proxy: derive orderbook when real data unavailable.
+        # The proxy provides conservative estimates (wider spreads, lower depth
+        # than reality) which penalises the backtest — avoiding false confidence.
+        orderbook_is_proxy = False
+        if (
+            orderbook is None
+            and self._ohlcv_proxy is not None
+            and ohlcv_bars
+            and len(ohlcv_bars) >= self.config.ohlcv_proxy_min_bars
+        ):
+            proxy_snapshot = self._build_proxy_orderbook(
+                market.id, ohlcv_bars, outcomes, current_time,
+            )
+            if proxy_snapshot is not None:
+                orderbook = proxy_snapshot
+                orderbook_is_proxy = True
+
         return MarketData(
             market=market,
             ohlcv=ohlcv_df,
             orderbook=orderbook,
+            orderbook_is_proxy=orderbook_is_proxy,
             timestamp=current_time,
             all_outcomes=outcomes,  # CRITICAL: Required for strategies to generate signals
         )
+
+    def _build_proxy_orderbook(
+        self,
+        market_id: str,
+        ohlcv_bars: list,
+        outcomes: list,
+        current_time: datetime,
+    ) -> Optional["OrderbookSnapshot"]:
+        """Build an OrderbookSnapshot from OHLCV proxy metrics.
+
+        Returns None if proxy confidence is below the configured threshold.
+        All estimates are intentionally conservative:
+        - Spread is high-low range (wider than true bid-ask → penalises backtest).
+        - Depth is volume_ma / 10 (most orderbook-dependent strategies
+          require $5K+ depth and will naturally filter out thin markets).
+        """
+        from polytrader.core.models_polymarket import OrderbookSnapshot
+
+        if not ohlcv_bars:
+            return None
+
+        # Use outcome_id from bar data or first outcome
+        outcome_id = getattr(ohlcv_bars[0], "outcome_id", None) or ""
+        if not outcome_id and outcomes:
+            outcome_id = getattr(outcomes[0], "id", "") or ""
+
+        metrics = self._ohlcv_proxy.get_metrics(market_id, outcome_id, ohlcv_bars)
+        if not metrics or metrics.confidence < self.config.ohlcv_proxy_min_confidence:
+            return None
+
+        close_price = ohlcv_bars[-1].close
+        half_spread = metrics.estimated_spread / Decimal("2")
+
+        # Clamp to [0, 1]: prediction market prices are probabilities
+        bid_price = max(Decimal("0"), min(Decimal("1"), close_price - half_spread))
+        ask_price = max(Decimal("0"), min(Decimal("1"), close_price + half_spread))
+        midpoint = (bid_price + ask_price) / Decimal("2")
+        actual_spread = ask_price - bid_price
+
+        # Conservative depth: volume_ma / 10, split by buy/sell pressure.
+        # This deliberately under-estimates depth so strategies that
+        # require real liquidity (spread_capture @ $5K) won't fire.
+        raw_depth = metrics.volume_ma / Decimal("10")
+        buy_frac = Decimal(str(max(0.01, min(0.99, metrics.estimated_buy_pressure))))
+        bid_depth = raw_depth * buy_frac
+        ask_depth = raw_depth * (Decimal("1") - buy_frac)
+        total_depth = bid_depth + ask_depth
+        imbalance = float(bid_depth / ask_depth) if ask_depth > 0 else None
+
+        try:
+            return OrderbookSnapshot(
+                market_id=market_id,
+                outcome_id=outcome_id,
+                timestamp=current_time,
+                best_bid_price=bid_price,
+                best_bid_size=bid_depth,
+                best_ask_price=ask_price,
+                best_ask_size=ask_depth,
+                midpoint=midpoint,
+                spread=actual_spread,
+                bids=[{"price": float(bid_price), "size": float(bid_depth)}],
+                asks=[{"price": float(ask_price), "size": float(ask_depth)}],
+                bid_depth=bid_depth,
+                ask_depth=ask_depth,
+                total_depth=total_depth,
+                imbalance_ratio=imbalance,
+            )
+        except Exception as e:
+            logger.debug(
+                "proxy_orderbook_creation_failed",
+                error=str(e),
+                market_id=market_id,
+            )
+            return None
 
     def _update_position(
         self,

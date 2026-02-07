@@ -231,6 +231,9 @@ class SignalFunnelTracer:
     fills_executed: int = 0
     fills_rejected_cash: int = 0
 
+    # Proxy usage
+    proxy_orderbook_activations: int = 0
+
     def log_summary(self, logger) -> None:
         """Log a structured funnel summary at info level."""
         logger.info(
@@ -252,6 +255,7 @@ class SignalFunnelTracer:
             orders_rejected=self.orders_rejected_pipeline,
             fills_executed=self.fills_executed,
             fills_rejected_cash=self.fills_rejected_cash,
+            proxy_orderbook_activations=self.proxy_orderbook_activations,
         )
 
     def summary_dict(self) -> dict:
@@ -264,6 +268,7 @@ class SignalFunnelTracer:
             "after_aggregation": self.signals_after_aggregation,
             "orders_created": self.orders_created,
             "fills_executed": self.fills_executed,
+            "proxy_orderbook_activations": self.proxy_orderbook_activations,
             "biggest_drop": self._biggest_drop(),
         }
 
