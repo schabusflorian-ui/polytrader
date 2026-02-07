@@ -227,24 +227,28 @@ class DataProvider:
         self._prefetched = True
         self._prefetch_start = start_date
         self._prefetch_end = end_date
-        
+
         total_bars = sum(
-            len(bars) 
-            for market_data in self._prefetch_ohlcv.values() 
+            len(bars)
+            for market_data in self._prefetch_ohlcv.values()
             for bars in market_data.values()
         )
         total_snapshots = sum(
-            len(snaps) 
-            for market_data in self._prefetch_orderbook.values() 
+            len(snaps)
+            for market_data in self._prefetch_orderbook.values()
             for snaps in market_data.values()
         )
-        
-        logger.info(
+
+        # Rough memory estimate: ~200 bytes per OHLCVBar, ~300 per OrderbookSnapshot
+        est_mb = (total_bars * 200 + total_snapshots * 300) / (1024 * 1024)
+        log_fn = logger.warning if est_mb > 500 else logger.info
+        log_fn(
             "prefetch_complete",
             markets=len(self._prefetch_markets),
             outcomes=sum(len(o) for o in self._prefetch_outcomes.values()),
             ohlcv_bars=total_bars,
             orderbook_snapshots=total_snapshots,
+            estimated_memory_mb=round(est_mb, 1),
         )
 
     def get_prefetched_market_state(
@@ -348,6 +352,39 @@ class DataProvider:
                     ts_set.add(bar.timestamp)
 
         return sorted(ts_set)
+
+    def build_bar_timestamp_index(self) -> dict[datetime, set[str]]:
+        """Build a reverse index: timestamp → set of market_ids that have a bar.
+
+        This lets the engine skip signal generation for markets that have
+        no new data at the current timestamp.  For 200 markets with hourly
+        bars over 2 years, this reduces the inner loop from 200 markets
+        to typically 1-20 markets per timestamp.
+
+        Returns:
+            Dict mapping each bar timestamp to the set of market_ids
+            that have at least one bar at that exact timestamp.
+            Empty dict if nothing is prefetched.
+        """
+        if not self._prefetched:
+            return {}
+
+        index: dict[datetime, set[str]] = {}
+        for market_id, outcome_map in self._prefetch_ohlcv.items():
+            for outcome_bars in outcome_map.values():
+                for bar in outcome_bars:
+                    if bar.timestamp not in index:
+                        index[bar.timestamp] = set()
+                    index[bar.timestamp].add(market_id)
+
+        logger.debug(
+            "bar_timestamp_index_built",
+            unique_timestamps=len(index),
+            avg_markets_per_ts=round(
+                sum(len(v) for v in index.values()) / max(1, len(index)), 1
+            ),
+        )
+        return index
 
     def clear_prefetch(self) -> None:
         """Clear all prefetched data to free memory."""

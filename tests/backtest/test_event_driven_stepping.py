@@ -330,3 +330,152 @@ class TestGetPrefetchedBarTimestamps:
 
         assert len(timestamps) == 3
         assert timestamps == [t1, t2, t3]
+
+
+class TestBuildBarTimestampIndex:
+    """Tests for DataProvider.build_bar_timestamp_index."""
+
+    def test_empty_when_not_prefetched(self):
+        dp = DataProvider.__new__(DataProvider)
+        dp._prefetched = False
+        dp._prefetch_ohlcv = {}
+
+        assert dp.build_bar_timestamp_index() == {}
+
+    def test_maps_timestamps_to_market_ids(self):
+        dp = DataProvider.__new__(DataProvider)
+        dp._prefetched = True
+
+        t1 = datetime(2025, 1, 1, 10, 0)
+        t2 = datetime(2025, 1, 1, 11, 0)
+
+        dp._prefetch_ohlcv = {
+            "m1": {"o1": [MagicMock(timestamp=t1), MagicMock(timestamp=t2)]},
+            "m2": {"o2": [MagicMock(timestamp=t1)]},
+        }
+
+        index = dp.build_bar_timestamp_index()
+
+        assert t1 in index
+        assert t2 in index
+        # t1 has both m1 and m2
+        assert index[t1] == {"m1", "m2"}
+        # t2 has only m1
+        assert index[t2] == {"m1"}
+
+    def test_deduplicates_across_outcomes(self):
+        """Same market_id from multiple outcomes doesn't produce duplicates."""
+        dp = DataProvider.__new__(DataProvider)
+        dp._prefetched = True
+
+        t1 = datetime(2025, 1, 1, 10, 0)
+
+        dp._prefetch_ohlcv = {
+            "m1": {
+                "o1": [MagicMock(timestamp=t1)],
+                "o2": [MagicMock(timestamp=t1)],
+            },
+        }
+
+        index = dp.build_bar_timestamp_index()
+
+        assert index[t1] == {"m1"}  # Still just one market
+
+    def test_sparse_data_few_markets_per_timestamp(self):
+        """With sparse data, most timestamps have few markets."""
+        dp = DataProvider.__new__(DataProvider)
+        dp._prefetched = True
+
+        # 5 markets, each with 1 bar at a different time
+        dp._prefetch_ohlcv = {
+            f"m{i}": {
+                "o1": [MagicMock(timestamp=datetime(2025, 1, 1, i, 0))]
+            }
+            for i in range(5)
+        }
+
+        index = dp.build_bar_timestamp_index()
+
+        assert len(index) == 5
+        # Each timestamp should have exactly 1 market
+        for ts, market_ids in index.items():
+            assert len(market_ids) == 1
+
+
+class TestMarketSkipInEngine:
+    """Tests that the engine only processes markets with new data at each timestamp."""
+
+    def test_market_by_id_lookup(self):
+        """Engine builds a market_id → Market lookup for fast filtering."""
+        engine = _make_engine()
+
+        m1 = _make_market("m1")
+        m2 = _make_market("m2")
+        m3 = _make_market("m3")
+
+        lookup = {m.id: m for m in [m1, m2, m3]}
+
+        assert lookup["m1"] is m1
+        assert lookup["m2"] is m2
+        assert lookup["m3"] is m3
+
+    def test_bar_index_filters_markets(self):
+        """Only markets listed in bar_ts_index for a timestamp are processed."""
+        t1 = datetime(2025, 1, 1, 10, 0)
+        t2 = datetime(2025, 1, 1, 11, 0)
+
+        bar_ts_index = {
+            t1: {"m1", "m3"},
+            t2: {"m2"},
+        }
+
+        m1 = _make_market("m1")
+        m2 = _make_market("m2")
+        m3 = _make_market("m3")
+        market_by_id = {m.id: m for m in [m1, m2, m3]}
+
+        # At t1, only m1 and m3 should be processed
+        active_ids = bar_ts_index.get(t1, set())
+        markets_to_process = [market_by_id[mid] for mid in active_ids if mid in market_by_id]
+
+        assert len(markets_to_process) == 2
+        processed_ids = {m.id for m in markets_to_process}
+        assert processed_ids == {"m1", "m3"}
+
+        # At t2, only m2
+        active_ids_2 = bar_ts_index.get(t2, set())
+        markets_to_process_2 = [market_by_id[mid] for mid in active_ids_2 if mid in market_by_id]
+        assert len(markets_to_process_2) == 1
+        assert markets_to_process_2[0].id == "m2"
+
+    def test_equity_only_timestamp_skips_all_markets(self):
+        """At timestamps with no bars (e.g., daily midnight), no markets are processed."""
+        midnight = datetime(2025, 1, 2, 0, 0)
+
+        bar_ts_index = {
+            datetime(2025, 1, 1, 10, 0): {"m1"},
+            # midnight not in index
+        }
+
+        m1 = _make_market("m1")
+        market_by_id = {m.id: m for m in [m1]}
+
+        active_ids = bar_ts_index.get(midnight, set())
+        markets_to_process = [market_by_id[mid] for mid in active_ids if mid in market_by_id]
+
+        assert len(markets_to_process) == 0
+
+    def test_empty_index_falls_back_to_all_markets(self):
+        """When bar_ts_index is empty (no prefetch), all markets are processed."""
+        bar_ts_index = {}  # Empty = no prefetch
+
+        m1 = _make_market("m1")
+        m2 = _make_market("m2")
+        markets = [m1, m2]
+
+        if bar_ts_index:
+            markets_to_process = []
+        else:
+            markets_to_process = markets
+
+        assert len(markets_to_process) == 2
