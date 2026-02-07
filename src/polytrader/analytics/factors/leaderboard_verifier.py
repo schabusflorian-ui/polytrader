@@ -134,7 +134,7 @@ class LeaderboardVerifier:
                     FROM trader_market_activity tma
                     JOIN markets m ON tma.market_id = m.id
                     WHERE tma.trader_id = :trader_id
-                      AND tma.last_activity >= :cutoff_date
+                      AND tma.last_trade_timestamp >= :cutoff_date
                       AND m.resolved_outcome_id IS NOT NULL
                       AND m.resolution_date IS NOT NULL
                 ),
