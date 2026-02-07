@@ -328,6 +328,27 @@ class DataProvider:
             "orderbook_history": orderbook_history,
         }
 
+    def get_prefetched_bar_timestamps(self) -> list[datetime]:
+        """Return sorted, deduplicated list of all bar timestamps in the prefetch cache.
+
+        Used by the BacktestEngine to build an event-driven timeline:
+        instead of stepping through every minute/hour, the engine only
+        visits timestamps where at least one market has new data.
+
+        Returns:
+            Sorted list of unique timestamps.  Empty if nothing is prefetched.
+        """
+        if not self._prefetched:
+            return []
+
+        ts_set: set[datetime] = set()
+        for market_bars in self._prefetch_ohlcv.values():
+            for outcome_bars in market_bars.values():
+                for bar in outcome_bars:
+                    ts_set.add(bar.timestamp)
+
+        return sorted(ts_set)
+
     def clear_prefetch(self) -> None:
         """Clear all prefetched data to free memory."""
         self._prefetched = False

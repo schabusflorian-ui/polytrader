@@ -71,6 +71,7 @@ class BacktestConfig:
     timeframe: Timeframe = Timeframe.HOUR_1  # Default timeframe for OHLCV data (most common in DB)
     kelly_config: Optional[KellyConfig] = None  # Kelly bet sizing configuration
     use_entry_timing_optimizer: bool = False  # Agent 08: gate orders by ENTER/WAIT/SKIP
+    use_event_driven_stepping: bool = True  # Skip empty timesteps; only visit bar / resolution / daily timestamps
 
 
 class BacktestEngine:
@@ -292,7 +293,6 @@ class BacktestEngine:
                 strategy.reset_state()
 
         # Simulate time progression
-        current_time = start_date
         timestep = timedelta(minutes=self.config.timestep_minutes)
 
         # Agent 08: one timing optimizer per backtest when enabled
@@ -303,7 +303,7 @@ class BacktestEngine:
             )
             entry_timing_optimizer = EntryTimingOptimizer()
 
-        while current_time <= end_date:
+        for current_time in self._generate_timeline(markets, start_date, end_date, timestep):
             # Record equity at this timestep
             equity_curve.append((current_time, account_equity))
 
@@ -642,9 +642,6 @@ class BacktestEngine:
                             pnl=str(resolution_pnl_delta),
                         )
 
-            # Advance time
-            current_time += timestep
-
         # Calculate final metrics
         final_equity = cash + self._calculate_final_positions_value(positions)
 
@@ -671,6 +668,101 @@ class BacktestEngine:
         )
 
         return result
+
+    # ------------------------------------------------------------------
+    # Event-driven timeline helpers
+    # ------------------------------------------------------------------
+
+    def _build_event_timeline(
+        self,
+        markets: list[Market],
+        start_date: datetime,
+        end_date: datetime,
+    ) -> list[datetime]:
+        """Build a sorted timeline of timestamps where something interesting happens.
+
+        Combines:
+        1. Every unique OHLCV bar timestamp from the prefetch cache
+        2. Market resolution dates (so resolutions fire at the correct time)
+        3. Daily midnight timestamps (for consistent equity-curve sampling,
+           which the Sharpe-ratio calculation relies on)
+
+        Returns:
+            Sorted, deduplicated list of timestamps in [start_date, end_date].
+        """
+        ts_set: set[datetime] = set()
+
+        # 1. Bar timestamps from prefetch
+        bar_timestamps = self.data_provider.get_prefetched_bar_timestamps()
+        ts_set.update(bar_timestamps)
+
+        # 2. Market resolution dates
+        for market in markets:
+            if (
+                market.resolution_date
+                and start_date <= market.resolution_date <= end_date
+            ):
+                ts_set.add(market.resolution_date)
+
+        # 3. Daily midnight timestamps for equity-curve regularity
+        day = start_date.replace(hour=0, minute=0, second=0, microsecond=0)
+        one_day = timedelta(days=1)
+        while day <= end_date:
+            ts_set.add(day)
+            day += one_day
+
+        # Always include the endpoints
+        ts_set.add(start_date)
+        ts_set.add(end_date)
+
+        # Filter to [start_date, end_date] and sort
+        timeline = sorted(t for t in ts_set if start_date <= t <= end_date)
+        return timeline
+
+    def _generate_timeline(
+        self,
+        markets: list[Market],
+        start_date: datetime,
+        end_date: datetime,
+        timestep: timedelta,
+    ):
+        """Yield timestamps for the main backtest loop.
+
+        When event-driven stepping is enabled AND prefetched data exists,
+        yields only the timestamps where bar data, resolutions, or daily
+        equity samples occur.  Otherwise falls back to the original
+        fixed-step approach (same behavior as before this optimization).
+
+        Yields:
+            datetime timestamps in chronological order.
+        """
+        if (
+            self.config.use_event_driven_stepping
+            and self.data_provider._prefetched
+        ):
+            timeline = self._build_event_timeline(markets, start_date, end_date)
+
+            # Compute what the fixed-step count would have been for logging
+            fixed_step_count = int(
+                (end_date - start_date).total_seconds()
+                / max(1, timestep.total_seconds())
+            ) + 1
+
+            logger.info(
+                "event_driven_timeline_built",
+                event_timestamps=len(timeline),
+                fixed_step_equivalent=fixed_step_count,
+                compression_ratio=round(
+                    fixed_step_count / max(1, len(timeline)), 1
+                ),
+            )
+
+            yield from timeline
+        else:
+            current = start_date
+            while current <= end_date:
+                yield current
+                current += timestep
 
     def _build_market_data(
         self,
