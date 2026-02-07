@@ -142,21 +142,39 @@ class OrderbookAnalyzer:
         if self.streaming_service:
             self.streaming_service.register_trade_handler(self._on_trade_execution)
 
-    def analyze_order_book(self, market_id: str, outcome_id: str) -> Optional[OrderbookSignals]:
+    def analyze_order_book(
+        self,
+        market_id: str,
+        outcome_id: str,
+        snapshot_override: Optional[OrderbookSnapshot] = None
+    ) -> Optional[OrderbookSignals]:
         """Calculate comprehensive microstructure features.
 
         Args:
             market_id: Market ID.
             outcome_id: Outcome ID.
+            snapshot_override: Optional point-in-time snapshot for backtesting.
+                When provided, this snapshot is used instead of loading latest from DB.
+                CRITICAL for backtest correctness - prevents look-ahead bias.
 
         Returns:
             OrderbookSignals with all calculated metrics, or None if insufficient data.
         """
-        # Get latest snapshot
-        snapshot = self._get_latest_snapshot(market_id, outcome_id)
-        if not snapshot:
-            logger.warning("no_orderbook_snapshot", market_id=market_id, outcome_id=outcome_id)
-            return None
+        # Use override (backtest) or get latest snapshot (live)
+        if snapshot_override is not None:
+            snapshot = snapshot_override
+            logger.debug(
+                "using_backtest_orderbook_snapshot_override",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                snapshot_timestamp=snapshot.timestamp.isoformat() if snapshot.timestamp else None,
+            )
+        else:
+            # Get latest snapshot from DB
+            snapshot = self._get_latest_snapshot(market_id, outcome_id)
+            if not snapshot:
+                logger.warning("no_orderbook_snapshot", market_id=market_id, outcome_id=outcome_id)
+                return None
 
         # Calculate spread analysis
         spread_pct = self._calculate_spread_pct(snapshot)

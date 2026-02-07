@@ -404,10 +404,14 @@ class BacktestEngine:
 
                 # Generate signals
                 funnel.strategy_calls += 1
+                # Generate signals with point-in-time data (FIX: Phase 1 PRIMARY BLOCKER)
+                # Pass market_data_override to prevent signal engine from loading latest DB data
+                # This ensures strategies see ONLY historical data up to current_time (no look-ahead bias)
                 strategy_results = signal_engine.generate_signals_sync(
                     markets=[market],
                     strategies=strategies,
                     context=context,
+                    market_data_override={market.id: market_data},  # Point-in-time data for this market
                 )
 
                 # Count raw signals

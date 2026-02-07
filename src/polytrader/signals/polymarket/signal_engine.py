@@ -170,14 +170,18 @@ class SignalEngine:
         markets: list[Market],
         strategies: list[BaseStrategy],
         context: StrategyContext,
+        market_data_override: Optional[dict[str, MarketData]] = None,
     ) -> list[StrategyResult]:
         """Synchronous version for backtesting.
-        
+
         Args:
             markets: List of markets to analyze.
             strategies: List of strategies to run.
             context: Strategy context.
-        
+            market_data_override: Optional dict of {market_id: MarketData} for backtesting.
+                When provided, this point-in-time data is used instead of loading from DB.
+                CRITICAL for backtest correctness - prevents look-ahead bias.
+
         Returns:
             List of strategy results.
         """
@@ -190,13 +194,27 @@ class SignalEngine:
             )
             
             results = []
-            
+
+            # Get market_data override for this market (if provided)
+            override_data_for_market = None
+
             for market in markets:
+                # Extract override for this specific market (backtest provides point-in-time data)
+                if market_data_override and market.id in market_data_override:
+                    override_data_for_market = market_data_override[market.id]
+                else:
+                    override_data_for_market = None
+
                 with self.latency_tracker.measure_component("market_analysis", metadata={"market_id": market.id}):
                     for strategy in strategies:
                         try:
                             with self.latency_tracker.measure_component("strategy_analysis", metadata={"strategy": strategy.name}):
-                                result = self._generate_signal_sync(market, strategy, context)
+                                result = self._generate_signal_sync(
+                                    market,
+                                    strategy,
+                                    context,
+                                    market_data_override=override_data_for_market
+                                )
                                 if result:
                                     results.append(result)
                         except Exception as e:
@@ -256,22 +274,36 @@ class SignalEngine:
         market: Market,
         strategy: BaseStrategy,
         context: StrategyContext,
+        market_data_override: Optional[MarketData] = None,
     ) -> Optional[StrategyResult]:
         """Generate signal synchronously.
-        
+
         Args:
             market: Market to analyze.
             strategy: Strategy to run.
             context: Strategy context.
-        
+            market_data_override: Optional point-in-time MarketData for backtesting.
+                When provided, this data is used instead of loading from DB (prevents look-ahead bias).
+
         Returns:
             Strategy result or None if failed.
         """
         start_time = time.time()
-        
+
         try:
-            # Get or load market data (latency tracked by caller)
-            market_data = self._get_market_data(market)
+            # Use override (backtest) or load from DB (live)
+            if market_data_override is not None:
+                market_data = market_data_override
+                logger.debug(
+                    "using_backtest_market_data_override",
+                    market_id=market.id,
+                    outcomes_count=len(market_data.all_outcomes) if market_data.all_outcomes else 0,
+                    has_ohlcv=(market_data.ohlcv is not None and len(market_data.ohlcv) > 0),
+                    has_orderbook=market_data.orderbook is not None,
+                )
+            else:
+                # Get or load market data from DB (latency tracked by caller)
+                market_data = self._get_market_data(market)
             
             # Enrich context with factor scores if available
             enriched_context = self._enrich_context(market, market_data, context)

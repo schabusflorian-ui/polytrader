@@ -144,20 +144,26 @@ class ImbalanceReversionStrategy(BaseStrategy):
         market_id: str,
         outcome_id: str,
         ohlcv_bars: Optional[list] = None,
+        snapshot_override: Optional["OrderbookSnapshot"] = None,
     ) -> tuple[Optional[OrderbookSignals], bool]:
         """Get orderbook signals with OHLCV proxy fallback.
-        
+
         Args:
             market_id: Market ID.
             outcome_id: Outcome ID.
             ohlcv_bars: OHLCV bars for proxy (required if using proxy).
-            
+            snapshot_override: Optional point-in-time snapshot for backtesting.
+
         Returns:
             (orderbook_signals, is_proxy) tuple.
         """
-        # Try real orderbook first
+        # Try real orderbook first (with backtest snapshot override if provided)
         try:
-            ob_signals = self.orderbook_analyzer.analyze_order_book(market_id, outcome_id)
+            ob_signals = self.orderbook_analyzer.analyze_order_book(
+                market_id,
+                outcome_id,
+                snapshot_override=snapshot_override  # Point-in-time snapshot for backtest
+            )
             if ob_signals:
                 return ob_signals, False
         except Exception as e:
@@ -243,7 +249,10 @@ class ImbalanceReversionStrategy(BaseStrategy):
             # Get comprehensive microstructure analysis (with OHLCV fallback)
             ohlcv_bars = market_data.ohlcv_data if hasattr(market_data, 'ohlcv_data') else None
             ob_signals, is_proxy = self._get_orderbook_signals_with_fallback(
-                market_id, outcome_id, ohlcv_bars
+                market_id,
+                outcome_id,
+                ohlcv_bars,
+                snapshot_override=market_data.orderbook_snapshot  # Point-in-time snapshot for backtest
             )
             
             if not ob_signals:
@@ -657,8 +666,12 @@ class InformedFlowFollowingStrategy(BaseStrategy):
             outcome_id = outcome.id
             key = (market_id, outcome_id)
             
-            # Get microstructure analysis
-            ob_signals = self.orderbook_analyzer.analyze_order_book(market_id, outcome_id)
+            # Get microstructure analysis (pass snapshot from market_data for backtest correctness)
+            ob_signals = self.orderbook_analyzer.analyze_order_book(
+                market_id,
+                outcome_id,
+                snapshot_override=market_data.orderbook_snapshot  # Point-in-time snapshot for backtest
+            )
             if not ob_signals:
                 return StrategyResult(
                     strategy_name=self.name,
