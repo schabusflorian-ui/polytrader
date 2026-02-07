@@ -409,14 +409,34 @@ class Simulator:
                 market_impact = self._calculate_market_impact(order, orderbook_snapshot, fill_price)
                 market_impact_bps = float(market_impact / fill_price * 10000) if fill_price > 0 else 0
                 slippage += market_impact
-            
+
             fill_price = fill_price + slippage
 
         # Ensure fill price is within valid range [0, 1] for Polymarket
         if fill_price < Decimal("0"):
+            logger.warning(
+                "fill_price_clamped_below_zero",
+                market_id=order.market_id,
+                original_price=str(fill_price),
+                slippage=str(slippage),
+            )
             fill_price = Decimal("0")
         elif fill_price > Decimal("1"):
+            logger.warning(
+                "fill_price_clamped_above_one",
+                market_id=order.market_id,
+                original_price=str(fill_price),
+                slippage=str(slippage),
+            )
             fill_price = Decimal("1")
+
+        # A fill price of exactly 0 is not a valid trade (Trade.price requires gt=0)
+        if fill_price <= Decimal("0"):
+            logger.warning(
+                "fill_price_zero_after_clamp",
+                market_id=order.market_id,
+            )
+            return FillResult()
 
         # Check available liquidity
         available_liquidity = self._get_available_liquidity(
@@ -522,9 +542,29 @@ class Simulator:
 
         # Ensure fill price is within valid range [0, 1] for Polymarket
         if fill_price < Decimal("0"):
+            logger.warning(
+                "limit_fill_price_clamped_below_zero",
+                market_id=order.market_id,
+                original_price=str(fill_price),
+                slippage=str(slippage),
+            )
             fill_price = Decimal("0")
         elif fill_price > Decimal("1"):
+            logger.warning(
+                "limit_fill_price_clamped_above_one",
+                market_id=order.market_id,
+                original_price=str(fill_price),
+                slippage=str(slippage),
+            )
             fill_price = Decimal("1")
+
+        # A fill price of exactly 0 is not a valid trade (Trade.price requires gt=0)
+        if fill_price <= Decimal("0"):
+            logger.warning(
+                "limit_fill_price_zero_after_clamp",
+                market_id=order.market_id,
+            )
+            return FillResult()
 
         # Check available liquidity
         available_liquidity = self._get_available_liquidity(

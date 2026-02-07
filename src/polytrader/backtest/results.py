@@ -230,6 +230,12 @@ class SignalFunnelTracer:
     # Execution
     fills_executed: int = 0
     fills_rejected_cash: int = 0
+    fills_failed_no_trade: int = 0  # simulator returned FillResult with trade=None
+    fills_partial: int = 0  # simulator returned partial fill
+
+    # Order-level warnings
+    orders_zero_after_rounding: int = 0  # circuit breaker rounded quantity to zero
+    entry_price_defaulted: int = 0  # entry price fell back to 0.5 (missing data)
 
     # Proxy usage
     proxy_orderbook_activations: int = 0
@@ -258,6 +264,10 @@ class SignalFunnelTracer:
             orders_rejected=self.orders_rejected_pipeline,
             fills_executed=self.fills_executed,
             fills_rejected_cash=self.fills_rejected_cash,
+            fills_failed_no_trade=self.fills_failed_no_trade,
+            fills_partial=self.fills_partial,
+            orders_zero_after_rounding=self.orders_zero_after_rounding,
+            entry_price_defaulted=self.entry_price_defaulted,
             proxy_orderbook_activations=self.proxy_orderbook_activations,
             min_confidence_used=self.min_confidence_used,
         )
@@ -272,6 +282,10 @@ class SignalFunnelTracer:
             "after_aggregation": self.signals_after_aggregation,
             "orders_created": self.orders_created,
             "fills_executed": self.fills_executed,
+            "fills_failed_no_trade": self.fills_failed_no_trade,
+            "fills_partial": self.fills_partial,
+            "orders_zero_after_rounding": self.orders_zero_after_rounding,
+            "entry_price_defaulted": self.entry_price_defaulted,
             "proxy_orderbook_activations": self.proxy_orderbook_activations,
             "min_confidence_used": self.min_confidence_used,
             "biggest_drop": self._biggest_drop(),

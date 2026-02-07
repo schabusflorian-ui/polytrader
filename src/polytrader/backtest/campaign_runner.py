@@ -126,6 +126,7 @@ class CampaignConfig:
 
     # Signal thresholds
     min_confidence: float = 0.5  # Minimum aggregated confidence to act on a signal (0-1)
+    direction_threshold: float = 0.1  # Minimum |avg_direction| to classify LONG/SHORT in aggregator
 
     # Affinity matrix
     update_affinity_matrix: bool = True
@@ -529,6 +530,7 @@ class CampaignRunner:
             backtest_config = BacktestConfig(
                 timeframe=self.config.stage_2_timeframe,
                 min_confidence=self.config.min_confidence,
+                direction_threshold=self.config.direction_threshold,
             )
             engine = BacktestEngine(
                 database=self.database, config=backtest_config
@@ -708,6 +710,7 @@ class CampaignRunner:
         backtest_config = BacktestConfig(
             timeframe=timeframe,
             min_confidence=self.config.min_confidence,
+            direction_threshold=self.config.direction_threshold,
             # Use hourly timesteps for Stage 2 (not minute-level)
             timestep_minutes=60 if timeframe == Timeframe.HOUR_1 else 1,
         )
@@ -799,6 +802,7 @@ class CampaignRunner:
 
         backtest_config = BacktestConfig(
             timeframe=timeframe,
+            direction_threshold=self.config.direction_threshold,
             timestep_minutes=60 if timeframe == Timeframe.HOUR_1 else 1,
         )
 
@@ -1170,6 +1174,7 @@ class CampaignRunner:
             backtest_config = BacktestConfig(
                 timeframe=Timeframe.HOUR_1,
                 min_confidence=min_conf,
+                direction_threshold=self.config.direction_threshold,
                 timestep_minutes=60,
             )
             engine = BacktestEngine(
