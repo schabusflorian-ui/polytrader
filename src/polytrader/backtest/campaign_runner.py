@@ -127,6 +127,7 @@ class CampaignConfig:
     # Affinity matrix
     update_affinity_matrix: bool = True
     save_affinity_after_each_stage: bool = True
+    use_affinity_weights: bool = True  # Use affinity-driven signal weights in backtests
 
 
 @dataclass
@@ -710,6 +711,15 @@ class CampaignRunner:
             database=self.database, config=backtest_config
         )
 
+        # Attach affinity weight provider so the engine uses learned weights
+        if self.config.use_affinity_weights and self.affinity_matrix._entries:
+            from polytrader.backtest.affinity_weight_provider import (
+                AffinityWeightProvider,
+            )
+            engine.affinity_weight_provider = AffinityWeightProvider(
+                self.affinity_matrix
+            )
+
         strategies = self._load_strategies(strategy_name)
         if not strategies:
             return None
@@ -790,6 +800,15 @@ class CampaignRunner:
         engine = BacktestEngine(
             database=self.database, config=backtest_config
         )
+
+        # Attach affinity weight provider so the engine uses learned weights
+        if self.config.use_affinity_weights and self.affinity_matrix._entries:
+            from polytrader.backtest.affinity_weight_provider import (
+                AffinityWeightProvider,
+            )
+            engine.affinity_weight_provider = AffinityWeightProvider(
+                self.affinity_matrix
+            )
 
         strategies = self._load_strategies(strategy_name)
         if not strategies:

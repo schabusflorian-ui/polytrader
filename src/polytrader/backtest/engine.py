@@ -106,6 +106,10 @@ class BacktestEngine:
         # Threshold for requiring nested CV
         self.max_params_without_nested_cv = 3
 
+        # Optional affinity-based signal weight provider.
+        # Set by CampaignRunner when affinity data is available.
+        self.affinity_weight_provider = None
+
     def _validate_strategy_parameters(
         self,
         strategies: list[BaseStrategy],
@@ -366,10 +370,17 @@ class BacktestEngine:
                     context=context,
                 )
 
-                # Aggregate signals
+                # Aggregate signals — apply affinity-based weights when available
+                affinity_weights = None
+                if self.affinity_weight_provider:
+                    category = market.category or "unknown"
+                    affinity_weights = self.affinity_weight_provider.get_weights(
+                        category=category,
+                    )
                 aggregated_signals = signal_aggregator.aggregate(
                     strategy_results,
                     min_confidence=0.5,
+                    strategy_weights=affinity_weights,
                 )
 
                 # Record signals
