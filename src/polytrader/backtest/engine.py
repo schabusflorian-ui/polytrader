@@ -83,6 +83,7 @@ class BacktestConfig:
     min_price_levels: int = 3  # Minimum unique price levels (skip flat-price markets)
     timeframe: Timeframe = Timeframe.HOUR_1  # Default timeframe for OHLCV data (most common in DB)
     min_confidence: float = 0.5  # Minimum aggregated confidence to act on a signal (0-1)
+    direction_threshold: float = 0.1  # Minimum |avg_direction| to classify LONG/SHORT (aggregator)
     kelly_config: Optional[KellyConfig] = None  # Kelly bet sizing configuration
     use_entry_timing_optimizer: bool = False  # Agent 08: gate orders by ENTER/WAIT/SKIP
     use_event_driven_stepping: bool = True  # Skip empty timesteps; only visit bar / resolution / daily timestamps
@@ -428,6 +429,7 @@ class BacktestEngine:
                     strategy_results,
                     min_confidence=self.config.min_confidence,
                     strategy_weights=affinity_weights,
+                    direction_threshold=self.config.direction_threshold,
                 )
                 funnel.signals_after_aggregation += len(aggregated_signals)
 
@@ -483,6 +485,7 @@ class BacktestEngine:
 
                     # Get entry price from orderbook or outcome
                     entry_price = Decimal("0.5")
+                    _price_defaulted = False
                     if orderbook:
                         if signal.direction.value > 0:  # LONG
                             entry_price = orderbook.best_ask_price if orderbook.best_ask_price else (outcome.price if outcome.price else Decimal("0.5"))
@@ -490,6 +493,16 @@ class BacktestEngine:
                             entry_price = orderbook.best_bid_price if orderbook.best_bid_price else (outcome.price if outcome.price else Decimal("0.5"))
                     else:
                         entry_price = outcome.price if outcome.price else Decimal("0.5")
+
+                    if entry_price == Decimal("0.5") and not outcome.price:
+                        _price_defaulted = True
+                        funnel.entry_price_defaulted += 1
+                        logger.debug(
+                            "entry_price_defaulted_to_midpoint",
+                            market_id=market.id,
+                            outcome_id=signal.outcome_id,
+                            has_orderbook=orderbook is not None,
+                        )
 
                     # Calculate Kelly fraction if Kelly engine is available
                     kelly_fraction = None
@@ -551,15 +564,8 @@ class BacktestEngine:
                             # Kelly fraction is the recommended size as fraction of account equity
                             if bet_result.recommended_size > 0 and account_equity > 0:
                                 kelly_fraction = bet_result.recommended_size / account_equity
-                                # Circuit breaker: scale down after 3+ consecutive losses on this market
-                                if consecutive_losses_by_market.get(market.id, 0) >= 3:
-                                    kelly_fraction = kelly_fraction * Decimal("0.5")
-                                    logger.debug(
-                                        "circuit_breaker_sizing_reduction",
-                                        market_id=market.id,
-                                        consecutive_losses=consecutive_losses_by_market[market.id],
-                                        kelly_fraction_after=float(kelly_fraction),
-                                    )
+                                # Note: circuit breaker is applied only at order-level (below)
+                                # to avoid double-reduction of position size
                         except Exception as e:
                             logger.debug(
                                 "kelly_fraction_calculation_failed",
@@ -588,7 +594,22 @@ class BacktestEngine:
                             scaled_qty = (order.quantity * Decimal("0.5")).quantize(Decimal("0.01"))
                             if scaled_qty > 0:
                                 order = order.model_copy(update={"quantity": scaled_qty})
-                            # else: keep original order if scaled would be zero (defensive)
+                                logger.debug(
+                                    "circuit_breaker_order_reduction",
+                                    market_id=market.id,
+                                    original_qty=str(order.quantity),
+                                    scaled_qty=str(scaled_qty),
+                                    consecutive_losses=consecutive_losses_by_market[market.id],
+                                )
+                            else:
+                                funnel.orders_zero_after_rounding += 1
+                                logger.debug(
+                                    "circuit_breaker_rounded_to_zero",
+                                    market_id=market.id,
+                                    original_qty=str(order.quantity),
+                                )
+                                # Skip this order entirely — zero quantity is not tradeable
+                                continue
                         orders.append(order)
                         if kelly_fraction is not None:
                             kelly_fractions_map[id(order)] = kelly_fraction
@@ -611,8 +632,22 @@ class BacktestEngine:
                         order, orderbook, order_entry_price
                     )
 
+                    if not fill_result.trade:
+                        funnel.fills_failed_no_trade += 1
+                        logger.debug(
+                            "fill_failed_no_trade",
+                            order_id=order.id,
+                            market_id=order.market_id,
+                            order_type=order.order_type.value if order.order_type else "unknown",
+                        )
+                        continue
+
                     if fill_result.trade:
                         trade = fill_result.trade
+
+                        # Track partial fills
+                        if getattr(fill_result, "is_partial", False):
+                            funnel.fills_partial += 1
 
                         # Calculate gas fee
                         gas_fee = self.config.gas_fee_per_trade if self.config.enable_gas_fees else Decimal("0")

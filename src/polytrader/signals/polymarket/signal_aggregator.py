@@ -85,6 +85,7 @@ class SignalAggregator:
         min_confidence: float = 0.5,
         orderbook_signals: Optional[dict[tuple[str, str], "OrderbookSignals"]] = None,
         strategy_weights: Optional[dict[str, float]] = None,
+        direction_threshold: float = 0.1,
     ) -> list[AggregatedSignal]:
         """Combine multiple strategy signals into final signals.
 
@@ -96,6 +97,8 @@ class SignalAggregator:
                 affinity matrix.  When provided, each strategy's confidence is
                 multiplied by its weight before aggregation.  Strategies not
                 in the dict use a multiplier of 1.0 (no adjustment).
+            direction_threshold: Minimum |avg_direction| to classify as LONG/SHORT.
+                Values below this become NEUTRAL and are dropped. Default 0.1.
 
         Returns:
             List of aggregated signals.
@@ -123,6 +126,7 @@ class SignalAggregator:
             aggregated = self._aggregate_group(
                 market_id, outcome_id, signal_group, min_confidence,
                 strategy_weights=strategy_weights,
+                direction_threshold=direction_threshold,
             )
             
             # Enhance with orderbook signals if available
@@ -155,6 +159,7 @@ class SignalAggregator:
         signal_group: list[tuple[Signal, StrategyResult]],
         min_confidence: float,
         strategy_weights: Optional[dict[str, float]] = None,
+        direction_threshold: float = 0.1,
     ) -> Optional[AggregatedSignal]:
         """Aggregate a group of signals for the same market/outcome.
 
@@ -164,6 +169,7 @@ class SignalAggregator:
             signal_group: List of (signal, result) tuples.
             min_confidence: Minimum confidence threshold.
             strategy_weights: Optional per-strategy weight multipliers.
+            direction_threshold: Minimum |avg_direction| for LONG/SHORT.
 
         Returns:
             Aggregated signal or None if below threshold.
@@ -172,6 +178,7 @@ class SignalAggregator:
             return self._weighted_average(
                 market_id, outcome_id, signal_group, min_confidence,
                 strategy_weights=strategy_weights,
+                direction_threshold=direction_threshold,
             )
         elif self.method == AggregationMethod.MAJORITY_VOTE:
             return self._majority_vote(market_id, outcome_id, signal_group, min_confidence)
@@ -189,6 +196,7 @@ class SignalAggregator:
         signal_group: list[tuple[Signal, StrategyResult]],
         min_confidence: float,
         strategy_weights: Optional[dict[str, float]] = None,
+        direction_threshold: float = 0.1,
     ) -> Optional[AggregatedSignal]:
         """Weighted average aggregation.
 
@@ -200,6 +208,11 @@ class SignalAggregator:
 
         This means strategies with proven edge in the current market
         category/regime contribute more to the aggregated signal.
+
+        Args:
+            direction_threshold: Minimum |avg_direction| to classify as
+                LONG or SHORT.  Lower values allow weaker directional
+                consensus to pass.  Default 0.1.
         """
         if not signal_group:
             return None
@@ -243,9 +256,9 @@ class SignalAggregator:
             return None
         
         # Determine direction
-        if avg_direction > 0.1:
+        if avg_direction > direction_threshold:
             direction = SignalDirection.LONG
-        elif avg_direction < -0.1:
+        elif avg_direction < -direction_threshold:
             direction = SignalDirection.SHORT
         else:
             direction = SignalDirection.NEUTRAL
