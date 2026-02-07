@@ -14,8 +14,8 @@ class TestKellyConfig:
     def test_default_config(self):
         """Test default configuration values."""
         config = KellyConfig()
-        
-        assert config.base_fraction == 0.5
+
+        assert config.base_fraction == 0.35
         assert config.max_bet_fraction == 0.07
         assert config.max_total_exposure == 0.20
         assert config.min_edge_threshold == 0.01

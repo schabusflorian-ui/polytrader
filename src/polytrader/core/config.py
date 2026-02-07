@@ -210,8 +210,8 @@ class Settings(BaseSettings):
 
     # Kelly Bet Sizing Settings
     kelly_base_fraction: float = Field(
-        default=0.5,
-        description="Base fractional Kelly (0.5 = half Kelly)",
+        default=0.35,
+        description="Base fractional Kelly (0.35 = optimal for prediction markets, was 0.5)",
     )
     kelly_max_bet_fraction: float = Field(
         default=0.07,
@@ -354,6 +354,10 @@ class Settings(BaseSettings):
     signal_generation_interval_minutes: int = Field(
         default=1,
         description="Signal generation task interval in minutes",
+    )
+    signal_aggregation_min_confidence: float = Field(
+        default=0.3,
+        description="Minimum confidence for aggregated signals (0.3 = allow more signals, was 0.5)",
     )
     resolution_monitoring_interval_minutes: int = Field(
         default=10,

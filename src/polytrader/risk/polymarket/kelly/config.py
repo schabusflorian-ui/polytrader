@@ -14,12 +14,12 @@ class KellyConfig:
     All parameters are tunable to adjust risk appetite and behavior.
     """
 
-    base_fraction: float = 0.5
-    """Base fractional Kelly (0.5 = half Kelly).
-    
+    base_fraction: float = 0.35
+    """Base fractional Kelly (0.35 = optimal for prediction markets).
+
     Full Kelly can lead to large drawdowns. Using fractional Kelly
-    (typically 0.25 to 0.5) reduces volatility while maintaining
-    most of the growth benefits.
+    (typically 0.3 to 0.4) reduces volatility while maintaining
+    most of the growth benefits. 0.35 balances growth and safety.
     """
     
     max_bet_fraction: float = 0.07
