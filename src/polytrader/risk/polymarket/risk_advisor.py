@@ -324,7 +324,7 @@ class RiskAdvisor:
         if time_to_close is None:
             return 0.0
 
-        hours_to_close = time_to_close.total_seconds() / 3600
+        hours_to_close = time_to_close / 3600  # time_to_close is already seconds (float)
         min_hours = policy.min_time_to_resolution.total_seconds() / 3600
 
         if hours_to_close < min_hours:

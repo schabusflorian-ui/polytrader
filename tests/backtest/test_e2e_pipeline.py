@@ -59,7 +59,7 @@ def _create_sqlite_tables(db: Database) -> None:
 
     # Only create tables we actually need (avoids issues with unrelated models)
     needed_tables = [
-        "markets", "outcomes", "ohlcv_bars", "orderbook_snapshots",
+        "markets", "outcomes", "ohlcv_bars", "orderbook_snapshots", "positions",
     ]
     tables_to_create = [
         Base.metadata.tables[t]
@@ -321,6 +321,11 @@ class TestE2EBacktestPipeline:
         assert funnel.markets_evaluated > 0
         # The funnel forms a non-increasing sequence
         assert funnel.markets_evaluated >= funnel.markets_with_data
+        # Signals must actually be generated and flow through to orders/fills
+        assert funnel.raw_signals_generated > 0, "No raw signals generated — strategy is not firing"
+        assert funnel.orders_created > 0, "No orders created — signal-to-order pipeline is broken"
+        assert funnel.fills_executed > 0, "No fills executed — simulator is not filling orders"
+        assert result.total_trades > 0, "No trades recorded despite fills"
 
     def test_funnel_summary_dict(self, e2e_engine):
         """summary_dict() should contain all expected keys."""
@@ -728,8 +733,10 @@ class TestE2EMultiAgentPipeline:
         funnel = result.signal_funnel
         assert funnel is not None
         assert funnel.strategy_calls > 0
-        # Agent 01 should generate at least some raw signals
-        assert funnel.raw_signals_generated >= 0  # May be 0 if thresholds don't match
+        assert funnel.raw_signals_generated > 0, "Agent 01 produced zero raw signals"
+        assert funnel.orders_created > 0, "Agent 01 signals did not produce orders"
+        assert funnel.fills_executed > 0, "Agent 01 orders were not filled"
+        assert result.total_trades > 0, "Agent 01 produced no trades"
 
     def test_agent09_generates_signals(self, e2e_engine):
         """Agent 09 should produce raw signals on trending data."""
@@ -745,7 +752,10 @@ class TestE2EMultiAgentPipeline:
         funnel = result.signal_funnel
         assert funnel is not None
         assert funnel.strategy_calls > 0
-        assert funnel.raw_signals_generated >= 0
+        assert funnel.raw_signals_generated > 0, "Agent 09 produced zero raw signals"
+        assert funnel.orders_created > 0, "Agent 09 signals did not produce orders"
+        assert funnel.fills_executed > 0, "Agent 09 orders were not filled"
+        assert result.total_trades > 0, "Agent 09 produced no trades"
 
     def test_two_agents_combined(self, e2e_engine):
         """Agent 01 + Agent 09 should work together through aggregation."""
@@ -764,6 +774,9 @@ class TestE2EMultiAgentPipeline:
         assert funnel is not None
         # With 2 strategies, more strategy calls expected
         assert funnel.strategy_calls > 0
+        assert funnel.raw_signals_generated > 0, "Two agents combined produced zero signals"
+        assert funnel.orders_created > 0, "Combined agents did not produce orders"
+        assert result.total_trades > 0, "Combined agents produced no trades"
 
     def test_three_strategies_mixed(self, e2e_engine):
         """Agent 01 + Agent 09 + TrendFollowing should all contribute."""
@@ -841,6 +854,14 @@ class TestE2EMultiAgentPipeline:
         assert summary["timestamps_visited"] > 0
         assert summary["markets_evaluated"] > 0
         assert summary["markets_evaluated"] >= summary["markets_with_data"]
+
+        # Hard assertions: signals must flow all the way through to trades
+        assert summary["raw_signals"] > 0, "No raw signals from 3 strategies"
+        assert summary["after_aggregation"] > 0, "Aggregation dropped all signals"
+        assert summary["orders_created"] > 0, "No orders created from aggregated signals"
+        assert summary["fills_executed"] > 0, "No fills executed from orders"
+        assert result.total_trades > 0, "No trades despite fills"
+        assert result.final_equity != result.initial_capital, "Equity unchanged — trades had no effect"
 
         # Log the funnel for debugging
         print(f"\n--- Multi-Agent Signal Funnel ---")
