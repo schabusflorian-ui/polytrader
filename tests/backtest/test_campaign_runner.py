@@ -10,12 +10,16 @@ from decimal import Decimal
 
 import pytest
 
+from unittest.mock import MagicMock
+
+from polytrader.backtest.affinity_matrix import AffinityMatrix
 from polytrader.backtest.campaign_runner import (
     CampaignConfig,
     CampaignReport,
     CampaignRunner,
     StageResult,
 )
+from polytrader.backtest.data_provider import DataProvider
 from polytrader.backtest.universe_screener import (
     ScreeningConfig,
     ScreeningTier,
@@ -23,6 +27,7 @@ from polytrader.backtest.universe_screener import (
     MarketScreeningResult,
 )
 from polytrader.backtest.results import BacktestResult
+from polytrader.core.models_polymarket import Market
 
 
 class TestCampaignConfig:
@@ -193,3 +198,206 @@ class TestCampaignRunnerHelpers:
         }
         names = runner._resolve_strategy_names(screening)
         assert set(names) == {"momentum", "value"}
+
+
+class TestRegimeDetectionIntegration:
+    """Tests for regime detection wiring in CampaignRunner."""
+
+    def _make_runner(self) -> CampaignRunner:
+        """Create a CampaignRunner without a real database."""
+        runner = CampaignRunner.__new__(CampaignRunner)
+        runner.config = CampaignConfig()
+        # Bypass AffinityMatrix.__init__ which calls get_database()
+        matrix = AffinityMatrix.__new__(AffinityMatrix)
+        matrix.database = None
+        matrix._entries = {}
+        runner.affinity_matrix = matrix
+        runner._market_categories = {}
+        runner._market_regimes = {}
+        from polytrader.backtest.regime_detector import RegimeDetector
+        runner._regime_detector = RegimeDetector()
+        return runner
+
+    def _make_market(self, market_id: str, category: str = "crypto") -> Market:
+        return Market(
+            id=market_id,
+            slug=f"slug-{market_id}",
+            question=f"Q-{market_id}?",
+            description="",
+            category=category,
+            status="open",
+            market_type="binary",
+        )
+
+    def test_classify_market_regimes_no_prefetch(self):
+        """If data provider is not prefetched, no regimes are classified."""
+        runner = self._make_runner()
+        dp = DataProvider.__new__(DataProvider)
+        dp._prefetched = False
+        dp._prefetch_ohlcv = {}
+
+        runner._classify_market_regimes(dp, [self._make_market("m1")])
+        assert "m1" not in runner._market_regimes
+
+    def test_classify_market_regimes_insufficient_bars(self):
+        """Markets with < 20 bars get regime='all'."""
+        runner = self._make_runner()
+        dp = DataProvider.__new__(DataProvider)
+        dp._prefetched = True
+        # Only 5 bars — not enough
+        dp._prefetch_ohlcv = {
+            "m1": {
+                "o1": [
+                    MagicMock(
+                        timestamp=datetime(2025, 1, 1, i, 0),
+                        open=0.5, high=0.6, low=0.4, close=0.5, volume=100.0,
+                    )
+                    for i in range(5)
+                ]
+            }
+        }
+
+        runner._classify_market_regimes(dp, [self._make_market("m1")])
+        assert runner._market_regimes["m1"] == "all"
+
+    def test_classify_market_regimes_with_data(self):
+        """Markets with enough OHLCV data get a real regime classification."""
+        import numpy as np
+        runner = self._make_runner()
+        dp = DataProvider.__new__(DataProvider)
+        dp._prefetched = True
+
+        # Generate 100 bars with trending data
+        np.random.seed(42)
+        bars = []
+        price = 0.5
+        for i in range(100):
+            price += 0.005 + np.random.normal(0, 0.001)
+            bars.append(
+                MagicMock(
+                    timestamp=datetime(2025, 1, 1) + timedelta(hours=i),
+                    open=price - 0.01,
+                    high=price + 0.01,
+                    low=price - 0.02,
+                    close=price,
+                    volume=1000.0,
+                )
+            )
+        dp._prefetch_ohlcv = {"m1": {"o1": bars}}
+
+        runner._classify_market_regimes(dp, [self._make_market("m1")])
+
+        assert "m1" in runner._market_regimes
+        assert runner._market_regimes["m1"] != "all"  # Should be classified
+
+    def test_classify_skips_already_classified(self):
+        """Markets already in the cache are not re-classified."""
+        runner = self._make_runner()
+        runner._market_regimes["m1"] = "volatile"
+
+        dp = DataProvider.__new__(DataProvider)
+        dp._prefetched = True
+        dp._prefetch_ohlcv = {"m1": {"o1": []}}
+
+        runner._classify_market_regimes(dp, [self._make_market("m1")])
+        assert runner._market_regimes["m1"] == "volatile"  # Unchanged
+
+    def test_update_affinity_uses_regime(self):
+        """Affinity matrix updates use the cached regime, not 'all'."""
+        runner = self._make_runner()
+        runner._market_categories = {
+            "m1": "crypto",
+            "m2": "politics",
+        }
+        runner._market_regimes = {
+            "m1": "trending_up",
+            "m2": "high_volatility",
+        }
+
+        bt_result = BacktestResult(
+            initial_capital=Decimal("10000"),
+            final_equity=Decimal("11000"),
+            total_return=Decimal("1000"),
+            total_return_pct=10.0,
+            sharpe_ratio=1.2,
+            sortino_ratio=1.5,
+            max_drawdown=Decimal("500"),
+            max_drawdown_pct=5.0,
+            total_trades=50,
+            winning_trades=30,
+            losing_trades=20,
+            win_rate=0.6,
+            total_pnl=Decimal("1000"),
+            realized_pnl=Decimal("1000"),
+            unrealized_pnl=Decimal("0"),
+            total_fees=Decimal("50"),
+            total_gas_fees=Decimal("5"),
+            profit_factor=1.5,
+            average_win=Decimal("100"),
+            average_loss=Decimal("50"),
+            start_date=datetime(2025, 1, 1),
+            end_date=datetime(2025, 12, 31),
+        )
+
+        stage_result = StageResult(
+            stage=2,
+            strategy_name="momentum",
+            markets_tested=2,
+            markets_passed=2,
+            market_results={"m1": bt_result, "m2": bt_result},
+        )
+
+        runner._update_affinity_from_stage("momentum", stage_result)
+
+        # Check that affinity matrix has regime-specific entries
+        entries = runner.affinity_matrix._entries
+        assert ("momentum", "crypto", "trending_up") in entries
+        assert ("momentum", "politics", "high_volatility") in entries
+        # The old hardcoded "all" should not be present
+        assert ("momentum", "crypto", "all") not in entries
+        assert ("momentum", "politics", "all") not in entries
+
+    def test_update_affinity_fallback_no_regime(self):
+        """Markets without a cached regime use 'all' as fallback."""
+        runner = self._make_runner()
+        runner._market_categories = {"m1": "crypto"}
+        runner._market_regimes = {}  # No regime cached
+
+        bt_result = BacktestResult(
+            initial_capital=Decimal("10000"),
+            final_equity=Decimal("11000"),
+            total_return=Decimal("1000"),
+            total_return_pct=10.0,
+            sharpe_ratio=1.0,
+            sortino_ratio=1.2,
+            max_drawdown=Decimal("500"),
+            max_drawdown_pct=5.0,
+            total_trades=20,
+            winning_trades=11,
+            losing_trades=9,
+            win_rate=0.55,
+            total_pnl=Decimal("1000"),
+            realized_pnl=Decimal("1000"),
+            unrealized_pnl=Decimal("0"),
+            total_fees=Decimal("20"),
+            total_gas_fees=Decimal("2"),
+            profit_factor=1.2,
+            average_win=Decimal("100"),
+            average_loss=Decimal("80"),
+            start_date=datetime(2025, 1, 1),
+            end_date=datetime(2025, 12, 31),
+        )
+
+        stage_result = StageResult(
+            stage=2,
+            strategy_name="value",
+            markets_tested=1,
+            markets_passed=1,
+            market_results={"m1": bt_result},
+        )
+
+        runner._update_affinity_from_stage("value", stage_result)
+
+        entries = runner.affinity_matrix._entries
+        # Falls back to "all" since no regime was cached
+        assert ("value", "crypto", "all") in entries
