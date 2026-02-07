@@ -124,6 +124,9 @@ class CampaignConfig:
     # Strategies to process (None = all registered)
     strategy_names: Optional[list[str]] = None
 
+    # Signal thresholds
+    min_confidence: float = 0.5  # Minimum aggregated confidence to act on a signal (0-1)
+
     # Affinity matrix
     update_affinity_matrix: bool = True
     save_affinity_after_each_stage: bool = True
@@ -525,6 +528,7 @@ class CampaignRunner:
 
             backtest_config = BacktestConfig(
                 timeframe=self.config.stage_2_timeframe,
+                min_confidence=self.config.min_confidence,
             )
             engine = BacktestEngine(
                 database=self.database, config=backtest_config
@@ -703,6 +707,7 @@ class CampaignRunner:
 
         backtest_config = BacktestConfig(
             timeframe=timeframe,
+            min_confidence=self.config.min_confidence,
             # Use hourly timesteps for Stage 2 (not minute-level)
             timestep_minutes=60 if timeframe == Timeframe.HOUR_1 else 1,
         )

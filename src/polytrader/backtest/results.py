@@ -234,6 +234,9 @@ class SignalFunnelTracer:
     # Proxy usage
     proxy_orderbook_activations: int = 0
 
+    # Config snapshot (logged for diagnostics)
+    min_confidence_used: float = 0.5
+
     def log_summary(self, logger) -> None:
         """Log a structured funnel summary at info level."""
         logger.info(
@@ -256,6 +259,7 @@ class SignalFunnelTracer:
             fills_executed=self.fills_executed,
             fills_rejected_cash=self.fills_rejected_cash,
             proxy_orderbook_activations=self.proxy_orderbook_activations,
+            min_confidence_used=self.min_confidence_used,
         )
 
     def summary_dict(self) -> dict:
@@ -269,6 +273,7 @@ class SignalFunnelTracer:
             "orders_created": self.orders_created,
             "fills_executed": self.fills_executed,
             "proxy_orderbook_activations": self.proxy_orderbook_activations,
+            "min_confidence_used": self.min_confidence_used,
             "biggest_drop": self._biggest_drop(),
         }
 

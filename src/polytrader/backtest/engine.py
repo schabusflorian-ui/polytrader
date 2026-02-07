@@ -82,6 +82,7 @@ class BacktestConfig:
     min_liquidity: Decimal = Decimal("100")  # Minimum liquidity for trading
     min_price_levels: int = 3  # Minimum unique price levels (skip flat-price markets)
     timeframe: Timeframe = Timeframe.HOUR_1  # Default timeframe for OHLCV data (most common in DB)
+    min_confidence: float = 0.5  # Minimum aggregated confidence to act on a signal (0-1)
     kelly_config: Optional[KellyConfig] = None  # Kelly bet sizing configuration
     use_entry_timing_optimizer: bool = False  # Agent 08: gate orders by ENTER/WAIT/SKIP
     use_event_driven_stepping: bool = True  # Skip empty timesteps; only visit bar / resolution / daily timestamps
@@ -309,6 +310,7 @@ class BacktestEngine:
 
         # Signal funnel tracer — always-on, negligible overhead
         funnel = SignalFunnelTracer()
+        funnel.min_confidence_used = self.config.min_confidence
 
         # OHLCV orderbook proxy: derive orderbook-like data from OHLCV bars
         # when real orderbook snapshots are unavailable (common in backtests).
@@ -424,7 +426,7 @@ class BacktestEngine:
                     )
                 aggregated_signals = signal_aggregator.aggregate(
                     strategy_results,
-                    min_confidence=0.5,
+                    min_confidence=self.config.min_confidence,
                     strategy_weights=affinity_weights,
                 )
                 funnel.signals_after_aggregation += len(aggregated_signals)
