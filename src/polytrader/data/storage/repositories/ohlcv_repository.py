@@ -75,27 +75,38 @@ class OHLCVBarRepository:
         try:
             from polytrader.data.metrics.calculator import MarketMetricsCalculator
             from polytrader.data.storage.repositories.metrics_repository import MarketMetricsRepository
-            
-            calculator = MarketMetricsCalculator(self.session)
-            metrics_repo = MarketMetricsRepository(self.session)
-            
-            # Calculate basic market metrics
-            metrics = calculator.calculate_all_metrics(
-                market_id=bar.market_id,
-                outcome_id=bar.outcome_id,
-                timeframe=bar.timeframe
-            )
-            
-            # Save metrics
-            metrics_repo.create(metrics)
-            
-            logger.debug(
-                "metrics_calculated_on_bar_creation",
-                market_id=bar.market_id[:16],
-                outcome_id=bar.outcome_id[:16] if bar.outcome_id else None,
-                timeframe=bar.timeframe
-            )
-            
+
+            # Use a SAVEPOINT so metric failure doesn't abort the bar transaction
+            nested = self.session.begin_nested()
+            try:
+                calculator = MarketMetricsCalculator(self.session)
+                metrics_repo = MarketMetricsRepository(self.session)
+
+                # Calculate basic market metrics
+                metrics = calculator.calculate_all_metrics(
+                    market_id=bar.market_id,
+                    outcome_id=bar.outcome_id,
+                    timeframe=bar.timeframe
+                )
+
+                # Save metrics
+                metrics_repo.create(metrics)
+                nested.commit()
+
+                logger.debug(
+                    "metrics_calculated_on_bar_creation",
+                    market_id=bar.market_id[:16],
+                    outcome_id=bar.outcome_id[:16] if bar.outcome_id else None,
+                    timeframe=bar.timeframe
+                )
+            except Exception as e:
+                nested.rollback()
+                logger.warning(
+                    "metrics_calculation_failed",
+                    market_id=bar.market_id[:16] if bar.market_id else None,
+                    error=str(e),
+                )
+
         except Exception as e:
             # Don't fail bar creation if metrics calculation fails
             logger.error(

@@ -199,15 +199,15 @@ class CrowdingDetector:
             List of whale positions
         """
         query = text("""
-            SELECT 
+            SELECT
                 tp.trader_id,
                 tma.total_volume,
-                tma.avg_position_value,
-                tma.last_activity,
+                COALESCE(tma.total_volume / NULLIF(tma.total_trades, 0), 0) as avg_position_value,
+                tma.last_trade_timestamp as last_activity,
                 -- Direction from latest snapshot (normalized: sum shares for market)
                 (
-                    SELECT 
-                        CASE 
+                    SELECT
+                        CASE
                             WHEN COALESCE(SUM(wps2.shares), 0) > 0 THEN 'LONG'
                             ELSE 'SHORT'
                         END
@@ -224,7 +224,7 @@ class CrowdingDetector:
             WHERE tma.market_id = :market_id
               AND tp.trader_tier = 'whale'
               AND tp.api_last_updated > NOW() - INTERVAL '7 days'
-              AND tma.last_activity > NOW() - INTERVAL '30 days'
+              AND tma.last_trade_timestamp > NOW() - INTERVAL '30 days'
               AND tma.total_volume > 0
         """)
         
