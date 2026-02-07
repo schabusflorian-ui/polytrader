@@ -35,6 +35,9 @@ SCHEMA_REPAIR_SQL = [
     "ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS spread NUMERIC(5,4)",
     "ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS bids JSONB",
     "ALTER TABLE orderbook_snapshots ADD COLUMN IF NOT EXISTS asks JSONB",
+    "ALTER TABLE market_factor_scores ADD COLUMN IF NOT EXISTS smart_money_factor FLOAT",
+    "ALTER TABLE market_factor_scores ADD COLUMN IF NOT EXISTS whale_activity_factor FLOAT",
+    "ALTER TABLE market_factor_scores ADD COLUMN IF NOT EXISTS quality_factor FLOAT",
 ]
 
 
