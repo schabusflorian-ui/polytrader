@@ -32,6 +32,7 @@ from typing import Optional
 from polytrader.backtest.affinity_matrix import AffinityMatrix, AffinityEntry
 from polytrader.backtest.data_provider import DataProvider
 from polytrader.backtest.engine import BacktestConfig, BacktestEngine
+from polytrader.backtest.regime_detector import RegimeDetector
 from polytrader.backtest.results import BacktestResult
 from polytrader.backtest.universe_screener import (
     ScreeningTier,
@@ -200,6 +201,10 @@ class CampaignRunner:
         )
         # Cache of market_id → category, populated during backtest chunks
         self._market_categories: dict[str, str] = {}
+        # Cache of market_id → regime label, populated by regime detection
+        self._market_regimes: dict[str, str] = {}
+        # Shared regime detector instance
+        self._regime_detector = RegimeDetector()
 
     def run_campaign(self) -> CampaignReport:
         """
@@ -680,6 +685,11 @@ class CampaignRunner:
                 initial_capital=self.config.initial_capital,
                 markets_override=markets,
             )
+
+            # Classify regime for each market using prefetched OHLCV data
+            # (before clear_prefetch releases it).
+            self._classify_market_regimes(engine.data_provider, markets)
+
             return result
         except Exception as e:
             logger.warning(
@@ -692,6 +702,84 @@ class CampaignRunner:
         finally:
             # Release prefetched data to bound memory
             engine.data_provider.clear_prefetch()
+
+    def _classify_market_regimes(
+        self,
+        data_provider: DataProvider,
+        markets: list[Market],
+    ) -> None:
+        """Classify the regime for each market using prefetched OHLCV data.
+
+        Uses the last available bars for each market to determine whether
+        the market is trending, volatile, mean-reverting, etc.  Results
+        are cached in ``self._market_regimes`` and later used by
+        ``_update_affinity_from_stage()`` to populate the affinity matrix's
+        regime dimension.
+
+        Args:
+            data_provider: DataProvider with active prefetch data.
+            markets: Market objects to classify.
+        """
+        import pandas as pd
+
+        if not data_provider._prefetched:
+            return
+
+        for market in markets:
+            # Already classified?
+            if market.id in self._market_regimes:
+                continue
+
+            # Collect OHLCV bars across all outcomes for this market
+            outcome_bars = data_provider._prefetch_ohlcv.get(market.id, {})
+            all_bars = []
+            for bars in outcome_bars.values():
+                all_bars.extend(bars)
+                break  # Use first outcome only (primary price series)
+
+            if len(all_bars) < 20:
+                # Not enough data for regime classification
+                self._market_regimes[market.id] = "all"
+                continue
+
+            # Convert to DataFrame
+            data = [
+                {
+                    "timestamp": b.timestamp,
+                    "open": float(b.open),
+                    "high": float(b.high),
+                    "low": float(b.low),
+                    "close": float(b.close),
+                    "volume": float(b.volume),
+                }
+                for b in all_bars
+            ]
+            df = pd.DataFrame(data).sort_values("timestamp").drop_duplicates("timestamp")
+
+            try:
+                classification = self._regime_detector.classify_regime(
+                    ohlcv_df=df,
+                    market_id=market.id,
+                )
+                # Convert local enum to unified string for the affinity matrix
+                regime_str = classification.regime.to_unified().value
+                self._market_regimes[market.id] = regime_str
+            except Exception as e:
+                logger.debug(
+                    "regime_classification_failed",
+                    market_id=market.id,
+                    error=str(e),
+                )
+                self._market_regimes[market.id] = "all"
+
+        classified = sum(
+            1 for v in self._market_regimes.values() if v != "all"
+        )
+        logger.debug(
+            "regime_classification_complete",
+            total=len(markets),
+            classified=classified,
+        )
 
     def _load_strategies(self, strategy_name: str) -> list:
         """Load strategy instances from the registry."""
@@ -782,19 +870,21 @@ class CampaignRunner:
         if not self.config.update_affinity_matrix:
             return
 
-        # Collect per-category metrics from all market results
-        category_metrics: dict[str, list[BacktestResult]] = {}
+        # Collect per-(category, regime) metrics from all market results
+        group_key = tuple[str, str]  # (category, regime)
+        group_metrics: dict[group_key, list[BacktestResult]] = {}
         for market_key, bt_result in stage_result.market_results.items():
             category = self._market_categories.get(market_key, "unknown")
-            category_metrics.setdefault(category, []).append(bt_result)
+            regime = self._market_regimes.get(market_key, "all")
+            group_metrics.setdefault((category, regime), []).append(bt_result)
 
-        # If no per-market category info, group all under the first result
-        if not category_metrics and stage_result.market_results:
-            category_metrics["unknown"] = list(
+        # If no per-market info, group all under a default
+        if not group_metrics and stage_result.market_results:
+            group_metrics[("unknown", "all")] = list(
                 stage_result.market_results.values()
             )
 
-        for category, results in category_metrics.items():
+        for (category, regime), results in group_metrics.items():
             total_trades = sum(r.total_trades for r in results)
             if total_trades == 0:
                 continue
@@ -808,7 +898,7 @@ class CampaignRunner:
             self.affinity_matrix.update_from_backtest(
                 strategy_name=strategy_name,
                 category=category,
-                regime="all",  # Regime detection per-window is Stage 3+
+                regime=regime,
                 sharpe_ratio=avg_sharpe,
                 win_rate=avg_win_rate,
                 avg_pnl=total_pnl / max(1, total_trades),
