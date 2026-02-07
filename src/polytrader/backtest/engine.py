@@ -201,6 +201,24 @@ class BacktestEngine:
             logger.warning("no_markets_found", start_date=start_date.isoformat(), end_date=end_date.isoformat())
             return self._create_empty_result(initial_capital, start_date, end_date, strategies)
 
+        # Auto-prefetch: load all data for these markets in bulk before the
+        # main O(markets × timesteps) loop.  This turns thousands of individual
+        # DB queries into a handful of batch queries.
+        market_ids_for_prefetch = [m.id for m in markets]
+        try:
+            self.data_provider.prefetch_market_data(
+                market_ids=market_ids_for_prefetch,
+                start_date=start_date,
+                end_date=end_date,
+                timeframes=[self.config.timeframe],
+            )
+        except Exception as e:
+            logger.warning(
+                "prefetch_failed_falling_back_to_per_query",
+                error=str(e),
+                market_count=len(market_ids_for_prefetch),
+            )
+
         # Initialize state
         account_equity = initial_capital
         cash = initial_capital

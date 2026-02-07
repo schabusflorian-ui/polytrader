@@ -12,12 +12,14 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
+from polytrader.backtest.affinity_matrix import AffinityMatrix
 from polytrader.backtest.engine import BacktestEngine, BacktestConfig
 from polytrader.backtest.results import BacktestResult
 from polytrader.backtest.comparison import compare_strategies, StrategyComparison
 from polytrader.backtest.walk_forward import WalkForwardAnalyzer, WalkForwardResult
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import Database, get_database
+from polytrader.agents.autonomous_learner import AutonomousLearner, LearnerConfig, LearningAction
 from polytrader.agents.registry import AgentStrategyRegistry
 from polytrader.agents.competition import AgentCompetition, Leaderboard
 
@@ -67,6 +69,12 @@ class AgentBacktestConfig:
     max_overfitting_score: float = 1.5
     """Maximum allowed overfitting score (train/test performance ratio)."""
 
+    enable_learning: bool = False
+    """Run the autonomous learning cycle after backtests to update affinity matrix."""
+
+    learner_config: Optional[LearnerConfig] = None
+    """Configuration for the autonomous learner (uses defaults if None)."""
+
 
 @dataclass
 class AgentBacktestResult:
@@ -89,6 +97,9 @@ class AgentBacktestResult:
     
     overfitting_warnings: dict[str, dict] = field(default_factory=dict)
     """Agent name -> overfitting analysis mapping."""
+
+    learning_actions: list[LearningAction] = field(default_factory=list)
+    """Actions taken by the autonomous learner (edge decay, market filters, etc.)."""
 
     def __post_init__(self):
         """Calculate summary statistics."""
@@ -274,12 +285,29 @@ class AgentBacktestRunner:
             leaderboard=leaderboard,
             overfitting_warnings=overfitting_warnings,
         )
-        
+
+        # Run autonomous learning cycle if enabled
+        if config.enable_learning:
+            learning_actions = self._run_learning_cycle(
+                results=results,
+                walk_forward_results=walk_forward_results,
+                learner_config=config.learner_config,
+            )
+            agent_result.learning_actions = learning_actions
+
         # Add bias detection results to summary
         agent_result.summary["bias_detection"] = {
             "total_agents": len(results),
             "disqualified_agents": sum(1 for bd in bias_detection_results.values() if not bd.is_valid()),
             "overfitting_warnings": len(overfitting_warnings),
+        }
+        agent_result.summary["learning"] = {
+            "actions_taken": len(agent_result.learning_actions),
+            "action_types": dict(
+                __import__("collections").Counter(
+                    a.action_type for a in agent_result.learning_actions
+                )
+            ) if agent_result.learning_actions else {},
         }
 
         logger.info(
@@ -287,6 +315,7 @@ class AgentBacktestRunner:
             num_completed=len(results),
             top_agent=leaderboard.rankings[0].agent_name if leaderboard.rankings else None,
             overfitting_warnings_count=len(overfitting_warnings),
+            learning_actions=len(agent_result.learning_actions),
         )
 
         return agent_result
@@ -385,6 +414,78 @@ class AgentBacktestRunner:
         )
         
         return wf_result
+
+    def _run_learning_cycle(
+        self,
+        results: dict[str, BacktestResult],
+        walk_forward_results: dict[str, WalkForwardResult],
+        learner_config: Optional[LearnerConfig] = None,
+    ) -> list[LearningAction]:
+        """Run the autonomous learning cycle after backtests.
+
+        Feeds backtest results into the affinity matrix, then runs
+        the learner's checks for edge decay, market filtering, and
+        strategy retirement.
+
+        Args:
+            results: Agent name → BacktestResult mapping.
+            walk_forward_results: Agent name → WalkForwardResult mapping.
+            learner_config: Optional learner configuration.
+
+        Returns:
+            List of learning actions taken.
+        """
+        logger.info("learning_cycle_started", agents=len(results))
+
+        affinity_matrix = AffinityMatrix(database=self.database)
+        try:
+            affinity_matrix.load_from_database()
+        except Exception as e:
+            logger.warning("affinity_load_failed", error=str(e))
+
+        # Feed backtest results into affinity matrix
+        for agent_name, bt_result in results.items():
+            # Determine if this is a "recent" result based on walk-forward
+            wf = walk_forward_results.get(agent_name)
+            is_recent = wf is not None and wf.overfitting_score <= 1.5
+
+            affinity_matrix.update_from_backtest(
+                strategy_name=agent_name,
+                category="all",  # Agent-level aggregate
+                regime="all",
+                sharpe_ratio=bt_result.sharpe_ratio,
+                win_rate=bt_result.win_rate,
+                avg_pnl=float(
+                    bt_result.total_pnl / max(1, bt_result.total_trades)
+                ),
+                total_trades=bt_result.total_trades,
+                profit_factor=bt_result.profit_factor,
+                max_drawdown_pct=bt_result.max_drawdown_pct,
+                is_recent=is_recent,
+            )
+
+        # Save updated affinity matrix
+        try:
+            affinity_matrix.save_to_database()
+        except Exception as e:
+            logger.warning("affinity_save_failed", error=str(e))
+
+        # Run the autonomous learner
+        learner = AutonomousLearner(
+            database=self.database,
+            config=learner_config or LearnerConfig(),
+            affinity_matrix=affinity_matrix,
+        )
+
+        actions = learner.run_learning_cycle()
+
+        logger.info(
+            "learning_cycle_completed",
+            total_actions=len(actions),
+            action_types=[a.action_type for a in actions],
+        )
+
+        return actions
 
     def compare_agents(
         self,
