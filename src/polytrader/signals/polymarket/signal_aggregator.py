@@ -84,14 +84,19 @@ class SignalAggregator:
         results: list[StrategyResult],
         min_confidence: float = 0.5,
         orderbook_signals: Optional[dict[tuple[str, str], "OrderbookSignals"]] = None,
+        strategy_weights: Optional[dict[str, float]] = None,
     ) -> list[AggregatedSignal]:
         """Combine multiple strategy signals into final signals.
-        
+
         Args:
             results: List of strategy results.
             min_confidence: Minimum confidence threshold for aggregated signal.
             orderbook_signals: Optional orderbook signals keyed by (market_id, outcome_id).
-        
+            strategy_weights: Optional per-strategy weight multipliers from the
+                affinity matrix.  When provided, each strategy's confidence is
+                multiplied by its weight before aggregation.  Strategies not
+                in the dict use a multiplier of 1.0 (no adjustment).
+
         Returns:
             List of aggregated signals.
         """
@@ -113,10 +118,11 @@ class SignalAggregator:
         
         # Aggregate each group
         aggregated_signals = []
-        
+
         for (market_id, outcome_id), signal_group in signal_groups.items():
             aggregated = self._aggregate_group(
-                market_id, outcome_id, signal_group, min_confidence
+                market_id, outcome_id, signal_group, min_confidence,
+                strategy_weights=strategy_weights,
             )
             
             # Enhance with orderbook signals if available
@@ -148,20 +154,25 @@ class SignalAggregator:
         outcome_id: str,
         signal_group: list[tuple[Signal, StrategyResult]],
         min_confidence: float,
+        strategy_weights: Optional[dict[str, float]] = None,
     ) -> Optional[AggregatedSignal]:
         """Aggregate a group of signals for the same market/outcome.
-        
+
         Args:
             market_id: Market ID.
             outcome_id: Outcome ID.
             signal_group: List of (signal, result) tuples.
             min_confidence: Minimum confidence threshold.
-        
+            strategy_weights: Optional per-strategy weight multipliers.
+
         Returns:
             Aggregated signal or None if below threshold.
         """
         if self.method == AggregationMethod.WEIGHTED_AVERAGE:
-            return self._weighted_average(market_id, outcome_id, signal_group, min_confidence)
+            return self._weighted_average(
+                market_id, outcome_id, signal_group, min_confidence,
+                strategy_weights=strategy_weights,
+            )
         elif self.method == AggregationMethod.MAJORITY_VOTE:
             return self._majority_vote(market_id, outcome_id, signal_group, min_confidence)
         elif self.method == AggregationMethod.MAX_CONFIDENCE:
@@ -177,34 +188,47 @@ class SignalAggregator:
         outcome_id: str,
         signal_group: list[tuple[Signal, StrategyResult]],
         min_confidence: float,
+        strategy_weights: Optional[dict[str, float]] = None,
     ) -> Optional[AggregatedSignal]:
         """Weighted average aggregation.
-        
-        Weights signals by strategy confidence.
+
+        Weights signals by strategy confidence, optionally scaled by
+        affinity-derived weight multipliers.  When ``strategy_weights``
+        is provided, each strategy's effective weight becomes::
+
+            weight = result.confidence * strategy_weights.get(name, 1.0)
+
+        This means strategies with proven edge in the current market
+        category/regime contribute more to the aggregated signal.
         """
         if not signal_group:
             return None
-        
+
         # Calculate weighted averages
         total_weight = 0.0
         weighted_direction = 0.0
         weighted_strength = 0.0
         weighted_confidence = 0.0
         contributing_strategies = []
-        strategy_weights = {}
-        
+        effective_weights = {}
+
         for signal, result in signal_group:
-            weight = result.confidence
+            # Base weight is the strategy's self-reported confidence.
+            # Multiply by affinity-derived weight when available.
+            affinity_mult = 1.0
+            if strategy_weights:
+                affinity_mult = strategy_weights.get(result.strategy_name, 1.0)
+            weight = result.confidence * affinity_mult
             total_weight += weight
-            
+
             # Direction: 1 for LONG, -1 for SHORT
             direction_value = 1.0 if signal.direction == SignalDirection.LONG else -1.0
             weighted_direction += direction_value * weight
             weighted_strength += signal.strength * weight
             weighted_confidence += result.confidence * weight
-            
+
             contributing_strategies.append(result.strategy_name)
-            strategy_weights[result.strategy_name] = weight
+            effective_weights[result.strategy_name] = weight
         
         if total_weight == 0:
             return None
@@ -236,7 +260,7 @@ class SignalAggregator:
             strength=min(1.0, avg_strength),
             confidence=avg_confidence,
             contributing_strategies=contributing_strategies,
-            strategy_weights=strategy_weights,
+            strategy_weights=effective_weights,
         )
 
     def _majority_vote(
