@@ -47,6 +47,30 @@ from polytrader.data.storage import Database, get_database
 
 logger = get_logger(__name__)
 
+# Sentinel used for sorting when a market has no result
+_EMPTY_RESULT = BacktestResult(
+    initial_capital=Decimal("0"),
+    final_equity=Decimal("0"),
+    total_return=Decimal("0"),
+    total_return_pct=0.0,
+    total_trades=0,
+    winning_trades=0,
+    losing_trades=0,
+    win_rate=0.0,
+    total_pnl=Decimal("0"),
+    realized_pnl=Decimal("0"),
+    unrealized_pnl=Decimal("0"),
+    total_fees=Decimal("0"),
+    total_gas_fees=Decimal("0"),
+    sharpe_ratio=-999.0,
+    sortino_ratio=0.0,
+    max_drawdown=Decimal("0"),
+    max_drawdown_pct=0.0,
+    profit_factor=0.0,
+    average_win=Decimal("0"),
+    average_loss=Decimal("0"),
+)
+
 
 @dataclass
 class CampaignConfig:
@@ -76,6 +100,8 @@ class CampaignConfig:
     stage_2_chunk_size: int = 200  # Markets per backtest chunk
     stage_2_min_sharpe: float = -0.5  # Allow slight negative for exploration
     stage_2_min_trades: int = 5
+    stage_2_per_market: bool = True  # Run per-market backtests for fine-grained results
+    stage_2_per_market_min_trades: int = 1  # Min trades per individual market
 
     # Stage 3 config
     stage_3_max_markets: int = 1000  # Top markets from stage 2
@@ -356,6 +382,10 @@ class CampaignRunner:
         Runs backtests on the screened universe in chunks, using hourly
         bars and default strategy parameters. Markets with positive
         (or near-positive) Sharpe pass to Stage 3.
+
+        When ``config.stage_2_per_market`` is True (default), each market
+        is backtested individually so the affinity matrix receives
+        fine-grained per-market results instead of chunk-level aggregates.
         """
         stage_start = time.monotonic()
         result = StageResult(
@@ -369,6 +399,7 @@ class CampaignRunner:
             "stage_2_strategy_screening_started",
             strategy=strategy_name,
             markets=len(market_ids),
+            per_market=self.config.stage_2_per_market,
         )
 
         # Process markets in chunks to bound memory
@@ -379,26 +410,44 @@ class CampaignRunner:
             chunk_ids = market_ids[chunk_start: chunk_start + chunk_size]
 
             try:
-                chunk_result = self._backtest_market_chunk(
-                    strategy_name=strategy_name,
-                    market_ids=chunk_ids,
-                    timeframe=self.config.stage_2_timeframe,
-                )
+                if self.config.stage_2_per_market:
+                    per_market = self._backtest_chunk_per_market(
+                        strategy_name=strategy_name,
+                        market_ids=chunk_ids,
+                        timeframe=self.config.stage_2_timeframe,
+                    )
 
-                if chunk_result and chunk_result.total_trades >= self.config.stage_2_min_trades:
-                    sharpe = chunk_result.sharpe_ratio
-                    all_sharpes.append(sharpe)
+                    min_trades = self.config.stage_2_per_market_min_trades
+                    for mid, bt_result in per_market.items():
+                        result.market_results[mid] = bt_result
+                        sharpe = bt_result.sharpe_ratio
+                        all_sharpes.append(sharpe)
 
-                    # Store result keyed by each market so affinity updates
-                    # can look up the correct category per market_id.
-                    for mid in chunk_ids:
-                        result.market_results[mid] = chunk_result
+                        if (
+                            bt_result.total_trades >= min_trades
+                            and sharpe >= self.config.stage_2_min_sharpe
+                        ):
+                            result.passed_market_ids.append(mid)
+                else:
+                    # Legacy chunk-aggregate mode
+                    chunk_result = self._backtest_market_chunk(
+                        strategy_name=strategy_name,
+                        market_ids=chunk_ids,
+                        timeframe=self.config.stage_2_timeframe,
+                    )
 
-                    if (
-                        sharpe >= self.config.stage_2_min_sharpe
-                        and chunk_result.total_trades >= self.config.stage_2_min_trades
-                    ):
-                        result.passed_market_ids.extend(chunk_ids)
+                    if chunk_result and chunk_result.total_trades >= self.config.stage_2_min_trades:
+                        sharpe = chunk_result.sharpe_ratio
+                        all_sharpes.append(sharpe)
+
+                        for mid in chunk_ids:
+                            result.market_results[mid] = chunk_result
+
+                        if (
+                            sharpe >= self.config.stage_2_min_sharpe
+                            and chunk_result.total_trades >= self.config.stage_2_min_trades
+                        ):
+                            result.passed_market_ids.extend(chunk_ids)
 
             except Exception as e:
                 logger.warning(
@@ -419,9 +468,12 @@ class CampaignRunner:
         )
         result.duration_seconds = time.monotonic() - stage_start
 
-        # Cap to max markets for next stage
+        # Cap to max markets for next stage — rank by Sharpe descending
         if len(result.passed_market_ids) > self.config.stage_3_max_markets:
-            # Keep best markets based on their chunk results
+            result.passed_market_ids.sort(
+                key=lambda mid: result.market_results.get(mid, _EMPTY_RESULT).sharpe_ratio,
+                reverse=True,
+            )
             result.passed_market_ids = result.passed_market_ids[
                 : self.config.stage_3_max_markets
             ]
@@ -701,6 +753,86 @@ class CampaignRunner:
             return None
         finally:
             # Release prefetched data to bound memory
+            engine.data_provider.clear_prefetch()
+
+    def _backtest_chunk_per_market(
+        self,
+        strategy_name: str,
+        market_ids: list[str],
+        timeframe: Timeframe = Timeframe.HOUR_1,
+        start_date_override: Optional[datetime] = None,
+        end_date_override: Optional[datetime] = None,
+    ) -> dict[str, BacktestResult]:
+        """Run individual backtests per market within a chunk.
+
+        Bulk-prefetches data for the whole chunk, then runs the engine
+        once per market.  Each market gets its own independent capital
+        pool and BacktestResult.
+
+        Args:
+            strategy_name: Name of strategy to backtest.
+            market_ids: List of market IDs in this chunk.
+            timeframe: Timeframe for OHLCV data.
+            start_date_override: Optional start date override.
+            end_date_override: Optional end date override.
+
+        Returns:
+            Dict mapping market_id → BacktestResult.
+        """
+        start = start_date_override or self.config.start_date
+        end = end_date_override or self.config.end_date
+
+        backtest_config = BacktestConfig(
+            timeframe=timeframe,
+            timestep_minutes=60 if timeframe == Timeframe.HOUR_1 else 1,
+        )
+
+        engine = BacktestEngine(
+            database=self.database, config=backtest_config
+        )
+
+        strategies = self._load_strategies(strategy_name)
+        if not strategies:
+            return {}
+
+        # Load Market objects from IDs
+        data_provider = DataProvider(database=self.database)
+        markets = data_provider.load_markets_by_ids(market_ids)
+        if not markets:
+            logger.warning(
+                "no_markets_loaded_for_per_market_chunk",
+                strategy=strategy_name,
+                market_ids_count=len(market_ids),
+            )
+            return {}
+
+        # Cache the market_id → category mapping for affinity updates
+        for m in markets:
+            self._market_categories[m.id] = m.category or "unknown"
+
+        try:
+            # run_backtest_per_market() prefetches once, then loops per market
+            results = engine.run_backtest_per_market(
+                strategies=strategies,
+                start_date=start,
+                end_date=end,
+                initial_capital=self.config.initial_capital,
+                markets=markets,
+            )
+
+            # Classify regimes using the prefetched data (before clear)
+            self._classify_market_regimes(engine.data_provider, markets)
+
+            return results
+        except Exception as e:
+            logger.warning(
+                "per_market_chunk_failed",
+                strategy=strategy_name,
+                markets=len(markets),
+                error=str(e),
+            )
+            return {}
+        finally:
             engine.data_provider.clear_prefetch()
 
     def _classify_market_regimes(

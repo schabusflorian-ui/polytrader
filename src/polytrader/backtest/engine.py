@@ -684,6 +684,92 @@ class BacktestEngine:
         return result
 
     # ------------------------------------------------------------------
+    # Per-market backtesting
+    # ------------------------------------------------------------------
+
+    def run_backtest_per_market(
+        self,
+        strategies: list[BaseStrategy],
+        start_date: datetime,
+        end_date: datetime,
+        initial_capital: Decimal,
+        markets: List[Market],
+    ) -> dict[str, BacktestResult]:
+        """Run independent backtests per market, sharing prefetched data.
+
+        Prefetches all OHLCV / orderbook / outcome data for the full market
+        set in a single batch, then runs ``run_backtest()`` once per market.
+        Because ``prefetch_market_data()`` short-circuits when all requested
+        IDs are already loaded, subsequent per-market calls skip the DB
+        round-trip entirely.
+
+        Each market gets a fresh capital pool, positions, and equity curve —
+        the results are fully independent and can be used directly in the
+        affinity matrix.
+
+        Args:
+            strategies: List of strategies to test.
+            start_date: Backtest start date.
+            end_date: Backtest end date.
+            initial_capital: Starting capital per market.
+            markets: List of Market objects to test individually.
+
+        Returns:
+            Dict mapping market_id → BacktestResult.
+        """
+        if not markets:
+            return {}
+
+        # Bulk prefetch all markets' data once
+        market_ids = [m.id for m in markets]
+        try:
+            self.data_provider.prefetch_market_data(
+                market_ids=market_ids,
+                start_date=start_date,
+                end_date=end_date,
+                timeframes=[self.config.timeframe],
+            )
+        except Exception as e:
+            logger.warning(
+                "per_market_prefetch_failed",
+                error=str(e),
+                market_count=len(markets),
+            )
+
+        results: dict[str, BacktestResult] = {}
+        failed = 0
+
+        for market in markets:
+            try:
+                # run_backtest() with a single-market override will skip the
+                # prefetch (all data already loaded) and iterate only the
+                # timestamps relevant to this market.
+                result = self.run_backtest(
+                    strategies=strategies,
+                    start_date=start_date,
+                    end_date=end_date,
+                    initial_capital=initial_capital,
+                    markets_override=[market],
+                )
+                results[market.id] = result
+            except Exception as e:
+                failed += 1
+                logger.warning(
+                    "per_market_backtest_failed",
+                    market_id=market.id,
+                    error=str(e),
+                )
+
+        logger.info(
+            "per_market_backtest_complete",
+            total=len(markets),
+            succeeded=len(results),
+            failed=failed,
+        )
+
+        return results
+
+    # ------------------------------------------------------------------
     # Event-driven timeline helpers
     # ------------------------------------------------------------------
 

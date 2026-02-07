@@ -70,11 +70,15 @@ class DataProvider:
         timeframes: Optional[list[Timeframe]] = None,
     ) -> None:
         """Prefetch all market data for batch backtesting.
-        
+
         CRITICAL PERFORMANCE OPTIMIZATION:
         Call this ONCE at backtest start to load all data in 3 queries total.
         Subsequent get_market_state_at_timestamp() calls use prefetched data.
-        
+
+        If all requested market_ids are already prefetched for the same date
+        range, this is a no-op.  This allows ``run_backtest()`` to be called
+        repeatedly (e.g. per-market) without redundant DB round-trips.
+
         Args:
             market_ids: List of market IDs to prefetch.
             start_date: Start date for data range.
@@ -82,6 +86,19 @@ class DataProvider:
             timeframes: Timeframes to load (default: [1m, 1h, 1d]).
         """
         if not market_ids:
+            return
+
+        # Skip if all requested markets are already prefetched for this range
+        if (
+            self._prefetched
+            and self._prefetch_start == start_date
+            and self._prefetch_end == end_date
+            and all(mid in self._prefetch_markets for mid in market_ids)
+        ):
+            logger.debug(
+                "prefetch_skipped_already_loaded",
+                market_count=len(market_ids),
+            )
             return
         
         timeframes = timeframes or [Timeframe.MINUTE_1, Timeframe.HOUR_1, Timeframe.DAY_1]
