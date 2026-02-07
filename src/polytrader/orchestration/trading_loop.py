@@ -317,10 +317,10 @@ class TradingOrchestrator:
         # State tracking
         self.running = False
         self.loop_interval = self.settings.trading_loop_interval_seconds
-        self.last_market_discovery: Optional[datetime] = None
-        self.last_signal_generation: Optional[datetime] = None
-        self.last_resolution_check: Optional[datetime] = None
-        
+
+        # Phase 3.4: Removed last_* timestamp tracking - scheduler handles timing
+        # No longer need: last_market_discovery, last_signal_generation, last_resolution_check
+
         # Initialize heartbeat manager for container health checks
         heartbeat_dir = os.environ.get("HEARTBEAT_DIR", "/app/state")
         self.heartbeat = HeartbeatManager(
@@ -330,16 +330,9 @@ class TradingOrchestrator:
         )
         logger.info("heartbeat_manager_initialized", heartbeat_dir=heartbeat_dir)
 
-        # Task intervals
-        self.market_discovery_interval = timedelta(
-            minutes=self.settings.market_discovery_interval_minutes
-        )
-        self.signal_generation_interval = timedelta(
-            minutes=self.settings.signal_generation_interval_minutes
-        )
-        self.resolution_check_interval = timedelta(
-            minutes=self.settings.resolution_monitoring_interval_minutes
-        )
+        # Phase 3.4: Task intervals configured in scheduler only
+        # Scheduler tasks handle all timing - see _setup_scheduled_tasks()
+        # No longer maintained in main loop
 
         # Register lifecycle callbacks
         self.lifecycle.register_startup_callback(self._on_startup)
@@ -575,22 +568,33 @@ class TradingOrchestrator:
         await self.scheduler.stop(wait=True)
 
     async def _setup_scheduled_tasks(self) -> None:
-        """Setup scheduled tasks."""
-        # Market discovery task
+        """Setup scheduled tasks.
+
+        Phase 3.4: All task timing is now controlled exclusively by the scheduler.
+        The main loop no longer performs manual time checks or conditionally
+        runs tasks - scheduler handles all timing logic.
+
+        Benefits:
+        - No duplicate work (main loop + scheduler)
+        - Easier to adjust intervals (config only)
+        - Cleaner separation of concerns
+        - Standard pattern for scheduled tasks
+        """
+        # Market discovery task (scheduler-only timing)
         self.scheduler.add_periodic_task(
             task_id="market_discovery",
             func=self._discover_markets_task,
             interval_seconds=self.settings.market_discovery_interval_minutes * 60,
         )
 
-        # Signal generation task
+        # Signal generation task (scheduler-only timing)
         self.scheduler.add_periodic_task(
             task_id="signal_generation",
             func=self._generate_signals_task,
             interval_seconds=self.settings.signal_generation_interval_minutes * 60,
         )
 
-        # Resolution monitoring task
+        # Resolution monitoring task (scheduler-only timing)
         self.scheduler.add_periodic_task(
             task_id="resolution_monitoring",
             func=self._monitor_resolutions_task,
@@ -880,39 +884,20 @@ class TradingOrchestrator:
             logger.info("trading_orchestrator_stopped")
 
     async def _trading_cycle(self) -> None:
-        """Execute one trading cycle."""
-        # Note: Scheduled tasks run independently, but we can also
-        # trigger them here if needed for immediate execution
+        """Execute one trading cycle.
 
-        # Check if we should run market discovery
-        if self._should_discover_markets():
-            await self._discover_markets()
+        Phase 3.4: All scheduled tasks (market discovery, signal generation,
+        resolution monitoring) are now handled exclusively by the scheduler.
 
-        # Check if we should generate signals
-        if self._should_generate_signals():
-            await self._generate_signals_and_execute()
+        The main loop only performs heartbeat and health monitoring.
+        This eliminates scheduler/loop overlap and duplicate work.
+        """
+        # Main loop now intentionally minimal - scheduler handles all timing
+        # No manual time checks - cleaner separation of concerns
+        pass
 
-        # Check if we should monitor resolutions
-        if self._should_check_resolutions():
-            await self._monitor_resolutions()
-
-    def _should_discover_markets(self) -> bool:
-        """Check if market discovery should run."""
-        if not self.last_market_discovery:
-            return True
-        return datetime.utcnow() - self.last_market_discovery >= self.market_discovery_interval
-
-    def _should_generate_signals(self) -> bool:
-        """Check if signal generation should run."""
-        if not self.last_signal_generation:
-            return True
-        return datetime.utcnow() - self.last_signal_generation >= self.signal_generation_interval
-
-    def _should_check_resolutions(self) -> bool:
-        """Check if resolution monitoring should run."""
-        if not self.last_resolution_check:
-            return True
-        return datetime.utcnow() - self.last_resolution_check >= self.resolution_check_interval
+    # Phase 3.4: Removed _should_* time-check methods
+    # Scheduler handles all timing - no manual interval checks needed
 
     async def _discover_markets(self) -> None:
         """Discover new markets."""
@@ -926,7 +911,7 @@ class TradingOrchestrator:
                 incremental=True,
             )
 
-            self.last_market_discovery = datetime.utcnow()
+            # Phase 3.4: Removed self.last_market_discovery tracking - scheduler handles timing
 
             # Subscribe to orderbook updates for discovered markets
             if self.orderbook_streaming and count > 0:
@@ -934,7 +919,7 @@ class TradingOrchestrator:
 
             await self.event_bus.publish(
                 EventType.MARKET_DISCOVERED,
-                {"count": count, "timestamp": self.last_market_discovery.isoformat()},
+                {"count": count, "timestamp": datetime.utcnow().isoformat()},
                 source="orchestrator",
             )
 
@@ -1007,7 +992,7 @@ class TradingOrchestrator:
                 min_signal_strength=0.6,
             )
 
-            self.last_signal_generation = datetime.utcnow()
+            # Phase 3.4: Removed self.last_signal_generation tracking - scheduler handles timing
 
             # Filter orders by resolution path analysis (avoid near-resolution markets)
             if orders and self.resolution_path_service:
@@ -1070,7 +1055,7 @@ class TradingOrchestrator:
 
             await self.event_bus.publish(
                 EventType.SIGNAL_GENERATED,
-                {"count": len(orders), "timestamp": self.last_signal_generation.isoformat()},
+                {"count": len(orders), "timestamp": datetime.utcnow().isoformat()},
                 source="orchestrator",
             )
 
@@ -1218,13 +1203,13 @@ class TradingOrchestrator:
                     market_ids=market_ids,
                 )
 
-                self.last_resolution_check = datetime.utcnow()
+                # Phase 3.4: Removed self.last_resolution_check tracking - scheduler handles timing
 
                 if resolved_count > 0:
                     logger.info("markets_resolved", count=resolved_count)
                     await self.event_bus.publish(
                         EventType.MARKET_RESOLVED,
-                        {"count": resolved_count, "timestamp": self.last_resolution_check.isoformat()},
+                        {"count": resolved_count, "timestamp": datetime.utcnow().isoformat()},
                         source="orchestrator",
                     )
 
@@ -2053,9 +2038,7 @@ class TradingOrchestrator:
         return {
             "running": self.running,
             "loop_interval": self.loop_interval,
-            "last_market_discovery": self.last_market_discovery.isoformat() if self.last_market_discovery else None,
-            "last_signal_generation": self.last_signal_generation.isoformat() if self.last_signal_generation else None,
-            "last_resolution_check": self.last_resolution_check.isoformat() if self.last_resolution_check else None,
+            # Phase 3.4: Removed last_* timestamps - scheduler tracks task execution
             "scheduled_tasks": self.scheduler.get_task_count(),
             "event_count": self.event_bus.get_event_count(),
             "lifecycle_state": self.lifecycle.get_state().value,
