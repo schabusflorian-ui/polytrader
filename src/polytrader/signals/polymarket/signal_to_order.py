@@ -6,6 +6,7 @@ Converts signals to executable orders with bet sizing and risk validation.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 
 from typing import TYPE_CHECKING
@@ -162,25 +163,31 @@ class SignalToOrderPipeline:
         market,
         entry_price: float,
         strategy_result: Optional[StrategyResult] = None,
+        reference_time: Optional[datetime] = None,
     ) -> Optional[Order]:
         """Process signal with integrated evaluation (if enabled).
-        
+
         If integrated evaluation is enabled, this will:
         1. Evaluate signal with edge calculation, probability calibration, value betting
         2. Filter out non-value bets
         3. Use recommended position size from evaluation
-        
+
         Otherwise, falls back to original logic.
+
+        Args:
+            reference_time: Simulation timestamp for backtesting (overrides wall-clock in risk checks).
         """
         # Use integrated evaluation if enabled
         if self.use_integrated_evaluation and self.integrated_evaluator and strategy_result:
             return self._process_with_integrated_evaluation(
-                signal, account_equity, current_positions, market, entry_price, strategy_result
+                signal, account_equity, current_positions, market, entry_price, strategy_result,
+                reference_time=reference_time,
             )
-        
+
         # Fall back to original logic
         return self._process_signal_original(
-            signal, account_equity, current_positions, market, entry_price, strategy_result
+            signal, account_equity, current_positions, market, entry_price, strategy_result,
+            reference_time=reference_time,
         )
 
     def _process_with_integrated_evaluation(
@@ -191,6 +198,7 @@ class SignalToOrderPipeline:
         market,
         entry_price: float,
         strategy_result: StrategyResult,
+        reference_time: Optional[datetime] = None,
     ) -> Optional[Order]:
         """Process signal using integrated strategy evaluator."""
         from decimal import Decimal
@@ -325,7 +333,9 @@ class SignalToOrderPipeline:
                     )
         
         try:
-            _, adjusted_quantity = self.risk_manager.validate_order(order, validation_market)
+            _, adjusted_quantity = self.risk_manager.validate_order(
+                order, validation_market, reference_time=reference_time,
+            )
             # Apply adjusted quantity if drawdown protection reduced it
             if adjusted_quantity is not None:
                 order.quantity = adjusted_quantity
@@ -360,6 +370,7 @@ class SignalToOrderPipeline:
         market,
         entry_price: float,
         strategy_result: Optional[StrategyResult] = None,
+        reference_time: Optional[datetime] = None,
     ) -> Optional[Order]:
         """Convert signal to order with bet sizing and risk validation.
         
@@ -480,7 +491,9 @@ class SignalToOrderPipeline:
                             liquidity=db_market.liquidity,
                         )
             
-            _, adjusted_quantity = self.risk_manager.validate_order(order, validation_market)
+            _, adjusted_quantity = self.risk_manager.validate_order(
+                order, validation_market, reference_time=reference_time,
+            )
             # Apply adjusted quantity if drawdown protection reduced it
             if adjusted_quantity is not None:
                 order.quantity = adjusted_quantity

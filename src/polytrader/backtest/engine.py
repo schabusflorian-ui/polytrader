@@ -585,6 +585,7 @@ class BacktestEngine:
                         market=market,
                         entry_price=float(entry_price),
                         strategy_result=representative_result,
+                        reference_time=current_time,
                     )
 
                     if order:
