@@ -179,8 +179,14 @@ class OrderFlowStrategy(BaseStrategy):
             
             # Analyze each outcome
             for outcome in market_data.all_outcomes:
-                # Get orderbook signals
-                ob_signals = self.orderbook_analyzer.analyze_order_book(market.id, outcome.id)
+                # Get orderbook signals (pass snapshot from market_data for backtest correctness)
+                # In backtest: market_data has point-in-time snapshot
+                # In live: market_data may have None snapshot, analyzer loads latest from DB
+                ob_signals = self.orderbook_analyzer.analyze_order_book(
+                    market.id,
+                    outcome.id,
+                    snapshot_override=market_data.orderbook_snapshot  # Point-in-time snapshot for backtest
+                )
 
                 if not ob_signals:
                     continue
