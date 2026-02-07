@@ -90,6 +90,7 @@ class BacktestConfig:
     use_ohlcv_orderbook_proxy: bool = True  # Fall back to OHLCV-derived orderbook when real data unavailable
     ohlcv_proxy_min_confidence: float = 0.3  # Minimum proxy confidence to use (0-1)
     ohlcv_proxy_min_bars: int = 20  # Minimum OHLCV bars needed for proxy
+    skip_duplicate_positions: bool = True  # Skip orders that match an existing position's direction
 
 
 class BacktestEngine:
@@ -451,6 +452,18 @@ class BacktestEngine:
                     if signal.direction.value == 0:  # NEUTRAL
                         funnel.signals_neutral += 1
                         continue
+
+                    # Skip if we already have a position in the same direction
+                    if self.config.skip_duplicate_positions and market.id in positions:
+                        existing = positions[market.id]
+                        if existing.quantity > 0 and signal.direction.value > 0:
+                            # Already LONG, signal is LONG → skip
+                            funnel.signals_skipped_existing_position += 1
+                            continue
+                        if existing.quantity < 0 and signal.direction.value < 0:
+                            # Already SHORT, signal is SHORT → skip
+                            funnel.signals_skipped_existing_position += 1
+                            continue
 
                     # Agent 08: skip or defer if timing says WAIT/SKIP
                     if entry_timing_optimizer:
