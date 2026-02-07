@@ -504,14 +504,18 @@ class MarketMetricsCalculator:
         if std_return > 0:
             # Annualize: multiply by sqrt(periods)
             sharpe = (mean_return / std_return) * math.sqrt(252)
+            # Clamp to NUMERIC(10,4) range to prevent DB overflow
+            sharpe = max(-999999.0, min(999999.0, sharpe))
             metrics['sharpe_ratio'] = Decimal(str(round(sharpe, 4)))
-        
+
         # 4. Sortino Ratio (downside risk-adjusted return)
         downside_returns = [r for r in returns if r < 0]
         if downside_returns and len(downside_returns) > 1:
             downside_std = statistics.stdev(downside_returns)
             if downside_std > 0:
                 sortino = (mean_return / downside_std) * math.sqrt(252)
+                # Clamp to NUMERIC(10,4) range to prevent DB overflow
+                sortino = max(-999999.0, min(999999.0, sortino))
                 metrics['sortino_ratio'] = Decimal(str(round(sortino, 4)))
         
         # 5. Maximum Drawdown
