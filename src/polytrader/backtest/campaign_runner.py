@@ -108,6 +108,8 @@ class CampaignConfig:
     stage_3_outer_folds: int = 3  # Reduced from 5 for speed
     stage_3_inner_folds: int = 2
     stage_3_max_overfitting_score: float = 1.5
+    stage_3_use_anchored: bool = False  # Anchored (expanding) walk-forward windows
+    stage_3_reject_degradation: bool = True  # Reject strategies with decaying edge
 
     # Stage 4 config
     stage_4_oos_fraction: float = 0.3  # 30% out-of-sample
@@ -501,8 +503,9 @@ class CampaignRunner:
         """
         Stage 3: Parameter optimization using walk-forward validation.
 
-        For markets that passed Stage 2, run nested CV to find optimal
-        parameters and validate they don't overfit.
+        For markets that passed Stage 2, run walk-forward analysis with
+        per-market validation.  Checks both overfitting (train/test gap)
+        and degradation (declining OOS Sharpe across windows).
         """
         stage_start = time.monotonic()
         result = StageResult(
@@ -516,6 +519,7 @@ class CampaignRunner:
             "stage_3_parameter_optimization_started",
             strategy=strategy_name,
             markets=len(market_ids),
+            anchored=self.config.stage_3_use_anchored,
         )
 
         # Run walk-forward on the surviving market set
@@ -549,6 +553,10 @@ class CampaignRunner:
                 result.duration_seconds = time.monotonic() - stage_start
                 return result
 
+            # Load Market objects so walk-forward restricts to surviving markets
+            data_provider = DataProvider(database=self.database)
+            markets = data_provider.load_markets_by_ids(market_ids)
+
             wf_result = analyzer.run_walk_forward(
                 strategies=strategies,
                 start_date=self.config.start_date,
@@ -556,11 +564,31 @@ class CampaignRunner:
                 train_period=timedelta(days=train_days),
                 test_period=timedelta(days=test_days),
                 initial_capital=self.config.initial_capital,
+                anchored=self.config.stage_3_use_anchored,
+                markets_override=markets if markets else None,
             )
 
             # Check overfitting
             overfitting_score = wf_result.overfitting_score
-            if overfitting_score <= self.config.stage_3_max_overfitting_score:
+            passed_overfitting = (
+                overfitting_score <= self.config.stage_3_max_overfitting_score
+            )
+
+            # Check degradation
+            passed_degradation = True
+            if (
+                self.config.stage_3_reject_degradation
+                and wf_result.degradation_detected
+            ):
+                passed_degradation = False
+                logger.warning(
+                    "stage_3_degradation_detected",
+                    strategy=strategy_name,
+                    sharpe_trend_slope=round(wf_result.sharpe_trend_slope, 4),
+                    sharpe_trend_r2=round(wf_result.sharpe_trend_r2, 4),
+                )
+
+            if passed_overfitting and passed_degradation:
                 result.passed_market_ids = market_ids[
                     : self.config.stage_4_max_markets
                 ]
@@ -573,8 +601,10 @@ class CampaignRunner:
                     strategy=strategy_name,
                     overfitting_score=round(overfitting_score, 3),
                     test_sharpe=round(wf_result.avg_test_sharpe, 3),
+                    degradation_detected=wf_result.degradation_detected,
+                    is_anchored=wf_result.is_anchored,
                 )
-            else:
+            elif not passed_overfitting:
                 logger.warning(
                     "stage_3_overfitting_detected",
                     strategy=strategy_name,
