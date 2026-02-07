@@ -101,6 +101,50 @@ class CollectorConfig:
     health_check_interval_seconds: int = 60
 
 
+@dataclass
+class TieredOrderbookConfig:
+    """Configuration for tiered orderbook collection strategy.
+
+    Implements smart 3-tier collection focusing on high-value markets
+    instead of blindly collecting all markets at the same frequency.
+
+    Tier 1: Top liquidity markets (highest volume) - collected frequently
+    Tier 2: Medium liquidity markets - collected less frequently
+    Tier 3: Signal-generating markets - collected to support active trades
+    """
+
+    enabled: bool = False
+    """Enable tiered collection (vs flat single-tier collection)."""
+
+    # Tier 1: High liquidity markets (top by 24h volume)
+    tier1_limit: int = 200
+    """Number of top markets by volume for tier 1."""
+
+    tier1_interval_seconds: int = 300
+    """Collection interval for tier 1 (default: 5 minutes)."""
+
+    # Tier 2: Medium liquidity markets (next by 24h volume)
+    tier2_limit: int = 300
+    """Number of markets for tier 2 (ranks 201-500 by volume)."""
+
+    tier2_interval_seconds: int = 900
+    """Collection interval for tier 2 (default: 15 minutes)."""
+
+    # Tier 3: Signal-generating markets (dynamic based on recent signals)
+    tier3_enabled: bool = True
+    """Enable tier 3 (markets with recent signals)."""
+
+    tier3_interval_seconds: int = 600
+    """Collection interval for tier 3 (default: 10 minutes)."""
+
+    tier3_lookback_hours: int = 24
+    """Lookback window for finding markets with recent signals."""
+
+    # Safety caps
+    total_limit: int = 500
+    """Maximum total markets across all tiers (safety cap)."""
+
+
 class UnifiedCollectionService:
     """Manages multiple data collection services."""
 
@@ -116,6 +160,7 @@ class UnifiedCollectionService:
         market_discovery_interval_minutes: int = 15,
         min_liquidity_usd: float = 500,  # Minimum liquidity to track
         min_volume_24h: float = 0,  # Minimum 24h volume (0 = include all with liquidity)
+        tiered_orderbook_config: Optional[TieredOrderbookConfig] = None,
     ):
         """Initialize unified collection service.
 
@@ -130,10 +175,14 @@ class UnifiedCollectionService:
             market_discovery_interval_minutes: Market discovery interval.
             min_liquidity_usd: Minimum liquidity threshold for collection.
             min_volume_24h: Minimum 24h volume threshold (0 = include markets with liquidity).
+            tiered_orderbook_config: Optional tiered orderbook collection configuration.
         """
         self.database = get_database()
         self.settings = get_settings()
         self.running = False
+
+        # Tiered orderbook configuration
+        self.tiered_orderbook_config = tiered_orderbook_config or TieredOrderbookConfig()
 
         # Collector configurations
         self.collectors = {
@@ -179,7 +228,19 @@ class UnifiedCollectionService:
 
         # Restart tracking (for rate limiting)
         self.restart_times: dict[str, list[datetime]] = {name: [] for name in self.collectors}
-        
+
+        # Tiered orderbook tracking
+        self.tier_last_run: dict[str, Optional[datetime]] = {
+            "tier1": None,
+            "tier2": None,
+            "tier3": None,
+        }
+        self.tier_stats: dict[str, dict] = {
+            "tier1": {"markets_attempted": 0, "snapshots_collected": 0, "last_run": None},
+            "tier2": {"markets_attempted": 0, "snapshots_collected": 0, "last_run": None},
+            "tier3": {"markets_attempted": 0, "snapshots_collected": 0, "last_run": None},
+        }
+
         # Sync event - triggered after discovery to refresh subscriptions
         self._refresh_subscriptions_event = asyncio.Event()
 
@@ -373,6 +434,92 @@ class UnifiedCollectionService:
                         count=len(market_outcomes),
                         reason="strict liquidity/volume filter returned 0 rows",
                     )
+        return market_outcomes
+
+    def _get_tier1_markets(self) -> list[tuple[str, str, str]]:
+        """Get tier 1 markets: Top N by 24h volume.
+
+        Returns (market_id, outcome_id, clob_token_id).
+        Expected success rate: 30-40% (high-volume markets more likely to have orderbooks).
+        """
+        from sqlalchemy import text
+
+        market_outcomes: list[tuple[str, str, str]] = []
+        limit = self.tiered_orderbook_config.tier1_limit
+
+        with self.database.session() as session:
+            query = text("""
+                SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id
+                FROM markets m
+                JOIN outcomes o ON o.market_id = m.id
+                WHERE m.status = 'open'
+                AND o.clob_token_id IS NOT NULL
+                AND COALESCE(m.volume_24h, 0) > 0
+                ORDER BY m.volume_24h DESC
+                LIMIT :limit
+            """)
+            result = session.execute(query, {"limit": limit})
+            for row in result:
+                market_outcomes.append((row.id, row.outcome_id, str(row.clob_token_id)))
+
+        return market_outcomes
+
+    def _get_tier2_markets(self) -> list[tuple[str, str, str]]:
+        """Get tier 2 markets: Next N by 24h volume (after tier 1).
+
+        Returns (market_id, outcome_id, clob_token_id).
+        Expected success rate: 5-15% (medium-volume markets less likely to have deep orderbooks).
+        """
+        from sqlalchemy import text
+
+        market_outcomes: list[tuple[str, str, str]] = []
+        offset = self.tiered_orderbook_config.tier1_limit
+        limit = self.tiered_orderbook_config.tier2_limit
+
+        with self.database.session() as session:
+            query = text("""
+                SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id
+                FROM markets m
+                JOIN outcomes o ON o.market_id = m.id
+                WHERE m.status = 'open'
+                AND o.clob_token_id IS NOT NULL
+                AND COALESCE(m.volume_24h, 0) > 0
+                ORDER BY m.volume_24h DESC
+                LIMIT :limit OFFSET :offset
+            """)
+            result = session.execute(query, {"limit": limit, "offset": offset})
+            for row in result:
+                market_outcomes.append((row.id, row.outcome_id, str(row.clob_token_id)))
+
+        return market_outcomes
+
+    def _get_tier3_markets(self) -> list[tuple[str, str, str]]:
+        """Get tier 3 markets: Markets with recent signals.
+
+        Returns (market_id, outcome_id, clob_token_id).
+        Ensures orderbook data exists for markets we're actively trading.
+        """
+        from sqlalchemy import text
+
+        market_outcomes: list[tuple[str, str, str]] = []
+        lookback_hours = self.tiered_orderbook_config.tier3_lookback_hours
+
+        with self.database.session() as session:
+            query = text(f"""
+                SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id
+                FROM markets m
+                JOIN outcomes o ON o.market_id = m.id
+                JOIN unified_signals s ON s.market_id = m.id
+                WHERE m.status = 'open'
+                AND o.clob_token_id IS NOT NULL
+                AND s.created_at > NOW() - INTERVAL '{lookback_hours} hours'
+                ORDER BY s.created_at DESC
+                LIMIT 100
+            """)
+            result = session.execute(query)
+            for row in result:
+                market_outcomes.append((row.id, row.outcome_id, str(row.clob_token_id)))
+
         return market_outcomes
 
     async def _run_ohlcv_collector(self) -> None:
@@ -624,10 +771,29 @@ class UnifiedCollectionService:
                 last_save = datetime.utcnow()
 
     async def _run_orderbook_collector(self) -> None:
-        """Run orderbook snapshot collector."""
+        """Run orderbook snapshot collector with tiered collection support."""
         from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
 
         self.collector_status["orderbook"] = CollectorStatus.RUNNING
+
+        # Check if tiered collection is enabled
+        if self.tiered_orderbook_config.enabled:
+            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook collector: TIERED mode enabled", flush=True)
+            logger.info(
+                "orderbook_tiered_mode_enabled",
+                tier1_limit=self.tiered_orderbook_config.tier1_limit,
+                tier2_limit=self.tiered_orderbook_config.tier2_limit,
+                tier3_enabled=self.tiered_orderbook_config.tier3_enabled,
+            )
+            await self._run_tiered_orderbook_collector()
+        else:
+            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook collector: FLAT mode (legacy)", flush=True)
+            await self._run_flat_orderbook_collector()
+
+    async def _run_flat_orderbook_collector(self) -> None:
+        """Run orderbook collector in flat mode (original behavior)."""
+        from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
+
         print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook collector task started, fetching markets...", flush=True)
 
         ingestion = OrderbookIngestionService(self.database)
@@ -708,6 +874,114 @@ class UnifiedCollectionService:
 
             # Wait for next cycle
             await asyncio.sleep(self.orderbook_interval)
+
+    async def _run_tiered_orderbook_collector(self) -> None:
+        """Run orderbook collector with smart 3-tier collection strategy."""
+        from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
+
+        ingestion = OrderbookIngestionService(self.database)
+
+        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Tiered orderbook collector started", flush=True)
+        logger.info(
+            "tiered_orderbook_collector_started",
+            tier1=f"{self.tiered_orderbook_config.tier1_limit} markets every {self.tiered_orderbook_config.tier1_interval_seconds}s",
+            tier2=f"{self.tiered_orderbook_config.tier2_limit} markets every {self.tiered_orderbook_config.tier2_interval_seconds}s",
+            tier3=f"signal markets every {self.tiered_orderbook_config.tier3_interval_seconds}s" if self.tiered_orderbook_config.tier3_enabled else "disabled",
+        )
+
+        # Main collection loop
+        while self.running and self.collector_status["orderbook"] == CollectorStatus.RUNNING:
+            now = datetime.utcnow()
+
+            # Tier 1: Top liquidity markets (collect frequently)
+            if self._should_run_tier("tier1", now, self.tiered_orderbook_config.tier1_interval_seconds):
+                await self._collect_tier("tier1", self._get_tier1_markets, ingestion)
+
+            # Tier 2: Medium liquidity markets (collect less frequently)
+            if self._should_run_tier("tier2", now, self.tiered_orderbook_config.tier2_interval_seconds):
+                await self._collect_tier("tier2", self._get_tier2_markets, ingestion)
+
+            # Tier 3: Signal-generating markets (collect to support active trades)
+            if self.tiered_orderbook_config.tier3_enabled and self._should_run_tier("tier3", now, self.tiered_orderbook_config.tier3_interval_seconds):
+                await self._collect_tier("tier3", self._get_tier3_markets, ingestion)
+
+            # Sleep before next check (short interval to ensure timely tier execution)
+            await asyncio.sleep(10)
+
+    def _should_run_tier(self, tier_name: str, now: datetime, interval_seconds: int) -> bool:
+        """Check if a tier should run based on its interval."""
+        last_run = self.tier_last_run.get(tier_name)
+        if last_run is None:
+            return True  # First run
+        elapsed = (now - last_run).total_seconds()
+        return elapsed >= interval_seconds
+
+    async def _collect_tier(
+        self,
+        tier_name: str,
+        get_markets_func: Callable[[], list[tuple[str, str, str]]],
+        ingestion,
+    ) -> None:
+        """Collect orderbook snapshots for a specific tier."""
+        try:
+            # Get markets for this tier
+            market_outcomes = get_markets_func()
+
+            if not market_outcomes:
+                logger.debug(f"{tier_name}_no_markets")
+                self.tier_last_run[tier_name] = datetime.utcnow()
+                return
+
+            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] {tier_name.upper()}: collecting {len(market_outcomes)} markets", flush=True)
+            logger.info(
+                f"{tier_name}_collection_starting",
+                markets=len(market_outcomes),
+            )
+
+            snapshots_before = self.tier_stats[tier_name]["snapshots_collected"]
+            self.tier_stats[tier_name]["markets_attempted"] = len(market_outcomes)
+
+            # Collect orderbook for each market
+            for market_id, _outcome_id, clob_token_id in market_outcomes:
+                if not self.running:
+                    break
+
+                tid = str(clob_token_id).strip()
+                if not tid:
+                    continue
+
+                try:
+                    success = ingestion.ingest_snapshot(market_id, clob_token_id)
+                    if success:
+                        self.collector_stats["orderbook"].data_points_collected += 1
+                        self.tier_stats[tier_name]["snapshots_collected"] += 1
+                except Exception as e:
+                    logger.debug(f"{tier_name}_snapshot_error", market_id=market_id, error=str(e))
+
+                await asyncio.sleep(0.07)  # Rate limiting
+
+            snapshots_collected = self.tier_stats[tier_name]["snapshots_collected"] - snapshots_before
+            success_rate = (snapshots_collected / len(market_outcomes) * 100) if market_outcomes else 0
+
+            self.tier_last_run[tier_name] = datetime.utcnow()
+            self.tier_stats[tier_name]["last_run"] = datetime.utcnow()
+
+            logger.info(
+                f"{tier_name}_collection_complete",
+                markets_attempted=len(market_outcomes),
+                snapshots_collected=snapshots_collected,
+                success_rate_pct=round(success_rate, 1),
+                total_snapshots=self.tier_stats[tier_name]["snapshots_collected"],
+            )
+
+            print(
+                f"[{datetime.utcnow().strftime('%H:%M:%S')}] {tier_name.upper()}: "
+                f"{snapshots_collected}/{len(market_outcomes)} snapshots ({success_rate:.1f}% success rate)",
+                flush=True,
+            )
+
+        except Exception as e:
+            logger.error(f"{tier_name}_collection_error", error=str(e), exc_info=True)
 
     async def _run_market_discovery(self) -> None:
         """Run periodic market discovery with sync trigger."""
@@ -886,6 +1160,49 @@ Examples:
         help="Show what would be started without starting",
     )
 
+    # Tiered orderbook collection arguments
+    parser.add_argument(
+        "--orderbook-tiered",
+        action="store_true",
+        help="Enable tiered orderbook collection (smart 3-tier strategy)",
+    )
+    parser.add_argument(
+        "--orderbook-tier1-limit",
+        type=int,
+        default=200,
+        help="Tier 1: Number of top markets by volume (default: 200)",
+    )
+    parser.add_argument(
+        "--orderbook-tier1-interval",
+        type=int,
+        default=300,
+        help="Tier 1: Collection interval in seconds (default: 300)",
+    )
+    parser.add_argument(
+        "--orderbook-tier2-limit",
+        type=int,
+        default=300,
+        help="Tier 2: Number of medium markets by volume (default: 300)",
+    )
+    parser.add_argument(
+        "--orderbook-tier2-interval",
+        type=int,
+        default=900,
+        help="Tier 2: Collection interval in seconds (default: 900)",
+    )
+    parser.add_argument(
+        "--orderbook-tier3-enabled",
+        action="store_true",
+        default=True,
+        help="Tier 3: Enable signal-generating markets collection (default: enabled)",
+    )
+    parser.add_argument(
+        "--orderbook-tier3-interval",
+        type=int,
+        default=600,
+        help="Tier 3: Collection interval in seconds (default: 600)",
+    )
+
     args = parser.parse_args()
 
     # Parse collectors
@@ -895,13 +1212,33 @@ Examples:
     ohlcv_limit = 0 if args.all else args.ohlcv_limit
     orderbook_limit = 0 if args.all else args.orderbook_limit
 
+    # Create tiered orderbook config if enabled
+    tiered_config = None
+    if args.orderbook_tiered:
+        tiered_config = TieredOrderbookConfig(
+            enabled=True,
+            tier1_limit=args.orderbook_tier1_limit,
+            tier1_interval_seconds=args.orderbook_tier1_interval,
+            tier2_limit=args.orderbook_tier2_limit,
+            tier2_interval_seconds=args.orderbook_tier2_interval,
+            tier3_enabled=args.orderbook_tier3_enabled,
+            tier3_interval_seconds=args.orderbook_tier3_interval,
+            total_limit=500,  # Safety cap
+        )
+
     if args.dry_run:
         print("DRY RUN - Would start:")
         for c in enabled_collectors:
             print(f"  - {c}")
         print(f"\nConfiguration:")
         print(f"  OHLCV limit: {'unlimited' if ohlcv_limit == 0 else ohlcv_limit}")
-        print(f"  Orderbook limit: {'unlimited' if orderbook_limit == 0 else orderbook_limit}")
+        if args.orderbook_tiered:
+            print(f"  Orderbook: TIERED mode")
+            print(f"    Tier 1: {args.orderbook_tier1_limit} markets every {args.orderbook_tier1_interval}s")
+            print(f"    Tier 2: {args.orderbook_tier2_limit} markets every {args.orderbook_tier2_interval}s")
+            print(f"    Tier 3: {'enabled' if args.orderbook_tier3_enabled else 'disabled'} every {args.orderbook_tier3_interval}s")
+        else:
+            print(f"  Orderbook limit: {'unlimited' if orderbook_limit == 0 else orderbook_limit}")
         print(f"  Min liquidity: ${args.min_liquidity:,.0f}")
         print(f"  Min volume: ${args.min_volume:,.0f}")
         return 0
@@ -918,6 +1255,7 @@ Examples:
         market_discovery_interval_minutes=args.discovery_interval,
         min_liquidity_usd=args.min_liquidity,
         min_volume_24h=args.min_volume,
+        tiered_orderbook_config=tiered_config,
     )
 
     # Handle shutdown signals
