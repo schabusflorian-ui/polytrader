@@ -174,6 +174,118 @@ class BacktestResult:
     nested_cv_applied: bool = False
     """Whether nested CV was applied to validate this strategy."""
 
+    # Signal funnel diagnostics
+    signal_funnel: Optional["SignalFunnelTracer"] = None
+    """Diagnostic tracing of signal drop points through the engine.
+    Shows exactly where signals/trades are lost."""
+
+
+@dataclass
+class SignalFunnelTracer:
+    """Counts signals at each stage of the backtest engine funnel.
+
+    Tracks where signals are dropped so operators can diagnose
+    0-trade backtests.  The funnel stages are:
+
+        timestamps_visited
+        → markets_evaluated  (after bar-index + active filter)
+        → markets_with_state (after market_state check)
+        → raw_signals_generated (from strategies)
+        → signals_after_aggregation (after min_confidence)
+        → signals_after_timing (after timing optimizer)
+        → signals_with_outcome (after outcome lookup)
+        → orders_created (after signal-to-order pipeline)
+        → fills_executed (after simulator)
+        → fills_accepted (after cash check)
+    """
+
+    # Timeline
+    timestamps_visited: int = 0
+
+    # Market-level filtering
+    markets_evaluated: int = 0
+    markets_skipped_inactive: int = 0
+    markets_skipped_no_state: int = 0
+    markets_with_data: int = 0
+
+    # Signal generation
+    strategy_calls: int = 0
+    raw_signals_generated: int = 0
+    raw_results_empty: int = 0  # strategy_results was empty
+
+    # Aggregation
+    signals_after_aggregation: int = 0
+    signals_filtered_confidence: int = 0  # implicit: raw - aggregated - neutral
+    signals_neutral: int = 0
+
+    # Timing
+    signals_deferred_timing: int = 0
+    signals_skipped_timing: int = 0
+
+    # Order conversion
+    signals_no_outcome: int = 0
+    orders_created: int = 0
+    orders_rejected_pipeline: int = 0  # signal_to_order returned None
+
+    # Execution
+    fills_executed: int = 0
+    fills_rejected_cash: int = 0
+
+    def log_summary(self, logger) -> None:
+        """Log a structured funnel summary at info level."""
+        logger.info(
+            "signal_funnel_summary",
+            timestamps_visited=self.timestamps_visited,
+            markets_evaluated=self.markets_evaluated,
+            markets_skipped_inactive=self.markets_skipped_inactive,
+            markets_skipped_no_state=self.markets_skipped_no_state,
+            markets_with_data=self.markets_with_data,
+            strategy_calls=self.strategy_calls,
+            raw_signals=self.raw_signals_generated,
+            raw_results_empty=self.raw_results_empty,
+            after_aggregation=self.signals_after_aggregation,
+            neutral=self.signals_neutral,
+            deferred_timing=self.signals_deferred_timing,
+            skipped_timing=self.signals_skipped_timing,
+            no_outcome=self.signals_no_outcome,
+            orders_created=self.orders_created,
+            orders_rejected=self.orders_rejected_pipeline,
+            fills_executed=self.fills_executed,
+            fills_rejected_cash=self.fills_rejected_cash,
+        )
+
+    def summary_dict(self) -> dict:
+        """Return a dict summarizing the funnel for programmatic access."""
+        return {
+            "timestamps_visited": self.timestamps_visited,
+            "markets_evaluated": self.markets_evaluated,
+            "markets_with_data": self.markets_with_data,
+            "raw_signals": self.raw_signals_generated,
+            "after_aggregation": self.signals_after_aggregation,
+            "orders_created": self.orders_created,
+            "fills_executed": self.fills_executed,
+            "biggest_drop": self._biggest_drop(),
+        }
+
+    def _biggest_drop(self) -> str:
+        """Identify the stage with the largest signal loss."""
+        stages = [
+            ("market_filtering", self.markets_evaluated, self.markets_with_data),
+            ("signal_generation", self.markets_with_data, self.raw_signals_generated),
+            ("aggregation", self.raw_signals_generated, self.signals_after_aggregation),
+            ("order_creation", self.signals_after_aggregation, self.orders_created),
+            ("execution", self.orders_created, self.fills_executed),
+        ]
+        worst_name = "none"
+        worst_drop = 0
+        for name, before, after in stages:
+            if before > 0:
+                drop = before - after
+                if drop > worst_drop:
+                    worst_drop = drop
+                    worst_name = name
+        return worst_name
+
 
 class ResultsCalculator:
     """Calculates performance metrics from backtest data."""

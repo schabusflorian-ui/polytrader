@@ -36,7 +36,7 @@ from polytrader.signals.polymarket.strategies.strategy_context import RiskLimits
 from polytrader.signals.polymarket.strategy_performance import StrategyPerformanceTracker
 
 from .data_provider import DataProvider
-from .results import BacktestResult, ResultsCalculator, TradeRecord
+from .results import BacktestResult, ResultsCalculator, SignalFunnelTracer, TradeRecord
 from .simulator import Simulator
 
 logger = get_logger(__name__)
@@ -291,6 +291,9 @@ class BacktestEngine:
             use_integrated_evaluation=integrated_evaluator is not None,
         )
 
+        # Signal funnel tracer — always-on, negligible overhead
+        funnel = SignalFunnelTracer()
+
         # Initialize strategy states
         for strategy in strategies:
             if strategy.is_stateful:
@@ -314,6 +317,7 @@ class BacktestEngine:
         market_by_id: dict[str, Market] = {m.id: m for m in markets}
 
         for current_time in self._generate_timeline(markets, start_date, end_date, timestep):
+            funnel.timestamps_visited += 1
             # Record equity at this timestep
             equity_curve.append((current_time, account_equity))
 
@@ -327,10 +331,13 @@ class BacktestEngine:
                 markets_to_process = markets
 
             for market in markets_to_process:
+                funnel.markets_evaluated += 1
                 # Skip if market wasn't active at this time
                 if market.start_date and market.start_date > current_time:
+                    funnel.markets_skipped_inactive += 1
                     continue
                 if market.end_date and market.end_date < current_time:
+                    funnel.markets_skipped_inactive += 1
                     continue
 
                 # Get market state at current time (no future data)
@@ -339,7 +346,9 @@ class BacktestEngine:
                 )
 
                 if not market_state or not market_state.get("outcomes"):
+                    funnel.markets_skipped_no_state += 1
                     continue
+                funnel.markets_with_data += 1
 
                 outcomes = market_state["outcomes"]
                 ohlcv_bars = market_state.get("ohlcv_bars", [])
@@ -364,11 +373,20 @@ class BacktestEngine:
                 )
 
                 # Generate signals
+                funnel.strategy_calls += 1
                 strategy_results = signal_engine.generate_signals_sync(
                     markets=[market],
                     strategies=strategies,
                     context=context,
                 )
+
+                # Count raw signals
+                raw_count = sum(
+                    len(r.signals) for r in strategy_results if r.signals
+                )
+                funnel.raw_signals_generated += raw_count
+                if raw_count == 0:
+                    funnel.raw_results_empty += 1
 
                 # Aggregate signals — apply affinity-based weights when available
                 affinity_weights = None
@@ -382,6 +400,7 @@ class BacktestEngine:
                     min_confidence=0.5,
                     strategy_weights=affinity_weights,
                 )
+                funnel.signals_after_aggregation += len(aggregated_signals)
 
                 # Record signals
                 for result in strategy_results:
@@ -395,6 +414,7 @@ class BacktestEngine:
                 for signal in aggregated_signals:
                     # AggregatedSignal is always actionable (non-NEUTRAL)
                     if signal.direction.value == 0:  # NEUTRAL
+                        funnel.signals_neutral += 1
                         continue
 
                     # Agent 08: skip or defer if timing says WAIT/SKIP
@@ -408,6 +428,7 @@ class BacktestEngine:
                             as_of_time=current_time,
                         )
                         if timing_decision.action == "WAIT":
+                            funnel.signals_deferred_timing += 1
                             logger.debug(
                                 "backtest_signal_deferred",
                                 market_id=market.id,
@@ -415,6 +436,7 @@ class BacktestEngine:
                             )
                             continue
                         if timing_decision.action == "SKIP":
+                            funnel.signals_skipped_timing += 1
                             logger.debug(
                                 "backtest_signal_skipped_timing",
                                 market_id=market.id,
@@ -427,6 +449,7 @@ class BacktestEngine:
                         (o for o in outcomes if o.id == signal.outcome_id), None
                     )
                     if not outcome:
+                        funnel.signals_no_outcome += 1
                         continue
 
                     # Get entry price from orderbook or outcome
@@ -530,6 +553,7 @@ class BacktestEngine:
                     )
 
                     if order:
+                        funnel.orders_created += 1
                         # Circuit breaker: reduce order size after 3+ consecutive losses on this market
                         if consecutive_losses_by_market.get(market.id, 0) >= 3:
                             scaled_qty = (order.quantity * Decimal("0.5")).quantize(Decimal("0.01"))
@@ -539,6 +563,8 @@ class BacktestEngine:
                         orders.append(order)
                         if kelly_fraction is not None:
                             kelly_fractions_map[id(order)] = kelly_fraction
+                    else:
+                        funnel.orders_rejected_pipeline += 1
 
                 # Simulate order fills
                 for order_idx, order in enumerate(orders):
@@ -566,6 +592,7 @@ class BacktestEngine:
                         # Check if we have enough cash
                         trade_cost = trade.quantity * trade.price + total_trade_fee
                         if trade.side == OrderSide.BUY and trade_cost > cash:
+                            funnel.fills_rejected_cash += 1
                             logger.debug(
                                 "insufficient_cash",
                                 trade_cost=str(trade_cost),
@@ -573,6 +600,7 @@ class BacktestEngine:
                             )
                             continue
 
+                        funnel.fills_executed += 1
                         # Update cash
                         if trade.side == OrderSide.BUY:
                             cash -= trade_cost
@@ -683,6 +711,10 @@ class BacktestEngine:
         # Add resolution metrics
         result.resolutions_processed = resolutions_processed
         result.resolution_pnl = resolution_pnl
+
+        # Attach signal funnel diagnostics
+        result.signal_funnel = funnel
+        funnel.log_summary(logger)
 
         logger.info(
             "backtest_completed",
