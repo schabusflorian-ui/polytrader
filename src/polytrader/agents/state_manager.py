@@ -408,6 +408,83 @@ class AgentStateManager:
 
             return [row[0] for row in result.fetchall()]
 
+    async def log_claude_decision(
+        self,
+        bundle_name: str,
+        category: str,
+        model: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        total_tokens: int,
+        api_cost_usd: Decimal,
+        input_context: dict[str, Any],
+        decision: dict[str, Any],
+        raw_response: str,
+        confidence: Optional[float] = None,
+        reasoning: Optional[str] = None,
+        agent_name: Optional[str] = None,
+        strategy_names: Optional[list[str]] = None,
+    ) -> None:
+        """Log Claude AI decision to database.
+
+        Args:
+            bundle_name: Bundle identifier (e.g., "agent_01").
+            category: Decision category.
+            model: Claude model used.
+            prompt_tokens: Number of prompt tokens.
+            completion_tokens: Number of completion tokens.
+            total_tokens: Total tokens used.
+            api_cost_usd: API cost in USD.
+            input_context: Input context provided to Claude.
+            decision: Parsed decision output.
+            raw_response: Full raw response from Claude.
+            confidence: Optional confidence score.
+            reasoning: Optional reasoning text.
+            agent_name: Optional agent name reference.
+            strategy_names: Optional strategy names involved.
+        """
+        with self.engine.connect() as conn:
+            conn.execute(
+                text("""
+                    INSERT INTO claude_agent_decisions (
+                        bundle_name, decision_time, category, model,
+                        prompt_tokens, completion_tokens, total_tokens, api_cost_usd,
+                        input_context, decision, raw_response,
+                        confidence, reasoning, agent_name, strategy_names
+                    ) VALUES (
+                        :bundle_name, NOW(), :category, :model,
+                        :prompt_tokens, :completion_tokens, :total_tokens, :api_cost_usd,
+                        :input_context, :decision, :raw_response,
+                        :confidence, :reasoning, :agent_name, :strategy_names
+                    )
+                """),
+                {
+                    "bundle_name": bundle_name,
+                    "category": category,
+                    "model": model,
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": total_tokens,
+                    "api_cost_usd": api_cost_usd,
+                    "input_context": input_context,
+                    "decision": decision,
+                    "raw_response": raw_response,
+                    "confidence": confidence,
+                    "reasoning": reasoning,
+                    "agent_name": agent_name,
+                    "strategy_names": strategy_names,
+                },
+            )
+            conn.commit()
+
+        logger.info(
+            "claude_decision_logged",
+            bundle=bundle_name,
+            category=category,
+            model=model,
+            cost=float(api_cost_usd),
+        )
+
 
 # Global singleton
 _state_manager: Optional[AgentStateManager] = None
