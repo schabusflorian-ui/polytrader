@@ -416,9 +416,59 @@ class LearningManager:
         Returns:
             List of LearningStatus for agents needing attention.
         """
-        # TODO: Query all deployed agents from database
-        # For now, return empty list
-        return []
+        statuses = []
+
+        try:
+            # Get all deployed agents
+            agent_names = self.state_manager.list_all_agents()
+
+            logger.info(
+                "checking_all_agents_for_learning",
+                total_agents=len(agent_names),
+            )
+
+            for agent_name in agent_names:
+                # Load agent deployment state
+                deployment_state = self.state_manager.load_deployment_state(agent_name)
+
+                if not deployment_state:
+                    logger.debug(
+                        "agent_has_no_deployment_state",
+                        agent_name=agent_name,
+                    )
+                    continue
+
+                # Get active strategies for this agent
+                active_strategies = deployment_state.get("active_strategy_names", [])
+
+                # Check each strategy
+                for strategy_name in active_strategies:
+                    status = self.check_learning_status(agent_name, strategy_name)
+
+                    # Add to results if needs attention
+                    if status.should_trigger_optimization or status.consecutive_losses >= 5:
+                        statuses.append(status)
+                        logger.info(
+                            "agent_needs_attention",
+                            agent_name=agent_name,
+                            strategy_name=strategy_name,
+                            should_trigger=status.should_trigger_optimization,
+                            consecutive_losses=status.consecutive_losses,
+                            reasons=status.trigger_reasons,
+                        )
+
+            logger.info(
+                "all_agents_checked",
+                agents_needing_attention=len(statuses),
+            )
+
+        except Exception as e:
+            logger.error(
+                "check_all_agents_failed",
+                error=str(e),
+            )
+
+        return statuses
 
 
 # Global instance

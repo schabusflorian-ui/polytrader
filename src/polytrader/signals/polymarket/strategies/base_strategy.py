@@ -129,11 +129,25 @@ class BaseStrategy(ABC):
     @property
     def is_stateful(self) -> bool:
         """Whether strategy maintains internal state.
-        
+
         Returns:
             True if strategy is stateful, False if stateless.
         """
         return False
+
+    @property
+    def strategy_type(self) -> Optional[str]:
+        """Strategy type for risk profile selection.
+
+        Returns the strategy type used to select optimal risk controls.
+        Override this to specify a custom type, otherwise uses automatic
+        mapping based on strategy name.
+
+        Returns:
+            Strategy type string (e.g., "momentum", "mean_reversion", "value").
+            None to use automatic mapping.
+        """
+        return None
 
     @property
     def tunable_parameters(self) -> dict:
@@ -260,48 +274,106 @@ class BaseStrategy(ABC):
             ```
         
         Note:
-            - Default implementation provides conservative 10% stop / 20% profit
-            - Override for strategy-specific risk management
+            - Default implementation uses StrategyRiskProfileModel for optimal controls
+            - Override for fully custom risk management
             - Return empty list to disable automatic risk controls
             - Controls are monitored every 60 seconds by PositionMonitoringService
         """
-        # Default implementation: Conservative risk controls
-        # Override this method in your strategy for custom controls
-        
+        # Use StrategyRiskProfileModel for strategy-type-specific risk controls
+        from polytrader.risk.polymarket.strategy_risk_profiles import StrategyRiskProfileModel
+        from polytrader.risk.polymarket.strategy_type_mappings import get_strategy_type_str
+
         controls = []
-        
-        # Default stop-loss at -10%
+
+        # Determine strategy type
+        strategy_type = self.strategy_type
+        if strategy_type is None:
+            # Auto-map based on strategy name
+            strategy_type = get_strategy_type_str(self.name)
+
+        # Calculate optimal risk controls
+        model = StrategyRiskProfileModel()
+        risk_controls = model.calculate_risk_controls(
+            strategy_type=strategy_type,
+            entry_price=entry_price,
+            signal_strength=signal.strength if hasattr(signal, 'strength') else None,
+            entry_edge=signal.metadata.get('edge') if signal.metadata else None,
+        )
+
+        # Stop loss
         controls.append(RiskControl(
             control_id=str(uuid.uuid4()),
             position_id=position_id,
             market_id=signal.market_id,
             outcome_id=signal.outcome_id,
             control_type=RiskControlType.STOP_LOSS,
-            trigger_pnl_pct=-0.10,
+            trigger_pnl_pct=float(risk_controls.stop_loss_pct),
             status=RiskControlStatus.ACTIVE,
             created_at=datetime.utcnow(),
             metadata={
                 "strategy": self.name,
                 "strategy_version": self.version,
-                "risk_profile": "default_conservative"
+                "strategy_type": strategy_type,
+                "risk_profile": "strategy_type_specific",
+                "urgency": risk_controls.urgency,
             }
         ))
-        
-        # Default take-profit at +20%
-        controls.append(RiskControl(
-            control_id=str(uuid.uuid4()),
-            position_id=position_id,
-            market_id=signal.market_id,
-            outcome_id=signal.outcome_id,
-            control_type=RiskControlType.TAKE_PROFIT,
-            trigger_pnl_pct=0.20,
-            status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
-            metadata={
-                "strategy": self.name,
-                "strategy_version": self.version,
-                "risk_profile": "default_conservative"
-            }
-        ))
-        
+
+        # Take profit (if not hold-to-resolution)
+        if risk_controls.take_profit_pct is not None:
+            controls.append(RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TAKE_PROFIT,
+                trigger_pnl_pct=float(risk_controls.take_profit_pct),
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={
+                    "strategy": self.name,
+                    "strategy_version": self.version,
+                    "strategy_type": strategy_type,
+                    "risk_profile": "strategy_type_specific",
+                }
+            ))
+
+        # Trailing stop (for momentum strategies)
+        if risk_controls.trailing_stop_pct is not None:
+            controls.append(RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TRAILING_STOP,
+                trigger_pnl_pct=float(risk_controls.trailing_stop_pct),
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={
+                    "strategy": self.name,
+                    "strategy_version": self.version,
+                    "strategy_type": strategy_type,
+                    "risk_profile": "strategy_type_specific",
+                }
+            ))
+
+        # Time-based exit
+        if risk_controls.time_exit_at is not None:
+            controls.append(RiskControl(
+                control_id=str(uuid.uuid4()),
+                position_id=position_id,
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                control_type=RiskControlType.TIME_EXIT,
+                trigger_time=risk_controls.time_exit_at,
+                status=RiskControlStatus.ACTIVE,
+                created_at=datetime.utcnow(),
+                metadata={
+                    "strategy": self.name,
+                    "strategy_version": self.version,
+                    "strategy_type": strategy_type,
+                    "risk_profile": "strategy_type_specific",
+                }
+            ))
+
         return controls

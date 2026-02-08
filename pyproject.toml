@@ -60,6 +60,7 @@ dependencies = [
     "fuzzywuzzy>=0.18.0",  # Fuzzy string matching
     "python-Levenshtein>=0.23.0",  # String distance metrics
     "aiohttp>=3.9.0",  # Async HTTP client
+    "anthropic>=0.25.0",  # Claude AI API for autonomous agents
 ]
 
 [project.optional-dependencies]

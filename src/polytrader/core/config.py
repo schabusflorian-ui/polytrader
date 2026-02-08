@@ -210,8 +210,8 @@ class Settings(BaseSettings):
 
     # Kelly Bet Sizing Settings
     kelly_base_fraction: float = Field(
-        default=0.5,
-        description="Base fractional Kelly (0.5 = half Kelly)",
+        default=0.35,
+        description="Base fractional Kelly (0.35 = optimal for prediction markets, was 0.5)",
     )
     kelly_max_bet_fraction: float = Field(
         default=0.07,
@@ -354,6 +354,10 @@ class Settings(BaseSettings):
     signal_generation_interval_minutes: int = Field(
         default=1,
         description="Signal generation task interval in minutes",
+    )
+    signal_aggregation_min_confidence: float = Field(
+        default=0.3,
+        description="Minimum confidence for aggregated signals (0.3 = allow more signals, was 0.5)",
     )
     resolution_monitoring_interval_minutes: int = Field(
         default=10,
@@ -832,6 +836,36 @@ class Settings(BaseSettings):
         ge=0.0,
         le=1.0,
         description="Minimum overall quality score for signals",
+    )
+
+    # Alert Delivery Configuration (Phase 4.1)
+    slack_alerts_enabled: bool = Field(
+        default=False,
+        description="Enable Slack alert notifications",
+    )
+    slack_webhook_url: str = Field(
+        default="",
+        description="Slack webhook URL for alert delivery",
+    )
+    email_alerts_enabled: bool = Field(
+        default=False,
+        description="Enable email alert notifications",
+    )
+    sendgrid_api_key: str = Field(
+        default="",
+        description="SendGrid API key for email delivery",
+    )
+    alert_email_recipients: str = Field(
+        default="",
+        description="Comma-separated list of email recipients for alerts",
+    )
+    pagerduty_enabled: bool = Field(
+        default=False,
+        description="Enable PagerDuty for critical alerts",
+    )
+    pagerduty_integration_key: str = Field(
+        default="",
+        description="PagerDuty integration key",
     )
 
     @field_validator("risk_per_trade", "max_drawdown")

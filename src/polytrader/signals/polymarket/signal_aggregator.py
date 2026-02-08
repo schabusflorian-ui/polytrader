@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
 
+from polytrader.core.config import get_settings
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Signal
 from polytrader.core.types import SignalDirection
@@ -66,23 +67,26 @@ class SignalAggregator:
     """
 
     def __init__(
-        self, 
+        self,
         method: AggregationMethod = AggregationMethod.WEIGHTED_AVERAGE,
         orderbook_weight: float = 0.15,
+        settings = None,
     ):
         """Initialize aggregator.
-        
+
         Args:
             method: Aggregation method to use.
             orderbook_weight: Weight for orderbook signals in aggregation (default 0.15).
+            settings: Settings instance (defaults to get_settings()).
         """
         self.method = method
         self.orderbook_weight = orderbook_weight
+        self.settings = settings or get_settings()
 
     def aggregate(
         self,
         results: list[StrategyResult],
-        min_confidence: float = 0.5,
+        min_confidence: Optional[float] = None,
         orderbook_signals: Optional[dict[tuple[str, str], "OrderbookSignals"]] = None,
         strategy_weights: Optional[dict[str, float]] = None,
         direction_threshold: float = 0.1,
@@ -91,7 +95,7 @@ class SignalAggregator:
 
         Args:
             results: List of strategy results.
-            min_confidence: Minimum confidence threshold for aggregated signal.
+            min_confidence: Minimum confidence threshold for aggregated signal (defaults to config value).
             orderbook_signals: Optional orderbook signals keyed by (market_id, outcome_id).
             strategy_weights: Optional per-strategy weight multipliers from the
                 affinity matrix.  When provided, each strategy's confidence is
@@ -105,6 +109,9 @@ class SignalAggregator:
         """
         if not results:
             return []
+
+        # Use config value if not provided
+        threshold = min_confidence if min_confidence is not None else self.settings.signal_aggregation_min_confidence
         
         # Group signals by market_id + outcome_id
         signal_groups: dict[tuple[str, str], list[tuple[Signal, StrategyResult]]] = {}
@@ -147,7 +154,7 @@ class SignalAggregator:
             output_signals=len(aggregated_signals),
             method=self.method.value,
             orderbook_enhanced=orderbook_signals is not None,
-            min_confidence=min_confidence,
+            min_confidence=threshold,
         )
         
         return aggregated_signals
