@@ -2,12 +2,12 @@
 """
 Deploy All Agents for Week 5 Self-Learning Validation
 
-Deploys multiple agents to the database for paper trading with learning enabled.
+Deploys ALL 11 agents to the database for comprehensive paper trading validation.
 
 Usage:
     python3 scripts/deployment/deploy_all_week5_agents.py
     python3 scripts/deployment/deploy_all_week5_agents.py --dry-run
-    python3 scripts/deployment/deploy_all_week5_agents.py --agents agent_01,agent_06,agent_15
+    python3 scripts/deployment/deploy_all_week5_agents.py --agents agent_01,agent_06
 """
 
 import sys
@@ -26,7 +26,7 @@ setup_logging()
 logger = get_logger(__name__)
 
 
-# Agent configurations
+# Complete agent configuration for all 11 agents
 AGENT_CONFIGS = {
     "agent_01": {
         "name": "Value Hunter",
@@ -50,6 +50,42 @@ AGENT_CONFIGS = {
         },
         "specialization": "Sentiment analysis, whale tracking",
     },
+    "agent_03": {
+        "name": "Arbitrage Specialist",
+        "strategies": ["statistical_arbitrage_strategy", "correlation_arbitrage_strategy"],
+        "capital": 10000,
+        "regime_map": {
+            "QUIET": ["statistical_arbitrage_strategy", "correlation_arbitrage_strategy"],
+            "HIGH_VOLATILITY": ["statistical_arbitrage_strategy"],
+            "TRENDING": ["correlation_arbitrage_strategy"],
+            "MEAN_REVERTING": ["statistical_arbitrage_strategy"],
+        },
+        "specialization": "Statistical arbitrage, correlation trading",
+    },
+    "agent_04": {
+        "name": "Information Edge",
+        "strategies": ["information_asymmetry_strategy", "whale_following_strategy", "information_flow_strategy"],
+        "capital": 10000,
+        "regime_map": {
+            "QUIET": ["information_flow_strategy"],
+            "HIGH_VOLATILITY": ["information_asymmetry_strategy"],
+            "TRENDING": ["whale_following_strategy"],
+            "MEAN_REVERTING": ["information_flow_strategy"],
+        },
+        "specialization": "Information asymmetry, whale analysis",
+    },
+    "agent_05": {
+        "name": "Timing Master",
+        "strategies": ["temporal_pattern_strategy", "optimal_timing_strategy"],
+        "capital": 10000,
+        "regime_map": {
+            "QUIET": ["temporal_pattern_strategy"],
+            "HIGH_VOLATILITY": ["optimal_timing_strategy"],
+            "TRENDING": ["optimal_timing_strategy"],
+            "MEAN_REVERTING": ["temporal_pattern_strategy"],
+        },
+        "specialization": "Temporal patterns, optimal entry/exit timing",
+    },
     "agent_06": {
         "name": "Market Maker",
         "strategies": ["orderflow_strategy", "spread_capture_strategy", "liquidity_farming_strategy"],
@@ -61,6 +97,54 @@ AGENT_CONFIGS = {
             "MEAN_REVERTING": ["spread_capture_strategy"],
         },
         "specialization": "Market making, orderbook intelligence",
+    },
+    "agent_07": {
+        "name": "Market Efficiency",
+        "strategies": ["market_efficiency_strategy"],
+        "capital": 10000,
+        "regime_map": {
+            "QUIET": ["market_efficiency_strategy"],
+            "HIGH_VOLATILITY": ["market_efficiency_strategy"],
+            "TRENDING": ["market_efficiency_strategy"],
+            "MEAN_REVERTING": ["market_efficiency_strategy"],
+        },
+        "specialization": "Inefficient markets, bot avoidance",
+    },
+    "agent_08": {
+        "name": "Time Decay / Tail Risk",
+        "strategies": ["time_decay_value_strategy", "tail_risk_strategy"],
+        "capital": 10000,
+        "regime_map": {
+            "QUIET": ["time_decay_value_strategy"],
+            "HIGH_VOLATILITY": ["tail_risk_strategy"],
+            "TRENDING": ["time_decay_value_strategy"],
+            "MEAN_REVERTING": ["time_decay_value_strategy"],
+        },
+        "specialization": "Time decay, tail risk, asymmetric payoffs",
+    },
+    "agent_09": {
+        "name": "Systematic Portfolio",
+        "strategies": ["systematic_risk_parity_strategy", "regime_adaptive_systematic_strategy"],
+        "capital": 10000,
+        "regime_map": {
+            "QUIET": ["systematic_risk_parity_strategy"],
+            "HIGH_VOLATILITY": ["regime_adaptive_systematic_strategy"],
+            "TRENDING": ["systematic_risk_parity_strategy"],
+            "MEAN_REVERTING": ["systematic_risk_parity_strategy"],
+        },
+        "specialization": "Risk parity, regime adaptation",
+    },
+    "agent_10": {
+        "name": "Technical Execution",
+        "strategies": ["technical_pattern_strategy"],
+        "capital": 10000,
+        "regime_map": {
+            "QUIET": ["technical_pattern_strategy"],
+            "HIGH_VOLATILITY": ["technical_pattern_strategy"],
+            "TRENDING": ["technical_pattern_strategy"],
+            "MEAN_REVERTING": ["technical_pattern_strategy"],
+        },
+        "specialization": "Technical patterns, execution optimization",
     },
     "agent_15": {
         "name": "Microstructure",
@@ -165,7 +249,8 @@ def main():
     args = parser.parse_args()
 
     print("\n" + "="*80)
-    print(" " * 25 + "WEEK 5 MULTI-AGENT DEPLOYMENT")
+    print(" " * 20 + "WEEK 5 COMPLETE AGENT DEPLOYMENT")
+    print(" " * 25 + "ALL 11 AGENTS")
     print("="*80)
 
     if args.dry_run:
@@ -197,9 +282,18 @@ def main():
     failed = [a for a, success in results.items() if not success]
 
     print(f"\n✅ Successful: {len(successful)}/{len(agent_ids)}")
-    for agent_id in successful:
+    total_capital = 0
+    total_strategies = 0
+    for agent_id in sorted(successful):
         config = AGENT_CONFIGS[agent_id]
-        print(f"   • {agent_id} ({config['name']}) - ${config['capital']:,.2f} capital")
+        total_capital += config['capital']
+        total_strategies += len(config['strategies'])
+        print(f"   • {agent_id} ({config['name']}): {len(config['strategies'])} strategies, ${config['capital']:,.2f}")
+
+    print(f"\n📊 Portfolio Summary:")
+    print(f"   Total agents: {len(successful)}")
+    print(f"   Total strategies: {total_strategies}")
+    print(f"   Total capital: ${total_capital:,.2f}")
 
     if failed:
         print(f"\n❌ Failed: {len(failed)}")
@@ -229,7 +323,9 @@ def main():
         print("   python3 -c \"from polytrader.agents.state_manager import AgentStateManager; mgr = AgentStateManager(); print(f'Deployed: {mgr.list_all_agents()}')\"")
 
         print("\n" + "="*80)
-        print(f"✅ {len(successful)} agents ready for paper trading validation")
+        print(f"✅ {len(successful)} agents deployed and ready for validation")
+        print(f"💰 ${total_capital:,.2f} total capital allocated")
+        print(f"📊 {total_strategies} strategies across {len(successful)} agents")
         print("="*80 + "\n")
 
     return 0 if not failed else 1

@@ -253,6 +253,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
                     )
             else:
                 # No end_date - skip timing filters, proceed with price-based signal
+                end_dt = None  # Define when no end_date to avoid UnboundLocalError
                 logger.debug(
                     "no_end_date_skipping_timing_filters",
                     market_id=market.id,
@@ -346,7 +347,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
                     strength = min(self.strength_cap, strength * self.strength_vol_bump)
 
             # Use outcome.id for signal (critical). Pass market end_date for resolution-aware time exit.
-            end_date_iso = end_dt.isoformat() if hasattr(end_dt, "isoformat") else str(end_dt)
+            end_date_iso = end_dt.isoformat() if end_dt and hasattr(end_dt, "isoformat") else None
             signal = Signal(
                 market_id=market.id,
                 outcome_id=tail_outcome.id,

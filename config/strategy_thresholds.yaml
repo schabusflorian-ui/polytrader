@@ -19,8 +19,8 @@ global:
 # Strategy-specific overrides
 strategies:
   value_based_market_selection:
-    min_edge_threshold: 0.05  # 5% edge required (realistic threshold)
-    min_confidence: 0.3  # 30% confidence (moderate threshold)
+    min_edge_threshold: 0.02  # 2% edge required (lowered from 0.05 - 5% unrealistic for real markets)
+    min_confidence: 0.15  # 15% confidence (lowered from 0.30 - too strict for sparse data)
     min_liquidity: 100  # $100 (allow smaller markets for testing)
     margin_of_safety: 0.10  # 10% margin of safety (moderate)
   

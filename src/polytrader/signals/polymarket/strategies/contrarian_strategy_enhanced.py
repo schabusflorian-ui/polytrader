@@ -168,8 +168,29 @@ class ContrarianStrategyEnhanced(BaseStrategy):
             extreme_high = self.base_extreme_threshold_high
             extreme_low = self.base_extreme_threshold_low
         
-        # Get current price
-        current_price = float(market_data.latest_price)
+        # Get current price from outcome or OHLCV
+        current_price = None
+
+        # Try outcome price first
+        if market_data.all_outcomes and len(market_data.all_outcomes) > 0:
+            outcome = market_data.all_outcomes[0]
+            if outcome.price and 0 < float(outcome.price) < 1:
+                current_price = float(outcome.price)
+
+        # Fallback to OHLCV
+        if current_price is None and market_data.ohlcv is not None and len(market_data.ohlcv) > 0:
+            if "close" in market_data.ohlcv.columns:
+                latest_close = market_data.ohlcv["close"].iloc[-1]
+                if 0 < latest_close < 1:
+                    current_price = float(latest_close)
+
+        # Error if no valid price
+        if current_price is None:
+            return StrategyResult.no_signal(
+                reason="no_valid_price",
+                metadata={"market_id": market.id},
+                strategy_name=self.name,
+            )
         
         # Check for extreme levels
         is_extreme_high = current_price >= extreme_high

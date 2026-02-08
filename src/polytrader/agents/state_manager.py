@@ -182,7 +182,7 @@ class AgentStateManager:
                     "agent_name": state.agent_name,
                     "agent_version": state.agent_version,
                     "deployment_mode": state.deployment_mode,
-                    "lifecycle_stage": state.lifecycle_stage.value,
+                    "lifecycle_stage": state.lifecycle_stage.value if isinstance(state.lifecycle_stage, LifecycleStage) else state.lifecycle_stage,
                     "active_strategy_names": state.active_strategy_names,
                     "current_regime": state.current_regime,
                     "regime_strategy_map": regime_strategy_map_json,
@@ -210,7 +210,7 @@ class AgentStateManager:
         logger.info(
             "agent_state_saved",
             agent=state.agent_name,
-            stage=state.lifecycle_stage.value,
+            stage=state.lifecycle_stage.value if isinstance(state.lifecycle_stage, LifecycleStage) else state.lifecycle_stage,
         )
 
     def load_agent_state(self, agent_name: str) -> Optional[AgentState]:
@@ -544,9 +544,12 @@ class AgentStateManager:
             logger.warning("agent_not_found_for_update", agent=agent_name)
             return
 
-        # Apply updates
+        # Apply updates with type conversion for lifecycle_stage
         for key, value in updates.items():
             if hasattr(state, key):
+                # Convert lifecycle_stage string to enum if needed
+                if key == "lifecycle_stage" and isinstance(value, str):
+                    value = LifecycleStage(value)
                 setattr(state, key, value)
 
         # Save updated state
