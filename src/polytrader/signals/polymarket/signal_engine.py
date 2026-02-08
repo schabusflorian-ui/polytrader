@@ -310,11 +310,14 @@ class SignalEngine:
             
             # Generate signal (latency tracked by caller)
             result = strategy.analyze(market, market_data, enriched_context)
-            
+
             # Calculate latency
             latency_ms = (time.time() - start_time) * 1000
             result.execution_latency_ms = latency_ms
-            
+
+            # AGENT ATTRIBUTION: Tag signals with agent_name for performance tracking
+            self._add_agent_attribution(result)
+
             logger.debug(
                 "signal_generated",
                 market_id=market.id,
@@ -324,7 +327,7 @@ class SignalEngine:
                 latency_ms=latency_ms,
                 has_factor_scores=enriched_context.factor_scores is not None,
             )
-            
+
             return result
             
         except Exception as e:
@@ -389,14 +392,17 @@ class SignalEngine:
         try:
             # Enrich context with factor scores if available
             enriched_context = self._enrich_context(market, market_data, context)
-            
+
             # Generate signal
             result = strategy.analyze(market, market_data, enriched_context)
-            
+
             # Calculate latency
             latency_ms = (time.time() - start_time) * 1000
             result.execution_latency_ms = latency_ms
-            
+
+            # AGENT ATTRIBUTION: Tag signals with agent_name for performance tracking
+            self._add_agent_attribution(result)
+
             return result
             
         except Exception as e:
@@ -983,6 +989,40 @@ class SignalEngine:
         except Exception as e:
             # Don't fail signal generation if metrics fail
             logger.debug("signal_metrics_recording_failed", error=str(e))
+
+    def _add_agent_attribution(self, result: StrategyResult) -> None:
+        """Add agent_name to all signals in a strategy result.
+
+        Tags each signal with the agent bundle that owns this strategy.
+        Enables agent-level performance tracking and governance.
+
+        Args:
+            result: Strategy result containing signals to tag.
+        """
+        if not result or not result.signals:
+            return
+
+        # Import here to avoid circular dependency
+        from polytrader.agents.strategy_agent_map import get_agent_for_strategy
+
+        # Get agent name for this strategy
+        agent_name = get_agent_for_strategy(result.strategy_name)
+
+        # Tag all signals with agent_name
+        for signal in result.signals:
+            # Add to metadata (preserved through aggregation and order creation)
+            if not signal.metadata:
+                signal.metadata = {}
+
+            signal.metadata["agent_name"] = agent_name
+            signal.metadata["strategy_name"] = result.strategy_name
+
+        logger.debug(
+            "agent_attribution_added",
+            strategy=result.strategy_name,
+            agent=agent_name,
+            signal_count=len(result.signals),
+        )
 
     def __del__(self):
         """Cleanup executor on deletion."""
