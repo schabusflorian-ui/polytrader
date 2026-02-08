@@ -33,23 +33,11 @@ from polytrader.data.storage.repositories.strategy_repository import (
 from polytrader.data.storage.repositories.trade_repository import TradeRepository
 from polytrader.data.storage.repositories.risk_control_repository import RiskControlRepository
 from polytrader.data.storage.repositories.backtest_repository import BacktestResultRepository
-
-# UMA repositories are in the old monolithic repositories.py file
-# We'll create stub classes that can be implemented later
-class UMADisputeRepository:
-    """Placeholder for UMA dispute repository."""
-    def __init__(self, session):
-        self.session = session
-
-class UMAVoterRepository:
-    """Placeholder for UMA voter repository."""
-    def __init__(self, session):
-        self.session = session
-
-class ResolutionRiskRepository:
-    """Placeholder for resolution risk repository."""
-    def __init__(self, session):
-        self.session = session
+from polytrader.data.storage.repositories.uma_repository import (
+    UMADisputeRepository,
+    UMAVoterRepository,
+    ResolutionRiskRepository,
+)
 
 __all__ = [
     # Market/Outcome

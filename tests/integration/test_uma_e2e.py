@@ -17,8 +17,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from polytrader.core.models_polymarket import Market, MarketStatus
-from polytrader.data.storage import Database
-from polytrader.data.uma.uma_repositories import (
+from polytrader.data.storage import (
+    Database,
     ResolutionRiskRepository,
     UMADisputeRepository,
     UMAVoterRepository,
