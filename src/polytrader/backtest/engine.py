@@ -91,6 +91,12 @@ class BacktestConfig:
     ohlcv_proxy_min_confidence: float = 0.3  # Minimum proxy confidence to use (0-1)
     ohlcv_proxy_min_bars: int = 20  # Minimum OHLCV bars needed for proxy
     skip_duplicate_positions: bool = True  # Skip orders that match an existing position's direction
+    # Position exit controls
+    enable_stop_loss: bool = True  # Close positions that hit stop-loss threshold
+    stop_loss_pct: float = 0.15  # Stop-loss threshold as fraction of entry price (15%)
+    enable_take_profit: bool = True  # Close positions that hit take-profit threshold
+    take_profit_pct: float = 0.30  # Take-profit threshold as fraction of entry price (30%)
+    close_positions_at_end: bool = True  # Force-close all open positions at backtest end
 
 
 class BacktestEngine:
@@ -382,6 +388,13 @@ class BacktestEngine:
                 outcomes = market_state["outcomes"]
                 ohlcv_bars = market_state.get("ohlcv_bars", [])
                 orderbook = market_state.get("orderbook")
+
+                # Update position price if we hold this market (needed for SL/TP)
+                if market.id in positions and outcomes:
+                    for _out in outcomes:
+                        if getattr(_out, "id", None) == positions[market.id].outcome_id and _out.price:
+                            positions[market.id].current_price = _out.price
+                            break
 
                 # Build MarketData (only data up to current time)
                 market_data = self._build_market_data(
@@ -721,6 +734,17 @@ class BacktestEngine:
                             positions, market_state
                         )
 
+            # Check position exits (stop-loss, take-profit)
+            if self.config.enable_stop_loss or self.config.enable_take_profit:
+                cash = self._check_position_exits(
+                    positions=positions,
+                    trades=trades,
+                    cash=cash,
+                    current_time=current_time,
+                    funnel=funnel,
+                )
+                account_equity = cash + self._calculate_final_positions_value(positions)
+
             # Check for market resolutions
             for market in markets:
                 # Skip if already resolved
@@ -776,6 +800,16 @@ class BacktestEngine:
                             resolved_outcome_id=market.resolved_outcome_id,
                             pnl=str(resolution_pnl_delta),
                         )
+
+        # Force-close all remaining open positions at backtest end
+        if self.config.close_positions_at_end:
+            cash = self._close_all_positions(
+                positions=positions,
+                trades=trades,
+                cash=cash,
+                close_time=end_date,
+                funnel=funnel,
+            )
 
         # Calculate final metrics
         final_equity = cash + self._calculate_final_positions_value(positions)
@@ -1237,6 +1271,165 @@ class BacktestEngine:
                 total_value += qty * position.current_price
 
         return total_value
+
+    def _check_position_exits(
+        self,
+        positions: dict[str, Position],
+        trades: list[TradeRecord],
+        cash: Decimal,
+        current_time: datetime,
+        funnel: SignalFunnelTracer,
+    ) -> Decimal:
+        """Check open positions for stop-loss and take-profit exits.
+
+        Iterates all open positions, computes unrealized P&L as a fraction
+        of entry price, and closes positions that breach the configured
+        stop-loss or take-profit thresholds.
+
+        Args:
+            positions: Open positions by market_id.
+            trades: Trade record list (exit info updated in-place).
+            cash: Current cash balance.
+            current_time: Current simulation timestamp.
+            funnel: Signal funnel tracer for counter updates.
+
+        Returns:
+            Updated cash balance after closing exited positions.
+        """
+        to_close: list[tuple[str, Position, str]] = []
+
+        for market_id, position in positions.items():
+            if position.quantity == 0:
+                continue
+            if position.entry_price is None or position.current_price is None:
+                continue
+
+            entry = position.entry_price
+            current = position.current_price
+
+            # Unrealized P&L as fraction of entry
+            if entry <= 0:
+                continue
+            if position.quantity > 0:  # LONG
+                pnl_frac = float((current - entry) / entry)
+            else:  # SHORT
+                pnl_frac = float((entry - current) / entry)
+
+            # Stop-loss triggers first (most urgent)
+            if self.config.enable_stop_loss and pnl_frac <= -self.config.stop_loss_pct:
+                to_close.append((market_id, position, "stop_loss"))
+            elif self.config.enable_take_profit and pnl_frac >= self.config.take_profit_pct:
+                to_close.append((market_id, position, "take_profit"))
+
+        for market_id, position, exit_reason in to_close:
+            cash = self._close_position(
+                market_id, position, trades, cash, current_time, funnel, exit_reason,
+            )
+            del positions[market_id]
+
+        return cash
+
+    def _close_all_positions(
+        self,
+        positions: dict[str, Position],
+        trades: list[TradeRecord],
+        cash: Decimal,
+        close_time: datetime,
+        funnel: SignalFunnelTracer,
+    ) -> Decimal:
+        """Force-close all open positions at backtest end.
+
+        Args:
+            positions: Open positions by market_id.
+            trades: Trade record list (exit info updated in-place).
+            cash: Current cash balance.
+            close_time: Timestamp for the forced close.
+            funnel: Signal funnel tracer for counter updates.
+
+        Returns:
+            Updated cash balance.
+        """
+        market_ids = list(positions.keys())
+        for market_id in market_ids:
+            position = positions[market_id]
+            if position.quantity == 0:
+                continue
+            if position.current_price is None:
+                continue
+            cash = self._close_position(
+                market_id, position, trades, cash, close_time, funnel, "end_of_backtest",
+            )
+            del positions[market_id]
+
+        return cash
+
+    def _close_position(
+        self,
+        market_id: str,
+        position: Position,
+        trades: list[TradeRecord],
+        cash: Decimal,
+        exit_time: datetime,
+        funnel: SignalFunnelTracer,
+        exit_reason: str,
+    ) -> Decimal:
+        """Close a single position, updating trades and cash.
+
+        Args:
+            market_id: Market identifier.
+            position: Position to close.
+            trades: Trade records to update with exit info.
+            cash: Current cash balance.
+            exit_time: Timestamp of the close.
+            funnel: Signal funnel tracer.
+            exit_reason: One of "stop_loss", "take_profit", "end_of_backtest".
+
+        Returns:
+            Updated cash balance.
+        """
+        exit_price = position.current_price
+        entry_price = position.entry_price or Decimal("0")
+        qty = abs(position.outcome_token_quantity or position.quantity)
+
+        # Calculate fees for the closing trade
+        fee = qty * exit_price * self.config.fee_rate if self.config.enable_fees else Decimal("0")
+        gas = self.config.gas_fee_per_trade if self.config.enable_gas_fees else Decimal("0")
+
+        # Update original trade records with exit info
+        for trade_record in trades:
+            if trade_record.market_id == market_id and trade_record.exit_time is None:
+                trade_record.exit_time = exit_time
+                trade_record.exit_price = exit_price
+                trade_qty = trade_record.quantity
+                if trade_record.side == "BUY":
+                    trade_record.pnl = (exit_price - trade_record.entry_price) * trade_qty
+                else:
+                    trade_record.pnl = (trade_record.entry_price - exit_price) * trade_qty
+                trade_record.is_winning = trade_record.pnl > 0
+                # Deduct closing fees from this trade's PnL
+                trade_record.fee += fee + gas
+
+        # Update cash — receive proceeds minus fees
+        cash += qty * exit_price - fee - gas
+
+        # Update funnel counter
+        if exit_reason == "stop_loss":
+            funnel.exits_stop_loss += 1
+        elif exit_reason == "take_profit":
+            funnel.exits_take_profit += 1
+        elif exit_reason == "end_of_backtest":
+            funnel.exits_end_of_backtest += 1
+
+        logger.info(
+            "position_closed",
+            market_id=market_id,
+            reason=exit_reason,
+            entry_price=str(entry_price),
+            exit_price=str(exit_price),
+            quantity=str(qty),
+        )
+
+        return cash
 
     def _handle_market_resolution(
         self,

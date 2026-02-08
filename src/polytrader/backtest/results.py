@@ -238,6 +238,11 @@ class SignalFunnelTracer:
     orders_zero_after_rounding: int = 0  # circuit breaker rounded quantity to zero
     entry_price_defaulted: int = 0  # entry price fell back to 0.5 (missing data)
 
+    # Position exits
+    exits_stop_loss: int = 0
+    exits_take_profit: int = 0
+    exits_end_of_backtest: int = 0
+
     # Proxy usage
     proxy_orderbook_activations: int = 0
 
@@ -270,6 +275,9 @@ class SignalFunnelTracer:
             fills_partial=self.fills_partial,
             orders_zero_after_rounding=self.orders_zero_after_rounding,
             entry_price_defaulted=self.entry_price_defaulted,
+            exits_stop_loss=self.exits_stop_loss,
+            exits_take_profit=self.exits_take_profit,
+            exits_end_of_backtest=self.exits_end_of_backtest,
             proxy_orderbook_activations=self.proxy_orderbook_activations,
             min_confidence_used=self.min_confidence_used,
         )
@@ -289,6 +297,9 @@ class SignalFunnelTracer:
             "fills_partial": self.fills_partial,
             "orders_zero_after_rounding": self.orders_zero_after_rounding,
             "entry_price_defaulted": self.entry_price_defaulted,
+            "exits_stop_loss": self.exits_stop_loss,
+            "exits_take_profit": self.exits_take_profit,
+            "exits_end_of_backtest": self.exits_end_of_backtest,
             "proxy_orderbook_activations": self.proxy_orderbook_activations,
             "min_confidence_used": self.min_confidence_used,
             "biggest_drop": self._biggest_drop(),
