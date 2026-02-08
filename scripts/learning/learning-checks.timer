@@ -1,0 +1,20 @@
+# Systemd Timer Unit for Learning Checks
+#
+# Runs learning checks every hour
+
+[Unit]
+Description=Polytrader Learning Checks Timer
+Requires=learning-checks.service
+
+[Timer]
+# Run every hour
+OnCalendar=hourly
+
+# Run 5 minutes after system boot if missed
+OnBootSec=5min
+
+# If system was off, catch up on missed runs
+Persistent=true
+
+[Install]
+WantedBy=timers.target

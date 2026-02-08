@@ -22,6 +22,14 @@ from polytrader.orchestration.outcome_tracker import get_outcome_tracker
 from polytrader.risk.polymarket.clv_service import get_clv_service, CLVService
 from datetime import datetime, timedelta
 
+# PHASE 1: Agent self-learning integration
+from polytrader.execution.trade_lifecycle import (
+    get_trade_lifecycle_manager,
+    TradeMetadata,
+    PositionClosure,
+)
+from polytrader.agents.learning_manager import get_learning_manager
+
 if TYPE_CHECKING:
     from polytrader.risk.polymarket.bet_sizing_interface import BetSizingEngine
 
@@ -448,6 +456,77 @@ class ResolutionMonitor:
                             error=str(e),
                             market_id=market_id,
                         )
+
+                # PHASE 1: Wire trade outcome to LearningManager for agent self-learning
+                try:
+                    lifecycle_manager = get_trade_lifecycle_manager()
+                    learning_manager = get_learning_manager()
+
+                    # Extract agent_name and strategy_name from position
+                    agent_name = getattr(position, 'agent_name', None) or "unknown"
+                    strategy_name = getattr(position, 'strategy_name', None) or getattr(position, 'strategy_id', None) or "unknown"
+
+                    # Get entry timestamp
+                    entry_timestamp = getattr(position, 'entry_timestamp', None) or getattr(position, 'created_at', datetime.utcnow())
+
+                    # Get regime (if available)
+                    regime = getattr(position, 'regime', None)
+
+                    # Create TradeMetadata
+                    metadata = TradeMetadata(
+                        strategy_name=strategy_name,
+                        agent_name=agent_name,
+                        original_signal=original_signal or Signal(
+                            market_id=market_id,
+                            outcome_id=position.outcome_id or "",
+                            direction=SignalDirection.LONG,
+                            strength=0.5,
+                            source=strategy_name,
+                        ),
+                        entry_timestamp=entry_timestamp,
+                        entry_price=position.entry_price or Decimal("0"),
+                        position_size=position.outcome_token_quantity or Decimal("0"),
+                        market_id=market_id,
+                        outcome_id=position.outcome_id or "",
+                        regime=regime,
+                    )
+
+                    # Create PositionClosure
+                    closure = PositionClosure(
+                        metadata=metadata,
+                        exit_timestamp=datetime.utcnow(),
+                        exit_price=position_resolved_price,
+                        realized_pnl=realized_pnl,
+                        was_profitable=realized_pnl > 0,
+                    )
+
+                    # Call lifecycle manager (which persists and triggers learning)
+                    trade_outcome = lifecycle_manager.on_trade_closed(closure)
+
+                    # Call learning manager directly for learning checks
+                    learning_manager.on_trade_closed(
+                        agent_name=agent_name,
+                        strategy_name=strategy_name,
+                        closure=closure,
+                    )
+
+                    logger.info(
+                        "agent_learning_feedback_triggered",
+                        agent_name=agent_name,
+                        strategy_name=strategy_name,
+                        market_id=market_id,
+                        pnl=str(realized_pnl),
+                        profitable=realized_pnl > 0,
+                    )
+
+                except Exception as e:
+                    logger.warning(
+                        "agent_learning_feedback_failed",
+                        error=str(e),
+                        market_id=market_id,
+                        position_id=position.id,
+                        continuing_without_learning_update=True,
+                    )
 
                 # Mark position for deletion
                 position_ids_to_delete.append(position.id)

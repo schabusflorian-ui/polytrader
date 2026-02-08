@@ -1,0 +1,31 @@
+# Example Crontab Configuration for Learning Automation
+#
+# Install this crontab with:
+#   crontab -e
+#
+# Then copy the relevant entries below.
+
+# ============================================================================
+# Learning Checks - Run Every Hour
+# ============================================================================
+
+# Run learning checks every hour
+# This checks all deployed agents and triggers re-optimization when needed
+0 * * * * cd /app/polytrader && python3 scripts/learning/run_learning_checks.py >> /var/log/polytrader/learning_checks.log 2>&1
+
+# Alternative: Run only during trading hours (9am-5pm ET)
+# 0 9-17 * * * cd /app/polytrader && python3 scripts/learning/run_learning_checks.py >> /var/log/polytrader/learning_checks.log 2>&1
+
+# ============================================================================
+# Dry-Run Check (for testing)
+# ============================================================================
+
+# Run dry-run check every 6 hours to validate without triggering
+# 0 */6 * * * cd /app/polytrader && python3 scripts/learning/run_learning_checks.py --dry-run --verbose >> /var/log/polytrader/learning_dryrun.log 2>&1
+
+# ============================================================================
+# Log Rotation
+# ============================================================================
+
+# Rotate learning check logs daily
+# 0 0 * * * find /var/log/polytrader/learning_*.log -mtime +7 -delete

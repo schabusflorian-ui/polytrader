@@ -6,6 +6,7 @@ Captures trade outcomes and triggers learning feedback for autonomous agents.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -176,6 +177,23 @@ class TradeLifecycleManager:
             outcome: Trade outcome to persist.
         """
         with self.engine.connect() as conn:
+            # Build metadata dict
+            metadata_dict = {
+                "trade_id": outcome.trade_id,
+                "realized_pnl": str(outcome.realized_pnl),
+                "return_pct": str(outcome.return_pct),
+                "was_profitable": outcome.was_profitable,
+                "hold_duration_hours": outcome.hold_duration_hours,
+                "market_id": outcome.market_id,
+                "outcome_id": outcome.outcome_id,
+                "regime": outcome.regime,
+                "signal_strength": outcome.original_signal.strength,
+                "signal_direction": outcome.original_signal.direction.value,
+            }
+
+            # JSON serialize for PostgreSQL JSONB
+            metadata_json = json.dumps(metadata_dict)
+
             # Record as a learning event
             conn.execute(
                 text("""
@@ -186,25 +204,14 @@ class TradeLifecycleManager:
                     ) VALUES (
                         :agent_name, :event_time, 'online_update', 'trade_outcome',
                         :strategy_name, 1, NULL, NULL,
-                        TRUE, :metadata
+                        TRUE, CAST(:metadata AS jsonb)
                     )
                 """),
                 {
                     "agent_name": outcome.agent_name,
                     "event_time": outcome.exit_timestamp,
                     "strategy_name": outcome.strategy_name,
-                    "metadata": {
-                        "trade_id": outcome.trade_id,
-                        "realized_pnl": str(outcome.realized_pnl),
-                        "return_pct": str(outcome.return_pct),
-                        "was_profitable": outcome.was_profitable,
-                        "hold_duration_hours": outcome.hold_duration_hours,
-                        "market_id": outcome.market_id,
-                        "outcome_id": outcome.outcome_id,
-                        "regime": outcome.regime,
-                        "signal_strength": outcome.original_signal.strength,
-                        "signal_direction": outcome.original_signal.direction.value,
-                    },
+                    "metadata": metadata_json,
                 },
             )
             conn.commit()
