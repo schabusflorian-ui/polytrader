@@ -130,3 +130,215 @@ class OptimizationError(BetSizingError):
     """Portfolio optimization errors."""
 
     pass
+
+
+# ============================================================================
+# Extended Exception Hierarchy for Production Hardening (Phase 4.3)
+# ============================================================================
+
+
+class APIError(DataError):
+    """External API errors."""
+
+    pass
+
+
+class APITimeoutError(APIError):
+    """API request timed out."""
+
+    pass
+
+
+class APIRateLimitError(APIError):
+    """API rate limit exceeded."""
+
+    pass
+
+
+class APIAuthenticationError(APIError):
+    """API authentication failed."""
+
+    pass
+
+
+class DataValidationError(DataError):
+    """Data validation failed."""
+
+    pass
+
+
+class MissingDataError(DataError):
+    """Required data is missing."""
+
+    pass
+
+
+class StaleDataError(DataError):
+    """Data is too old to use."""
+
+    pass
+
+
+class StrategyError(SignalError):
+    """Strategy execution failed."""
+
+    pass
+
+
+class StrategyTimeoutError(StrategyError):
+    """Strategy execution timed out."""
+
+    pass
+
+
+class InsufficientDataError(SignalError):
+    """Insufficient data to generate signal."""
+
+    pass
+
+
+class SignalValidationError(SignalError):
+    """Signal validation failed."""
+
+    pass
+
+
+class OrderError(ExecutionError):
+    """Order operation failed."""
+
+    pass
+
+
+class OrderTimeoutError(OrderError):
+    """Order execution timed out."""
+
+    pass
+
+
+class InsufficientFundsError(OrderError):
+    """Insufficient funds to place order."""
+
+    pass
+
+
+class PositionError(ExecutionError):
+    """Position management error."""
+
+    pass
+
+
+class PositionSyncError(PositionError):
+    """Position synchronization failed."""
+
+    pass
+
+
+class ExposureLimitExceededError(RiskError):
+    """Exposure limit exceeded."""
+
+    pass
+
+
+class DrawdownLimitExceededError(RiskError):
+    """Drawdown limit exceeded."""
+
+    pass
+
+
+class ConcentrationLimitExceededError(RiskError):
+    """Position concentration limit exceeded."""
+
+    pass
+
+
+class InvalidConfigurationError(ConfigurationError):
+    """Configuration is invalid."""
+
+    pass
+
+
+class MissingConfigurationError(ConfigurationError):
+    """Required configuration is missing."""
+
+    pass
+
+
+class SystemError(PolytraderError):
+    """Base exception for system-level errors."""
+
+    pass
+
+
+class CircuitBreakerOpenError(SystemError):
+    """Circuit breaker is open, operation not allowed."""
+
+    pass
+
+
+class DegradedModeError(SystemError):
+    """System is in degraded mode."""
+
+    pass
+
+
+class ResourceExhaustedError(SystemError):
+    """System resources exhausted (memory, connections, etc.)."""
+
+    pass
+
+
+class DatabaseConnectionError(DatabaseError):
+    """Cannot connect to database."""
+
+    pass
+
+
+# ============================================================================
+# Utility Functions
+# ============================================================================
+
+
+def wrap_exception(
+    exc: Exception,
+    message: str,
+    context: dict[str, str] | None = None,
+) -> PolytraderError:
+    """Wrap a generic exception in a Polytrader exception.
+
+    Args:
+        exc: Original exception.
+        message: Descriptive message.
+        context: Additional context.
+
+    Returns:
+        PolytraderError with appropriate type based on exception.
+
+    Example:
+        try:
+            risky_operation()
+        except Exception as e:
+            raise wrap_exception(e, "Operation failed", {"market_id": "123"})
+    """
+    exc_str = str(exc).lower()
+
+    # Map common exceptions to Polytrader exceptions
+    if "connection" in exc_str or "connection refused" in exc_str:
+        return DatabaseConnectionError(message, context=context)
+    elif "timeout" in exc_str:
+        if "order" in message.lower():
+            return OrderTimeoutError(message, context=context)
+        else:
+            return APITimeoutError(message, context=context)
+    elif "rate limit" in exc_str or "429" in exc_str:
+        return APIRateLimitError(message, context=context)
+    elif "auth" in exc_str or "401" in exc_str or "403" in exc_str:
+        return APIAuthenticationError(message, context=context)
+    elif "validation" in exc_str:
+        return DataValidationError(message, context=context)
+    elif "not found" in exc_str or "404" in exc_str:
+        return DataNotFoundError(message, context=context)
+    else:
+        # Generic wrapping - preserve original exception type info
+        error = PolytraderError(message, context=context)
+        error.__cause__ = exc  # Preserve exception chain
+        return error
