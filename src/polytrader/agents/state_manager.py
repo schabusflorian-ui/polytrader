@@ -122,6 +122,13 @@ class AgentStateManager:
         Args:
             state: Agent state to persist.
         """
+        import json
+
+        # JSON serialize JSONB fields for PostgreSQL
+        regime_strategy_map_json = json.dumps(state.regime_strategy_map) if state.regime_strategy_map else None
+        learned_parameters_json = json.dumps(state.learned_parameters) if state.learned_parameters else None
+        state_data_json = json.dumps(state.state_data) if state.state_data else None
+
         with self.engine.connect() as conn:
             # Upsert agent deployment state
             conn.execute(
@@ -137,13 +144,13 @@ class AgentStateManager:
                         state_data, last_state_update, created_at, updated_at
                     ) VALUES (
                         :agent_name, :agent_version, :deployment_mode, :lifecycle_stage,
-                        :active_strategy_names, :current_regime, :regime_strategy_map,
-                        :learned_parameters, :allocated_capital, :initial_capital,
+                        :active_strategy_names, :current_regime, CAST(:regime_strategy_map AS jsonb),
+                        CAST(:learned_parameters AS jsonb), :allocated_capital, :initial_capital,
                         :live_sharpe_ratio_1d, :live_sharpe_ratio_7d, :live_sharpe_ratio_30d,
                         :tournament_rank, :tournament_id, :composite_score,
                         :max_drawdown_pct, :max_drawdown_trigger, :current_drawdown_pct,
                         :promotion_date, :retirement_date, :retirement_reason,
-                        :state_data, :last_state_update, NOW(), NOW()
+                        CAST(:state_data AS jsonb), :last_state_update, NOW(), NOW()
                     )
                     ON CONFLICT (agent_name) DO UPDATE SET
                         agent_version = EXCLUDED.agent_version,
@@ -178,8 +185,8 @@ class AgentStateManager:
                     "lifecycle_stage": state.lifecycle_stage.value,
                     "active_strategy_names": state.active_strategy_names,
                     "current_regime": state.current_regime,
-                    "regime_strategy_map": state.regime_strategy_map,
-                    "learned_parameters": state.learned_parameters,
+                    "regime_strategy_map": regime_strategy_map_json,
+                    "learned_parameters": learned_parameters_json,
                     "allocated_capital": state.allocated_capital,
                     "initial_capital": state.initial_capital,
                     "live_sharpe_ratio_1d": state.live_sharpe_ratio_1d,
@@ -194,7 +201,7 @@ class AgentStateManager:
                     "promotion_date": state.promotion_date,
                     "retirement_date": state.retirement_date,
                     "retirement_reason": state.retirement_reason,
-                    "state_data": state.state_data,
+                    "state_data": state_data_json,
                     "last_state_update": state.last_state_update or datetime.utcnow(),
                 },
             )
