@@ -1,0 +1,180 @@
+"""
+Safety controls configuration.
+
+Defines all safety limits and thresholds for live trading.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+
+@dataclass
+class SafetyConfig:
+    """Safety controls configuration.
+
+    All monetary values are in USD.
+    All percentages are decimals (0.05 = 5%).
+    """
+
+    # ========================================================================
+    # Position Limits
+    # ========================================================================
+
+    max_position_size_per_market: float = 100.0
+    """Maximum position size per market (USD)."""
+
+    max_total_exposure: float = 10000.0
+    """Maximum total portfolio exposure (USD)."""
+
+    max_category_exposure_pct: float = 0.30
+    """Maximum exposure per category (% of portfolio)."""
+
+    max_single_position_pct: float = 0.10
+    """Maximum single position as % of portfolio."""
+
+    # ========================================================================
+    # Drawdown Limits (Circuit Breaker)
+    # ========================================================================
+
+    max_daily_drawdown_pct: float = 0.05
+    """Maximum daily drawdown before circuit breaker trips (5%)."""
+
+    max_weekly_drawdown_pct: float = 0.10
+    """Maximum weekly drawdown before circuit breaker trips (10%)."""
+
+    max_drawdown_pct: float = 0.20
+    """Maximum drawdown from peak before circuit breaker trips (20%)."""
+
+    circuit_breaker_cooldown_minutes: int = 60
+    """Minutes before circuit breaker can be manually reset."""
+
+    # ========================================================================
+    # Order Rate Limiting
+    # ========================================================================
+
+    max_orders_per_minute: int = 10
+    """Maximum orders per minute."""
+
+    max_orders_per_hour: int = 100
+    """Maximum orders per hour."""
+
+    max_order_size: float = 500.0
+    """Maximum single order size (USD)."""
+
+    rate_limit_cooldown_minutes: int = 5
+    """Cooldown period after rate limit hit (minutes)."""
+
+    # ========================================================================
+    # Compliance - Market Eligibility
+    # ========================================================================
+
+    min_liquidity: float = 1000.0
+    """Minimum market liquidity required (USD)."""
+
+    min_volume_24h: float = 100.0
+    """Minimum 24-hour volume required (USD)."""
+
+    min_probability: float = 0.05
+    """Minimum outcome probability (5%)."""
+
+    max_probability: float = 0.95
+    """Maximum outcome probability (95%)."""
+
+    min_time_to_close_hours: float = 4.0
+    """Minimum hours before market close to enter position."""
+
+    max_spread_pct: float = 0.05
+    """Maximum bid/ask spread (5%)."""
+
+    # ========================================================================
+    # Kill Switch
+    # ========================================================================
+
+    kill_switch_enabled: bool = False
+    """Whether kill switch is currently active."""
+
+    require_manual_restart: bool = True
+    """Require manual approval to restart after kill switch."""
+
+    # ========================================================================
+    # Audit & Logging
+    # ========================================================================
+
+    log_all_safety_checks: bool = True
+    """Log all safety check results (not just violations)."""
+
+    log_rejected_signals: bool = True
+    """Log signals rejected due to safety/compliance."""
+
+    @property
+    def min_time_to_close_seconds(self) -> float:
+        """Minimum time to close in seconds."""
+        return self.min_time_to_close_hours * 3600
+
+    @classmethod
+    def production(cls) -> SafetyConfig:
+        """Conservative production configuration.
+
+        Returns:
+            SafetyConfig with conservative production limits.
+        """
+        return cls(
+            # Conservative position limits
+            max_position_size_per_market=50.0,  # $50 per market (very conservative)
+            max_total_exposure=5000.0,  # $5k total (start small)
+            max_category_exposure_pct=0.25,  # 25% max per category
+            max_single_position_pct=0.05,  # 5% max per position
+            # Strict drawdown limits
+            max_daily_drawdown_pct=0.03,  # 3% daily (very strict)
+            max_weekly_drawdown_pct=0.08,  # 8% weekly
+            max_drawdown_pct=0.15,  # 15% max (strict)
+            # Conservative rate limits
+            max_orders_per_minute=5,  # 5/min (slow and steady)
+            max_orders_per_hour=50,  # 50/hour
+            max_order_size=200.0,  # $200 max order
+            # Strict compliance
+            min_liquidity=2000.0,  # $2k min liquidity (higher)
+            min_volume_24h=500.0,  # $500 min volume (higher)
+            min_time_to_close_hours=6.0,  # 6 hours (more buffer)
+            max_spread_pct=0.03,  # 3% max spread (tighter)
+            # Safety defaults
+            kill_switch_enabled=False,
+            require_manual_restart=True,
+            log_all_safety_checks=True,
+            log_rejected_signals=True,
+        )
+
+    @classmethod
+    def testing(cls) -> SafetyConfig:
+        """Permissive testing configuration.
+
+        Returns:
+            SafetyConfig with relaxed limits for testing.
+        """
+        return cls(
+            # Relaxed position limits
+            max_position_size_per_market=200.0,
+            max_total_exposure=20000.0,
+            max_category_exposure_pct=0.40,
+            max_single_position_pct=0.15,
+            # Relaxed drawdown limits
+            max_daily_drawdown_pct=0.10,  # 10% daily (testing)
+            max_weekly_drawdown_pct=0.20,  # 20% weekly
+            max_drawdown_pct=0.30,  # 30% max
+            # Relaxed rate limits
+            max_orders_per_minute=20,
+            max_orders_per_hour=200,
+            max_order_size=1000.0,
+            # Relaxed compliance
+            min_liquidity=500.0,
+            min_volume_24h=50.0,
+            min_time_to_close_hours=1.0,
+            max_spread_pct=0.10,  # 10% max spread
+            # Testing defaults
+            kill_switch_enabled=False,
+            require_manual_restart=False,  # Auto-restart for testing
+            log_all_safety_checks=False,  # Less verbose
+            log_rejected_signals=True,
+        )
