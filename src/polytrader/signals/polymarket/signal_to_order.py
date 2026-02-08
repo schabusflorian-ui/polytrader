@@ -154,6 +154,8 @@ class SignalToOrderPipeline:
         self.use_integrated_evaluation = use_integrated_evaluation
         self.line_shopper = line_shopper or LineShopper()
         self.use_line_shopping = use_line_shopping
+        # Diagnostic: reason for the last rejected order (set to None after a successful order)
+        self.last_rejection_reason: Optional[str] = None
 
     def process_signal(
         self,
@@ -234,6 +236,7 @@ class SignalToOrderPipeline:
 
         # Skip if not a value bet or recommended action is SKIP
         if not evaluation.is_value_bet or evaluation.recommended_action == "SKIP":
+            self.last_rejection_reason = "not_value_bet" if not evaluation.is_value_bet else "action_skip"
             logger.info(
                 "signal_skipped_by_integrated_evaluation",
                 market_id=market.id,
@@ -244,12 +247,13 @@ class SignalToOrderPipeline:
                 edge_percentage=evaluation.edge_calculation.edge_percentage,
                 expected_value=evaluation.edge_calculation.expected_value,
                 kelly_fraction=evaluation.kelly_fraction,
-                reason="is_value_bet=False" if not evaluation.is_value_bet else "recommended_action=SKIP",
+                reason=self.last_rejection_reason,
             )
             return None
 
         # Use recommended position size from evaluation
         if evaluation.recommended_position_size is None or evaluation.recommended_position_size == 0:
+            self.last_rejection_reason = "zero_position_size"
             logger.warning(
                 "no_recommended_position_size",
                 market_id=market.id,
@@ -340,6 +344,7 @@ class SignalToOrderPipeline:
             # Apply adjusted quantity if drawdown protection reduced it
             if adjusted_quantity is not None:
                 order.quantity = adjusted_quantity
+            self.last_rejection_reason = None  # Success
             logger.info(
                 "order_created_with_integrated_evaluation",
                 market_id=signal.market_id,
@@ -354,6 +359,7 @@ class SignalToOrderPipeline:
             )
             return order
         except Exception as e:
+            self.last_rejection_reason = f"risk:{type(e).__name__}"
             logger.warning(
                 "order_rejected_by_risk",
                 market_id=signal.market_id,
@@ -407,6 +413,7 @@ class SignalToOrderPipeline:
         )
 
         if position_size is None:
+            self.last_rejection_reason = "position_sizing_failed"
             logger.debug("position_size_calculation_failed", market_id=signal.market_id)
             return None
 
@@ -499,6 +506,7 @@ class SignalToOrderPipeline:
             # Apply adjusted quantity if drawdown protection reduced it
             if adjusted_quantity is not None:
                 order.quantity = adjusted_quantity
+            self.last_rejection_reason = None  # Success
             logger.info(
                 "order_created",
                 market_id=signal.market_id,
@@ -508,6 +516,7 @@ class SignalToOrderPipeline:
             )
             return order
         except Exception as e:
+            self.last_rejection_reason = f"risk:{type(e).__name__}"
             logger.warning(
                 "order_rejected_by_risk",
                 market_id=signal.market_id,

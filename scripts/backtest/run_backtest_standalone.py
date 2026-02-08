@@ -363,6 +363,11 @@ def print_report(result: BacktestResult, elapsed_s: float, n_markets: int, n_str
         print(f"  Proxy orderbooks:   {funnel.proxy_orderbook_activations:>8}")
         print(f"  Biggest drop:       {funnel._biggest_drop()}")
 
+        if funnel.rejection_reasons:
+            print(f"\n--- Order Rejection Breakdown ---")
+            for reason, count in sorted(funnel.rejection_reasons.items(), key=lambda x: -x[1]):
+                print(f"  {reason:<30} {count:>6}")
+
         print(f"\n--- Position Exits ---")
         print(f"  Stop-loss exits:    {funnel.exits_stop_loss:>8}")
         print(f"  Take-profit exits:  {funnel.exits_take_profit:>8}")
