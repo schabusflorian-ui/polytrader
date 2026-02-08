@@ -183,10 +183,10 @@ class SLOTracker:
                 text("""
                     SELECT
                         COUNT(*) as total,
-                        COUNT(CASE WHEN status = 'success' THEN 1 END) as successful
+                        COUNT(CASE WHEN success = true THEN 1 END) as successful
                     FROM strategy_executions
-                    WHERE started_at >= :window_start
-                      AND started_at <= :window_end
+                    WHERE timestamp >= :window_start
+                      AND timestamp <= :window_end
                 """),
                 {"window_start": window_start, "window_end": window_end},
             ).fetchone()
