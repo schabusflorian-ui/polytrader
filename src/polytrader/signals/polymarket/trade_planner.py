@@ -43,6 +43,9 @@ from polytrader.signals.polymarket.strategies.strategy_registry import StrategyR
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
 from polytrader.signals.polymarket.strategy_selector import StrategySelector
 
+# Phase 4.4: Safety controls
+from polytrader.safety import SafetyConfig, get_safety_controls
+
 logger = get_logger(__name__)
 
 
@@ -602,6 +605,28 @@ class TradePlanner:
         else:
             self.signal_fusion_engine = None
             self.signal_collector = None
+
+        # Phase 4.4: Initialize safety controls
+        # Determine environment and use appropriate config
+        environment = os.environ.get("ENVIRONMENT", "development")
+        if environment == "production":
+            safety_config = SafetyConfig.production()
+            logger.info("safety_controls_initializing", config="production")
+        else:
+            safety_config = SafetyConfig.testing()
+            logger.info("safety_controls_initializing", config="testing")
+
+        self.safety_controls = get_safety_controls(safety_config)
+
+        logger.info(
+            "safety_controls_initialized",
+            config=environment,
+            max_position_per_market=safety_config.max_position_size_per_market,
+            max_total_exposure=safety_config.max_total_exposure,
+            max_daily_drawdown=safety_config.max_daily_drawdown_pct,
+            max_orders_per_minute=safety_config.max_orders_per_minute,
+            kill_switch_active=self.safety_controls.is_kill_switch_active(),
+        )
 
     def _filter_markets_for_strategy(
         self,
@@ -1416,15 +1441,81 @@ class TradePlanner:
         """
         executed_orders = []
 
+        # Phase 4.4: Get current positions and portfolio value for safety checks
+        try:
+            from polytrader.core.account_service import AccountService
+            account_service = AccountService(self.database)
+            current_positions = account_service.get_positions()
+            portfolio_value = account_service.get_portfolio_value()
+
+            # Convert positions to safety check format
+            positions_for_safety = [
+                {
+                    "market_id": pos.market_id,
+                    "outcome_id": pos.outcome_id,
+                    "value": float(pos.value) if hasattr(pos, "value") else float(pos.quantity * pos.entry_price),
+                    "category": markets.get(pos.market_id).category if markets.get(pos.market_id) else "unknown",
+                }
+                for pos in current_positions
+            ]
+        except Exception as e:
+            logger.error("failed_to_get_positions_for_safety_check", error=str(e))
+            positions_for_safety = []
+            portfolio_value = Decimal("10000")  # Fallback value
+
         for order in orders:
             market = markets.get(order.market_id or "")
             if not market:
                 logger.warning("market_not_found_for_order", order_id=order.id, market_id=order.market_id)
                 continue
 
+            # Phase 4.4: Pre-trade safety check
+            try:
+                allowed, reason = self.safety_controls.check_pre_trade_safety(
+                    signal_market_id=order.market_id or "",
+                    signal_outcome_id=order.outcome_id or "",
+                    proposed_position_size=float(order.quantity) if order.quantity else 0.0,
+                    current_positions=positions_for_safety,
+                    portfolio_value=float(portfolio_value),
+                )
+
+                if not allowed:
+                    logger.warning(
+                        "trade_rejected_by_safety_controls",
+                        reason=reason,
+                        market_id=order.market_id,
+                        outcome_id=order.outcome_id,
+                        proposed_size=str(order.quantity),
+                    )
+                    continue  # Skip this order
+
+                logger.info(
+                    "pre_trade_safety_check_passed",
+                    market_id=order.market_id,
+                    outcome_id=order.outcome_id,
+                    proposed_size=str(order.quantity),
+                )
+            except Exception as e:
+                logger.error("safety_check_failed", error=str(e), market_id=order.market_id)
+                # Fail safe: reject trade if safety check fails
+                continue
+
+            # Execute the order
             try:
                 executed_order = self.execution_service.execute_order(order, market)
                 executed_orders.append(executed_order)
+
+                # Phase 4.4: Record order submission for rate limiting
+                try:
+                    self.safety_controls.record_order_submitted(float(order.quantity) if order.quantity else 0.0)
+                    logger.info(
+                        "order_recorded_for_rate_limiting",
+                        market_id=order.market_id,
+                        size=str(order.quantity),
+                    )
+                except Exception as e:
+                    logger.error("failed_to_record_order_for_rate_limiting", error=str(e))
+
             except Exception as e:
                 logger.error("order_execution_failed", order_id=order.id, error=str(e))
                 continue
