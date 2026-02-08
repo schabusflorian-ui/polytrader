@@ -122,6 +122,13 @@ class AgentStateManager:
         Args:
             state: Agent state to persist.
         """
+        import json
+
+        # JSON serialize JSONB fields for PostgreSQL
+        regime_strategy_map_json = json.dumps(state.regime_strategy_map) if state.regime_strategy_map else None
+        learned_parameters_json = json.dumps(state.learned_parameters) if state.learned_parameters else None
+        state_data_json = json.dumps(state.state_data) if state.state_data else None
+
         with self.engine.connect() as conn:
             # Upsert agent deployment state
             conn.execute(
@@ -137,13 +144,13 @@ class AgentStateManager:
                         state_data, last_state_update, created_at, updated_at
                     ) VALUES (
                         :agent_name, :agent_version, :deployment_mode, :lifecycle_stage,
-                        :active_strategy_names, :current_regime, :regime_strategy_map,
-                        :learned_parameters, :allocated_capital, :initial_capital,
+                        :active_strategy_names, :current_regime, CAST(:regime_strategy_map AS jsonb),
+                        CAST(:learned_parameters AS jsonb), :allocated_capital, :initial_capital,
                         :live_sharpe_ratio_1d, :live_sharpe_ratio_7d, :live_sharpe_ratio_30d,
                         :tournament_rank, :tournament_id, :composite_score,
                         :max_drawdown_pct, :max_drawdown_trigger, :current_drawdown_pct,
                         :promotion_date, :retirement_date, :retirement_reason,
-                        :state_data, :last_state_update, NOW(), NOW()
+                        CAST(:state_data AS jsonb), :last_state_update, NOW(), NOW()
                     )
                     ON CONFLICT (agent_name) DO UPDATE SET
                         agent_version = EXCLUDED.agent_version,
@@ -178,8 +185,8 @@ class AgentStateManager:
                     "lifecycle_stage": state.lifecycle_stage.value,
                     "active_strategy_names": state.active_strategy_names,
                     "current_regime": state.current_regime,
-                    "regime_strategy_map": state.regime_strategy_map,
-                    "learned_parameters": state.learned_parameters,
+                    "regime_strategy_map": regime_strategy_map_json,
+                    "learned_parameters": learned_parameters_json,
                     "allocated_capital": state.allocated_capital,
                     "initial_capital": state.initial_capital,
                     "live_sharpe_ratio_1d": state.live_sharpe_ratio_1d,
@@ -194,7 +201,7 @@ class AgentStateManager:
                     "promotion_date": state.promotion_date,
                     "retirement_date": state.retirement_date,
                     "retirement_reason": state.retirement_reason,
-                    "state_data": state.state_data,
+                    "state_data": state_data_json,
                     "last_state_update": state.last_state_update or datetime.utcnow(),
                 },
             )
@@ -407,6 +414,324 @@ class AgentStateManager:
                 )
 
             return [row[0] for row in result.fetchall()]
+
+    def load_deployment_state(self, agent_name: str) -> Optional[dict[str, Any]]:
+        """Load agent deployment state as a dictionary.
+
+        Wrapper around load_agent_state() that returns a dict for convenience.
+
+        Args:
+            agent_name: Agent name.
+
+        Returns:
+            Deployment state dict or None if not found.
+        """
+        state = self.load_agent_state(agent_name)
+        if not state:
+            return None
+
+        return {
+            "agent_name": state.agent_name,
+            "lifecycle_stage": state.lifecycle_stage.value,
+            "deployment_mode": state.deployment_mode,
+            "active_strategy_names": state.active_strategy_names,
+            "allocated_capital": state.allocated_capital,
+            "current_regime": state.current_regime,
+            "regime_strategy_map": state.regime_strategy_map,
+            "learned_parameters": state.learned_parameters,
+            "live_sharpe_ratio_1d": state.live_sharpe_ratio_1d,
+            "live_sharpe_ratio_7d": state.live_sharpe_ratio_7d,
+            "live_sharpe_ratio_30d": state.live_sharpe_ratio_30d,
+            "tournament_rank": state.tournament_rank,
+            "max_drawdown_pct": state.max_drawdown_pct,
+            "current_drawdown_pct": state.current_drawdown_pct,
+            "last_optimization_date": state.last_state_update,  # Approximation
+            "backtest_sharpe_ratio": state.composite_score,  # Approximation
+        }
+
+    def load_optimal_parameters(
+        self,
+        agent_name: str,
+        strategy_name: str,
+        regime: Optional[str] = None,
+    ) -> Optional[dict[str, Any]]:
+        """Load optimal parameters for a strategy.
+
+        Wrapper around load_strategy_parameters() that returns just the parameters dict.
+
+        Args:
+            agent_name: Agent name.
+            strategy_name: Strategy name.
+            regime: Optional regime filter.
+
+        Returns:
+            Parameters dict or None if not found.
+        """
+        params = self.load_strategy_parameters(agent_name, strategy_name, regime)
+        if not params:
+            return None
+
+        return params.parameters
+
+    def save_learned_parameters(
+        self,
+        agent_name: str,
+        strategy_name: str,
+        parameters: dict[str, Any],
+        source: str = "online_learning",
+        regime: Optional[str] = None,
+    ) -> None:
+        """Save learned parameters for a strategy.
+
+        Wrapper around save_strategy_parameters() for convenience.
+
+        Args:
+            agent_name: Agent name.
+            strategy_name: Strategy name.
+            parameters: Parameters to save.
+            source: Source of parameters.
+            regime: Optional regime.
+        """
+        params = StrategyParameters(
+            agent_name=agent_name,
+            strategy_name=strategy_name,
+            parameters=parameters,
+            regime=regime,
+            source=source,
+        )
+        self.save_strategy_parameters(params)
+
+    def get_latest_performance_snapshot(self, agent_name: str) -> Optional[dict[str, Any]]:
+        """Get latest performance snapshot for an agent.
+
+        Args:
+            agent_name: Agent name.
+
+        Returns:
+            Performance snapshot dict or None if not found.
+        """
+        with self.engine.connect() as conn:
+            result = conn.execute(
+                text("""
+                    SELECT * FROM live_performance_snapshots
+                    WHERE agent_name = :agent_name
+                    ORDER BY snapshot_time DESC
+                    LIMIT 1
+                """),
+                {"agent_name": agent_name},
+            )
+
+            row = result.fetchone()
+            if not row:
+                return None
+
+            return dict(row._mapping)
+
+    def update_deployment_state(
+        self,
+        agent_name: str,
+        updates: dict[str, Any],
+    ) -> None:
+        """Update agent deployment state fields.
+
+        Args:
+            agent_name: Agent name.
+            updates: Dictionary of fields to update.
+        """
+        # Load current state
+        state = self.load_agent_state(agent_name)
+        if not state:
+            logger.warning("agent_not_found_for_update", agent=agent_name)
+            return
+
+        # Apply updates
+        for key, value in updates.items():
+            if hasattr(state, key):
+                setattr(state, key, value)
+
+        # Save updated state
+        self.save_agent_state(state)
+
+    def record_regime_transition(
+        self,
+        agent_name: str,
+        from_regime: Optional[str],
+        to_regime: str,
+        strategies_before: list[str],
+        strategies_after: list[str],
+        confidence: float,
+        trigger_reason: str,
+        market_conditions: Optional[dict[str, Any]] = None,
+    ) -> None:
+        """Record regime transition to database.
+
+        Args:
+            agent_name: Agent name.
+            from_regime: Previous regime.
+            to_regime: New regime.
+            strategies_before: Strategies before transition.
+            strategies_after: Strategies after transition.
+            confidence: Classification confidence (0-1).
+            trigger_reason: Why transition occurred.
+            market_conditions: Optional market conditions at transition.
+        """
+        import json
+
+        try:
+            with self.engine.connect() as conn:
+                # Serialize market conditions
+                conditions_json = json.dumps(market_conditions) if market_conditions else None
+
+                conn.execute(
+                    text("""
+                        INSERT INTO agent_regime_transitions (
+                            agent_name, from_regime, to_regime,
+                            strategies_before, strategies_after,
+                            trigger_reason, confidence, market_conditions
+                        ) VALUES (
+                            :agent_name, :from_regime, :to_regime,
+                            :strategies_before, :strategies_after,
+                            :trigger_reason, :confidence, CAST(:market_conditions AS jsonb)
+                        )
+                    """),
+                    {
+                        "agent_name": agent_name,
+                        "from_regime": from_regime,
+                        "to_regime": to_regime,
+                        "strategies_before": strategies_before,
+                        "strategies_after": strategies_after,
+                        "trigger_reason": trigger_reason,
+                        "confidence": confidence,
+                        "market_conditions": conditions_json,
+                    },
+                )
+                conn.commit()
+
+                logger.debug(
+                    "regime_transition_recorded",
+                    agent=agent_name,
+                    from_regime=from_regime,
+                    to_regime=to_regime,
+                )
+
+        except Exception as e:
+            logger.error(
+                "regime_transition_recording_failed",
+                agent=agent_name,
+                error=str(e),
+            )
+
+    def get_recent_regime_transitions(
+        self,
+        agent_name: str,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Get recent regime transitions for an agent.
+
+        Args:
+            agent_name: Agent name.
+            limit: Maximum transitions to return.
+
+        Returns:
+            List of transition dicts.
+        """
+        with self.engine.connect() as conn:
+            result = conn.execute(
+                text("""
+                    SELECT *
+                    FROM agent_regime_transitions
+                    WHERE agent_name = :agent_name
+                    ORDER BY transition_time DESC
+                    LIMIT :limit
+                """),
+                {
+                    "agent_name": agent_name,
+                    "limit": limit,
+                },
+            )
+
+            transitions = []
+            for row in result.fetchall():
+                transitions.append(dict(row._mapping))
+
+            return transitions
+
+    async def log_claude_decision(
+        self,
+        bundle_name: str,
+        category: str,
+        model: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        total_tokens: int,
+        api_cost_usd: Decimal,
+        input_context: dict[str, Any],
+        decision: dict[str, Any],
+        raw_response: str,
+        confidence: Optional[float] = None,
+        reasoning: Optional[str] = None,
+        agent_name: Optional[str] = None,
+        strategy_names: Optional[list[str]] = None,
+    ) -> None:
+        """Log Claude AI decision to database.
+
+        Args:
+            bundle_name: Bundle identifier (e.g., "agent_01").
+            category: Decision category.
+            model: Claude model used.
+            prompt_tokens: Number of prompt tokens.
+            completion_tokens: Number of completion tokens.
+            total_tokens: Total tokens used.
+            api_cost_usd: API cost in USD.
+            input_context: Input context provided to Claude.
+            decision: Parsed decision output.
+            raw_response: Full raw response from Claude.
+            confidence: Optional confidence score.
+            reasoning: Optional reasoning text.
+            agent_name: Optional agent name reference.
+            strategy_names: Optional strategy names involved.
+        """
+        with self.engine.connect() as conn:
+            conn.execute(
+                text("""
+                    INSERT INTO claude_agent_decisions (
+                        bundle_name, decision_time, category, model,
+                        prompt_tokens, completion_tokens, total_tokens, api_cost_usd,
+                        input_context, decision, raw_response,
+                        confidence, reasoning, agent_name, strategy_names
+                    ) VALUES (
+                        :bundle_name, NOW(), :category, :model,
+                        :prompt_tokens, :completion_tokens, :total_tokens, :api_cost_usd,
+                        :input_context, :decision, :raw_response,
+                        :confidence, :reasoning, :agent_name, :strategy_names
+                    )
+                """),
+                {
+                    "bundle_name": bundle_name,
+                    "category": category,
+                    "model": model,
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": total_tokens,
+                    "api_cost_usd": api_cost_usd,
+                    "input_context": input_context,
+                    "decision": decision,
+                    "raw_response": raw_response,
+                    "confidence": confidence,
+                    "reasoning": reasoning,
+                    "agent_name": agent_name,
+                    "strategy_names": strategy_names,
+                },
+            )
+            conn.commit()
+
+        logger.info(
+            "claude_decision_logged",
+            bundle=bundle_name,
+            category=category,
+            model=model,
+            cost=float(api_cost_usd),
+        )
 
 
 # Global singleton

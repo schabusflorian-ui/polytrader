@@ -252,3 +252,12 @@ def get_database() -> Database:
         settings = get_settings()
         _database = Database(settings.database_url, echo=settings.is_development())
     return _database
+
+
+def get_engine():
+    """Get the SQLAlchemy engine from the global database instance.
+
+    Returns:
+        SQLAlchemy Engine instance.
+    """
+    return get_database().engine

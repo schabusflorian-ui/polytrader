@@ -9,8 +9,9 @@ from typing import Optional
 
 from polytrader.core.config import get_settings
 from polytrader.core.logging import get_logger
-from polytrader.data.storage import Database, get_database
-from polytrader.data.uma.uma_repositories import (
+from polytrader.data.storage import (
+    Database,
+    get_database,
     ResolutionRiskRepository,
     UMADisputeRepository,
     UMAVoterRepository,

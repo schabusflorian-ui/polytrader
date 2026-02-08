@@ -1,15 +1,19 @@
-"""UMA-specific repositories for database operations."""
+"""
+UMA Resolution Intelligence repositories.
+
+Provides repository classes for UMA dispute resolution:
+- UMADisputeRepository: Dispute tracking and voting
+- UMAVoterRepository: Voter profiling and whale identification
+- ResolutionRiskRepository: Resolution risk assessment
+"""
+
+from __future__ import annotations
 
 from datetime import datetime
-from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import desc, or_
+from sqlalchemy import desc
 from sqlalchemy.orm import Session
-
-from polytrader.core.logging import get_logger
-
-logger = get_logger(__name__)
 
 
 class UMADisputeRepository:
@@ -52,7 +56,7 @@ class UMADisputeRepository:
             votes_unrevealed=dispute.votes_unrevealed,
             evidence_for=dispute.evidence_for,
             evidence_against=dispute.evidence_against,
-            dispute_metadata=dispute.metadata,
+            metadata=dispute.metadata,
         )
         self.session.add(db_dispute)
         self.session.flush()
@@ -73,7 +77,7 @@ class UMADisputeRepository:
             UMADisputeModel.dispute_id == dispute_id
         ).first()
 
-    def get_active_disputes(self) -> list:
+    def get_active_disputes(self) -> list["UMADisputeModel"]:
         """Get all active disputes.
 
         Returns:
@@ -85,7 +89,7 @@ class UMADisputeRepository:
             UMADisputeModel.status.in_(["active", "voting"])
         ).order_by(desc(UMADisputeModel.disputed_at)).all()
 
-    def get_by_market(self, market_id: str) -> list:
+    def get_by_market(self, market_id: str) -> list["UMADisputeModel"]:
         """Get all disputes for a market.
 
         Args:
@@ -100,7 +104,7 @@ class UMADisputeRepository:
             UMADisputeModel.market_id == market_id
         ).order_by(desc(UMADisputeModel.disputed_at)).all()
 
-    def update(self, dispute: "UMADispute") -> Optional:
+    def update(self, dispute: "UMADispute") -> Optional["UMADisputeModel"]:
         """Update an existing dispute.
 
         Args:
@@ -122,7 +126,7 @@ class UMADisputeRepository:
         db_dispute.resolved_at = dispute.resolved_at
         db_dispute.evidence_for = dispute.evidence_for
         db_dispute.evidence_against = dispute.evidence_against
-        db_dispute.dispute_metadata = dispute.metadata
+        db_dispute.metadata = dispute.metadata
         db_dispute.updated_at = datetime.utcnow()
 
         self.session.flush()
@@ -192,7 +196,7 @@ class UMAVoterRepository:
         self.session.flush()
         return db_voter
 
-    def get(self, voter_address: str) -> Optional:
+    def get(self, voter_address: str) -> Optional["UMAVoterModel"]:
         """Get a voter by address.
 
         Args:
@@ -207,7 +211,7 @@ class UMAVoterRepository:
             UMAVoterModel.voter_address == voter_address
         ).first()
 
-    def get_whale_voters(self, min_voting_power: float = 0.05) -> list:
+    def get_whale_voters(self, min_voting_power: float = 0.05) -> list["UMAVoterModel"]:
         """Get whale voters.
 
         Args:
@@ -261,13 +265,13 @@ class ResolutionRiskRepository:
             measurability_score=assessment.measurability_score,
             data_availability_score=assessment.data_availability_score,
             precedent_score=assessment.precedent_score,
-            risk_metadata=assessment.metadata,
+            metadata=assessment.metadata,
         )
         self.session.add(db_assessment)
         self.session.flush()
         return db_assessment
 
-    def get_latest_for_market(self, market_id: str) -> Optional:
+    def get_latest_for_market(self, market_id: str) -> Optional["ResolutionRiskAssessmentModel"]:
         """Get latest risk assessment for a market.
 
         Args:
@@ -286,7 +290,7 @@ class ResolutionRiskRepository:
         self,
         min_dispute_prob: float = 0.7,
         min_ambiguity: float = 0.7,
-    ) -> list:
+    ) -> list["ResolutionRiskAssessmentModel"]:
         """Get high-risk markets.
 
         Args:
@@ -297,6 +301,7 @@ class ResolutionRiskRepository:
             List of high-risk assessments.
         """
         from polytrader.data.storage.models import ResolutionRiskAssessmentModel
+        from sqlalchemy import or_
 
         return self.session.query(ResolutionRiskAssessmentModel).filter(
             or_(

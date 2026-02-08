@@ -37,6 +37,8 @@ def _order_metadata_from_strategy_result(
 
     Also sets strategy_name and urgency so execution service can use adaptive execution
     for arbitrage strategies (sliced orders by urgency).
+
+    AGENT ATTRIBUTION: Extracts agent_name from signal metadata for performance tracking.
     """
     from datetime import datetime, timedelta, timezone
 
@@ -44,6 +46,18 @@ def _order_metadata_from_strategy_result(
     if not strategy_result:
         return out
     out["strategy_name"] = getattr(strategy_result, "strategy_name", None) or ""
+
+    # AGENT ATTRIBUTION: Extract agent_name from signal metadata
+    agent_name = None
+    if getattr(strategy_result, "signals", None):
+        for s in strategy_result.signals:
+            if getattr(s, "metadata", None) and s.metadata.get("agent_name"):
+                agent_name = s.metadata["agent_name"]
+                break
+
+    if agent_name:
+        out["agent_name"] = agent_name
+
     # Urgency from strategy result metadata or first signal metadata (e.g. EdgeDecayModel)
     urgency = (getattr(strategy_result, "metadata", None) or {}).get("urgency")
     if urgency is None and getattr(strategy_result, "signals", None):
