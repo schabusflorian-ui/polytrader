@@ -227,6 +227,7 @@ class SignalFunnelTracer:
     signals_skipped_existing_position: int = 0  # already have position in same direction
     orders_created: int = 0
     orders_rejected_pipeline: int = 0  # signal_to_order returned None
+    rejection_reasons: dict = field(default_factory=dict)  # reason → count
 
     # Execution
     fills_executed: int = 0
@@ -280,6 +281,7 @@ class SignalFunnelTracer:
             exits_end_of_backtest=self.exits_end_of_backtest,
             proxy_orderbook_activations=self.proxy_orderbook_activations,
             min_confidence_used=self.min_confidence_used,
+            rejection_reasons=dict(self.rejection_reasons) if self.rejection_reasons else {},
         )
 
     def summary_dict(self) -> dict:
@@ -302,6 +304,7 @@ class SignalFunnelTracer:
             "exits_end_of_backtest": self.exits_end_of_backtest,
             "proxy_orderbook_activations": self.proxy_orderbook_activations,
             "min_confidence_used": self.min_confidence_used,
+            "rejection_reasons": dict(self.rejection_reasons),
             "biggest_drop": self._biggest_drop(),
         }
 

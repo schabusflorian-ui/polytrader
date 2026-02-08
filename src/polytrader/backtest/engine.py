@@ -648,6 +648,8 @@ class BacktestEngine:
                             kelly_fractions_map[id(order)] = kelly_fraction
                     else:
                         funnel.orders_rejected_pipeline += 1
+                        reason = getattr(signal_to_order_pipeline, "last_rejection_reason", None) or "unknown"
+                        funnel.rejection_reasons[reason] = funnel.rejection_reasons.get(reason, 0) + 1
 
                 # Simulate order fills
                 for order_idx, order in enumerate(orders):

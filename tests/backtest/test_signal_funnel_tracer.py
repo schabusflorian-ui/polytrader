@@ -74,6 +74,7 @@ class TestSignalFunnelTracerSummaryDict:
             "exits_end_of_backtest",
             "proxy_orderbook_activations",
             "min_confidence_used",
+            "rejection_reasons",
             "biggest_drop",
         }
         assert set(d.keys()) == expected_keys
@@ -213,6 +214,7 @@ class TestLogSummary:
             "exits_end_of_backtest",
             "proxy_orderbook_activations",
             "min_confidence_used",
+            "rejection_reasons",
         }
         assert expected_fields == set(call_kwargs.keys())
 
