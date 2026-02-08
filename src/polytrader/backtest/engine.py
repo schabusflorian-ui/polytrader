@@ -389,12 +389,14 @@ class BacktestEngine:
                 ohlcv_bars = market_state.get("ohlcv_bars", [])
                 orderbook = market_state.get("orderbook")
 
-                # Update position price if we hold this market (needed for SL/TP)
-                if market.id in positions and outcomes:
-                    for _out in outcomes:
-                        if getattr(_out, "id", None) == positions[market.id].outcome_id and _out.price:
-                            positions[market.id].current_price = _out.price
-                            break
+                # Update position price from latest OHLCV bar close (needed for SL/TP)
+                if market.id in positions and ohlcv_bars:
+                    pos = positions[market.id]
+                    # Use latest bar's close price as current market price
+                    latest_bar = ohlcv_bars[-1]
+                    bar_close = getattr(latest_bar, "close", None)
+                    if bar_close is not None and float(bar_close) > 0:
+                        pos.current_price = Decimal(str(bar_close))
 
                 # Build MarketData (only data up to current time)
                 market_data = self._build_market_data(
@@ -1211,16 +1213,37 @@ class BacktestEngine:
                 position.outcome_token_quantity = Decimal("0")
             position.outcome_token_quantity -= trade.quantity
 
-        # Update entry price (weighted average)
-        if position.entry_price is None:
+        # Update entry price (weighted average).
+        # Use the pre-update quantity for the averaging calculation:
+        #   old_qty = position.quantity before this trade was applied
+        if trade.side == OrderSide.BUY:
+            old_qty = position.quantity - trade.quantity  # undo the add
+        else:
+            old_qty = position.quantity + trade.quantity  # undo the subtract
+
+        if position.entry_price is None or old_qty == 0:
+            # First fill or position was flat → entry price is simply this trade's price
             position.entry_price = trade.price
         else:
-            # Weighted average entry price
-            total_cost = (position.entry_price * (position.quantity - trade.quantity)) + (
-                trade.price * trade.quantity
+            # Same-direction fill → weighted average
+            # Opposite-direction → reset if position flipped, else shrink
+            same_direction = (old_qty > 0 and trade.side == OrderSide.BUY) or (
+                old_qty < 0 and trade.side == OrderSide.SELL
             )
-            if position.quantity != 0:
-                position.entry_price = total_cost / abs(position.quantity)
+            if same_direction:
+                total_cost = (position.entry_price * abs(old_qty)) + (
+                    trade.price * trade.quantity
+                )
+                new_abs_qty = abs(old_qty) + trade.quantity
+                if new_abs_qty > 0:
+                    position.entry_price = total_cost / new_abs_qty
+            else:
+                # Reducing or flipping: if position flipped, reset entry price
+                if (old_qty > 0 and position.quantity < 0) or (
+                    old_qty < 0 and position.quantity > 0
+                ):
+                    position.entry_price = trade.price
+                # If just reducing (not flipping), keep original entry price
 
         position.current_price = trade.price
         position.updated_at = trade.timestamp
