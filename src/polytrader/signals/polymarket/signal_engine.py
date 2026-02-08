@@ -1009,13 +1009,21 @@ class SignalEngine:
         agent_name = get_agent_for_strategy(result.strategy_name)
 
         # Tag all signals with agent_name
-        for signal in result.signals:
-            # Add to metadata (preserved through aggregation and order creation)
-            if not signal.metadata:
-                signal.metadata = {}
+        # Note: Signals may be frozen (Pydantic frozen=True), so we update metadata carefully
+        for i, signal in enumerate(result.signals):
+            # Get existing metadata or create new dict
+            updated_metadata = dict(signal.metadata) if signal.metadata else {}
 
-            signal.metadata["agent_name"] = agent_name
-            signal.metadata["strategy_name"] = result.strategy_name
+            # Add agent attribution
+            updated_metadata["agent_name"] = agent_name
+            updated_metadata["strategy_name"] = result.strategy_name
+
+            # If signal is frozen, create a new copy with updated metadata
+            try:
+                signal.metadata = updated_metadata
+            except (AttributeError, ValueError):
+                # Signal is frozen - use model_copy to create new instance
+                result.signals[i] = signal.model_copy(update={"metadata": updated_metadata})
 
         logger.debug(
             "agent_attribution_added",
