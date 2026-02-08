@@ -36,8 +36,21 @@ from polytrader.signals.polymarket.strategies.strategy_context import RiskLimits
 from polytrader.signals.polymarket.strategy_performance import StrategyPerformanceTracker
 
 from .data_provider import DataProvider
-from .results import BacktestResult, ResultsCalculator, TradeRecord
+from .results import BacktestResult, ResultsCalculator, SignalFunnelTracer, TradeRecord
 from .simulator import Simulator
+
+# Lazy import to avoid loading proxy module at module level
+_ohlcv_proxy_cls = None
+
+
+def _get_ohlcv_proxy_cls():
+    """Lazy-load OHLCVOrderbookProxy."""
+    global _ohlcv_proxy_cls
+    if _ohlcv_proxy_cls is None:
+        from polytrader.signals.polymarket.orderbook_proxy import OHLCVOrderbookProxy
+        _ohlcv_proxy_cls = OHLCVOrderbookProxy
+    return _ohlcv_proxy_cls
+
 
 logger = get_logger(__name__)
 
@@ -69,8 +82,21 @@ class BacktestConfig:
     min_liquidity: Decimal = Decimal("100")  # Minimum liquidity for trading
     min_price_levels: int = 3  # Minimum unique price levels (skip flat-price markets)
     timeframe: Timeframe = Timeframe.HOUR_1  # Default timeframe for OHLCV data (most common in DB)
+    min_confidence: float = 0.5  # Minimum aggregated confidence to act on a signal (0-1)
+    direction_threshold: float = 0.1  # Minimum |avg_direction| to classify LONG/SHORT (aggregator)
     kelly_config: Optional[KellyConfig] = None  # Kelly bet sizing configuration
     use_entry_timing_optimizer: bool = False  # Agent 08: gate orders by ENTER/WAIT/SKIP
+    use_event_driven_stepping: bool = True  # Skip empty timesteps; only visit bar / resolution / daily timestamps
+    use_ohlcv_orderbook_proxy: bool = True  # Fall back to OHLCV-derived orderbook when real data unavailable
+    ohlcv_proxy_min_confidence: float = 0.3  # Minimum proxy confidence to use (0-1)
+    ohlcv_proxy_min_bars: int = 20  # Minimum OHLCV bars needed for proxy
+    skip_duplicate_positions: bool = True  # Skip orders that match an existing position's direction
+    # Position exit controls
+    enable_stop_loss: bool = True  # Close positions that hit stop-loss threshold
+    stop_loss_pct: float = 0.15  # Stop-loss threshold as fraction of entry price (15%)
+    enable_take_profit: bool = True  # Close positions that hit take-profit threshold
+    take_profit_pct: float = 0.30  # Take-profit threshold as fraction of entry price (30%)
+    close_positions_at_end: bool = True  # Force-close all open positions at backtest end
 
 
 class BacktestEngine:
@@ -104,6 +130,10 @@ class BacktestEngine:
         
         # Threshold for requiring nested CV
         self.max_params_without_nested_cv = 3
+
+        # Optional affinity-based signal weight provider.
+        # Set by CampaignRunner when affinity data is available.
+        self.affinity_weight_provider = None
 
     def _validate_strategy_parameters(
         self,
@@ -201,6 +231,24 @@ class BacktestEngine:
             logger.warning("no_markets_found", start_date=start_date.isoformat(), end_date=end_date.isoformat())
             return self._create_empty_result(initial_capital, start_date, end_date, strategies)
 
+        # Auto-prefetch: load all data for these markets in bulk before the
+        # main O(markets × timesteps) loop.  This turns thousands of individual
+        # DB queries into a handful of batch queries.
+        market_ids_for_prefetch = [m.id for m in markets]
+        try:
+            self.data_provider.prefetch_market_data(
+                market_ids=market_ids_for_prefetch,
+                start_date=start_date,
+                end_date=end_date,
+                timeframes=[self.config.timeframe],
+            )
+        except Exception as e:
+            logger.warning(
+                "prefetch_failed_falling_back_to_per_query",
+                error=str(e),
+                market_count=len(market_ids_for_prefetch),
+            )
+
         # Initialize state
         account_equity = initial_capital
         cash = initial_capital
@@ -268,13 +316,25 @@ class BacktestEngine:
             use_integrated_evaluation=integrated_evaluator is not None,
         )
 
+        # Signal funnel tracer — always-on, negligible overhead
+        funnel = SignalFunnelTracer()
+        funnel.min_confidence_used = self.config.min_confidence
+
+        # OHLCV orderbook proxy: derive orderbook-like data from OHLCV bars
+        # when real orderbook snapshots are unavailable (common in backtests).
+        self._ohlcv_proxy = None
+        if self.config.use_ohlcv_orderbook_proxy:
+            ProxyCls = _get_ohlcv_proxy_cls()
+            self._ohlcv_proxy = ProxyCls(
+                min_bars=self.config.ohlcv_proxy_min_bars,
+            )
+
         # Initialize strategy states
         for strategy in strategies:
             if strategy.is_stateful:
                 strategy.reset_state()
 
         # Simulate time progression
-        current_time = start_date
         timestep = timedelta(minutes=self.config.timestep_minutes)
 
         # Agent 08: one timing optimizer per backtest when enabled
@@ -285,16 +345,34 @@ class BacktestEngine:
             )
             entry_timing_optimizer = EntryTimingOptimizer()
 
-        while current_time <= end_date:
+        # Build reverse index: timestamp → {market_ids with bars}.
+        # Used to skip signal generation for markets with no new data.
+        bar_ts_index = self.data_provider.build_bar_timestamp_index()
+        # Pre-build a market_id → Market lookup for fast filtering
+        market_by_id: dict[str, Market] = {m.id: m for m in markets}
+
+        for current_time in self._generate_timeline(markets, start_date, end_date, timestep):
+            funnel.timestamps_visited += 1
             # Record equity at this timestep
             equity_curve.append((current_time, account_equity))
 
-            # Process each market
-            for market in markets:
+            # Only process markets that have new bar data at this timestamp.
+            # At daily-midnight equity-sample points the set will be empty,
+            # which is correct — we just record equity and check resolutions.
+            if bar_ts_index:
+                active_ids = bar_ts_index.get(current_time, set())
+                markets_to_process = [market_by_id[mid] for mid in active_ids if mid in market_by_id]
+            else:
+                markets_to_process = markets
+
+            for market in markets_to_process:
+                funnel.markets_evaluated += 1
                 # Skip if market wasn't active at this time
                 if market.start_date and market.start_date > current_time:
+                    funnel.markets_skipped_inactive += 1
                     continue
                 if market.end_date and market.end_date < current_time:
+                    funnel.markets_skipped_inactive += 1
                     continue
 
                 # Get market state at current time (no future data)
@@ -303,16 +381,29 @@ class BacktestEngine:
                 )
 
                 if not market_state or not market_state.get("outcomes"):
+                    funnel.markets_skipped_no_state += 1
                     continue
+                funnel.markets_with_data += 1
 
                 outcomes = market_state["outcomes"]
                 ohlcv_bars = market_state.get("ohlcv_bars", [])
                 orderbook = market_state.get("orderbook")
 
+                # Update position price from latest OHLCV bar close (needed for SL/TP)
+                if market.id in positions and ohlcv_bars:
+                    pos = positions[market.id]
+                    # Use latest bar's close price as current market price
+                    latest_bar = ohlcv_bars[-1]
+                    bar_close = getattr(latest_bar, "close", None)
+                    if bar_close is not None and float(bar_close) > 0:
+                        pos.current_price = Decimal(str(bar_close))
+
                 # Build MarketData (only data up to current time)
                 market_data = self._build_market_data(
                     market, outcomes, ohlcv_bars, orderbook, current_time
                 )
+                if market_data.orderbook_is_proxy:
+                    funnel.proxy_orderbook_activations += 1
 
                 # Build StrategyContext
                 context = StrategyContext(
@@ -327,6 +418,8 @@ class BacktestEngine:
                     available_capital=cash,
                 )
 
+                # Generate signals
+                funnel.strategy_calls += 1
                 # Generate signals with point-in-time data (FIX: Phase 1 PRIMARY BLOCKER)
                 # Pass market_data_override to prevent signal engine from loading latest DB data
                 # This ensures strategies see ONLY historical data up to current_time (no look-ahead bias)
@@ -337,11 +430,28 @@ class BacktestEngine:
                     market_data_override={market.id: market_data},  # Point-in-time data for this market
                 )
 
-                # Aggregate signals
+                # Count raw signals
+                raw_count = sum(
+                    len(r.signals) for r in strategy_results if r.signals
+                )
+                funnel.raw_signals_generated += raw_count
+                if raw_count == 0:
+                    funnel.raw_results_empty += 1
+
+                # Aggregate signals — apply affinity-based weights when available
+                affinity_weights = None
+                if self.affinity_weight_provider:
+                    category = market.category or "unknown"
+                    affinity_weights = self.affinity_weight_provider.get_weights(
+                        category=category,
+                    )
                 aggregated_signals = signal_aggregator.aggregate(
                     strategy_results,
-                    min_confidence=0.5,
+                    min_confidence=self.config.min_confidence,
+                    strategy_weights=affinity_weights,
+                    direction_threshold=self.config.direction_threshold,
                 )
+                funnel.signals_after_aggregation += len(aggregated_signals)
 
                 # Record signals
                 for result in strategy_results:
@@ -355,7 +465,20 @@ class BacktestEngine:
                 for signal in aggregated_signals:
                     # AggregatedSignal is always actionable (non-NEUTRAL)
                     if signal.direction.value == 0:  # NEUTRAL
+                        funnel.signals_neutral += 1
                         continue
+
+                    # Skip if we already have a position in the same direction
+                    if self.config.skip_duplicate_positions and market.id in positions:
+                        existing = positions[market.id]
+                        if existing.quantity > 0 and signal.direction.value > 0:
+                            # Already LONG, signal is LONG → skip
+                            funnel.signals_skipped_existing_position += 1
+                            continue
+                        if existing.quantity < 0 and signal.direction.value < 0:
+                            # Already SHORT, signal is SHORT → skip
+                            funnel.signals_skipped_existing_position += 1
+                            continue
 
                     # Agent 08: skip or defer if timing says WAIT/SKIP
                     if entry_timing_optimizer:
@@ -368,6 +491,7 @@ class BacktestEngine:
                             as_of_time=current_time,
                         )
                         if timing_decision.action == "WAIT":
+                            funnel.signals_deferred_timing += 1
                             logger.debug(
                                 "backtest_signal_deferred",
                                 market_id=market.id,
@@ -375,6 +499,7 @@ class BacktestEngine:
                             )
                             continue
                         if timing_decision.action == "SKIP":
+                            funnel.signals_skipped_timing += 1
                             logger.debug(
                                 "backtest_signal_skipped_timing",
                                 market_id=market.id,
@@ -387,10 +512,12 @@ class BacktestEngine:
                         (o for o in outcomes if o.id == signal.outcome_id), None
                     )
                     if not outcome:
+                        funnel.signals_no_outcome += 1
                         continue
 
                     # Get entry price from orderbook or outcome
                     entry_price = Decimal("0.5")
+                    _price_defaulted = False
                     if orderbook:
                         if signal.direction.value > 0:  # LONG
                             entry_price = orderbook.best_ask_price if orderbook.best_ask_price else (outcome.price if outcome.price else Decimal("0.5"))
@@ -398,6 +525,16 @@ class BacktestEngine:
                             entry_price = orderbook.best_bid_price if orderbook.best_bid_price else (outcome.price if outcome.price else Decimal("0.5"))
                     else:
                         entry_price = outcome.price if outcome.price else Decimal("0.5")
+
+                    if entry_price == Decimal("0.5") and not outcome.price:
+                        _price_defaulted = True
+                        funnel.entry_price_defaulted += 1
+                        logger.debug(
+                            "entry_price_defaulted_to_midpoint",
+                            market_id=market.id,
+                            outcome_id=signal.outcome_id,
+                            has_orderbook=orderbook is not None,
+                        )
 
                     # Calculate Kelly fraction if Kelly engine is available
                     kelly_fraction = None
@@ -459,15 +596,8 @@ class BacktestEngine:
                             # Kelly fraction is the recommended size as fraction of account equity
                             if bet_result.recommended_size > 0 and account_equity > 0:
                                 kelly_fraction = bet_result.recommended_size / account_equity
-                                # Circuit breaker: scale down after 3+ consecutive losses on this market
-                                if consecutive_losses_by_market.get(market.id, 0) >= 3:
-                                    kelly_fraction = kelly_fraction * Decimal("0.5")
-                                    logger.debug(
-                                        "circuit_breaker_sizing_reduction",
-                                        market_id=market.id,
-                                        consecutive_losses=consecutive_losses_by_market[market.id],
-                                        kelly_fraction_after=float(kelly_fraction),
-                                    )
+                                # Note: circuit breaker is applied only at order-level (below)
+                                # to avoid double-reduction of position size
                         except Exception as e:
                             logger.debug(
                                 "kelly_fraction_calculation_failed",
@@ -487,18 +617,39 @@ class BacktestEngine:
                         market=market,
                         entry_price=float(entry_price),
                         strategy_result=representative_result,
+                        reference_time=current_time,
                     )
 
                     if order:
+                        funnel.orders_created += 1
                         # Circuit breaker: reduce order size after 3+ consecutive losses on this market
                         if consecutive_losses_by_market.get(market.id, 0) >= 3:
                             scaled_qty = (order.quantity * Decimal("0.5")).quantize(Decimal("0.01"))
                             if scaled_qty > 0:
                                 order = order.model_copy(update={"quantity": scaled_qty})
-                            # else: keep original order if scaled would be zero (defensive)
+                                logger.debug(
+                                    "circuit_breaker_order_reduction",
+                                    market_id=market.id,
+                                    original_qty=str(order.quantity),
+                                    scaled_qty=str(scaled_qty),
+                                    consecutive_losses=consecutive_losses_by_market[market.id],
+                                )
+                            else:
+                                funnel.orders_zero_after_rounding += 1
+                                logger.debug(
+                                    "circuit_breaker_rounded_to_zero",
+                                    market_id=market.id,
+                                    original_qty=str(order.quantity),
+                                )
+                                # Skip this order entirely — zero quantity is not tradeable
+                                continue
                         orders.append(order)
                         if kelly_fraction is not None:
                             kelly_fractions_map[id(order)] = kelly_fraction
+                    else:
+                        funnel.orders_rejected_pipeline += 1
+                        reason = getattr(signal_to_order_pipeline, "last_rejection_reason", None) or "unknown"
+                        funnel.rejection_reasons[reason] = funnel.rejection_reasons.get(reason, 0) + 1
 
                 # Simulate order fills
                 for order_idx, order in enumerate(orders):
@@ -516,8 +667,22 @@ class BacktestEngine:
                         order, orderbook, order_entry_price
                     )
 
+                    if not fill_result.trade:
+                        funnel.fills_failed_no_trade += 1
+                        logger.debug(
+                            "fill_failed_no_trade",
+                            order_id=order.id,
+                            market_id=order.market_id,
+                            order_type=order.order_type.value if order.order_type else "unknown",
+                        )
+                        continue
+
                     if fill_result.trade:
                         trade = fill_result.trade
+
+                        # Track partial fills
+                        if getattr(fill_result, "is_partial", False):
+                            funnel.fills_partial += 1
 
                         # Calculate gas fee
                         gas_fee = self.config.gas_fee_per_trade if self.config.enable_gas_fees else Decimal("0")
@@ -526,6 +691,7 @@ class BacktestEngine:
                         # Check if we have enough cash
                         trade_cost = trade.quantity * trade.price + total_trade_fee
                         if trade.side == OrderSide.BUY and trade_cost > cash:
+                            funnel.fills_rejected_cash += 1
                             logger.debug(
                                 "insufficient_cash",
                                 trade_cost=str(trade_cost),
@@ -533,6 +699,7 @@ class BacktestEngine:
                             )
                             continue
 
+                        funnel.fills_executed += 1
                         # Update cash
                         if trade.side == OrderSide.BUY:
                             cash -= trade_cost
@@ -570,6 +737,17 @@ class BacktestEngine:
                         account_equity = cash + self._calculate_positions_value(
                             positions, market_state
                         )
+
+            # Check position exits (stop-loss, take-profit)
+            if self.config.enable_stop_loss or self.config.enable_take_profit:
+                cash = self._check_position_exits(
+                    positions=positions,
+                    trades=trades,
+                    cash=cash,
+                    current_time=current_time,
+                    funnel=funnel,
+                )
+                account_equity = cash + self._calculate_final_positions_value(positions)
 
             # Check for market resolutions
             for market in markets:
@@ -627,8 +805,15 @@ class BacktestEngine:
                             pnl=str(resolution_pnl_delta),
                         )
 
-            # Advance time
-            current_time += timestep
+        # Force-close all remaining open positions at backtest end
+        if self.config.close_positions_at_end:
+            cash = self._close_all_positions(
+                positions=positions,
+                trades=trades,
+                cash=cash,
+                close_time=end_date,
+                funnel=funnel,
+            )
 
         # Calculate final metrics
         final_equity = cash + self._calculate_final_positions_value(positions)
@@ -647,6 +832,10 @@ class BacktestEngine:
         result.resolutions_processed = resolutions_processed
         result.resolution_pnl = resolution_pnl
 
+        # Attach signal funnel diagnostics
+        result.signal_funnel = funnel
+        funnel.log_summary(logger)
+
         logger.info(
             "backtest_completed",
             final_equity=str(final_equity),
@@ -656,6 +845,187 @@ class BacktestEngine:
         )
 
         return result
+
+    # ------------------------------------------------------------------
+    # Per-market backtesting
+    # ------------------------------------------------------------------
+
+    def run_backtest_per_market(
+        self,
+        strategies: list[BaseStrategy],
+        start_date: datetime,
+        end_date: datetime,
+        initial_capital: Decimal,
+        markets: List[Market],
+    ) -> dict[str, BacktestResult]:
+        """Run independent backtests per market, sharing prefetched data.
+
+        Prefetches all OHLCV / orderbook / outcome data for the full market
+        set in a single batch, then runs ``run_backtest()`` once per market.
+        Because ``prefetch_market_data()`` short-circuits when all requested
+        IDs are already loaded, subsequent per-market calls skip the DB
+        round-trip entirely.
+
+        Each market gets a fresh capital pool, positions, and equity curve —
+        the results are fully independent and can be used directly in the
+        affinity matrix.
+
+        Args:
+            strategies: List of strategies to test.
+            start_date: Backtest start date.
+            end_date: Backtest end date.
+            initial_capital: Starting capital per market.
+            markets: List of Market objects to test individually.
+
+        Returns:
+            Dict mapping market_id → BacktestResult.
+        """
+        if not markets:
+            return {}
+
+        # Bulk prefetch all markets' data once
+        market_ids = [m.id for m in markets]
+        try:
+            self.data_provider.prefetch_market_data(
+                market_ids=market_ids,
+                start_date=start_date,
+                end_date=end_date,
+                timeframes=[self.config.timeframe],
+            )
+        except Exception as e:
+            logger.warning(
+                "per_market_prefetch_failed",
+                error=str(e),
+                market_count=len(markets),
+            )
+
+        results: dict[str, BacktestResult] = {}
+        failed = 0
+
+        for market in markets:
+            try:
+                # run_backtest() with a single-market override will skip the
+                # prefetch (all data already loaded) and iterate only the
+                # timestamps relevant to this market.
+                result = self.run_backtest(
+                    strategies=strategies,
+                    start_date=start_date,
+                    end_date=end_date,
+                    initial_capital=initial_capital,
+                    markets_override=[market],
+                )
+                results[market.id] = result
+            except Exception as e:
+                failed += 1
+                logger.warning(
+                    "per_market_backtest_failed",
+                    market_id=market.id,
+                    error=str(e),
+                )
+
+        logger.info(
+            "per_market_backtest_complete",
+            total=len(markets),
+            succeeded=len(results),
+            failed=failed,
+        )
+
+        return results
+
+    # ------------------------------------------------------------------
+    # Event-driven timeline helpers
+    # ------------------------------------------------------------------
+
+    def _build_event_timeline(
+        self,
+        markets: list[Market],
+        start_date: datetime,
+        end_date: datetime,
+    ) -> list[datetime]:
+        """Build a sorted timeline of timestamps where something interesting happens.
+
+        Combines:
+        1. Every unique OHLCV bar timestamp from the prefetch cache
+        2. Market resolution dates (so resolutions fire at the correct time)
+        3. Daily midnight timestamps (for consistent equity-curve sampling,
+           which the Sharpe-ratio calculation relies on)
+
+        Returns:
+            Sorted, deduplicated list of timestamps in [start_date, end_date].
+        """
+        ts_set: set[datetime] = set()
+
+        # 1. Bar timestamps from prefetch
+        bar_timestamps = self.data_provider.get_prefetched_bar_timestamps()
+        ts_set.update(bar_timestamps)
+
+        # 2. Market resolution dates
+        for market in markets:
+            if (
+                market.resolution_date
+                and start_date <= market.resolution_date <= end_date
+            ):
+                ts_set.add(market.resolution_date)
+
+        # 3. Daily midnight timestamps for equity-curve regularity
+        day = start_date.replace(hour=0, minute=0, second=0, microsecond=0)
+        one_day = timedelta(days=1)
+        while day <= end_date:
+            ts_set.add(day)
+            day += one_day
+
+        # Always include the endpoints
+        ts_set.add(start_date)
+        ts_set.add(end_date)
+
+        # Filter to [start_date, end_date] and sort
+        timeline = sorted(t for t in ts_set if start_date <= t <= end_date)
+        return timeline
+
+    def _generate_timeline(
+        self,
+        markets: list[Market],
+        start_date: datetime,
+        end_date: datetime,
+        timestep: timedelta,
+    ):
+        """Yield timestamps for the main backtest loop.
+
+        When event-driven stepping is enabled AND prefetched data exists,
+        yields only the timestamps where bar data, resolutions, or daily
+        equity samples occur.  Otherwise falls back to the original
+        fixed-step approach (same behavior as before this optimization).
+
+        Yields:
+            datetime timestamps in chronological order.
+        """
+        if (
+            self.config.use_event_driven_stepping
+            and self.data_provider._prefetched
+        ):
+            timeline = self._build_event_timeline(markets, start_date, end_date)
+
+            # Compute what the fixed-step count would have been for logging
+            fixed_step_count = int(
+                (end_date - start_date).total_seconds()
+                / max(1, timestep.total_seconds())
+            ) + 1
+
+            logger.info(
+                "event_driven_timeline_built",
+                event_timestamps=len(timeline),
+                fixed_step_equivalent=fixed_step_count,
+                compression_ratio=round(
+                    fixed_step_count / max(1, len(timeline)), 1
+                ),
+            )
+
+            yield from timeline
+        else:
+            current = start_date
+            while current <= end_date:
+                yield current
+                current += timestep
 
     def _build_market_data(
         self,
@@ -702,13 +1072,105 @@ class BacktestEngine:
                 ohlcv_df = ohlcv_df.sort_values("timestamp")
                 ohlcv_df = ohlcv_df.set_index("timestamp")
 
+        # OHLCV orderbook proxy: derive orderbook when real data unavailable.
+        # The proxy provides conservative estimates (wider spreads, lower depth
+        # than reality) which penalises the backtest — avoiding false confidence.
+        orderbook_is_proxy = False
+        if (
+            orderbook is None
+            and self._ohlcv_proxy is not None
+            and ohlcv_bars
+            and len(ohlcv_bars) >= self.config.ohlcv_proxy_min_bars
+        ):
+            proxy_snapshot = self._build_proxy_orderbook(
+                market.id, ohlcv_bars, outcomes, current_time,
+            )
+            if proxy_snapshot is not None:
+                orderbook = proxy_snapshot
+                orderbook_is_proxy = True
+
         return MarketData(
             market=market,
             ohlcv=ohlcv_df,
             orderbook=orderbook,
+            orderbook_is_proxy=orderbook_is_proxy,
             timestamp=current_time,
             all_outcomes=outcomes,  # CRITICAL: Required for strategies to generate signals
         )
+
+    def _build_proxy_orderbook(
+        self,
+        market_id: str,
+        ohlcv_bars: list,
+        outcomes: list,
+        current_time: datetime,
+    ) -> Optional["OrderbookSnapshot"]:
+        """Build an OrderbookSnapshot from OHLCV proxy metrics.
+
+        Returns None if proxy confidence is below the configured threshold.
+        All estimates are intentionally conservative:
+        - Spread is high-low range (wider than true bid-ask → penalises backtest).
+        - Depth is volume_ma / 10 (most orderbook-dependent strategies
+          require $5K+ depth and will naturally filter out thin markets).
+        """
+        from polytrader.core.models_polymarket import OrderbookSnapshot
+
+        if not ohlcv_bars:
+            return None
+
+        # Use outcome_id from bar data or first outcome
+        outcome_id = getattr(ohlcv_bars[0], "outcome_id", None) or ""
+        if not outcome_id and outcomes:
+            outcome_id = getattr(outcomes[0], "id", "") or ""
+
+        metrics = self._ohlcv_proxy.get_metrics(market_id, outcome_id, ohlcv_bars)
+        if not metrics or metrics.confidence < self.config.ohlcv_proxy_min_confidence:
+            return None
+
+        close_price = ohlcv_bars[-1].close
+        half_spread = metrics.estimated_spread / Decimal("2")
+
+        # Clamp to [0, 1]: prediction market prices are probabilities
+        bid_price = max(Decimal("0"), min(Decimal("1"), close_price - half_spread))
+        ask_price = max(Decimal("0"), min(Decimal("1"), close_price + half_spread))
+        midpoint = (bid_price + ask_price) / Decimal("2")
+        actual_spread = ask_price - bid_price
+
+        # Conservative depth: volume_ma / 10, split by buy/sell pressure.
+        # This deliberately under-estimates depth so strategies that
+        # require real liquidity (spread_capture @ $5K) won't fire.
+        raw_depth = metrics.volume_ma / Decimal("10")
+        buy_frac = Decimal(str(max(0.01, min(0.99, metrics.estimated_buy_pressure))))
+        bid_depth = raw_depth * buy_frac
+        ask_depth = raw_depth * (Decimal("1") - buy_frac)
+        total_depth = bid_depth + ask_depth
+        imbalance = float(bid_depth / ask_depth) if ask_depth > 0 else None
+
+        try:
+            return OrderbookSnapshot(
+                market_id=market_id,
+                outcome_id=outcome_id,
+                timestamp=current_time,
+                best_bid_price=bid_price,
+                best_bid_size=bid_depth,
+                best_ask_price=ask_price,
+                best_ask_size=ask_depth,
+                midpoint=midpoint,
+                spread=actual_spread,
+                bids=[{"price": float(bid_price), "size": float(bid_depth)}],
+                asks=[{"price": float(ask_price), "size": float(ask_depth)}],
+                bid_depth=bid_depth,
+                ask_depth=ask_depth,
+                total_depth=total_depth,
+                imbalance_ratio=imbalance,
+            )
+        except Exception as e:
+            logger.debug(
+                "proxy_orderbook_creation_failed",
+                error=str(e),
+                market_id=market_id,
+            )
+            return None
 
     def _update_position(
         self,
@@ -753,16 +1215,37 @@ class BacktestEngine:
                 position.outcome_token_quantity = Decimal("0")
             position.outcome_token_quantity -= trade.quantity
 
-        # Update entry price (weighted average)
-        if position.entry_price is None:
+        # Update entry price (weighted average).
+        # Use the pre-update quantity for the averaging calculation:
+        #   old_qty = position.quantity before this trade was applied
+        if trade.side == OrderSide.BUY:
+            old_qty = position.quantity - trade.quantity  # undo the add
+        else:
+            old_qty = position.quantity + trade.quantity  # undo the subtract
+
+        if position.entry_price is None or old_qty == 0:
+            # First fill or position was flat → entry price is simply this trade's price
             position.entry_price = trade.price
         else:
-            # Weighted average entry price
-            total_cost = (position.entry_price * (position.quantity - trade.quantity)) + (
-                trade.price * trade.quantity
+            # Same-direction fill → weighted average
+            # Opposite-direction → reset if position flipped, else shrink
+            same_direction = (old_qty > 0 and trade.side == OrderSide.BUY) or (
+                old_qty < 0 and trade.side == OrderSide.SELL
             )
-            if position.quantity != 0:
-                position.entry_price = total_cost / abs(position.quantity)
+            if same_direction:
+                total_cost = (position.entry_price * abs(old_qty)) + (
+                    trade.price * trade.quantity
+                )
+                new_abs_qty = abs(old_qty) + trade.quantity
+                if new_abs_qty > 0:
+                    position.entry_price = total_cost / new_abs_qty
+            else:
+                # Reducing or flipping: if position flipped, reset entry price
+                if (old_qty > 0 and position.quantity < 0) or (
+                    old_qty < 0 and position.quantity > 0
+                ):
+                    position.entry_price = trade.price
+                # If just reducing (not flipping), keep original entry price
 
         position.current_price = trade.price
         position.updated_at = trade.timestamp
@@ -813,6 +1296,165 @@ class BacktestEngine:
                 total_value += qty * position.current_price
 
         return total_value
+
+    def _check_position_exits(
+        self,
+        positions: dict[str, Position],
+        trades: list[TradeRecord],
+        cash: Decimal,
+        current_time: datetime,
+        funnel: SignalFunnelTracer,
+    ) -> Decimal:
+        """Check open positions for stop-loss and take-profit exits.
+
+        Iterates all open positions, computes unrealized P&L as a fraction
+        of entry price, and closes positions that breach the configured
+        stop-loss or take-profit thresholds.
+
+        Args:
+            positions: Open positions by market_id.
+            trades: Trade record list (exit info updated in-place).
+            cash: Current cash balance.
+            current_time: Current simulation timestamp.
+            funnel: Signal funnel tracer for counter updates.
+
+        Returns:
+            Updated cash balance after closing exited positions.
+        """
+        to_close: list[tuple[str, Position, str]] = []
+
+        for market_id, position in positions.items():
+            if position.quantity == 0:
+                continue
+            if position.entry_price is None or position.current_price is None:
+                continue
+
+            entry = position.entry_price
+            current = position.current_price
+
+            # Unrealized P&L as fraction of entry
+            if entry <= 0:
+                continue
+            if position.quantity > 0:  # LONG
+                pnl_frac = float((current - entry) / entry)
+            else:  # SHORT
+                pnl_frac = float((entry - current) / entry)
+
+            # Stop-loss triggers first (most urgent)
+            if self.config.enable_stop_loss and pnl_frac <= -self.config.stop_loss_pct:
+                to_close.append((market_id, position, "stop_loss"))
+            elif self.config.enable_take_profit and pnl_frac >= self.config.take_profit_pct:
+                to_close.append((market_id, position, "take_profit"))
+
+        for market_id, position, exit_reason in to_close:
+            cash = self._close_position(
+                market_id, position, trades, cash, current_time, funnel, exit_reason,
+            )
+            del positions[market_id]
+
+        return cash
+
+    def _close_all_positions(
+        self,
+        positions: dict[str, Position],
+        trades: list[TradeRecord],
+        cash: Decimal,
+        close_time: datetime,
+        funnel: SignalFunnelTracer,
+    ) -> Decimal:
+        """Force-close all open positions at backtest end.
+
+        Args:
+            positions: Open positions by market_id.
+            trades: Trade record list (exit info updated in-place).
+            cash: Current cash balance.
+            close_time: Timestamp for the forced close.
+            funnel: Signal funnel tracer for counter updates.
+
+        Returns:
+            Updated cash balance.
+        """
+        market_ids = list(positions.keys())
+        for market_id in market_ids:
+            position = positions[market_id]
+            if position.quantity == 0:
+                continue
+            if position.current_price is None:
+                continue
+            cash = self._close_position(
+                market_id, position, trades, cash, close_time, funnel, "end_of_backtest",
+            )
+            del positions[market_id]
+
+        return cash
+
+    def _close_position(
+        self,
+        market_id: str,
+        position: Position,
+        trades: list[TradeRecord],
+        cash: Decimal,
+        exit_time: datetime,
+        funnel: SignalFunnelTracer,
+        exit_reason: str,
+    ) -> Decimal:
+        """Close a single position, updating trades and cash.
+
+        Args:
+            market_id: Market identifier.
+            position: Position to close.
+            trades: Trade records to update with exit info.
+            cash: Current cash balance.
+            exit_time: Timestamp of the close.
+            funnel: Signal funnel tracer.
+            exit_reason: One of "stop_loss", "take_profit", "end_of_backtest".
+
+        Returns:
+            Updated cash balance.
+        """
+        exit_price = position.current_price
+        entry_price = position.entry_price or Decimal("0")
+        qty = abs(position.outcome_token_quantity or position.quantity)
+
+        # Calculate fees for the closing trade
+        fee = qty * exit_price * self.config.fee_rate if self.config.enable_fees else Decimal("0")
+        gas = self.config.gas_fee_per_trade if self.config.enable_gas_fees else Decimal("0")
+
+        # Update original trade records with exit info
+        for trade_record in trades:
+            if trade_record.market_id == market_id and trade_record.exit_time is None:
+                trade_record.exit_time = exit_time
+                trade_record.exit_price = exit_price
+                trade_qty = trade_record.quantity
+                if trade_record.side == "BUY":
+                    trade_record.pnl = (exit_price - trade_record.entry_price) * trade_qty
+                else:
+                    trade_record.pnl = (trade_record.entry_price - exit_price) * trade_qty
+                trade_record.is_winning = trade_record.pnl > 0
+                # Deduct closing fees from this trade's PnL
+                trade_record.fee += fee + gas
+
+        # Update cash — receive proceeds minus fees
+        cash += qty * exit_price - fee - gas
+
+        # Update funnel counter
+        if exit_reason == "stop_loss":
+            funnel.exits_stop_loss += 1
+        elif exit_reason == "take_profit":
+            funnel.exits_take_profit += 1
+        elif exit_reason == "end_of_backtest":
+            funnel.exits_end_of_backtest += 1
+
+        logger.info(
+            "position_closed",
+            market_id=market_id,
+            reason=exit_reason,
+            entry_price=str(entry_price),
+            exit_price=str(exit_price),
+            quantity=str(qty),
+        )
+
+        return cash
 
     def _handle_market_resolution(
         self,

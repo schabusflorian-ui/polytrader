@@ -7,10 +7,12 @@ Ingests real-time updates from WebSocket into database.
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Callable, Optional
 
 from polytrader.core.logging import get_logger
 from polytrader.core.price_message_parsing import parse_price_message
+from polytrader.data.ingestion.pipeline_monitor import PipelineMonitor
 from polytrader.data.polymarket import WebSocketClient
 from polytrader.data.storage import Database, OrderbookSnapshotRepository, OutcomeRepository, get_database
 
@@ -20,11 +22,16 @@ logger = get_logger(__name__)
 class RealtimeIngestionService:
     """Service for ingesting real-time WebSocket updates."""
 
-    def __init__(self, database: Optional[Database] = None) -> None:
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        monitor: Optional[PipelineMonitor] = None,
+    ) -> None:
         """Initialize real-time ingestion service.
 
         Args:
             database: Database instance (uses global if None).
+            monitor: Pipeline monitor (creates default if None).
         """
         self.database = database or get_database()
         self.websocket_client: Optional[WebSocketClient] = None
@@ -32,6 +39,7 @@ class RealtimeIngestionService:
         self._listen_task: Optional[asyncio.Task] = None
         self._external_price_callback = None
         self._external_orderbook_callback = None
+        self.monitor = monitor or PipelineMonitor()
 
     async def start(
         self,
@@ -52,7 +60,7 @@ class RealtimeIngestionService:
         # Use "market" channel for price and orderbook updates
         # "user" channel is only needed for authenticated order status updates
         await self.websocket_client.connect(channel="market")
-        
+
         # Store external callbacks for forwarding
         self._external_price_callback = on_price_update
         self._external_orderbook_callback = on_orderbook_update
@@ -62,6 +70,11 @@ class RealtimeIngestionService:
             self.websocket_client.order_update_handler = on_order_update
         else:
             self.websocket_client.order_update_handler = self._handle_order_update
+
+        # Register subscriptions with heartbeat monitor
+        for market_id, outcome_id in market_outcomes:
+            self.monitor.heartbeat.register(f"price:{market_id}:{outcome_id}")
+            self.monitor.heartbeat.register(f"orderbook:{market_id}:{outcome_id}")
 
         # Subscribe to price updates
         for market_id, outcome_id in market_outcomes:
@@ -80,6 +93,10 @@ class RealtimeIngestionService:
             )
 
         self.running = True
+
+        # Start pipeline monitor
+        await self.monitor.start()
+
         logger.info("realtime_ingestion_started", subscriptions=len(market_outcomes))
 
         # Start listening in background (store ref to prevent silent GC)
@@ -91,6 +108,7 @@ class RealtimeIngestionService:
         Args:
             data: Price update data.
         """
+        t0 = time.monotonic()
         market_id, outcome_id, price = parse_price_message(data)
 
         if not all([market_id, outcome_id, price]):
@@ -102,6 +120,9 @@ class RealtimeIngestionService:
                 data_keys=list(data.keys())[:10]
             )
             return
+
+        sub_id = f"price:{market_id}:{outcome_id}"
+        self.monitor.record_message("price", sub_id)
 
         try:
             from decimal import Decimal
@@ -115,7 +136,6 @@ class RealtimeIngestionService:
 
                 # Also update positions with this outcome
                 from polytrader.data.storage.repositories import PositionRepository
-                from polytrader.execution.polymarket.position_price_update import PositionPriceUpdateService
 
                 position_repo = PositionRepository(session)
                 positions = position_repo.get_all_active_positions()
@@ -131,15 +151,17 @@ class RealtimeIngestionService:
                                 new_price=str(price_decimal),
                             )
 
-            logger.debug("price_updated", market_id=market_id, outcome_id=outcome_id, price=price)
-            
+            latency_ms = (time.monotonic() - t0) * 1000
+            self.monitor.record_latency("price", latency_ms)
+            logger.debug("price_updated", market_id=market_id, outcome_id=outcome_id, price=price, latency_ms=round(latency_ms, 1))
+
             # Call external callback if set
             if self._external_price_callback:
                 try:
                     # Pass the data with normalized fields
                     callback_data = {
                         "market": market_id,
-                        "outcome_id": outcome_id, 
+                        "outcome_id": outcome_id,
                         "price": float(price),
                         "timestamp": data.get("timestamp"),
                     }
@@ -148,6 +170,7 @@ class RealtimeIngestionService:
                     logger.debug("external_price_callback_error", error=str(callback_error))
 
         except Exception as e:
+            self.monitor.record_error(sub_id, str(e))
             logger.error(
                 "price_update_failed",
                 market_id=market_id,
@@ -161,11 +184,15 @@ class RealtimeIngestionService:
         Args:
             data: Orderbook update data.
         """
+        t0 = time.monotonic()
         market_id = data.get("market")
         outcome_id = data.get("asset")
 
         if not all([market_id, outcome_id]):
             return
+
+        sub_id = f"orderbook:{market_id}:{outcome_id}"
+        self.monitor.record_message("orderbook", sub_id)
 
         try:
             # Ingest orderbook snapshot
@@ -174,9 +201,12 @@ class RealtimeIngestionService:
             ingestion_service = OrderbookIngestionService(self.database)
             ingestion_service.ingest_snapshot(market_id, outcome_id)
 
-            logger.debug("orderbook_updated", market_id=market_id, outcome_id=outcome_id)
+            latency_ms = (time.monotonic() - t0) * 1000
+            self.monitor.record_latency("orderbook", latency_ms)
+            logger.debug("orderbook_updated", market_id=market_id, outcome_id=outcome_id, latency_ms=round(latency_ms, 1))
 
         except Exception as e:
+            self.monitor.record_error(sub_id, str(e))
             logger.error(
                 "orderbook_update_failed",
                 market_id=market_id,
@@ -244,11 +274,20 @@ class RealtimeIngestionService:
                 error=str(e),
             )
 
+    def health_check(self) -> dict:
+        """Return pipeline health status.
+
+        Returns:
+            Dict with heartbeat, batcher, and latency metrics.
+        """
+        return self.monitor.health_check()
+
     async def stop(self) -> None:
         """Stop real-time ingestion service."""
         self.running = False
         self._external_price_callback = None
         self._external_orderbook_callback = None
+        await self.monitor.stop()
         if self.websocket_client:
             await self.websocket_client.disconnect()
         logger.info("realtime_ingestion_stopped")

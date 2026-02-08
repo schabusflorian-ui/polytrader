@@ -68,7 +68,15 @@ class MarketData:
     
     orderbook: Optional[OrderbookSnapshot] = None
     """Current orderbook snapshot for primary outcome."""
-    
+
+    orderbook_is_proxy: bool = False
+    """True when orderbook was derived from OHLCV data, not real orderbook.
+
+    Strategies should reduce confidence or skip orderbook-dependent logic
+    when this is True.  Proxy data has conservative depth estimates and
+    spread derived from high-low range (wider than true bid-ask).
+    """
+
     orderbook_by_outcome: Optional[dict[str, OrderbookSnapshot]] = None
     """Orderbook snapshots for all outcomes.
     

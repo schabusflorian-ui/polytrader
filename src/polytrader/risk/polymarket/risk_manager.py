@@ -10,6 +10,7 @@ Handles unique risk considerations for prediction markets:
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
@@ -240,11 +241,15 @@ class PolymarketRiskManager:
 
         return True
 
-    def check_time_decay_risk(self, market: Market) -> bool:
+    def check_time_decay_risk(
+        self, market: Market, reference_time: Optional[datetime] = None,
+    ) -> bool:
         """Check if market is too close to resolution (time decay risk).
 
         Args:
             market: Market to check.
+            reference_time: If provided, use this instead of wall-clock time
+                (e.g. simulation timestamp during backtesting).
 
         Returns:
             True if time decay risk is acceptable.
@@ -252,11 +257,14 @@ class PolymarketRiskManager:
         Raises:
             RiskLimitExceededError: If time decay risk is too high.
         """
-        time_to_close = market.time_until_close()
+        if reference_time is not None and market.end_date is not None:
+            time_to_close = (market.end_date - reference_time).total_seconds()
+        else:
+            time_to_close = market.time_until_close()
         if time_to_close is None:
             return True  # No end date, no time decay risk
 
-        hours_to_close = time_to_close.total_seconds() / 3600
+        hours_to_close = time_to_close / 3600
         min_hours = 1.0  # Minimum hours before resolution to allow trading
 
         if hours_to_close < min_hours:
@@ -294,6 +302,7 @@ class PolymarketRiskManager:
         order: Order,
         market: Market,
         current_equity: Optional[Decimal] = None,
+        reference_time: Optional[datetime] = None,
     ) -> tuple[bool, Optional[Decimal]]:
         """Validate order against all risk rules.
 
@@ -337,7 +346,7 @@ class PolymarketRiskManager:
                     )
 
         # Check time decay risk
-        self.check_time_decay_risk(market)
+        self.check_time_decay_risk(market, reference_time=reference_time)
 
         # Check liquidity risk (use adjusted quantity if available)
         quantity_to_check = adjusted_quantity if adjusted_quantity is not None else order.quantity

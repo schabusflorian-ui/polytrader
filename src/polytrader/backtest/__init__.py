@@ -46,6 +46,24 @@ from polytrader.backtest.clv_tracker import CLVTracker, CLVMetrics
 from polytrader.backtest.cli import BacktestCLI
 from polytrader.backtest.comparison import StrategyComparison, compare_strategies
 from polytrader.backtest.batch import BatchBacktestRunner, BatchBacktestConfig, BatchBacktestResult
+from polytrader.backtest.universe_screener import (
+    UniverseScreener,
+    UniverseScreeningReport,
+    MarketScreeningResult,
+    ScreeningConfig,
+    ScreeningTier,
+)
+from polytrader.backtest.affinity_matrix import (
+    AffinityMatrix,
+    AffinityEntry,
+    AffinityQuery,
+)
+from polytrader.backtest.campaign_runner import (
+    CampaignRunner,
+    CampaignConfig,
+    CampaignReport,
+    StageResult,
+)
 from polytrader.backtest.bias_detection import BiasDetector, BiasDetectionResult
 from polytrader.backtest.filter_tracking import MarketFilterTracker, FilterStats
 from polytrader.backtest.agent_performance_tracker import (
@@ -280,4 +298,17 @@ __all__ = [
     "FactorDiscovery",
     "FactorDiscoveryReport",
     "FactorDiscoveryResult",
+    # Universe screening & campaign
+    "UniverseScreener",
+    "UniverseScreeningReport",
+    "MarketScreeningResult",
+    "ScreeningConfig",
+    "ScreeningTier",
+    "AffinityMatrix",
+    "AffinityEntry",
+    "AffinityQuery",
+    "CampaignRunner",
+    "CampaignConfig",
+    "CampaignReport",
+    "StageResult",
 ]

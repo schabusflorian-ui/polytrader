@@ -70,11 +70,15 @@ class DataProvider:
         timeframes: Optional[list[Timeframe]] = None,
     ) -> None:
         """Prefetch all market data for batch backtesting.
-        
+
         CRITICAL PERFORMANCE OPTIMIZATION:
         Call this ONCE at backtest start to load all data in 3 queries total.
         Subsequent get_market_state_at_timestamp() calls use prefetched data.
-        
+
+        If all requested market_ids are already prefetched for the same date
+        range, this is a no-op.  This allows ``run_backtest()`` to be called
+        repeatedly (e.g. per-market) without redundant DB round-trips.
+
         Args:
             market_ids: List of market IDs to prefetch.
             start_date: Start date for data range.
@@ -82,6 +86,19 @@ class DataProvider:
             timeframes: Timeframes to load (default: [1m, 1h, 1d]).
         """
         if not market_ids:
+            return
+
+        # Skip if all requested markets are already prefetched for this range
+        if (
+            self._prefetched
+            and self._prefetch_start == start_date
+            and self._prefetch_end == end_date
+            and all(mid in self._prefetch_markets for mid in market_ids)
+        ):
+            logger.debug(
+                "prefetch_skipped_already_loaded",
+                market_count=len(market_ids),
+            )
             return
         
         timeframes = timeframes or [Timeframe.MINUTE_1, Timeframe.HOUR_1, Timeframe.DAY_1]
@@ -100,26 +117,31 @@ class DataProvider:
             ohlcv_repo = OHLCVBarRepository(session)
             orderbook_repo = OrderbookSnapshotRepository(session)
             
-            # BATCH QUERY 1: Load all markets
-            for market_id in market_ids:
-                db_market = market_repo.get(market_id)
-                if db_market:
-                    self._prefetch_markets[market_id] = Market(
-                        id=db_market.id,
-                        slug=db_market.slug,
-                        question=db_market.question,
-                        description=db_market.description,
-                        category=db_market.category,
-                        status=db_market.status,
-                        market_type=db_market.market_type,
-                        start_date=db_market.start_date,
-                        end_date=db_market.end_date,
-                        resolution_date=db_market.resolution_date,
-                        resolved_outcome_id=db_market.resolved_outcome_id,
-                        volume_total=db_market.volume_total,
-                        volume_24h=db_market.volume_24h,
-                        liquidity=db_market.liquidity,
-                    )
+            # BATCH QUERY 1: Load all markets in one query
+            from polytrader.data.storage.models import MarketModel
+
+            db_markets = (
+                session.query(MarketModel)
+                .filter(MarketModel.id.in_(market_ids))
+                .all()
+            )
+            for db_market in db_markets:
+                self._prefetch_markets[db_market.id] = Market(
+                    id=db_market.id,
+                    slug=db_market.slug,
+                    question=db_market.question,
+                    description=db_market.description,
+                    category=db_market.category,
+                    status=db_market.status,
+                    market_type=db_market.market_type,
+                    start_date=db_market.start_date,
+                    end_date=db_market.end_date,
+                    resolution_date=db_market.resolution_date,
+                    resolved_outcome_id=db_market.resolved_outcome_id,
+                    volume_total=db_market.volume_total,
+                    volume_24h=db_market.volume_24h,
+                    liquidity=db_market.liquidity,
+                )
             
             # BATCH QUERY 2: Load all outcomes
             outcomes_by_market = outcome_repo.get_by_markets_batch(market_ids)
@@ -137,43 +159,48 @@ class DataProvider:
                     for o in db_outcomes
                 ]
             
-            # BATCH QUERY 3: Load all OHLCV bars for each timeframe
+            # BATCH QUERY 3: Load all OHLCV bars using bulk query
+            # Build (market_id, outcome_id) pairs for all markets × outcomes
+            all_pairs: list[tuple[str, str]] = []
             for market_id in market_ids:
-                if market_id not in self._prefetch_ohlcv:
-                    self._prefetch_ohlcv[market_id] = {}
-                
-                outcomes = self._prefetch_outcomes.get(market_id, [])
-                for outcome in outcomes:
-                    if outcome.id not in self._prefetch_ohlcv[market_id]:
-                        self._prefetch_ohlcv[market_id][outcome.id] = []
-                    
-                    for timeframe in timeframes:
-                        bars = ohlcv_repo.get_recent(
-                            market_id=market_id,
-                            outcome_id=outcome.id,
-                            timeframe=timeframe.value,
-                            since=start_date,
-                            limit=500000,  # Large limit for full range
-                        )
-                        
-                        # Filter and convert
+                self._prefetch_ohlcv.setdefault(market_id, {})
+                for outcome in self._prefetch_outcomes.get(market_id, []):
+                    self._prefetch_ohlcv[market_id].setdefault(outcome.id, [])
+                    all_pairs.append((market_id, outcome.id))
+
+            # Fetch in chunks to avoid oversized SQL IN clauses
+            PAIR_CHUNK = 500
+            for timeframe in timeframes:
+                for chunk_start in range(0, len(all_pairs), PAIR_CHUNK):
+                    pair_chunk = all_pairs[chunk_start: chunk_start + PAIR_CHUNK]
+                    batch = ohlcv_repo.get_recent_batch(
+                        market_outcome_pairs=pair_chunk,
+                        timeframe=timeframe.value,
+                        since=start_date,
+                        until=end_date,
+                        limit=500000,
+                    )
+                    for (mid, oid), bars in batch.items():
                         for bar in bars:
-                            if bar.timestamp >= start_date and bar.timestamp <= end_date:
-                                ohlcv_bar = OHLCVBar(
-                                    market_id=bar.market_id,
-                                    outcome_id=bar.outcome_id,
-                                    timestamp=bar.timestamp,
-                                    timeframe=Timeframe(bar.timeframe),
-                                    open=bar.open,
-                                    high=bar.high,
-                                    low=bar.low,
-                                    close=bar.close,
-                                    volume=bar.volume,
-                                )
-                                self._prefetch_ohlcv[market_id][outcome.id].append(ohlcv_bar)
-                    
-                    # Sort bars by timestamp
-                    self._prefetch_ohlcv[market_id][outcome.id].sort(key=lambda b: b.timestamp)
+                            ohlcv_bar = OHLCVBar(
+                                market_id=bar.market_id,
+                                outcome_id=bar.outcome_id,
+                                timestamp=bar.timestamp,
+                                timeframe=Timeframe(bar.timeframe),
+                                open=bar.open,
+                                high=bar.high,
+                                low=bar.low,
+                                close=bar.close,
+                                volume=bar.volume,
+                            )
+                            self._prefetch_ohlcv[mid][oid].append(ohlcv_bar)
+
+            # Sort all outcome bars by timestamp
+            for market_id in market_ids:
+                for outcome_id in self._prefetch_ohlcv.get(market_id, {}):
+                    self._prefetch_ohlcv[market_id][outcome_id].sort(
+                        key=lambda b: b.timestamp
+                    )
             
             # BATCH QUERY 4: Load all orderbook snapshots
             for market_id in market_ids:
@@ -217,24 +244,28 @@ class DataProvider:
         self._prefetched = True
         self._prefetch_start = start_date
         self._prefetch_end = end_date
-        
+
         total_bars = sum(
-            len(bars) 
-            for market_data in self._prefetch_ohlcv.values() 
+            len(bars)
+            for market_data in self._prefetch_ohlcv.values()
             for bars in market_data.values()
         )
         total_snapshots = sum(
-            len(snaps) 
-            for market_data in self._prefetch_orderbook.values() 
+            len(snaps)
+            for market_data in self._prefetch_orderbook.values()
             for snaps in market_data.values()
         )
-        
-        logger.info(
+
+        # Rough memory estimate: ~200 bytes per OHLCVBar, ~300 per OrderbookSnapshot
+        est_mb = (total_bars * 200 + total_snapshots * 300) / (1024 * 1024)
+        log_fn = logger.warning if est_mb > 500 else logger.info
+        log_fn(
             "prefetch_complete",
             markets=len(self._prefetch_markets),
             outcomes=sum(len(o) for o in self._prefetch_outcomes.values()),
             ohlcv_bars=total_bars,
             orderbook_snapshots=total_snapshots,
+            estimated_memory_mb=round(est_mb, 1),
         )
 
     def get_prefetched_market_state(
@@ -317,6 +348,60 @@ class DataProvider:
             "orderbook": orderbook,
             "orderbook_history": orderbook_history,
         }
+
+    def get_prefetched_bar_timestamps(self) -> list[datetime]:
+        """Return sorted, deduplicated list of all bar timestamps in the prefetch cache.
+
+        Used by the BacktestEngine to build an event-driven timeline:
+        instead of stepping through every minute/hour, the engine only
+        visits timestamps where at least one market has new data.
+
+        Returns:
+            Sorted list of unique timestamps.  Empty if nothing is prefetched.
+        """
+        if not self._prefetched:
+            return []
+
+        ts_set: set[datetime] = set()
+        for market_bars in self._prefetch_ohlcv.values():
+            for outcome_bars in market_bars.values():
+                for bar in outcome_bars:
+                    ts_set.add(bar.timestamp)
+
+        return sorted(ts_set)
+
+    def build_bar_timestamp_index(self) -> dict[datetime, set[str]]:
+        """Build a reverse index: timestamp → set of market_ids that have a bar.
+
+        This lets the engine skip signal generation for markets that have
+        no new data at the current timestamp.  For 200 markets with hourly
+        bars over 2 years, this reduces the inner loop from 200 markets
+        to typically 1-20 markets per timestamp.
+
+        Returns:
+            Dict mapping each bar timestamp to the set of market_ids
+            that have at least one bar at that exact timestamp.
+            Empty dict if nothing is prefetched.
+        """
+        if not self._prefetched:
+            return {}
+
+        index: dict[datetime, set[str]] = {}
+        for market_id, outcome_map in self._prefetch_ohlcv.items():
+            for outcome_bars in outcome_map.values():
+                for bar in outcome_bars:
+                    if bar.timestamp not in index:
+                        index[bar.timestamp] = set()
+                    index[bar.timestamp].add(market_id)
+
+        logger.debug(
+            "bar_timestamp_index_built",
+            unique_timestamps=len(index),
+            avg_markets_per_ts=round(
+                sum(len(v) for v in index.values()) / max(1, len(index)), 1
+            ),
+        )
+        return index
 
     def clear_prefetch(self) -> None:
         """Clear all prefetched data to free memory."""
@@ -757,6 +842,58 @@ class DataProvider:
                 status_filter=status_filter or "all",
             )
 
+            return markets
+
+    def load_markets_by_ids(self, market_ids: list[str]) -> list[Market]:
+        """Load Market objects by their IDs in a single bulk query.
+
+        Used by CampaignRunner to convert market ID strings (from the universe
+        screener) into the Market objects that BacktestEngine.run_backtest()
+        requires.
+
+        Args:
+            market_ids: List of market ID strings.
+
+        Returns:
+            List of Market objects (order not guaranteed; missing IDs silently skipped).
+        """
+        if not market_ids:
+            return []
+
+        with self.database.session() as session:
+            from polytrader.data.storage.models import MarketModel
+
+            db_markets = (
+                session.query(MarketModel)
+                .filter(MarketModel.id.in_(market_ids))
+                .all()
+            )
+
+            markets = [
+                Market(
+                    id=m.id,
+                    slug=m.slug,
+                    question=m.question,
+                    description=m.description,
+                    category=m.category,
+                    status=m.status,
+                    market_type=m.market_type,
+                    start_date=m.start_date,
+                    end_date=m.end_date,
+                    resolution_date=m.resolution_date,
+                    resolved_outcome_id=m.resolved_outcome_id,
+                    volume_total=m.volume_total,
+                    volume_24h=m.volume_24h,
+                    liquidity=m.liquidity,
+                )
+                for m in db_markets
+            ]
+
+            logger.debug(
+                "markets_loaded_by_ids",
+                requested=len(market_ids),
+                loaded=len(markets),
+            )
             return markets
 
     def load_resolutions(

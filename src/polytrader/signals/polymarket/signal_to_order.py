@@ -6,6 +6,7 @@ Converts signals to executable orders with bet sizing and risk validation.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 
 from typing import TYPE_CHECKING
@@ -167,6 +168,8 @@ class SignalToOrderPipeline:
         self.use_integrated_evaluation = use_integrated_evaluation
         self.line_shopper = line_shopper or LineShopper()
         self.use_line_shopping = use_line_shopping
+        # Diagnostic: reason for the last rejected order (set to None after a successful order)
+        self.last_rejection_reason: Optional[str] = None
 
     def process_signal(
         self,
@@ -176,25 +179,31 @@ class SignalToOrderPipeline:
         market,
         entry_price: float,
         strategy_result: Optional[StrategyResult] = None,
+        reference_time: Optional[datetime] = None,
     ) -> Optional[Order]:
         """Process signal with integrated evaluation (if enabled).
-        
+
         If integrated evaluation is enabled, this will:
         1. Evaluate signal with edge calculation, probability calibration, value betting
         2. Filter out non-value bets
         3. Use recommended position size from evaluation
-        
+
         Otherwise, falls back to original logic.
+
+        Args:
+            reference_time: Simulation timestamp for backtesting (overrides wall-clock in risk checks).
         """
         # Use integrated evaluation if enabled
         if self.use_integrated_evaluation and self.integrated_evaluator and strategy_result:
             return self._process_with_integrated_evaluation(
-                signal, account_equity, current_positions, market, entry_price, strategy_result
+                signal, account_equity, current_positions, market, entry_price, strategy_result,
+                reference_time=reference_time,
             )
-        
+
         # Fall back to original logic
         return self._process_signal_original(
-            signal, account_equity, current_positions, market, entry_price, strategy_result
+            signal, account_equity, current_positions, market, entry_price, strategy_result,
+            reference_time=reference_time,
         )
 
     def _process_with_integrated_evaluation(
@@ -205,6 +214,7 @@ class SignalToOrderPipeline:
         market,
         entry_price: float,
         strategy_result: StrategyResult,
+        reference_time: Optional[datetime] = None,
     ) -> Optional[Order]:
         """Process signal using integrated strategy evaluator."""
         from decimal import Decimal
@@ -240,6 +250,7 @@ class SignalToOrderPipeline:
 
         # Skip if not a value bet or recommended action is SKIP
         if not evaluation.is_value_bet or evaluation.recommended_action == "SKIP":
+            self.last_rejection_reason = "not_value_bet" if not evaluation.is_value_bet else "action_skip"
             logger.info(
                 "signal_skipped_by_integrated_evaluation",
                 market_id=market.id,
@@ -250,12 +261,13 @@ class SignalToOrderPipeline:
                 edge_percentage=evaluation.edge_calculation.edge_percentage,
                 expected_value=evaluation.edge_calculation.expected_value,
                 kelly_fraction=evaluation.kelly_fraction,
-                reason="is_value_bet=False" if not evaluation.is_value_bet else "recommended_action=SKIP",
+                reason=self.last_rejection_reason,
             )
             return None
 
         # Use recommended position size from evaluation
         if evaluation.recommended_position_size is None or evaluation.recommended_position_size == 0:
+            self.last_rejection_reason = "zero_position_size"
             logger.warning(
                 "no_recommended_position_size",
                 market_id=market.id,
@@ -276,6 +288,7 @@ class SignalToOrderPipeline:
                     market_id=signal.market_id,
                     outcome_id=signal.outcome_id,
                     side=OrderSide.BUY if signal.direction.value > 0 else OrderSide.SELL,
+                    order_type=OrderType.LIMIT,
                     quantity=position_size,
                     price=Decimal(str(entry_price)),
                 )
@@ -339,10 +352,13 @@ class SignalToOrderPipeline:
                     )
         
         try:
-            _, adjusted_quantity = self.risk_manager.validate_order(order, validation_market)
+            _, adjusted_quantity = self.risk_manager.validate_order(
+                order, validation_market, reference_time=reference_time,
+            )
             # Apply adjusted quantity if drawdown protection reduced it
             if adjusted_quantity is not None:
                 order.quantity = adjusted_quantity
+            self.last_rejection_reason = None  # Success
             logger.info(
                 "order_created_with_integrated_evaluation",
                 market_id=signal.market_id,
@@ -357,6 +373,7 @@ class SignalToOrderPipeline:
             )
             return order
         except Exception as e:
+            self.last_rejection_reason = f"risk:{type(e).__name__}"
             logger.warning(
                 "order_rejected_by_risk",
                 market_id=signal.market_id,
@@ -374,6 +391,7 @@ class SignalToOrderPipeline:
         market,
         entry_price: float,
         strategy_result: Optional[StrategyResult] = None,
+        reference_time: Optional[datetime] = None,
     ) -> Optional[Order]:
         """Convert signal to order with bet sizing and risk validation.
         
@@ -409,6 +427,7 @@ class SignalToOrderPipeline:
         )
 
         if position_size is None:
+            self.last_rejection_reason = "position_sizing_failed"
             logger.debug("position_size_calculation_failed", market_id=signal.market_id)
             return None
 
@@ -421,6 +440,7 @@ class SignalToOrderPipeline:
                         market_id=signal.market_id,
                         outcome_id=signal.outcome_id,
                         side=OrderSide.BUY if signal.direction.value > 0 else OrderSide.SELL,
+                        order_type=OrderType.LIMIT,
                         quantity=Decimal(str(position_size)),
                         price=Decimal(str(entry_price)),
                     ),
@@ -494,10 +514,13 @@ class SignalToOrderPipeline:
                             liquidity=db_market.liquidity,
                         )
             
-            _, adjusted_quantity = self.risk_manager.validate_order(order, validation_market)
+            _, adjusted_quantity = self.risk_manager.validate_order(
+                order, validation_market, reference_time=reference_time,
+            )
             # Apply adjusted quantity if drawdown protection reduced it
             if adjusted_quantity is not None:
                 order.quantity = adjusted_quantity
+            self.last_rejection_reason = None  # Success
             logger.info(
                 "order_created",
                 market_id=signal.market_id,
@@ -507,6 +530,7 @@ class SignalToOrderPipeline:
             )
             return order
         except Exception as e:
+            self.last_rejection_reason = f"risk:{type(e).__name__}"
             logger.warning(
                 "order_rejected_by_risk",
                 market_id=signal.market_id,
