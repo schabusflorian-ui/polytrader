@@ -33,8 +33,8 @@ class TestCompositeScore:
         )
         assert score == 1.0
 
-    def test_zero_score(self):
-        """Test minimum reasonable score."""
+    def test_worst_score(self):
+        """Test worst possible score (can be negative)."""
         score = calculate_composite_score(
             sharpe=-2.0,  # Min normalized
             returns=-50.0,  # Min normalized
@@ -42,7 +42,9 @@ class TestCompositeScore:
             win_rate=0.0,  # No wins
             trades=0,  # No trades
         )
-        assert score == 0.0
+        # Worst score can be negative (terrible performance)
+        assert score < 0.0
+        assert score == pytest.approx(-0.3917, rel=1e-3)
 
     def test_average_score(self):
         """Test average performance."""
