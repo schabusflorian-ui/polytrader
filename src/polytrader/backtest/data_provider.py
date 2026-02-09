@@ -30,6 +30,7 @@ from polytrader.data.storage import (
     OutcomeRepository,
     get_database,
 )
+from polytrader.backtest.ohlcv_preprocessor import fill_ohlcv_gaps, should_fill_gaps
 
 logger = get_logger(__name__)
 
@@ -301,17 +302,21 @@ class DataProvider:
         
         for outcome in outcomes:
             outcome_bars = self._prefetch_ohlcv.get(market_id, {}).get(outcome.id, [])
-            
+
             # Filter by timestamp and timeframe
             filtered_bars = [
-                bar for bar in outcome_bars 
+                bar for bar in outcome_bars
                 if bar.timestamp <= timestamp and bar.timeframe == timeframe
             ]
-            
+
+            # Apply gap filling to handle sparse time series
+            if filtered_bars:
+                filtered_bars = self._apply_gap_filling_to_bars(filtered_bars, timeframe)
+
             # Store by outcome
             if filtered_bars:
                 ohlcv_by_outcome[outcome.id] = filtered_bars
-                
+
                 # Primary outcome (first one)
                 if not ohlcv_bars:
                     ohlcv_bars = filtered_bars
@@ -413,6 +418,97 @@ class DataProvider:
         self._prefetch_outcomes.clear()
         self._prefetch_markets.clear()
         logger.debug("prefetch_cleared")
+
+    def _apply_gap_filling_to_bars(
+        self,
+        bars: list[OHLCVBar],
+        timeframe: Timeframe,
+    ) -> list[OHLCVBar]:
+        """Apply gap filling to OHLCV bars for sparse time series.
+
+        Args:
+            bars: List of OHLCV bars (may have gaps).
+            timeframe: Timeframe of bars.
+
+        Returns:
+            List of OHLCV bars with gaps filled.
+        """
+        if not bars or len(bars) < 2:
+            return bars
+
+        # Convert bars to pandas DataFrame
+        df_data = {
+            "timestamp": [bar.timestamp for bar in bars],
+            "open": [float(bar.open) for bar in bars],
+            "high": [float(bar.high) for bar in bars],
+            "low": [float(bar.low) for bar in bars],
+            "close": [float(bar.close) for bar in bars],
+            "volume": [float(bar.volume) for bar in bars],
+        }
+        df = pd.DataFrame(df_data)
+        df = df.set_index("timestamp")
+
+        # Check if gap filling is needed
+        if not should_fill_gaps(df, min_bars=5, min_fill_ratio=0.3):
+            logger.debug(
+                "gap_filling_skipped_not_needed",
+                bars=len(bars),
+                timeframe=timeframe.value,
+            )
+            return bars
+
+        # Determine frequency string for timeframe
+        freq_map = {
+            Timeframe.MINUTE_1: "1min",
+            Timeframe.MINUTE_5: "5min",
+            Timeframe.MINUTE_15: "15min",
+            Timeframe.HOUR_1: "1H",
+            Timeframe.HOUR_4: "4H",
+            Timeframe.DAY_1: "1D",
+        }
+        freq = freq_map.get(timeframe, "1H")
+
+        # Apply gap filling
+        original_len = len(df)
+        df_filled = fill_ohlcv_gaps(df, freq=freq, method="ffill", max_gap_hours=24)
+
+        if df_filled is None or len(df_filled) == original_len:
+            logger.debug(
+                "gap_filling_no_change",
+                original_bars=original_len,
+                timeframe=timeframe.value,
+            )
+            return bars
+
+        # Convert back to list[OHLCVBar]
+        filled_bars = []
+        market_id = bars[0].market_id if bars else None
+        outcome_id = bars[0].outcome_id if bars else None
+
+        for timestamp, row in df_filled.iterrows():
+            filled_bars.append(
+                OHLCVBar(
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    timestamp=timestamp,
+                    timeframe=timeframe,
+                    open=Decimal(str(row["open"])),
+                    high=Decimal(str(row["high"])),
+                    low=Decimal(str(row["low"])),
+                    close=Decimal(str(row["close"])),
+                    volume=Decimal(str(row["volume"])),
+                )
+            )
+
+        logger.debug(
+            "gap_filling_applied",
+            original_bars=original_len,
+            filled_bars=len(filled_bars),
+            added_bars=len(filled_bars) - original_len,
+            timeframe=timeframe.value,
+        )
+
+        return filled_bars
 
     def detect_gaps(
         self,

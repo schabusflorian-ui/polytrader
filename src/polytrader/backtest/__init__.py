@@ -106,6 +106,17 @@ from polytrader.backtest.factor_discovery import (
     FactorDiscoveryResult,
 )
 
+# Data quality validation
+from polytrader.backtest.data_validator import (
+    DataValidator,
+    DataQualityReport,
+    MarketDataQuality,
+)
+from polytrader.backtest.ohlcv_preprocessor import (
+    fill_ohlcv_gaps,
+    should_fill_gaps,
+)
+
 # New HF-grade infrastructure components
 from polytrader.backtest.stratified_sampler import (
     StratifiedSampler,
@@ -221,6 +232,12 @@ __all__ = [
     "AgentComparison",
     "AgentRiskAssessor",
     "AgentRiskProfile",
+    # Data quality validation
+    "DataValidator",
+    "DataQualityReport",
+    "MarketDataQuality",
+    "fill_ohlcv_gaps",
+    "should_fill_gaps",
     # New HF-grade infrastructure
     "StratifiedSampler",
     "StratificationReport",
