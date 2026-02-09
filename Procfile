@@ -14,12 +14,12 @@ api: python deployment/railway/bootstrap-database.py && python deployment/railwa
 # Trading Loop - Background worker for signal generation and trade execution
 # Includes: IC computation, outcome tracking, resolution monitoring, risk monitoring,
 #           tail position monitoring, recalibration, autonomous system phase 1
-trading: python deployment/railway/bootstrap-database.py && python deployment/railway/run-migrations.py && python -m polytrader.orchestration.trading_loop
+trading: bash deployment/railway/start-trading.sh
 
 # Data Collection - Background worker for OHLCV, orderbook, and market discovery
 # Using smart tiered orderbook collection for better coverage with same API call volume.
 # See docs/PHASE2_ORDERBOOK_COLLECTION_OPTIMIZATION.md for details.
-collection: python deployment/railway/bootstrap-database.py && python deployment/railway/run-migrations.py && python scripts/core/start/start_unified_collection.py --min-liquidity 500 --ohlcv-limit 500 --ohlcv-interval 5 --discovery-interval 15 --orderbook-tiered --orderbook-tier1-limit 200 --orderbook-tier1-interval 300 --orderbook-tier2-limit 300 --orderbook-tier2-interval 900 --orderbook-tier3-enabled --orderbook-tier3-interval 600
+collection: bash deployment/railway/start-collection.sh
 
 # ANALYTICS SERVICES (Recommended for full functionality):
 # ========================================================
