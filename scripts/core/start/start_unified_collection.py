@@ -1008,6 +1008,7 @@ class UnifiedCollectionService:
 
         while self.running and self.collector_status["market_discovery"] == CollectorStatus.RUNNING:
             try:
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: ENTERED LOOP - starting discovery cycle", flush=True)
                 logger.info("market_discovery_starting")
                 
                 # Discover new markets (returns count of new markets found)
@@ -1039,6 +1040,14 @@ class UnifiedCollectionService:
 
             # Wait for next discovery
             await asyncio.sleep(self.market_discovery_interval * 60)
+
+        # If we exit the loop, log why
+        logger.info(
+            "market_discovery_loop_exited",
+            running=self.running,
+            status=self.collector_status["market_discovery"],
+        )
+        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: Loop EXITED - running={self.running}, status={self.collector_status['market_discovery']}", flush=True)
 
     async def _health_monitor(self) -> None:
         """Monitor health of all collectors."""
