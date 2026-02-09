@@ -1,0 +1,1091 @@
+{
+  "config": {
+    "num_markets": 60,
+    "start_date": "2026-01-01T00:00:00",
+    "end_date": "2026-01-31T00:00:00",
+    "initial_capital": "10000.0",
+    "strategies": [
+      "time_decay_strategy",
+      "temporal_pattern_strategy",
+      "optimal_timing_strategy",
+      "agent_05_enhanced",
+      "tail_risk_optionality",
+      "tail_risk_optionality_conservative",
+      "tail_risk_taleb_style",
+      "tail_risk_taleb_conservative",
+      "tail_risk_vol_scaled",
+      "favorite_overpricing",
+      "tail_risk_financed",
+      "technical_pattern_recognition",
+      "market_efficiency_strategy",
+      "orderflow_strategy",
+      "value_based_market_selection",
+      "clear_win_detection",
+      "mean_reversion_value_strategy",
+      "momentum_value_strategy",
+      "time_decay_value_strategy",
+      "contrarian_reversal",
+      "sentiment_mean_reversion",
+      "volatility_sentiment",
+      "sentiment_mean_reversion_enhanced",
+      "contrarian_enhanced",
+      "statistical_arbitrage",
+      "correlation_arbitrage",
+      "cross_platform_arbitrage",
+      "triangular_arbitrage",
+      "information_asymmetry",
+      "information_flow",
+      "predictive_orderflow",
+      "whale_following_enhanced",
+      "spread_capture_strategy",
+      "liquidity_farming_strategy",
+      "bonding_strategy",
+      "systematic_risk_parity",
+      "regime_adaptive_systematic",
+      "thorp_quantitative",
+      "imbalance_reversion",
+      "informed_flow_following"
+    ],
+    "timeframe": "1h",
+    "slippage_bps": 20,
+    "fee_rate": "0.025"
+  },
+  "performance": {
+    "total_return_pct": 1096148.0370054524,
+    "sharpe_ratio": 0.1079256477668786,
+    "max_drawdown_pct": 0.09710290244031261,
+    "win_rate": 0.7538659793814433,
+    "total_trades": 1552,
+    "profit_factor": 5.322468440746722
+  },
+  "runtime": {
+    "prefetch_seconds": 0.735529,
+    "backtest_seconds": 534.444719,
+    "total_seconds": 535.180248
+  },
+  "signal_funnel": {
+    "timestamps_visited": 4139,
+    "markets_evaluated": 17096,
+    "markets_with_data": 17096,
+    "raw_signals": 21197,
+    "after_aggregation": 5270,
+    "skipped_existing_position": 1997,
+    "orders_created": 1552,
+    "fills_executed": 1552,
+    "fills_failed_no_trade": 0,
+    "fills_partial": 0,
+    "orders_zero_after_rounding": 0,
+    "entry_price_defaulted": 32,
+    "exits_stop_loss": 226,
+    "exits_take_profit": 1113,
+    "exits_end_of_backtest": 19,
+    "proxy_orderbook_activations": 15956,
+    "min_confidence_used": 0.5,
+    "rejection_reasons": {
+      "risk:RiskLimitExceededError": 1721
+    },
+    "biggest_drop": "aggregation"
+  },
+  "trades": [
+    {
+      "timestamp": "2026-01-25T10:09:10",
+      "market_id": "0x03d7e1fc43c5de8ad2b982c8493d8ffb435d6827448120c00a9b8a8012b01cf1",
+      "outcome_id": "0x03d7e1fc43c5de8ad2b982c8493d8ffb435d6827448120c00a9b8a8012b01cf1-90744483",
+      "side": "SELL",
+      "quantity": 179.43775100401606,
+      "entry_price": 0.996,
+      "exit_price": 0.9935,
+      "pnl": 0.44859437751004017
+    },
+    {
+      "timestamp": "2026-01-25T15:01:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 1817.367585250091,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 1435.720392347572
+    },
+    {
+      "timestamp": "2026-01-25T15:03:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 2070.0370144900926,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 1645.6794265196236
+    },
+    {
+      "timestamp": "2026-01-25T15:05:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 2359.673784904081,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 1875.9406589987443
+    },
+    {
+      "timestamp": "2026-01-25T15:07:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 2689.839955214409,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 2138.422764395455
+    },
+    {
+      "timestamp": "2026-01-25T15:09:12",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 3066.2068780383893,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 2437.6344680405196
+    },
+    {
+      "timestamp": "2026-01-25T15:11:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 3495.239508676624,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 2778.715409397916
+    },
+    {
+      "timestamp": "2026-01-25T15:13:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 3984.3074553793967,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 3167.5244270266203
+    },
+    {
+      "timestamp": "2026-01-25T15:15:12",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 4541.811569078736,
+      "entry_price": 0.11,
+      "exit_price": 0.915,
+      "pnl": 3656.1583131083826
+    },
+    {
+      "timestamp": "2026-01-25T15:16:12",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "SELL",
+      "quantity": 3304.7723665145395,
+      "entry_price": 0.11,
+      "exit_price": 0.915,
+      "pnl": -2660.341755044204
+    },
+    {
+      "timestamp": "2026-01-25T15:17:12",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "SELL",
+      "quantity": 3321.70760066339,
+      "entry_price": 0.11,
+      "exit_price": 0.915,
+      "pnl": -2673.974618534029
+    },
+    {
+      "timestamp": "2026-01-25T15:17:15",
+      "market_id": "0x00b3aad127920666574f5cf65f242de17f76a9011c89d6fe9141615d458457aa",
+      "outcome_id": "0x00b3aad127920666574f5cf65f242de17f76a9011c89d6fe9141615d458457aa-89559077",
+      "side": "SELL",
+      "quantity": 439.8719726237553,
+      "entry_price": 0.829,
+      "exit_price": 0.917,
+      "pnl": -38.70873359089047
+    },
+    {
+      "timestamp": "2026-01-25T15:19:12",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "SELL",
+      "quantity": 3592.338394294656,
+      "entry_price": 0.11,
+      "exit_price": 0.915,
+      "pnl": -2891.832407407198
+    },
+    {
+      "timestamp": "2026-01-25T15:20:12",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 4905.711773047917,
+      "entry_price": 0.11,
+      "exit_price": 0.915,
+      "pnl": 3949.0979773035733
+    },
+    {
+      "timestamp": "2026-01-25T15:22:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 5089.9993087718285,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 4046.549450473604
+    },
+    {
+      "timestamp": "2026-01-25T15:24:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 5802.224893865195,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 4612.76879062283
+    },
+    {
+      "timestamp": "2026-01-25T15:26:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 6614.113500036286,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 5258.220232528847
+    },
+    {
+      "timestamp": "2026-01-25T15:28:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 7539.61115503,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 5993.99086824885
+    },
+    {
+      "timestamp": "2026-01-25T15:30:14",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 8594.615379609993,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 6832.7192267899445
+    },
+    {
+      "timestamp": "2026-01-25T15:32:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 9797.248263524963,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 7788.812369502346
+    },
+    {
+      "timestamp": "2026-01-25T15:35:12",
+      "market_id": "0x005c717a74e620db3360f9820aa2ed4d986c7f26de68491a969980cb1780ea62",
+      "outcome_id": "0x005c717a74e620db3360f9820aa2ed4d986c7f26de68491a969980cb1780ea62-76814623",
+      "side": "SELL",
+      "quantity": 974.4198360488567,
+      "entry_price": 0.997,
+      "exit_price": 0.989,
+      "pnl": 7.795358688390854
+    },
+    {
+      "timestamp": "2026-01-25T15:36:17",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "SELL",
+      "quantity": 8171.853052401035,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": -6496.623176658823
+    },
+    {
+      "timestamp": "2026-01-25T15:37:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 11161.224074985368,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 8873.173139613367
+    },
+    {
+      "timestamp": "2026-01-25T15:39:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 11575.418998142162,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 9202.458103523019
+    },
+    {
+      "timestamp": "2026-01-25T15:41:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 13195.161152041283,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 10490.15311587282
+    },
+    {
+      "timestamp": "2026-01-25T15:41:13",
+      "market_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9",
+      "outcome_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9-16399827",
+      "side": "SELL",
+      "quantity": 3626.849982152947,
+      "entry_price": 0.34,
+      "exit_price": 0.405,
+      "pnl": -235.74524883994155
+    },
+    {
+      "timestamp": "2026-01-25T15:41:15",
+      "market_id": "0x02df71403f5136e9c803231cb8e2333a1b9f575bb51792bd91bde8dfe4242220",
+      "outcome_id": "0x02df71403f5136e9c803231cb8e2333a1b9f575bb51792bd91bde8dfe4242220-73792458",
+      "side": "BUY",
+      "quantity": 72145.34469473695,
+      "entry_price": 0.0201,
+      "exit_price": 0.8805,
+      "pnl": 62073.854575351674
+    },
+    {
+      "timestamp": "2026-01-25T15:43:10",
+      "market_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb",
+      "outcome_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb-19481186",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.011,
+      "exit_price": 0.9285,
+      "pnl": 91750.0
+    },
+    {
+      "timestamp": "2026-01-25T15:43:10",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T15:43:10",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T15:43:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 26504.1621732798,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 21070.80892775744
+    },
+    {
+      "timestamp": "2026-01-25T15:43:13",
+      "market_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9",
+      "outcome_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9-16399827",
+      "side": "SELL",
+      "quantity": 7284.995275353118,
+      "entry_price": 0.34,
+      "exit_price": 0.41,
+      "pnl": -509.94966927471825
+    },
+    {
+      "timestamp": "2026-01-25T15:43:15",
+      "market_id": "0x02df71403f5136e9c803231cb8e2333a1b9f575bb51792bd91bde8dfe4242220",
+      "outcome_id": "0x02df71403f5136e9c803231cb8e2333a1b9f575bb51792bd91bde8dfe4242220-73792458",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.0201,
+      "exit_price": 0.8805,
+      "pnl": 86040.0
+    },
+    {
+      "timestamp": "2026-01-25T15:45:11",
+      "market_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb",
+      "outcome_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb-19481186",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.011,
+      "exit_price": 0.9285,
+      "pnl": 91750.0
+    },
+    {
+      "timestamp": "2026-01-25T15:45:11",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T15:45:12",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T15:45:13",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 97907.66555650023,
+      "entry_price": 0.11,
+      "exit_price": 0.905,
+      "pnl": 77836.59411741768
+    },
+    {
+      "timestamp": "2026-01-25T15:45:17",
+      "market_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9",
+      "outcome_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9-16399827",
+      "side": "SELL",
+      "quantity": 26911.14072402355,
+      "entry_price": 0.34,
+      "exit_price": 0.395,
+      "pnl": -1480.1127398212952
+    },
+    {
+      "timestamp": "2026-01-25T15:47:11",
+      "market_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb",
+      "outcome_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb-19481186",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.011,
+      "exit_price": 0.9285,
+      "pnl": 91750.0
+    },
+    {
+      "timestamp": "2026-01-25T15:47:11",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T15:47:11",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T15:47:14",
+      "market_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9",
+      "outcome_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9-16399827",
+      "side": "SELL",
+      "quantity": 45816.752194301305,
+      "entry_price": 0.34,
+      "exit_price": 0.395,
+      "pnl": -2519.9213706865717
+    },
+    {
+      "timestamp": "2026-01-25T15:49:11",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T15:49:11",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T15:49:14",
+      "market_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9",
+      "outcome_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9-16399827",
+      "side": "SELL",
+      "quantity": 61620.08619636337,
+      "entry_price": 0.34,
+      "exit_price": 0.395,
+      "pnl": -3389.1047407999854
+    },
+    {
+      "timestamp": "2026-01-25T15:50:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T15:51:10",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T15:51:11",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T15:51:14",
+      "market_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9",
+      "outcome_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9-16399827",
+      "side": "SELL",
+      "quantity": 77341.98090988681,
+      "entry_price": 0.34,
+      "exit_price": 0.395,
+      "pnl": -4253.8089500437745
+    },
+    {
+      "timestamp": "2026-01-25T15:52:12",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T15:53:11",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T15:53:11",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T15:53:14",
+      "market_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9",
+      "outcome_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9-16399827",
+      "side": "SELL",
+      "quantity": 93627.22176016352,
+      "entry_price": 0.34,
+      "exit_price": 0.395,
+      "pnl": -5149.497196808994
+    },
+    {
+      "timestamp": "2026-01-25T15:54:12",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T15:55:10",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T15:55:11",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T15:55:12",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "SELL",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": -79000.0
+    },
+    {
+      "timestamp": "2026-01-25T15:55:14",
+      "market_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9",
+      "outcome_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9-16399827",
+      "side": "SELL",
+      "quantity": 100000.0,
+      "entry_price": 0.34,
+      "exit_price": 0.395,
+      "pnl": -5500.0
+    },
+    {
+      "timestamp": "2026-01-25T15:56:12",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T15:57:10",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T15:57:10",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T15:57:13",
+      "market_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9",
+      "outcome_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9-16399827",
+      "side": "SELL",
+      "quantity": 100000.0,
+      "entry_price": 0.34,
+      "exit_price": 0.395,
+      "pnl": -5500.0
+    },
+    {
+      "timestamp": "2026-01-25T15:58:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T15:59:10",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T15:59:11",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T15:59:15",
+      "market_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9",
+      "outcome_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9-16399827",
+      "side": "SELL",
+      "quantity": 100000.0,
+      "entry_price": 0.34,
+      "exit_price": 0.395,
+      "pnl": -5500.0
+    },
+    {
+      "timestamp": "2026-01-25T16:00:16",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T16:01:11",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T16:01:11",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T16:01:13",
+      "market_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9",
+      "outcome_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9-16399827",
+      "side": "SELL",
+      "quantity": 100000.0,
+      "entry_price": 0.34,
+      "exit_price": 0.395,
+      "pnl": -5500.0
+    },
+    {
+      "timestamp": "2026-01-25T16:02:12",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T16:03:11",
+      "market_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb",
+      "outcome_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb-19481186",
+      "side": "SELL",
+      "quantity": 100000.0,
+      "entry_price": 0.011,
+      "exit_price": 0.9295,
+      "pnl": -91850.0
+    },
+    {
+      "timestamp": "2026-01-25T16:03:11",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T16:03:11",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T16:03:14",
+      "market_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9",
+      "outcome_id": "0x0248586d93eca782dc023e24a8948575ac27db8ba249b28cf0a101e3c4263aa9-16399827",
+      "side": "SELL",
+      "quantity": 100000.0,
+      "entry_price": 0.34,
+      "exit_price": 0.395,
+      "pnl": -5500.0
+    },
+    {
+      "timestamp": "2026-01-25T16:04:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T16:05:10",
+      "market_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb",
+      "outcome_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb-19481186",
+      "side": "SELL",
+      "quantity": 100000.0,
+      "entry_price": 0.011,
+      "exit_price": 0.9295,
+      "pnl": -91850.0
+    },
+    {
+      "timestamp": "2026-01-25T16:05:10",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T16:05:10",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T16:06:12",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T16:07:10",
+      "market_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb",
+      "outcome_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb-19481186",
+      "side": "SELL",
+      "quantity": 100000.0,
+      "entry_price": 0.011,
+      "exit_price": 0.9295,
+      "pnl": -91850.0
+    },
+    {
+      "timestamp": "2026-01-25T16:07:10",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T16:07:10",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T16:08:17",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T16:09:11",
+      "market_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb",
+      "outcome_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb-19481186",
+      "side": "SELL",
+      "quantity": 100000.0,
+      "entry_price": 0.011,
+      "exit_price": 0.9295,
+      "pnl": -91850.0
+    },
+    {
+      "timestamp": "2026-01-25T16:09:11",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T16:09:11",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T16:10:14",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T16:11:10",
+      "market_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb",
+      "outcome_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb-19481186",
+      "side": "SELL",
+      "quantity": 100000.0,
+      "entry_price": 0.011,
+      "exit_price": 0.9295,
+      "pnl": -91850.0
+    },
+    {
+      "timestamp": "2026-01-25T16:11:10",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T16:11:11",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T16:12:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T16:13:11",
+      "market_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb",
+      "outcome_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb-19481186",
+      "side": "SELL",
+      "quantity": 100000.0,
+      "entry_price": 0.011,
+      "exit_price": 0.9295,
+      "pnl": -91850.0
+    },
+    {
+      "timestamp": "2026-01-25T16:13:11",
+      "market_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298",
+      "outcome_id": "0x03498eeb65b07a31dd9b79dcdc72109a8f3e5ecd5030016b5a81063ee6dfb298-57020872",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.003,
+      "exit_price": 0.9985,
+      "pnl": 99550.0
+    },
+    {
+      "timestamp": "2026-01-25T16:13:11",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T16:14:10",
+      "market_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb",
+      "outcome_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb-19481186",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.011,
+      "exit_price": 0.9295,
+      "pnl": 91850.0
+    },
+    {
+      "timestamp": "2026-01-25T16:14:11",
+      "market_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1",
+      "outcome_id": "0x0342ee30c3c80cd9a526f0e74b2d4177743b1ad3dc697418652cb5a7e89c39d1-97425732",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.11,
+      "exit_price": 0.9,
+      "pnl": 79000.0
+    },
+    {
+      "timestamp": "2026-01-25T16:14:16",
+      "market_id": "0x02df71403f5136e9c803231cb8e2333a1b9f575bb51792bd91bde8dfe4242220",
+      "outcome_id": "0x02df71403f5136e9c803231cb8e2333a1b9f575bb51792bd91bde8dfe4242220-73792458",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.0201,
+      "exit_price": 0.879,
+      "pnl": 85890.0
+    },
+    {
+      "timestamp": "2026-01-25T16:15:10",
+      "market_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef",
+      "outcome_id": "0x0115d9239a5beea47515ea3c528c75d56049d64e742557dafd10a236b388d0ef-17910812",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.002,
+      "exit_price": 0.9945,
+      "pnl": 99250.0
+    },
+    {
+      "timestamp": "2026-01-25T16:15:11",
+      "market_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb",
+      "outcome_id": "0x02591b71567bcafc0b4cf635270fdbda0074a971dbb976ab2ab6b20a9b934cbb-19481186",
+      "side": "BUY",
+      "quantity": 100000.0,
+      "entry_price": 0.011,
+      "exit_price": 0.9295,
+      "pnl": 91850.0
+    }
+  ]
+}

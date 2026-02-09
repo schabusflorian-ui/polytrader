@@ -36,6 +36,7 @@ from polytrader.signals.polymarket.strategies.strategy_context import RiskLimits
 from polytrader.signals.polymarket.strategy_performance import StrategyPerformanceTracker
 
 from .data_provider import DataProvider
+from .factor_cache import BacktestFactorCache
 from .results import BacktestResult, ResultsCalculator, SignalFunnelTracer, TradeRecord
 from .simulator import Simulator
 
@@ -98,6 +99,12 @@ class BacktestConfig:
     take_profit_pct: float = 0.30  # Take-profit threshold as fraction of entry price (30%)
     close_positions_at_end: bool = True  # Force-close all open positions at backtest end
 
+    # Factor calculation options (NEW)
+    enable_factors: bool = True  # Enable factor calculation for strategies (may slow backtest)
+    enable_intelligence: bool = False  # Enable intelligence service (experimental)
+    enable_indicators: bool = False  # Enable technical indicators (RSI, MACD, etc.)
+    factor_cache_ttl_minutes: int = 60  # Cache factors to improve performance (60 min TTL)
+
 
 class BacktestEngine:
     """Backtesting engine for strategies."""
@@ -134,6 +141,24 @@ class BacktestEngine:
         # Optional affinity-based signal weight provider.
         # Set by CampaignRunner when affinity data is available.
         self.affinity_weight_provider = None
+
+        # Factor calculation infrastructure (Phase 2+ strategies)
+        self.factor_cache: Optional[BacktestFactorCache] = None
+        self._factor_calculator = None  # Lazy-loaded when needed
+        if self.config.enable_factors:
+            self.factor_cache = BacktestFactorCache(
+                ttl_minutes=self.config.factor_cache_ttl_minutes
+            )
+
+    def _get_factor_calculator(self):
+        """Lazy-load FactorCalculator to avoid circular imports."""
+        if self._factor_calculator is None:
+            from polytrader.analytics.factors.factor_calculator import FactorCalculator
+            self._factor_calculator = FactorCalculator(
+                db=self.database,
+                logger=get_logger(__name__),
+            )
+        return self._factor_calculator
 
     def _validate_strategy_parameters(
         self,
@@ -1099,13 +1124,82 @@ class BacktestEngine:
                 orderbook = proxy_snapshot
                 orderbook_is_proxy = True
 
+        # Calculate factors if enabled (Phase 2+ strategies)
+        factors = None
+        if self.config.enable_factors and outcomes:
+            primary_outcome = outcomes[0]
+
+            # Try to get from cache first
+            if self.factor_cache:
+                factors = self.factor_cache.get(market.id, primary_outcome.id, current_time)
+
+            # If not cached, calculate
+            if factors is None:
+                try:
+                    import asyncio
+                    from polytrader.core.models_polymarket import Market as MarketModel
+
+                    # Get the full market model from database for factor calculation
+                    # Note: The 'market' parameter is a lightweight Market object.
+                    # FactorCalculator needs the full MarketModel with relationships.
+                    db_market = None
+                    with self.database.session() as session:
+                        db_market = session.query(MarketModel).filter_by(condition_id=market.id).first()
+
+                    if db_market:
+                        # Run async factor calculation in sync context
+                        factor_calc = self._get_factor_calculator()
+
+                        try:
+                            # Try to get running event loop
+                            loop = asyncio.get_event_loop()
+                            if loop.is_running():
+                                # We're already in an async context, can't use run_until_complete
+                                # Create a new task instead
+                                factors = None  # Skip for now if we're in an event loop
+                            else:
+                                factors = loop.run_until_complete(
+                                    factor_calc.calculate_factors(
+                                        market=db_market,
+                                        outcome_id=primary_outcome.id,
+                                        reference_date=current_time,
+                                        include_phase2_factors=True,
+                                    )
+                                )
+                        except RuntimeError:
+                            # No event loop, create one
+                            factors = asyncio.run(
+                                factor_calc.calculate_factors(
+                                    market=db_market,
+                                    outcome_id=primary_outcome.id,
+                                    reference_date=current_time,
+                                    include_phase2_factors=True,
+                                )
+                            )
+
+                        # Cache the result
+                        if factors and self.factor_cache:
+                            self.factor_cache.put(market.id, primary_outcome.id, current_time, factors)
+
+                except Exception as e:
+                    logger = get_logger(__name__)
+                    logger.warning(
+                        "factor_calculation_failed",
+                        market_id=market.id,
+                        error=str(e),
+                        timestamp=current_time,
+                    )
+                    factors = None
+
         return MarketData(
             market=market,
             ohlcv=ohlcv_df,
             orderbook=orderbook,
             orderbook_is_proxy=orderbook_is_proxy,
+            orderbook_snapshot=orderbook,  # Point-in-time snapshot for orderflow strategies
             timestamp=current_time,
             all_outcomes=outcomes,  # CRITICAL: Required for strategies to generate signals
+            factors=factors,  # Phase 2+ computed factors
         )
 
     def _build_proxy_orderbook(

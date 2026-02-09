@@ -52,6 +52,27 @@ def load_backtest_ready_markets(assessment_file: str, limit: int = 30) -> list[d
     return ready_markets[:limit]
 
 
+def infer_market_category(market_title: str) -> str:
+    """Infer market category from title keywords."""
+    title_lower = market_title.lower()
+
+    category_keywords = {
+        "Crypto": ["bitcoin", "eth", "crypto", "fdv", "token", "airdrop", "nft", "blockchain", "defi", "btc", "ethereum"],
+        "Sports": ["nba", "nfl", "uefa", "world cup", "playoffs", "championship", "soccer", "baseball", "basketball", "super bowl", "finals"],
+        "Politics": ["trump", "biden", "election", "senate", "congress", "democrat", "republican", "president", "governor", "vote", "caucus"],
+        "Entertainment": ["oscar", "grammy", "emmy", "snl", "movie", "album", "actor", "actress", "film", "james bond", "marvel", "star wars"],
+        "Business": ["stock", "ipo", "earnings", "acquisition", "merger", "ceo", "revenue", "profit", "nasdaq", "s&p"],
+        "Science": ["research", "study", "discovery", "breakthrough", "nobel", "nasa", "spacex", "vaccine", "climate"],
+        "Technology": ["ai", "gpt", "apple", "google", "meta", "microsoft", "tesla", "openai", "chatgpt"],
+    }
+
+    for category, keywords in category_keywords.items():
+        if any(keyword in title_lower for keyword in keywords):
+            return category
+
+    return "Other"
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run backtest on real PostgreSQL data")
     parser.add_argument("--markets", type=int, default=30, help="Number of markets to test (default: 30)")
@@ -147,6 +168,18 @@ def main():
 
     print(f"   Loaded {len(markets)}/{len(market_ids)} markets")
 
+    # Categorize markets
+    markets_by_category = {}
+    for market in markets:
+        category = infer_market_category(market.question)
+        if category not in markets_by_category:
+            markets_by_category[category] = []
+        markets_by_category[category].append(market)
+
+    print(f"\n   Market distribution by category:")
+    for category, market_list in sorted(markets_by_category.items(), key=lambda x: len(x[1]), reverse=True):
+        print(f"     {category}: {len(market_list)} markets")
+
     if len(markets) == 0:
         print("\n❌ No markets found. Check market IDs.")
         sys.exit(1)
@@ -169,26 +202,40 @@ def main():
     # Step 6: Load strategies
     registry = get_default_registry()
 
-    strategy_names = [
-        "value_based_market_selection",
-        "clear_win_detection",
-        "momentum_value_strategy",
-        "mean_reversion_value_strategy",
-        "contrarian_enhanced",
-        # "whale_following",  # Temporarily removed - needs factor calculation (Phase 3)
-        # "sentiment_divergence",  # Removed - needs external sentiment data (out of scope)
-        "tail_risk_optionality",
+    # Get ALL registered strategies
+    all_strategy_names = registry.list_all()
+
+    # Exclude strategies with missing dependencies
+    exclude_strategies = [
+        "whale_following",  # Needs factor_scores computation
+        "sentiment_divergence",  # Needs external sentiment data
     ]
 
-    strategies = []
-    available_strategies = registry.list_all()
-    for name in strategy_names:
-        if name in available_strategies:
-            strategies.append(registry.create_instance(name))
+    # Filter and load all strategies
+    strategy_names = [name for name in all_strategy_names if name not in exclude_strategies]
 
-    print(f"\n4. Running backtest with {len(strategies)} strategies:")
-    for s in strategies:
-        print(f"   - {s.name}")
+    print(f"\n4. Loading {len(strategy_names)} strategies (testing full portfolio):")
+    for name in sorted(strategy_names)[:10]:  # Show first 10
+        print(f"   - {name}")
+    if len(strategy_names) > 10:
+        print(f"   ... and {len(strategy_names) - 10} more")
+
+    # Create instances with error handling
+    strategies = []
+    failed_strategies = []
+    for name in strategy_names:
+        try:
+            strategy = registry.create_instance(name)
+            strategies.append(strategy)
+        except Exception as e:
+            logger.warning(f"✗ Failed to instantiate {name}: {e}")
+            failed_strategies.append((name, str(e)))
+
+    print(f"\n   ✓ Successfully loaded: {len(strategies)} strategies")
+    if failed_strategies:
+        print(f"   ✗ Failed to load: {len(failed_strategies)} strategies")
+        for name, error in failed_strategies[:5]:  # Show first 5 failures
+            print(f"     - {name}: {error[:100]}")
 
     # Step 7: Run backtest
     print(f"\n5. Running backtest...")
@@ -231,8 +278,9 @@ def main():
 
     if result.total_trades > 0:
         print(f"  Profit Factor: {result.profit_factor:.2f}")
-        print(f"  Average Win: ${result.avg_win:.2f}")
-        print(f"  Average Loss: ${result.avg_loss:.2f}")
+        if hasattr(result, 'avg_win') and hasattr(result, 'avg_loss'):
+            print(f"  Average Win: ${result.avg_win:.2f}")
+            print(f"  Average Loss: ${result.avg_loss:.2f}")
     else:
         print(f"  Profit Factor: N/A (no trades)")
 
@@ -263,11 +311,63 @@ def main():
         print(f"\n\nFirst 10 Trades:")
         for i, trade in enumerate(result.trades[:10], 1):
             pnl_sign = "+" if trade.pnl > 0 else ""
+            side_str = trade.side.value if hasattr(trade.side, 'value') else str(trade.side)
             print(f"  {i}. {trade.entry_time.strftime('%Y-%m-%d %H:%M')} | "
-                  f"{trade.side.value:4s} | "
+                  f"{side_str:4s} | "
                   f"Entry: ${trade.entry_price:.3f} | "
                   f"Exit: ${trade.exit_price:.3f} | "
                   f"P&L: {pnl_sign}${trade.pnl:.2f}")
+
+    # Step 10.5: Per-Strategy Performance Analysis
+    print("\n" + "=" * 80)
+    print("STRATEGY-LEVEL PERFORMANCE")
+    print("=" * 80)
+
+    strategy_performance = {}
+    for trade in result.trades:
+        # Try to get strategy_name from trade metadata or attributes
+        strategy_name = None
+        if hasattr(trade, 'strategy_name'):
+            strategy_name = trade.strategy_name
+        elif hasattr(trade, 'metadata') and isinstance(trade.metadata, dict):
+            strategy_name = trade.metadata.get('strategy_name') or trade.metadata.get('source')
+        elif hasattr(trade, 'source'):
+            strategy_name = trade.source
+
+        if not strategy_name:
+            strategy_name = 'unknown'
+
+        if strategy_name not in strategy_performance:
+            strategy_performance[strategy_name] = {
+                'trades': 0,
+                'wins': 0,
+                'losses': 0,
+                'total_pnl': Decimal(0),
+                'markets': set(),
+            }
+
+        perf = strategy_performance[strategy_name]
+        perf['trades'] += 1
+        perf['total_pnl'] += Decimal(str(trade.pnl))
+        if trade.pnl > 0:
+            perf['wins'] += 1
+        else:
+            perf['losses'] += 1
+        if hasattr(trade, 'market_id'):
+            perf['markets'].add(trade.market_id)
+
+    # Print results
+    if strategy_performance and result.total_trades > 0:
+        print(f"\n{'Strategy':<40} | {'Trades':>6} | {'Win%':>6} | {'PnL':>10} | {'Markets':>8}")
+        print("-" * 80)
+        for strategy, perf in sorted(strategy_performance.items(), key=lambda x: x[1]['total_pnl'], reverse=True):
+            win_rate = (perf['wins'] / perf['trades'] * 100) if perf['trades'] > 0 else 0
+            print(f"{strategy:<40} | {perf['trades']:>6d} | {win_rate:>5.1f}% | ${perf['total_pnl']:>9.2f} | {len(perf['markets']):>8d}")
+    elif result.total_trades > 0:
+        print("\nNote: Strategy attribution not available in trades.")
+        print("To enable detailed analysis, modify BacktestEngine to track strategy_name on trades.")
+    else:
+        print("\nNo trades executed - no strategy performance data to display.")
 
     # Step 11: Save results
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -303,7 +403,7 @@ def main():
                 "timestamp": t.entry_time.isoformat(),
                 "market_id": t.market_id,
                 "outcome_id": t.outcome_id,
-                "side": t.side.value,
+                "side": t.side.value if hasattr(t.side, 'value') else str(t.side),
                 "quantity": float(t.quantity),
                 "entry_price": float(t.entry_price),
                 "exit_price": float(t.exit_price) if t.exit_price else None,

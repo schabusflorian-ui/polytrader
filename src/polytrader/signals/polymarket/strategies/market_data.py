@@ -85,10 +85,18 @@ class MarketData:
     
     orderbook_history: Optional[list[OrderbookSnapshot]] = None
     """Historical orderbook snapshots.
-    
+
     List of recent snapshots for spread analysis, liquidity tracking.
     """
-    
+
+    orderbook_snapshot: Optional[OrderbookSnapshot] = None
+    """Point-in-time orderbook snapshot for backtest execution.
+
+    Used by orderflow strategies that need exact historical orderbook state.
+    In live trading, this is the same as `orderbook`.
+    In backtests, this is the orderbook at the specific simulation timestamp.
+    """
+
     external_data: Optional[dict[str, Any]] = None
     """External data from APIs or other sources.
     
@@ -128,14 +136,29 @@ class MarketData:
 
     market_quality: Optional[Any] = None
     """Market quality score from intelligence service.
-    
+
     Detailed quality metrics including:
         - Liquidity score
         - Efficiency score
         - Volatility score
         - Spread score
     """
-    
+
+    factors: Optional[Any] = None
+    """Computed market factors from FactorCalculator.
+
+    Contains 30+ quantitative factors including:
+        - Basic: liquidity_factor, volume_factor, time_to_close_factor
+        - Trading behavior: smart_money_factor, whale_activity_factor
+        - Microstructure: flow_imbalance_factor, orderbook_pressure_factor
+        - Intelligence: sentiment_divergence, crowding_risk
+        - Sharp money: steam_move_factor, reverse_line_factor
+
+    Type: MarketFactors (from analytics.factors.factor_calculator)
+    In backtests: Calculated at each timestamp using historical data
+    In live trading: Calculated from real-time market activity
+    """
+
     timestamp: datetime = field(default_factory=datetime.utcnow)
     """Timestamp when this data was collected."""
     

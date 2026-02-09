@@ -145,12 +145,19 @@ class MarketFilter:
                 )
 
                 if not passes:
-                    logger.debug(
-                        "market_filtered_out",
+                    # Detailed logging to diagnose which filter rejected the market
+                    time_to_close_hours = market.time_until_close() / 3600 if market.time_until_close() else None
+                    logger.warning(
+                        "market_filtered_out_detailed",
                         market_id=market.id[:16],
                         liquidity=float(market.liquidity) if market.liquidity else 0,
                         status=market.status.value if market.status else None,
-                        time_to_close_hours=market.time_until_close() / 3600 if market.time_until_close() else None
+                        time_to_close_hours=time_to_close_hours,
+                        # Log filter parameters for debugging
+                        max_time_to_close=max_time_to_close_hours,
+                        min_time_to_close=min_time_to_close_hours,
+                        min_liquidity=float(min_liquidity) if min_liquidity else None,
+                        filter_illiquid=filter_illiquid,
                     )
                     continue
 
