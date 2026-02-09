@@ -449,7 +449,7 @@ class UnifiedCollectionService:
 
         with self.database.session() as session:
             query = text("""
-                SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id
+                SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id, m.volume_24h
                 FROM markets m
                 JOIN outcomes o ON o.market_id = m.id
                 WHERE m.status = 'open'
@@ -478,7 +478,7 @@ class UnifiedCollectionService:
 
         with self.database.session() as session:
             query = text("""
-                SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id
+                SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id, m.volume_24h
                 FROM markets m
                 JOIN outcomes o ON o.market_id = m.id
                 WHERE m.status = 'open'
@@ -506,7 +506,7 @@ class UnifiedCollectionService:
 
         with self.database.session() as session:
             query = text(f"""
-                SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id
+                SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id, s.created_at
                 FROM markets m
                 JOIN outcomes o ON o.market_id = m.id
                 JOIN unified_signals s ON s.market_id = m.id
