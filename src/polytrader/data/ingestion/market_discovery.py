@@ -273,32 +273,50 @@ class MarketDiscoveryService:
             logger.info("discovery_step_2_complete", step="get_markets_missing_condition_id")
             print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_2_complete", flush=True)
 
-            # Optimize incremental check: use efficient database query
-            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to log step_3_starting", flush=True)
+            # Optimize incremental check: use paginated query to avoid timeout
             logger.info("discovery_step_3_starting", step="query_existing_markets")
-            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_3_starting, incremental={incremental}", flush=True)
             existing_market_ids: set[str] = set()
             existing_market_slugs: set[str] = set()
             if incremental:
-                print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Opening database session for query...", flush=True)
                 with self.database.session() as session:
-                    from polytrader.data.storage.models import MarketModel
                     from sqlalchemy import text
-                    # Query only IDs and slugs, not full objects (much more efficient)
-                    print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Executing SELECT id, slug FROM markets...", flush=True)
-                    result = session.execute(
-                        text("SELECT id, slug FROM markets WHERE status = :status"),
-                        {"status": status}
-                    )
-                    print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Query executed, iterating results...", flush=True)
-                    for row in result:
-                        existing_market_ids.add(row[0])
-                        if row[1]:  # slug might be None
-                            existing_market_slugs.add(row[1])
-                    print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Iteration complete, found {len(existing_market_ids)} existing markets", flush=True)
-            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to log step_3_complete", flush=True)
+
+                    # Paginate query to avoid loading entire result set at once
+                    batch_size = 5000
+                    batch_offset = 0
+                    total_fetched = 0
+
+                    logger.info("paginated_query_starting", batch_size=batch_size)
+
+                    while True:
+                        # Fetch one batch with LIMIT/OFFSET
+                        result = session.execute(
+                            text("SELECT id, slug FROM markets WHERE status = :status LIMIT :limit OFFSET :offset"),
+                            {"status": status, "limit": batch_size, "offset": batch_offset}
+                        )
+
+                        batch_rows = result.fetchall()
+                        if not batch_rows:
+                            break  # No more rows
+
+                        # Add to sets
+                        for row in batch_rows:
+                            existing_market_ids.add(row[0])
+                            if row[1]:  # slug might be None
+                                existing_market_slugs.add(row[1])
+
+                        total_fetched += len(batch_rows)
+                        batch_offset += batch_size
+
+                        logger.debug("paginated_query_batch", batch=batch_offset//batch_size, rows=len(batch_rows), total=total_fetched)
+
+                        # If we got fewer rows than batch_size, we're done
+                        if len(batch_rows) < batch_size:
+                            break
+
+                    logger.info("paginated_query_complete", total_markets=len(existing_market_ids), batches=(batch_offset//batch_size))
+
             logger.info("discovery_step_3_complete", step="query_existing_markets", count=len(existing_market_ids))
-            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_3_complete", flush=True)
 
             synced_count = 0
             skipped_count = 0
