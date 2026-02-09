@@ -1022,6 +1022,8 @@ class UnifiedCollectionService:
                             discovery.discover_markets,
                             status="open",  # Focus on open markets
                             incremental=False,  # TEMP: Disabled to skip hanging query until pagination deploys
+                            limit=500,  # Fetch 500 markets per API call (instead of 100)
+                            max_markets=1000,  # Stop after 1000 markets (2 API calls @ ~10s = completes in 10-15s)
                         ),
                         timeout=120.0  # 2 minutes max
                     )
