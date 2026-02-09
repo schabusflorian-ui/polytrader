@@ -457,6 +457,50 @@ class KellyCorrelationCacheModel(Base):
     )
 
 
+class FactorWeightHistoryModel(Base):
+    """SQLAlchemy model for factor weight history."""
+
+    __tablename__ = "factor_weight_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    factor_name = Column(Text, nullable=False)
+    weight = Column(Numeric(10, 6), nullable=False)
+    version = Column(Integer, nullable=False)
+    category = Column(Text, nullable=True)  # NULL for global, specific for category-level
+    optimization_run_id = Column(UUID(as_uuid=True), nullable=True)
+    reason = Column(Text, nullable=True)  # ic_improvement, daily_recalib, category_adjustment
+    metadata = Column(JSONB, name="metadata", nullable=True)  # Optimization metrics, IC values
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("idx_factor_weight_time", "factor_name", "created_at"),
+        Index("idx_factor_category", "category", "created_at"),
+        Index("idx_factor_version", "factor_name", "version"),
+        Index("idx_optimization_run", "optimization_run_id"),
+    )
+
+
+class RecalibrationEventModel(Base):
+    """SQLAlchemy model for recalibration events."""
+
+    __tablename__ = "recalibration_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_type = Column(Text, nullable=False)  # ic_check, weight_update, retirement, etc.
+    details = Column(JSONB, nullable=True)  # Event-specific data
+    changes_made = Column(JSONB, nullable=True)  # What changed
+    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    success = Column(Boolean, nullable=False, default=True)
+    error_message = Column(Text, nullable=True)
+    metadata = Column(JSONB, name="metadata", nullable=True)  # Additional context
+
+    __table_args__ = (
+        Index("idx_recal_time", "timestamp"),
+        Index("idx_recal_type_time", "event_type", "timestamp"),
+        Index("idx_recal_success", "success", "timestamp"),
+    )
+
+
 class AlertModel(Base):
     """SQLAlchemy model for alerts table."""
 

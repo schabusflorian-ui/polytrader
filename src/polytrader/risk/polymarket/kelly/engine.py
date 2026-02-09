@@ -894,7 +894,48 @@ class KellyBetSizingEngine(BetSizingEngine):
                 regime=current_regime,
                 bankroll_stage=bankroll_metrics.bankroll_stage,
             )
-            
+
+            # Persist Kelly calculation history (non-blocking)
+            if self.database and getattr(self.config, 'persist_kelly_history', True):
+                try:
+                    from polytrader.data.storage.repositories.kelly_history_repository import (
+                        KellyBetSizingHistoryRepository,
+                    )
+
+                    with self.database.session() as session:
+                        kelly_repo = KellyBetSizingHistoryRepository(session)
+                        kelly_repo.create(
+                            bet_id=bet_id,
+                            market_id=signal.market_id,
+                            outcome_id=signal.outcome_id,
+                            raw_probability=Decimal(str(win_prob)),
+                            calibrated_probability=Decimal(str(calibrated.probability)),
+                            uncertainty=Decimal(str(calibrated.uncertainty)),
+                            strategy_confidence=Decimal(str(request.strategy_confidence)),
+                            entry_price=entry_price,
+                            account_equity=account_equity,
+                            kelly_fraction_full=Decimal(str(kelly_fraction)),
+                            kelly_fraction_scaled=Decimal(str(scaled_fraction)),
+                            kelly_fraction_final=Decimal(str(final_fraction)),
+                            recommended_size=position_size,
+                            calculation_method="kelly_portfolio",
+                            risk_metrics=risk_metrics,
+                            warnings={"warnings": warnings} if warnings else None,
+                            calibration_method=calibrated.method if hasattr(calibrated, 'method') else None,
+                        )
+                        logger.debug(
+                            "kelly_history_persisted",
+                            bet_id=bet_id,
+                            position_size=str(position_size),
+                        )
+                except Exception as e:
+                    # Non-critical: log but don't fail position sizing
+                    logger.warning(
+                        "kelly_history_persistence_failed",
+                        bet_id=bet_id,
+                        error=str(e),
+                    )
+
             return BetSizingResult(
                 recommended_size=position_size,
                 kelly_fraction=kelly_fraction,
