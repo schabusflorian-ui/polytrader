@@ -668,10 +668,11 @@ class TradePlanner:
                 if market.market_type not in strategy_metadata.market_types_preferred:
                     continue
             
-            # Volume filter
-            if strategy_metadata.min_volume_24h:
-                if market.volume_24h < strategy_metadata.min_volume_24h:
-                    continue
+            # Volume filter - DISABLED: Gamma API doesn't provide volume_24h field
+            # All markets have volume_24h = 0, so this filter would reject everything
+            # if strategy_metadata.min_volume_24h:
+            #     if market.volume_24h < strategy_metadata.min_volume_24h:
+            #         continue
             
             # Liquidity filter
             if strategy_metadata.min_liquidity:
