@@ -989,7 +989,13 @@ class UnifiedCollectionService:
 
         self.collector_status["market_discovery"] = CollectorStatus.RUNNING
 
+        logger.info("market_discovery_initializing")
+        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: initializing service...", flush=True)
+
         discovery = MarketDiscoveryService(database=self.database)
+
+        logger.info("market_discovery_service_ready")
+        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: service ready, entering loop...", flush=True)
 
         while self.running and self.collector_status["market_discovery"] == CollectorStatus.RUNNING:
             try:
@@ -1019,7 +1025,8 @@ class UnifiedCollectionService:
                     self._refresh_subscriptions_event.clear()
 
             except Exception as e:
-                logger.error("market_discovery_error", error=str(e))
+                logger.error("market_discovery_error", error=str(e), exc_info=True)
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery ERROR: {e}", flush=True)
 
             # Wait for next discovery
             await asyncio.sleep(self.market_discovery_interval * 60)
