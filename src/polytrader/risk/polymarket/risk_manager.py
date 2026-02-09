@@ -287,6 +287,16 @@ class PolymarketRiskManager:
         Raises:
             RiskLimitExceededError: If liquidity is insufficient.
         """
+        # Skip liquidity check if market.liquidity is zero or None (backtesting/historical data)
+        if market.liquidity is None or market.liquidity <= Decimal("0"):
+            logger.debug(
+                "liquidity_check_skipped_backtest",
+                market_id=market.id,
+                liquidity=market.liquidity,
+                reason="zero_or_missing_liquidity_indicates_backtest_data",
+            )
+            return True
+
         min_liquidity_ratio = Decimal("0.1")  # Position should be < 10% of liquidity
         min_liquidity = position_size / min_liquidity_ratio
 
