@@ -398,10 +398,16 @@ class MarketDiscoveryService:
                                 # Parse market from API response
                                 market = self.gamma_client.parse_market(market_data)
 
-                                # Get or create market in database (will update condition_id if missing)
+                                # Get or create market in database, updating volume/liquidity if it exists
                                 db_market = None
                                 try:
-                                    db_market = market_repo.get_or_create(market)
+                                    existing = market_repo.get(market.id)
+                                    if existing:
+                                        # Market exists - update it to refresh volume/liquidity/status
+                                        db_market = market_repo.update(market)
+                                    else:
+                                        # New market - create it
+                                        db_market = market_repo.create(market)
                                 except Exception as create_error:
                                     # Handle unique constraint violations (slug conflicts, etc.)
                                     session.rollback()
