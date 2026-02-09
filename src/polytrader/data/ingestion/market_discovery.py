@@ -226,22 +226,27 @@ class MarketDiscoveryService:
             # Smart prioritization: identify date ranges and markets needing condition_id
             priority_ranges: list[tuple[datetime, datetime]] = []
             markets_needing_condition_id: set[str] = set()
-            
+
+            logger.info("discovery_step_1_starting", step="identify_date_range_gaps")
             if prioritize_date_ranges:
                 priority_ranges = self._identify_date_range_gaps(status)
                 logger.info(
                     "date_range_prioritization",
                     priority_ranges_count=len(priority_ranges)
                 )
-            
+            logger.info("discovery_step_1_complete", step="identify_date_range_gaps")
+
+            logger.info("discovery_step_2_starting", step="get_markets_missing_condition_id")
             if prioritize_missing_condition_id:
                 markets_needing_condition_id = self._get_markets_missing_condition_id(status, limit=5000)
                 logger.info(
                     "condition_id_prioritization",
                     markets_needing_condition_id_count=len(markets_needing_condition_id)
                 )
-            
+            logger.info("discovery_step_2_complete", step="get_markets_missing_condition_id")
+
             # Optimize incremental check: use efficient database query
+            logger.info("discovery_step_3_starting", step="query_existing_markets")
             existing_market_ids: set[str] = set()
             existing_market_slugs: set[str] = set()
             if incremental:
@@ -257,6 +262,7 @@ class MarketDiscoveryService:
                         existing_market_ids.add(row[0])
                         if row[1]:  # slug might be None
                             existing_market_slugs.add(row[1])
+            logger.info("discovery_step_3_complete", step="query_existing_markets", count=len(existing_market_ids))
 
             synced_count = 0
             skipped_count = 0
@@ -268,6 +274,7 @@ class MarketDiscoveryService:
             while synced_count < max_markets_target:
                 # Fetch batch from Gamma API
                 # Use get_active_markets for open markets (correct endpoint)
+                logger.info("discovery_step_4_starting", step="fetch_from_gamma_api", status=status, offset=current_offset)
                 if status == "open":
                     markets_data = self.gamma_client.get_active_markets(
                         limit=batch_size,
@@ -280,6 +287,7 @@ class MarketDiscoveryService:
                         limit=batch_size,
                         offset=current_offset,
                     )
+                logger.info("discovery_step_4_complete", step="fetch_from_gamma_api", markets_fetched=len(markets_data) if markets_data else 0)
 
                 if not markets_data:
                     logger.info("no_more_markets_from_api", offset=current_offset)
