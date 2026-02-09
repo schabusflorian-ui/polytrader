@@ -997,6 +997,15 @@ class UnifiedCollectionService:
         logger.info("market_discovery_service_ready")
         print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: service ready, entering loop...", flush=True)
 
+        # Debug: Check loop condition
+        logger.info(
+            "market_discovery_loop_condition",
+            running=self.running,
+            status=self.collector_status["market_discovery"],
+            interval_minutes=self.market_discovery_interval,
+        )
+        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: Loop check - running={self.running}, status={self.collector_status['market_discovery']}, interval={self.market_discovery_interval} min", flush=True)
+
         while self.running and self.collector_status["market_discovery"] == CollectorStatus.RUNNING:
             try:
                 logger.info("market_discovery_starting")
