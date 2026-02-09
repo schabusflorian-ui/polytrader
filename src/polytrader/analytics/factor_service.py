@@ -151,10 +151,12 @@ class FactorService:
             if loop.is_running():
                 # If loop is already running, create task
                 # This is for compatibility with existing sync code
+                # TIMEOUT: Increased from 5s to 30s to accommodate Phase 2 factors
+                # (15-20 database queries per market)
                 return asyncio.run_coroutine_threadsafe(
                     self.get_factors_async(market, outcome_id, reference_date),
                     loop,
-                ).result(timeout=5.0)
+                ).result(timeout=30.0)
             else:
                 # Create new loop
                 return loop.run_until_complete(

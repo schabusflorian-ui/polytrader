@@ -620,7 +620,10 @@ class MarketFilter:
             database=self.database,
             enable_caching=True,  # Cache factor calculations
             cache_ttl_minutes=60,  # 1 hour cache
-            include_phase2_factors=True,  # Full factor set
+            include_phase2_factors=False,  # Basic factors only (faster: ~6 queries vs 20+)
+            # Phase 2 factors (smart money, whale activity, etc.) are too slow for filtering
+            # They require 15+ DB queries per market → 750+ queries for 50 markets
+            # Basic factors (liquidity, volume, momentum, volatility) sufficient for filtering
         )
 
         # Step 1: Load outcomes for all markets (in a session)
