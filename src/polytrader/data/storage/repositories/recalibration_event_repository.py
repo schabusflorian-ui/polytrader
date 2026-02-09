@@ -49,7 +49,7 @@ class RecalibrationEventRepository:
             timestamp=datetime.utcnow(),
             success=success,
             error_message=error_message,
-            metadata=metadata,
+            extra_metadata=metadata,
         )
 
         self.session.add(model)

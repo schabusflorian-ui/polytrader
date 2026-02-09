@@ -469,7 +469,7 @@ class FactorWeightHistoryModel(Base):
     category = Column(Text, nullable=True)  # NULL for global, specific for category-level
     optimization_run_id = Column(UUID(as_uuid=True), nullable=True)
     reason = Column(Text, nullable=True)  # ic_improvement, daily_recalib, category_adjustment
-    metadata = Column(JSONB, name="metadata", nullable=True)  # Optimization metrics, IC values
+    extra_metadata = Column(JSONB, name="metadata", nullable=True)  # Optimization metrics, IC values
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
 
     __table_args__ = (
@@ -492,7 +492,7 @@ class RecalibrationEventModel(Base):
     timestamp = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
     success = Column(Boolean, nullable=False, default=True)
     error_message = Column(Text, nullable=True)
-    metadata = Column(JSONB, name="metadata", nullable=True)  # Additional context
+    extra_metadata = Column(JSONB, name="metadata", nullable=True)  # Additional context
 
     __table_args__ = (
         Index("idx_recal_time", "timestamp"),

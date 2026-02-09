@@ -53,7 +53,7 @@ class WeightHistoryRepository:
             category=category,
             optimization_run_id=optimization_run_id,
             reason=reason,
-            metadata=metadata,
+            extra_metadata=metadata,
             created_at=datetime.utcnow(),
         )
 
@@ -84,7 +84,7 @@ class WeightHistoryRepository:
                 category=record.get("category"),
                 optimization_run_id=record.get("optimization_run_id"),
                 reason=record.get("reason"),
-                metadata=record.get("metadata"),
+                extra_metadata=record.get("metadata"),
                 created_at=datetime.utcnow(),
             )
             for record in weight_records
