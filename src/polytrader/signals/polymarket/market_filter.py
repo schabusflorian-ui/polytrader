@@ -594,57 +594,92 @@ class MarketFilter:
     ) -> list[tuple["Market", float]]:
         """
         Filter and rank markets by composite factor score.
-        
+
         Args:
             markets: Markets to filter
             min_score: Minimum composite score threshold (0-100)
             top_n: If set, return only top N markets by score
-        
+
         Returns:
             List of (market, score) tuples, sorted by score (highest first)
         """
+        from polytrader.analytics.factor_service import FactorService
         from polytrader.analytics.factors import FactorCalculator
-        
+
         logger.info(
             "factor_score_filtering_started",
             market_count=len(markets),
             min_score=min_score,
             top_n=top_n
         )
-        
+
         market_scores = []
-        
-        with self.database.session() as session:
-            factor_calc = FactorCalculator(session)
-            
-            for market in markets:
-                try:
-                    # Calculate factors for this market
-                    factors = factor_calc.calculate_factors(market.id)
-                    
-                    # Calculate composite score with category-specific weights
-                    score = factor_calc.calculate_composite_score(
+
+        # Create FactorService (handles async->sync conversion, caching, errors)
+        factor_service = FactorService(
+            database=self.database,
+            enable_caching=True,  # Cache factor calculations
+            cache_ttl_minutes=60,  # 1 hour cache
+            include_phase2_factors=True,  # Full factor set
+        )
+
+        for market in markets:
+            try:
+                # Check if market has outcomes (required for factor calculation)
+                if not market.outcomes or len(market.outcomes) == 0:
+                    logger.debug(
+                        "market_skipped_no_outcomes",
+                        market_id=market.id,
+                    )
+                    market_scores.append((market, 50.0))  # Neutral score
+                    continue
+
+                # Use first outcome (universal pattern in codebase)
+                outcome_id = market.outcomes[0].id
+
+                # Calculate factors using FactorService (handles async, caching, errors)
+                factors = factor_service.get_factors_sync(
+                    market=market,
+                    outcome_id=outcome_id,
+                    reference_date=None,  # Use current time
+                )
+
+                # Handle factor calculation failure gracefully
+                if factors is None:
+                    logger.debug(
+                        "market_factor_calculation_failed",
+                        market_id=market.id,
+                    )
+                    market_scores.append((market, 50.0))  # Neutral score on failure
+                    continue
+
+                # Calculate composite score (FactorService has no composite method, use FactorCalculator)
+                # Create temporary calculator just for scoring (lightweight operation)
+                with self.database.session() as session:
+                    temp_calc = FactorCalculator(session)
+                    score = temp_calc.calculate_composite_score(
                         factors,
                         category=market.category
                     )
-                    
-                    market_scores.append((market, score))
-                    
-                    logger.debug(
-                        "market_factor_score",
-                        market_id=market.id,
-                        category=market.category,
-                        score=score
-                    )
-                
-                except Exception as e:
-                    logger.warning(
-                        "factor_calculation_failed",
-                        market_id=market.id,
-                        error=str(e)
-                    )
-                    # Assign neutral score on error
-                    market_scores.append((market, 50.0))
+
+                market_scores.append((market, score))
+
+                logger.debug(
+                    "market_factor_score",
+                    market_id=market.id,
+                    outcome_id=outcome_id,  # Track which outcome was used
+                    category=market.category,
+                    score=score
+                )
+
+            except Exception as e:
+                logger.warning(
+                    "factor_calculation_failed",
+                    market_id=market.id,
+                    error=str(e)
+                )
+                # Assign neutral score on error
+                market_scores.append((market, 50.0))
         
         # Filter by minimum score
         filtered = [(m, s) for m, s in market_scores if s >= min_score]
