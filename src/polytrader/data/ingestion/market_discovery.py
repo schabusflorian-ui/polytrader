@@ -227,12 +227,17 @@ class MarketDiscoveryService:
         )
         print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged market_discovery_started", flush=True)
 
+        print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Entering try block", flush=True)
         try:
             # Smart prioritization: identify date ranges and markets needing condition_id
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Creating empty lists", flush=True)
             priority_ranges: list[tuple[datetime, datetime]] = []
             markets_needing_condition_id: set[str] = set()
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Empty lists created", flush=True)
 
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to log step_1_starting", flush=True)
             logger.info("discovery_step_1_starting", step="identify_date_range_gaps")
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_1_starting", flush=True)
             if prioritize_date_ranges:
                 priority_ranges = self._identify_date_range_gaps(status)
                 logger.info(
