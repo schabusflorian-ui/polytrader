@@ -274,23 +274,31 @@ class MarketDiscoveryService:
             print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_2_complete", flush=True)
 
             # Optimize incremental check: use efficient database query
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to log step_3_starting", flush=True)
             logger.info("discovery_step_3_starting", step="query_existing_markets")
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_3_starting, incremental={incremental}", flush=True)
             existing_market_ids: set[str] = set()
             existing_market_slugs: set[str] = set()
             if incremental:
+                print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Opening database session for query...", flush=True)
                 with self.database.session() as session:
                     from polytrader.data.storage.models import MarketModel
                     from sqlalchemy import text
                     # Query only IDs and slugs, not full objects (much more efficient)
+                    print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Executing SELECT id, slug FROM markets...", flush=True)
                     result = session.execute(
                         text("SELECT id, slug FROM markets WHERE status = :status"),
                         {"status": status}
                     )
+                    print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Query executed, iterating results...", flush=True)
                     for row in result:
                         existing_market_ids.add(row[0])
                         if row[1]:  # slug might be None
                             existing_market_slugs.add(row[1])
+                    print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Iteration complete, found {len(existing_market_ids)} existing markets", flush=True)
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to log step_3_complete", flush=True)
             logger.info("discovery_step_3_complete", step="query_existing_markets", count=len(existing_market_ids))
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_3_complete", flush=True)
 
             synced_count = 0
             skipped_count = 0
