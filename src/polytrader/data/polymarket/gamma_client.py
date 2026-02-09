@@ -488,7 +488,8 @@ class GammaClient:
         condition_id = data.get("conditionId") or data.get("condition_id")
         
         # DEBUG: Log volume/liquidity data from API
-        volume_24h_raw = data.get("volume24h", 0) or data.get("volume_24h", 0)
+        # Note: API uses 'volume24hr' (with 'hr' suffix), not 'volume24h'
+        volume_24h_raw = data.get("volume24hr", 0) or data.get("volume24h", 0) or data.get("volume_24h", 0)
         liquidity_raw = data.get("liquidity", 0)
 
         market = Market(
@@ -503,9 +504,9 @@ class GammaClient:
             end_date=self._parse_timestamp(data.get("endDate") or data.get("end_date")),
             resolution_date=resolution_date,
             resolved_outcome_id=resolved_outcome_id,
-            volume_total=self._parse_decimal(data.get("volume", 0) or data.get("volume_total", 0)),
+            volume_total=self._parse_decimal(data.get("volume", 0) or data.get("volumeNum", 0) or data.get("volume_total", 0)),
             volume_24h=self._parse_decimal(volume_24h_raw),
-            liquidity=self._parse_decimal(liquidity_raw),
+            liquidity=self._parse_decimal(liquidity_raw or data.get("liquidityNum", 0)),
             condition_id=condition_id,  # Now a proper field in Market model
         )
 
