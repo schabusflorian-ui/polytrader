@@ -168,31 +168,34 @@ DEFAULT_TIER_CONFIGS = {
 
 def get_liquidity_tier(market: Market) -> LiquidityTier:
     """Determine liquidity tier for a market.
-    
+
     Classification based on 24-hour volume and liquidity:
     - HIGH: >= $50,000
     - MEDIUM: $5,000 - $50,000
-    - LOW: $500 - $5,000
-    - FILTER: < $500
-    
+    - LOW: $10 - $5,000  (TEMPORARILY LOWERED from $500)
+    - FILTER: < $10      (TEMPORARILY LOWERED from $500)
+
+    TEMPORARY: Lowered thresholds to allow trading on low-liquidity markets
+    while market data collection/updating is being improved.
+
     Args:
         market: Market to classify.
-    
+
     Returns:
         Liquidity tier for the market.
     """
     # Use liquidity as primary metric (more stable than volume)
     liquidity = market.liquidity or Decimal("0")
-    
+
     # Fallback to volume if liquidity not available
     if liquidity == 0:
         liquidity = market.volume_24h or Decimal("0")
-    
+
     if liquidity >= 50000:
         return LiquidityTier.HIGH
     elif liquidity >= 5000:
         return LiquidityTier.MEDIUM
-    elif liquidity >= 500:
+    elif liquidity >= 10:  # TEMPORARILY LOWERED from 500
         return LiquidityTier.LOW
     else:
         return LiquidityTier.FILTER

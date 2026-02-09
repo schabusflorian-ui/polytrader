@@ -744,7 +744,8 @@ class TradePlanner:
         # Step 1: Discover and filter markets
         markets = self.market_filter.filter_markets(
             # min_volume_24h removed - Gamma API doesn't provide this field
-            min_liquidity=Decimal("500"),   # Lowered from 5000 to allow more markets
+            min_liquidity=Decimal("100"),    # Lowered to 100 to allow low-liquidity markets
+            filter_illiquid=False,           # Allow FILTER tier markets (< $500 liquidity)
             max_time_to_close_hours=168,  # 1 week
             min_time_to_close_hours=1,  # At least 1 hour
             limit=50,
