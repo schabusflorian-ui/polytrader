@@ -181,15 +181,8 @@ class MarketRepository:
         if not hasattr(self, '_volume_update_debug_count'):
             self._volume_update_debug_count = 0
         if self._volume_update_debug_count < 3:
-            from polytrader.utils.logging import get_logger
-            logger = get_logger(__name__)
-            logger.info(
-                "market_repo_volume_update_debug",
-                market_id=market.id,
-                volume_24h=market.volume_24h,
-                liquidity=market.liquidity,
-                volume_total=market.volume_total
-            )
+            from datetime import datetime as dt_module
+            print(f"[{dt_module.utcnow().strftime('%H:%M:%S')}] REPO_UPDATE: market_id={market.id}, volume_24h={market.volume_24h}, liquidity={market.liquidity}", flush=True)
             self._volume_update_debug_count += 1
 
         return db_market

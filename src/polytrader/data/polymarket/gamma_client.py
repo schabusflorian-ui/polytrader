@@ -513,15 +513,9 @@ class GammaClient:
         if not hasattr(self, '_volume_debug_count'):
             self._volume_debug_count = 0
         if self._volume_debug_count < 3:
-            logger.info(
-                "gamma_api_volume_debug",
-                market_id=market_id,
-                volume_24h_raw=volume_24h_raw,
-                volume_24h_parsed=market.volume_24h,
-                liquidity_raw=liquidity_raw,
-                liquidity_parsed=market.liquidity,
-                api_keys=list(data.keys())
-            )
+            from datetime import datetime as dt
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] VOL_DEBUG: market_id={market_id}, volume_24h_raw={volume_24h_raw}, volume_24h_parsed={market.volume_24h}, liquidity_raw={liquidity_raw}, liquidity_parsed={market.liquidity}", flush=True)
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] VOL_DEBUG: API keys: {list(data.keys())}", flush=True)
             self._volume_debug_count += 1
 
         return market
