@@ -172,11 +172,12 @@ def get_liquidity_tier(market: Market) -> LiquidityTier:
     Classification based on 24-hour volume and liquidity:
     - HIGH: >= $50,000
     - MEDIUM: $5,000 - $50,000
-    - LOW: $10 - $5,000  (TEMPORARILY LOWERED from $500)
-    - FILTER: < $10      (TEMPORARILY LOWERED from $500)
+    - LOW: $1 - $5,000  (TEMPORARILY LOWERED from $500)
+    - FILTER: < $1      (TEMPORARILY LOWERED from $500)
 
-    TEMPORARY: Lowered thresholds to allow trading on low-liquidity markets
-    while market data collection/updating is being improved.
+    TEMPORARY: Aggressively lowered thresholds to allow trading while
+    market data collection is being fixed. Markets with >$1 liquidity
+    can trade with reduced Kelly sizing (0.2x, max $500 position).
 
     Args:
         market: Market to classify.
@@ -195,7 +196,7 @@ def get_liquidity_tier(market: Market) -> LiquidityTier:
         return LiquidityTier.HIGH
     elif liquidity >= 5000:
         return LiquidityTier.MEDIUM
-    elif liquidity >= 10:  # TEMPORARILY LOWERED from 500
+    elif liquidity >= 1:  # TEMPORARILY LOWERED from 500
         return LiquidityTier.LOW
     else:
         return LiquidityTier.FILTER
