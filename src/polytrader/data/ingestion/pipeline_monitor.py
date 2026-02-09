@@ -169,10 +169,24 @@ class HeartbeatMonitor:
             try:
                 stale = self.get_stale_subscriptions()
                 if stale:
+                    total_subs = len(self.subscriptions)
+                    stale_count = len(stale)
+                    stale_pct = (stale_count / total_subs * 100) if total_subs > 0 else 0
+
+                    # Log summary at WARNING level
+                    logger.warning(
+                        "subscription_health_check",
+                        total_subscriptions=total_subs,
+                        stale_count=stale_count,
+                        stale_percentage=round(stale_pct, 1),
+                        healthy_count=total_subs - stale_count,
+                    )
+
+                    # Log individual stale subscriptions at DEBUG level only
                     for hb in stale:
                         seconds = hb.seconds_since_last()
-                        logger.warning(
-                            "subscription_stale",
+                        logger.debug(
+                            "subscription_stale_detail",
                             subscription_id=hb.subscription_id,
                             seconds_since_last=round(seconds, 1),
                             message_count=hb.message_count,
