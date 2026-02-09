@@ -1014,12 +1014,22 @@ class UnifiedCollectionService:
                 # Discover new markets (returns count of new markets found)
                 # discover_markets is sync; run in thread to avoid blocking and "await int" error
                 print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: Calling discover_markets()...", flush=True)
-                new_count = await asyncio.to_thread(
-                    discovery.discover_markets,
-                    status="open",  # Focus on open markets
-                    incremental=True,  # Skip existing markets
-                )
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: discover_markets() returned: {new_count}", flush=True)
+
+                try:
+                    # Add 2-minute timeout to prevent indefinite hang
+                    new_count = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            discovery.discover_markets,
+                            status="open",  # Focus on open markets
+                            incremental=True,  # Skip existing markets
+                        ),
+                        timeout=120.0  # 2 minutes max
+                    )
+                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: discover_markets() returned: {new_count}", flush=True)
+                except asyncio.TimeoutError:
+                    logger.error("market_discovery_timeout", timeout_seconds=120)
+                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: TIMEOUT after 120s - skipping this cycle", flush=True)
+                    new_count = 0
 
                 self.collector_stats["market_discovery"].data_points_collected += 1
                 
