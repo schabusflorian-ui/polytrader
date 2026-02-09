@@ -623,63 +623,79 @@ class MarketFilter:
             include_phase2_factors=True,  # Full factor set
         )
 
-        for market in markets:
-            try:
-                # Check if market has outcomes (required for factor calculation)
-                if not market.outcomes or len(market.outcomes) == 0:
-                    logger.debug(
-                        "market_skipped_no_outcomes",
-                        market_id=market.id,
+        # Open session for loading outcomes if needed
+        with self.database.session() as session:
+            from polytrader.data.storage.repositories import OutcomeRepository
+            outcome_repo = OutcomeRepository(session)
+
+            for market in markets:
+                try:
+                    # Load outcomes if not available (domain model doesn't include them by default)
+                    # Try to access outcomes attribute, catch AttributeError if it doesn't exist
+                    outcome_id = None
+                    try:
+                        if hasattr(market, 'outcomes') and market.outcomes and len(market.outcomes) > 0:
+                            # Outcomes already loaded (e.g., from eager loading)
+                            outcome_id = market.outcomes[0].id
+                    except AttributeError:
+                        pass  # outcomes attribute doesn't exist or isn't loaded
+
+                    if outcome_id is None:
+                        # Load outcomes from database
+                        db_outcomes = outcome_repo.get_by_market(market.id)
+                        if not db_outcomes or len(db_outcomes) == 0:
+                            logger.debug(
+                                "market_skipped_no_outcomes",
+                                market_id=market.id,
+                            )
+                            market_scores.append((market, 50.0))  # Neutral score
+                            continue
+
+                        # Use first outcome (universal pattern in codebase)
+                        outcome_id = db_outcomes[0].id
+
+                    # Calculate factors using FactorService (handles async, caching, errors)
+                    factors = factor_service.get_factors_sync(
+                        market=market,
+                        outcome_id=outcome_id,
+                        reference_date=None,  # Use current time
                     )
-                    market_scores.append((market, 50.0))  # Neutral score
-                    continue
 
-                # Use first outcome (universal pattern in codebase)
-                outcome_id = market.outcomes[0].id
+                    # Handle factor calculation failure gracefully
+                    if factors is None:
+                        logger.debug(
+                            "market_factor_calculation_failed",
+                            market_id=market.id,
+                        )
+                        market_scores.append((market, 50.0))  # Neutral score on failure
+                        continue
 
-                # Calculate factors using FactorService (handles async, caching, errors)
-                factors = factor_service.get_factors_sync(
-                    market=market,
-                    outcome_id=outcome_id,
-                    reference_date=None,  # Use current time
-                )
-
-                # Handle factor calculation failure gracefully
-                if factors is None:
-                    logger.debug(
-                        "market_factor_calculation_failed",
-                        market_id=market.id,
-                    )
-                    market_scores.append((market, 50.0))  # Neutral score on failure
-                    continue
-
-                # Calculate composite score (FactorService has no composite method, use FactorCalculator)
-                # Create temporary calculator just for scoring (lightweight operation)
-                with self.database.session() as session:
+                    # Calculate composite score (FactorService has no composite method, use FactorCalculator)
+                    # Create temporary calculator using existing session (lightweight operation)
                     temp_calc = FactorCalculator(session)
                     score = temp_calc.calculate_composite_score(
                         factors,
                         category=market.category
                     )
 
-                market_scores.append((market, score))
+                    market_scores.append((market, score))
 
-                logger.debug(
-                    "market_factor_score",
-                    market_id=market.id,
-                    outcome_id=outcome_id,  # Track which outcome was used
-                    category=market.category,
-                    score=score
-                )
+                    logger.debug(
+                        "market_factor_score",
+                        market_id=market.id,
+                        outcome_id=outcome_id,  # Track which outcome was used
+                        category=market.category,
+                        score=score
+                    )
 
-            except Exception as e:
-                logger.warning(
-                    "factor_calculation_failed",
-                    market_id=market.id,
-                    error=str(e)
-                )
-                # Assign neutral score on error
-                market_scores.append((market, 50.0))
+                except Exception as e:
+                    logger.warning(
+                        "factor_calculation_failed",
+                        market_id=market.id,
+                        error=str(e)
+                    )
+                    # Assign neutral score on error
+                    market_scores.append((market, 50.0))
         
         # Filter by minimum score
         filtered = [(m, s) for m, s in market_scores if s >= min_score]
