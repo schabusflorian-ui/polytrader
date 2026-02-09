@@ -210,6 +210,10 @@ class MarketDiscoveryService:
         Returns:
             Number of markets discovered and synced.
         """
+        # DEBUG: Print immediately on method entry
+        from datetime import datetime as dt
+        print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Method entered!", flush=True)
+
         logger.info(
             "market_discovery_started",
             status=status,
@@ -221,6 +225,7 @@ class MarketDiscoveryService:
             prioritize_date_ranges=prioritize_date_ranges,
             prioritize_missing_condition_id=prioritize_missing_condition_id,
         )
+        print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged market_discovery_started", flush=True)
 
         try:
             # Smart prioritization: identify date ranges and markets needing condition_id
