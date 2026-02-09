@@ -274,7 +274,9 @@ class MarketDiscoveryService:
             print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_2_complete", flush=True)
 
             # Optimize incremental check: use paginated query to avoid timeout
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to log step_3_starting (line 277)", flush=True)
             logger.info("discovery_step_3_starting", step="query_existing_markets")
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_3_starting", flush=True)
             existing_market_ids: set[str] = set()
             existing_market_slugs: set[str] = set()
             if incremental:
@@ -316,8 +318,11 @@ class MarketDiscoveryService:
 
                     logger.info("paginated_query_complete", total_markets=len(existing_market_ids), batches=(batch_offset//batch_size))
 
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to log step_3_complete", flush=True)
             logger.info("discovery_step_3_complete", step="query_existing_markets", count=len(existing_market_ids))
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_3_complete", flush=True)
 
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to start step 4 (Gamma API)", flush=True)
             synced_count = 0
             skipped_count = 0
             current_offset = offset
@@ -325,10 +330,13 @@ class MarketDiscoveryService:
             max_markets_target = max_markets if max_markets is not None else float('inf')
             
             # Pagination loop: continue until we reach max_markets or API returns empty
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Entering while loop for Gamma API", flush=True)
             while synced_count < max_markets_target:
                 # Fetch batch from Gamma API
                 # Use get_active_markets for open markets (correct endpoint)
+                print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to call Gamma API (offset={current_offset})", flush=True)
                 logger.info("discovery_step_4_starting", step="fetch_from_gamma_api", status=status, offset=current_offset)
+                print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Calling get_active_markets...", flush=True)
                 if status == "open":
                     markets_data = self.gamma_client.get_active_markets(
                         limit=batch_size,
