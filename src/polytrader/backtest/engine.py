@@ -389,14 +389,22 @@ class BacktestEngine:
                 ohlcv_bars = market_state.get("ohlcv_bars", [])
                 orderbook = market_state.get("orderbook")
 
-                # Update position price from latest OHLCV bar close (needed for SL/TP)
-                if market.id in positions and ohlcv_bars:
-                    pos = positions[market.id]
-                    # Use latest bar's close price as current market price
-                    latest_bar = ohlcv_bars[-1]
-                    bar_close = getattr(latest_bar, "close", None)
-                    if bar_close is not None and float(bar_close) > 0:
-                        pos.current_price = Decimal(str(bar_close))
+                # Update position prices from latest OHLCV bar close (needed for SL/TP)
+                # CRITICAL: Positions are keyed by (market_id, outcome_id) to support multiple outcomes
+                ohlcv_by_outcome = market_state.get("ohlcv_by_outcome", {})
+                for outcome in outcomes:
+                    pos_key = (market.id, outcome.id)
+                    if pos_key in positions:
+                        pos = positions[pos_key]
+                        # Use bars from this outcome
+                        position_bars = ohlcv_by_outcome.get(outcome.id, [])
+
+                        if position_bars:
+                            # Use latest bar's close price as current market price
+                            latest_bar = position_bars[-1]
+                            bar_close = getattr(latest_bar, "close", None)
+                            if bar_close is not None and float(bar_close) > 0:
+                                pos.current_price = Decimal(str(bar_close))
 
                 # Build MarketData (only data up to current time)
                 market_data = self._build_market_data(
@@ -469,8 +477,10 @@ class BacktestEngine:
                         continue
 
                     # Skip if we already have a position in the same direction
-                    if self.config.skip_duplicate_positions and market.id in positions:
-                        existing = positions[market.id]
+                    # Use (market_id, outcome_id) as position key
+                    pos_key = (market.id, signal.outcome_id) if signal.outcome_id else (market.id, None)
+                    if self.config.skip_duplicate_positions and pos_key in positions:
+                        existing = positions[pos_key]
                         if existing.quantity > 0 and signal.direction.value > 0:
                             # Already LONG, signal is LONG → skip
                             funnel.signals_skipped_existing_position += 1
@@ -1191,17 +1201,20 @@ class BacktestEngine:
             Updated position.
         """
         market_id = trade.market_id or market.id
+        outcome_id = trade.outcome_id
+        # Use (market_id, outcome_id) tuple as key to support multiple outcomes per market
+        pos_key = (market_id, outcome_id)
 
-        if market_id not in positions:
-            positions[market_id] = Position(
+        if pos_key not in positions:
+            positions[pos_key] = Position(
                 market_id=market_id,
-                outcome_id=trade.outcome_id,
+                outcome_id=outcome_id,
                 quantity=Decimal("0"),
                 entry_price=None,
                 current_price=trade.price,
             )
 
-        position = positions[market_id]
+        position = positions[pos_key]
 
         # Update quantity
         if trade.side == OrderSide.BUY:
@@ -1321,9 +1334,9 @@ class BacktestEngine:
         Returns:
             Updated cash balance after closing exited positions.
         """
-        to_close: list[tuple[str, Position, str]] = []
+        to_close: list[tuple[tuple, Position, str]] = []  # pos_key is now a tuple
 
-        for market_id, position in positions.items():
+        for pos_key, position in positions.items():
             if position.quantity == 0:
                 continue
             if position.entry_price is None or position.current_price is None:
@@ -1342,15 +1355,16 @@ class BacktestEngine:
 
             # Stop-loss triggers first (most urgent)
             if self.config.enable_stop_loss and pnl_frac <= -self.config.stop_loss_pct:
-                to_close.append((market_id, position, "stop_loss"))
+                to_close.append((pos_key, position, "stop_loss"))
             elif self.config.enable_take_profit and pnl_frac >= self.config.take_profit_pct:
-                to_close.append((market_id, position, "take_profit"))
+                to_close.append((pos_key, position, "take_profit"))
 
-        for market_id, position, exit_reason in to_close:
+        for pos_key, position, exit_reason in to_close:
+            market_id, outcome_id = pos_key  # Unpack tuple
             cash = self._close_position(
-                market_id, position, trades, cash, current_time, funnel, exit_reason,
+                market_id, outcome_id, position, trades, cash, current_time, funnel, exit_reason,
             )
-            del positions[market_id]
+            del positions[pos_key]
 
         return cash
 
@@ -1374,23 +1388,25 @@ class BacktestEngine:
         Returns:
             Updated cash balance.
         """
-        market_ids = list(positions.keys())
-        for market_id in market_ids:
-            position = positions[market_id]
+        pos_keys = list(positions.keys())
+        for pos_key in pos_keys:
+            position = positions[pos_key]
             if position.quantity == 0:
                 continue
             if position.current_price is None:
                 continue
+            market_id, outcome_id = pos_key  # Unpack tuple
             cash = self._close_position(
-                market_id, position, trades, cash, close_time, funnel, "end_of_backtest",
+                market_id, outcome_id, position, trades, cash, close_time, funnel, "end_of_backtest",
             )
-            del positions[market_id]
+            del positions[pos_key]
 
         return cash
 
     def _close_position(
         self,
         market_id: str,
+        outcome_id: str,
         position: Position,
         trades: list[TradeRecord],
         cash: Decimal,
@@ -1402,6 +1418,7 @@ class BacktestEngine:
 
         Args:
             market_id: Market identifier.
+            outcome_id: Outcome identifier.
             position: Position to close.
             trades: Trade records to update with exit info.
             cash: Current cash balance.
@@ -1421,8 +1438,11 @@ class BacktestEngine:
         gas = self.config.gas_fee_per_trade if self.config.enable_gas_fees else Decimal("0")
 
         # Update original trade records with exit info
+        # CRITICAL: Match by both market_id AND outcome_id to avoid cross-outcome contamination
         for trade_record in trades:
-            if trade_record.market_id == market_id and trade_record.exit_time is None:
+            if (trade_record.market_id == market_id and
+                getattr(trade_record, 'outcome_id', None) == outcome_id and
+                trade_record.exit_time is None):
                 trade_record.exit_time = exit_time
                 trade_record.exit_price = exit_price
                 trade_qty = trade_record.quantity
@@ -1478,10 +1498,16 @@ class BacktestEngine:
         """
         market_id = market.id
 
-        if market_id not in positions:
+        # Find all positions for this market (may have multiple outcomes)
+        market_positions = [(pos_key, pos) for pos_key, pos in positions.items() if pos_key[0] == market_id]
+
+        if not market_positions:
             return None
 
-        position = positions[market_id]
+        # For now, handle the first position found (multi-outcome resolution is complex)
+        # TODO: Properly handle multi-outcome market resolution
+        pos_key, position = market_positions[0]
+        _, outcome_id = pos_key
 
         if position.quantity == 0:
             return None
@@ -1584,7 +1610,7 @@ class BacktestEngine:
             new_account_equity = cash_from_resolution + remaining_positions_value
 
             # Remove position
-            del positions[market_id]
+            del positions[pos_key]
 
             return (new_account_equity, cash_from_resolution, pnl)
 
