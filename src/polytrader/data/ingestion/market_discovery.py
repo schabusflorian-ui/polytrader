@@ -245,13 +245,18 @@ class MarketDiscoveryService:
             print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to log step_1_starting", flush=True)
             logger.info("discovery_step_1_starting", step="identify_date_range_gaps")
             print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_1_starting", flush=True)
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Checking prioritize_date_ranges={prioritize_date_ranges}", flush=True)
             if prioritize_date_ranges:
+                print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Calling _identify_date_range_gaps()...", flush=True)
                 priority_ranges = self._identify_date_range_gaps(status)
+                print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: _identify_date_range_gaps() returned {len(priority_ranges)} ranges", flush=True)
                 logger.info(
                     "date_range_prioritization",
                     priority_ranges_count=len(priority_ranges)
                 )
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to log step_1_complete", flush=True)
             logger.info("discovery_step_1_complete", step="identify_date_range_gaps")
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_1_complete", flush=True)
 
             logger.info("discovery_step_2_starting", step="get_markets_missing_condition_id")
             if prioritize_missing_condition_id:
