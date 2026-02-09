@@ -221,6 +221,81 @@ def analyze_trades(backtest_file: Path) -> None:
         print(f"    ✓ Strategies demonstrate sustainable edge: {real_return:.1f}% return")
         print(f"    ✓ Q4 2024 shows reduced dependence on resolution events vs Jan 2026")
 
+    # Strategy Performance Breakdown
+    print(f"\n{'=' * 100}")
+    print("STRATEGY PERFORMANCE BREAKDOWN")
+    print(f"{'=' * 100}")
+
+    strategy_stats = {}
+    for trade in trades:
+        strategy_name = trade.get("strategy_name", "Unknown")
+
+        if strategy_name not in strategy_stats:
+            strategy_stats[strategy_name] = {
+                "trades": 0,
+                "wins": 0,
+                "total_pnl": Decimal(0),
+                "extreme": 0,
+                "moderate": 0,
+                "realistic": 0,
+            }
+
+        stats = strategy_stats[strategy_name]
+        stats["trades"] += 1
+        stats["total_pnl"] += Decimal(str(trade["pnl"]))
+        if trade["pnl"] > 0:
+            stats["wins"] += 1
+
+        # Categorize trade type
+        entry = trade["entry_price"]
+        exit_price = trade["exit_price"]
+        if entry > 0:
+            price_move_pct = abs((exit_price - entry) / entry) * 100
+        else:
+            price_move_pct = 0
+
+        is_extreme = (
+            entry < 0.05 or entry > 0.95 or
+            exit_price > 0.98 or exit_price < 0.02 or
+            price_move_pct > 1000
+        )
+        is_moderate = (
+            not is_extreme and (
+                (entry < 0.20 and exit_price > 0.85) or
+                (entry > 0.80 and exit_price < 0.15) or
+                (100 <= price_move_pct <= 1000)
+            )
+        )
+
+        if is_extreme:
+            stats["extreme"] += 1
+        elif is_moderate:
+            stats["moderate"] += 1
+        else:
+            stats["realistic"] += 1
+
+    # Print strategy breakdown
+    if strategy_stats:
+        print(f"\n  {'Strategy':<35} {'Trades':>7} {'Win%':>6} {'Total PnL':>12} {'Ext':>4} {'Mod':>4} {'Real':>5}")
+        print("  " + "-" * 100)
+
+        # Sort by total PnL descending
+        sorted_strategies = sorted(strategy_stats.items(), key=lambda x: x[1]["total_pnl"], reverse=True)
+
+        for strategy_name, stats in sorted_strategies:
+            win_rate = (stats["wins"] / stats["trades"] * 100) if stats["trades"] > 0 else 0
+            ext_pct = (stats["extreme"] / stats["trades"] * 100) if stats["trades"] > 0 else 0
+            mod_pct = (stats["moderate"] / stats["trades"] * 100) if stats["trades"] > 0 else 0
+            real_pct = (stats["realistic"] / stats["trades"] * 100) if stats["trades"] > 0 else 0
+
+            print(f"  {strategy_name:<35} {stats['trades']:>7d} {win_rate:>5.1f}% ${stats['total_pnl']:>11,.2f} "
+                  f"{ext_pct:>3.0f}% {mod_pct:>3.0f}% {real_pct:>4.0f}%")
+
+        print()
+    else:
+        print("\n  No strategy attribution available in trade data.")
+        print("  TradeRecord.strategy_name field may not be populated.\n")
+
     print(f"\n{'=' * 100}\n")
 
 

@@ -765,6 +765,7 @@ class BacktestEngine:
                             gas_fee=gas_fee,
                             is_winning=False,
                             kelly_fraction=kelly_fraction,
+                            strategy_name=order.strategy_id if order else None,  # Track which strategy generated this trade
                         )
                         trades.append(trade_record)
 

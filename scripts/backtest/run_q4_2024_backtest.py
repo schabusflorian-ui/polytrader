@@ -217,6 +217,56 @@ def main():
     if result.total_trades > 0:
         print(f"  Profit Factor: {result.profit_factor:.2f}")
 
+    # Print strategy attribution (if available)
+    print(f"\n{'=' * 80}")
+    print("STRATEGY ATTRIBUTION")
+    print(f"{'=' * 80}")
+
+    strategy_performance = {}
+    for trade in result.trades:
+        strategy_name = getattr(trade, 'strategy_name', None)
+        if not strategy_name:
+            continue
+
+        if strategy_name not in strategy_performance:
+            strategy_performance[strategy_name] = {
+                'trades': 0,
+                'wins': 0,
+                'total_pnl': Decimal(0),
+                'markets': set(),
+            }
+
+        perf = strategy_performance[strategy_name]
+        perf['trades'] += 1
+        perf['total_pnl'] += Decimal(str(trade.pnl))
+        if trade.pnl > 0:
+            perf['wins'] += 1
+        if hasattr(trade, 'market_id'):
+            perf['markets'].add(trade.market_id)
+
+    if strategy_performance:
+        print(f"\n  {'Strategy':<40} {'Trades':>7} {'Win%':>6} {'Total PnL':>12} {'Markets':>8}")
+        print("  " + "-" * 80)
+
+        # Sort by total PnL
+        sorted_strategies = sorted(
+            strategy_performance.items(),
+            key=lambda x: x[1]['total_pnl'],
+            reverse=True
+        )
+
+        for strategy_name, perf in sorted_strategies[:20]:  # Top 20
+            win_rate = (perf['wins'] / perf['trades'] * 100) if perf['trades'] > 0 else 0
+            print(f"  {strategy_name:<40} {perf['trades']:>7d} {win_rate:>5.1f}% "
+                  f"${perf['total_pnl']:>11,.2f} {len(perf['markets']):>8d}")
+
+        print()
+    else:
+        print("\n  No strategy attribution available.")
+        print("  This may be because TradeRecord.strategy_name was not populated during backtest.\n")
+
+    print(f"{'=' * 80}\n")
+
     # Step 8: Save results
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_file = f"reports/backtest_q4_2024_{timestamp}.json"
