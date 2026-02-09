@@ -258,14 +258,20 @@ class MarketDiscoveryService:
             logger.info("discovery_step_1_complete", step="identify_date_range_gaps")
             print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_1_complete", flush=True)
 
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to log step_2_starting", flush=True)
             logger.info("discovery_step_2_starting", step="get_markets_missing_condition_id")
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_2_starting, checking prioritize_missing_condition_id={prioritize_missing_condition_id}", flush=True)
             if prioritize_missing_condition_id:
+                print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Calling _get_markets_missing_condition_id(limit=5000)...", flush=True)
                 markets_needing_condition_id = self._get_markets_missing_condition_id(status, limit=5000)
+                print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: _get_markets_missing_condition_id() returned {len(markets_needing_condition_id)} markets", flush=True)
                 logger.info(
                     "condition_id_prioritization",
                     markets_needing_condition_id_count=len(markets_needing_condition_id)
                 )
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: About to log step_2_complete", flush=True)
             logger.info("discovery_step_2_complete", step="get_markets_missing_condition_id")
+            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged step_2_complete", flush=True)
 
             # Optimize incremental check: use efficient database query
             logger.info("discovery_step_3_starting", step="query_existing_markets")
