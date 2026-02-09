@@ -1016,16 +1016,16 @@ class UnifiedCollectionService:
                 print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: Calling discover_markets()...", flush=True)
 
                 try:
-                    # Add 2-minute timeout to prevent indefinite hang
+                    # Increased timeout since Gamma API is slow (60s per 500 markets)
                     new_count = await asyncio.wait_for(
                         asyncio.to_thread(
                             discovery.discover_markets,
                             status="open",  # Focus on open markets
                             incremental=False,  # TEMP: Disabled to skip hanging query until pagination deploys
-                            limit=500,  # Fetch 500 markets per API call (instead of 100)
-                            max_markets=1000,  # Stop after 1000 markets (2 API calls @ ~10s = completes in 10-15s)
+                            limit=500,  # Fetch 500 markets per API call
+                            max_markets=500,  # Stop after 500 markets (1 API call, ~60s)
                         ),
-                        timeout=120.0  # 2 minutes max
+                        timeout=90.0  # 90 seconds max (buffer for 1 API call)
                     )
                     print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: discover_markets() returned: {new_count}", flush=True)
                 except asyncio.TimeoutError:
