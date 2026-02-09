@@ -471,7 +471,7 @@ class UnifiedCollectionService:
             if not rows:
                 print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] TIER1: No markets with volume_24h > 0, using recency fallback", flush=True)
                 query_fallback = text("""
-                    SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id
+                    SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id, m.updated_at
                     FROM markets m
                     JOIN outcomes o ON o.market_id = m.id
                     WHERE m.status = 'open'
@@ -517,7 +517,7 @@ class UnifiedCollectionService:
             # If no results with volume, fall back to most recently updated markets
             if not rows:
                 query_fallback = text("""
-                    SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id
+                    SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id, m.updated_at
                     FROM markets m
                     JOIN outcomes o ON o.market_id = m.id
                     WHERE m.status = 'open'
