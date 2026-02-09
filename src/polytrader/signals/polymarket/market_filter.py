@@ -118,6 +118,13 @@ class MarketFilter:
             repo = MarketRepository(session)
             db_markets = repo.list_open(category=category, limit=limit * 2)  # Fetch more for filtering
 
+            logger.info(
+                "markets_from_database",
+                count=len(db_markets),
+                category=category,
+                limit_requested=limit * 2
+            )
+
             filtered_markets = []
             efficiency_scores = {}  # Track efficiency scores for logging
 
@@ -126,7 +133,7 @@ class MarketFilter:
                 market = self._db_to_domain(db_market)
 
                 # Apply basic filters first
-                if not self._passes_filters(
+                passes = self._passes_filters(
                     market,
                     min_volume_24h=min_volume_24h,
                     min_liquidity=min_liquidity,
@@ -135,7 +142,16 @@ class MarketFilter:
                     min_price_spread=min_price_spread,
                     min_liquidity_tier=min_liquidity_tier,
                     filter_illiquid=filter_illiquid,
-                ):
+                )
+
+                if not passes:
+                    logger.debug(
+                        "market_filtered_out",
+                        market_id=market.id[:16],
+                        liquidity=float(market.liquidity) if market.liquidity else 0,
+                        status=market.status.value if market.status else None,
+                        time_to_close_hours=market.time_until_close() / 3600 if market.time_until_close() else None
+                    )
                     continue
 
                 # Apply efficiency filters if enabled
