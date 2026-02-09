@@ -1013,7 +1013,7 @@ class UnifiedCollectionService:
 
                 # Discover new markets (returns count of new markets found)
                 # discover_markets is sync; run in thread to avoid blocking and "await int" error
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: Calling discover_markets()...", flush=True)
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: Calling discover_markets() with incremental=True, limit=500, max_markets=None", flush=True)
 
                 try:
                     # Full discovery mode: Discover ALL markets using pagination
