@@ -1021,7 +1021,7 @@ class UnifiedCollectionService:
                         asyncio.to_thread(
                             discovery.discover_markets,
                             status="open",  # Focus on open markets
-                            incremental=True,  # Skip existing markets
+                            incremental=False,  # TEMP: Disabled to skip hanging query until pagination deploys
                         ),
                         timeout=120.0  # 2 minutes max
                     )
