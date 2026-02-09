@@ -212,9 +212,12 @@ class MarketDiscoveryService:
         """
         # DEBUG: Print immediately on method entry
         from datetime import datetime as dt
+        import sys
+        import traceback
         print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Method entered!", flush=True)
 
-        logger.info(
+        try:
+            logger.info(
             "market_discovery_started",
             status=status,
             category=category,
@@ -226,7 +229,12 @@ class MarketDiscoveryService:
             prioritize_missing_condition_id=prioritize_missing_condition_id,
         )
         print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Logged market_discovery_started", flush=True)
+        print("=" * 80, flush=True)
+        print("DISCOVER_MARKETS: *** LINE 230 REACHED ***", flush=True)
+        print("=" * 80, flush=True)
+        sys.stdout.flush()
 
+        print("DISCOVER_MARKETS: About to enter try block (line 230)", flush=True)
         print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Entering try block", flush=True)
         try:
             # Smart prioritization: identify date ranges and markets needing condition_id
