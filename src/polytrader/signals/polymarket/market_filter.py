@@ -310,8 +310,10 @@ class MarketFilter:
             if max_time_to_close_hours and hours_to_close > max_time_to_close_hours:
                 return False
 
-            if min_time_to_close_hours and hours_to_close < min_time_to_close_hours:
-                return False
+            # TEMPORARILY REMOVED: Allow negative time_to_close (recently closed markets awaiting resolution)
+            # Markets marked "open" in database but past end_date can still be valid trading opportunities
+            # if min_time_to_close_hours and hours_to_close < min_time_to_close_hours:
+            #     return False
 
         # Price spread filter (requires outcome data)
         if min_price_spread is not None:
