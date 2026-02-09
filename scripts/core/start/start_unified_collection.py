@@ -448,6 +448,11 @@ class UnifiedCollectionService:
         limit = self.tiered_orderbook_config.tier1_limit
 
         with self.database.session() as session:
+            # Debug: Check if we have any markets at all
+            total_markets = session.execute(text("SELECT COUNT(*) FROM markets WHERE status = 'open'")).scalar()
+            total_outcomes = session.execute(text("SELECT COUNT(*) FROM outcomes WHERE clob_token_id IS NOT NULL")).scalar()
+            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] TIER1 Debug: {total_markets} open markets, {total_outcomes} outcomes with clob_token_id", flush=True)
+
             query = text("""
                 SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id, m.volume_24h
                 FROM markets m
@@ -890,20 +895,36 @@ class UnifiedCollectionService:
         )
 
         # Main collection loop
+        loop_count = 0
         while self.running and self.collector_status["orderbook"] == CollectorStatus.RUNNING:
+            loop_count += 1
             now = datetime.utcnow()
 
+            # Debug: Print loop iteration every 30 seconds
+            if loop_count % 3 == 1:
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook loop iteration {loop_count}", flush=True)
+
             # Tier 1: Top liquidity markets (collect frequently)
-            if self._should_run_tier("tier1", now, self.tiered_orderbook_config.tier1_interval_seconds):
+            should_run_tier1 = self._should_run_tier("tier1", now, self.tiered_orderbook_config.tier1_interval_seconds)
+            if loop_count == 1:
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Tier1 should_run: {should_run_tier1} (interval: {self.tiered_orderbook_config.tier1_interval_seconds}s)", flush=True)
+            if should_run_tier1:
                 await self._collect_tier("tier1", self._get_tier1_markets, ingestion)
 
             # Tier 2: Medium liquidity markets (collect less frequently)
-            if self._should_run_tier("tier2", now, self.tiered_orderbook_config.tier2_interval_seconds):
+            should_run_tier2 = self._should_run_tier("tier2", now, self.tiered_orderbook_config.tier2_interval_seconds)
+            if loop_count == 1:
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Tier2 should_run: {should_run_tier2} (interval: {self.tiered_orderbook_config.tier2_interval_seconds}s)", flush=True)
+            if should_run_tier2:
                 await self._collect_tier("tier2", self._get_tier2_markets, ingestion)
 
             # Tier 3: Signal-generating markets (collect to support active trades)
-            if self.tiered_orderbook_config.tier3_enabled and self._should_run_tier("tier3", now, self.tiered_orderbook_config.tier3_interval_seconds):
-                await self._collect_tier("tier3", self._get_tier3_markets, ingestion)
+            if self.tiered_orderbook_config.tier3_enabled:
+                should_run_tier3 = self._should_run_tier("tier3", now, self.tiered_orderbook_config.tier3_interval_seconds)
+                if loop_count == 1:
+                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Tier3 should_run: {should_run_tier3} (interval: {self.tiered_orderbook_config.tier3_interval_seconds}s)", flush=True)
+                if should_run_tier3:
+                    await self._collect_tier("tier3", self._get_tier3_markets, ingestion)
 
             # Sleep before next check (short interval to ensure timely tier execution)
             await asyncio.sleep(10)
@@ -925,10 +946,13 @@ class UnifiedCollectionService:
         """Collect orderbook snapshots for a specific tier."""
         try:
             # Get markets for this tier
+            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] {tier_name.upper()}: Querying for markets...", flush=True)
             market_outcomes = get_markets_func()
+            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] {tier_name.upper()}: Query returned {len(market_outcomes)} markets", flush=True)
 
             if not market_outcomes:
                 logger.debug(f"{tier_name}_no_markets")
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] {tier_name.upper()}: No markets found, skipping collection", flush=True)
                 self.tier_last_run[tier_name] = datetime.utcnow()
                 return
 
