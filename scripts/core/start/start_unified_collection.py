@@ -1010,15 +1010,17 @@ class UnifiedCollectionService:
             try:
                 print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: ENTERED LOOP - starting discovery cycle", flush=True)
                 logger.info("market_discovery_starting")
-                
+
                 # Discover new markets (returns count of new markets found)
                 # discover_markets is sync; run in thread to avoid blocking and "await int" error
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: Calling discover_markets()...", flush=True)
                 new_count = await asyncio.to_thread(
                     discovery.discover_markets,
                     status="open",  # Focus on open markets
                     incremental=True,  # Skip existing markets
                 )
-                
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: discover_markets() returned: {new_count}", flush=True)
+
                 self.collector_stats["market_discovery"].data_points_collected += 1
                 
                 logger.info(
