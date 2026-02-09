@@ -453,7 +453,8 @@ class UnifiedCollectionService:
             total_outcomes = session.execute(text("SELECT COUNT(*) FROM outcomes WHERE clob_token_id IS NOT NULL")).scalar()
             print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] TIER1 Debug: {total_markets} open markets, {total_outcomes} outcomes with clob_token_id", flush=True)
 
-            query = text("""
+            # Try volume-based query first, fall back to recency if no volume data
+            query_with_volume = text("""
                 SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id, m.volume_24h
                 FROM markets m
                 JOIN outcomes o ON o.market_id = m.id
@@ -463,8 +464,25 @@ class UnifiedCollectionService:
                 ORDER BY m.volume_24h DESC
                 LIMIT :limit
             """)
-            result = session.execute(query, {"limit": limit})
-            for row in result:
+            result = session.execute(query_with_volume, {"limit": limit})
+            rows = result.fetchall()
+
+            # If no results with volume, fall back to most recently updated markets
+            if not rows:
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] TIER1: No markets with volume_24h > 0, using recency fallback", flush=True)
+                query_fallback = text("""
+                    SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id
+                    FROM markets m
+                    JOIN outcomes o ON o.market_id = m.id
+                    WHERE m.status = 'open'
+                    AND o.clob_token_id IS NOT NULL
+                    ORDER BY m.updated_at DESC
+                    LIMIT :limit
+                """)
+                result = session.execute(query_fallback, {"limit": limit})
+                rows = result.fetchall()
+
+            for row in rows:
                 market_outcomes.append((row.id, row.outcome_id, str(row.clob_token_id)))
 
         return market_outcomes
@@ -482,7 +500,8 @@ class UnifiedCollectionService:
         limit = self.tiered_orderbook_config.tier2_limit
 
         with self.database.session() as session:
-            query = text("""
+            # Try volume-based query first, fall back to recency if no volume data
+            query_with_volume = text("""
                 SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id, m.volume_24h
                 FROM markets m
                 JOIN outcomes o ON o.market_id = m.id
@@ -492,8 +511,24 @@ class UnifiedCollectionService:
                 ORDER BY m.volume_24h DESC
                 LIMIT :limit OFFSET :offset
             """)
-            result = session.execute(query, {"limit": limit, "offset": offset})
-            for row in result:
+            result = session.execute(query_with_volume, {"limit": limit, "offset": offset})
+            rows = result.fetchall()
+
+            # If no results with volume, fall back to most recently updated markets
+            if not rows:
+                query_fallback = text("""
+                    SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id
+                    FROM markets m
+                    JOIN outcomes o ON o.market_id = m.id
+                    WHERE m.status = 'open'
+                    AND o.clob_token_id IS NOT NULL
+                    ORDER BY m.updated_at DESC
+                    LIMIT :limit OFFSET :offset
+                """)
+                result = session.execute(query_fallback, {"limit": limit, "offset": offset})
+                rows = result.fetchall()
+
+            for row in rows:
                 market_outcomes.append((row.id, row.outcome_id, str(row.clob_token_id)))
 
         return market_outcomes
