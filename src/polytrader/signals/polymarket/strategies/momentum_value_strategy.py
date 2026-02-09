@@ -58,7 +58,7 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         min_edge_threshold: float = 0.05,
         min_confidence: float = 0.65,
         min_liquidity: Decimal = Decimal("1000"),
-        lookback_period: int = 15,  # Reduced from 20 to allow more markets
+        lookback_period: int = 5,  # Reduced for sparse data (zero-trade periods)
     ):
         """Initialize momentum value strategy.
         

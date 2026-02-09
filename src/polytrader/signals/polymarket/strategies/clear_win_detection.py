@@ -475,7 +475,7 @@ class ClearWinDetection(BaseStrategy):
         # and edge percentage
         margin_factor = 1.0 - (margin / self.max_margin)  # 0 to 1, higher is better
         edge_factor = min(1.0, abs(edge_calc.edge_percentage) / 20.0)  # Scale edge
-        signal_strength = (margin_factor * 0.5 + edge_factor * 0.5)
+        signal_strength = max(0.0, margin_factor * 0.5 + edge_factor * 0.5)  # Clamp to [0, 1]
         confidence = min(1.0, signal_strength)
         
         # Apply calibration-based confidence multiplier if in optimal window
@@ -506,7 +506,7 @@ class ClearWinDetection(BaseStrategy):
         
         # Add calibration info if available
         if self.use_calibration and self.calibrator is not None:
-            signal_metadata["calibration_used"] = True
+            signal_metadata["calibration_used"] = "true"  # Convert boolean to string
             signal_metadata["category"] = market_category or "general"
             if time_to_close_hours is not None:
                 signal_metadata["time_to_close_hours"] = str(time_to_close_hours)

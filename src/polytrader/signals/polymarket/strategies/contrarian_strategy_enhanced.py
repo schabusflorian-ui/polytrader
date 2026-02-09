@@ -221,7 +221,7 @@ class ContrarianStrategyEnhanced(BaseStrategy):
         # RSI confirmation
         rsi_confirms = True
         rsi = None
-        if self.require_rsi_confirmation and market_data.ohlcv:
+        if self.require_rsi_confirmation and market_data.ohlcv is not None and len(market_data.ohlcv) > 0:
             rsi = self._calculate_rsi(market_data.ohlcv, self.rsi_period)
             if rsi is not None:
                 if signal_direction == SignalDirection.SHORT:
@@ -241,7 +241,7 @@ class ContrarianStrategyEnhanced(BaseStrategy):
         
         # Volume confirmation
         volume_boost = 1.0
-        if self.require_volume_confirmation and market_data.ohlcv:
+        if self.require_volume_confirmation and market_data.ohlcv is not None and len(market_data.ohlcv) > 0:
             volume_boost = self._calculate_volume_boost(market_data.ohlcv)
             if volume_boost < 0.8:
                 # Insufficient volume
@@ -280,15 +280,12 @@ class ContrarianStrategyEnhanced(BaseStrategy):
         
         # Create signal
         signal = Signal(
-            signal_id=str(uuid.uuid4()),
-            strategy_name=self.name,
             market_id=market.id,
             outcome_id=market_data.all_outcomes[0].id if market_data.all_outcomes else market.id,
             direction=signal_direction,
-            confidence=final_confidence,
-            entry_price=Decimal(str(current_price)),
-            created_at=datetime.utcnow(),
-            expires_at=datetime.utcnow() + timedelta(hours=4),
+            strength=final_confidence,  # Use confidence as strength
+            source=self.name,
+            timestamp=datetime.utcnow(),
             metadata={
                 "current_price": str(current_price),
                 "is_extreme_high": str(is_extreme_high),
@@ -303,6 +300,8 @@ class ContrarianStrategyEnhanced(BaseStrategy):
                 "priority": str(round(priority, 4)),
                 "regime": regime_str,
                 "edge_estimate_for_sizing": str(round(edge_estimate, 4)),
+                "confidence": str(final_confidence),  # Store original confidence in metadata
+                "entry_price": str(current_price),
             }
         )
         

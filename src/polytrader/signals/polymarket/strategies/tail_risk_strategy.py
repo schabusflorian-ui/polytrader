@@ -347,7 +347,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
                     strength = min(self.strength_cap, strength * self.strength_vol_bump)
 
             # Use outcome.id for signal (critical). Pass market end_date for resolution-aware time exit.
-            end_date_iso = end_dt.isoformat() if end_dt and hasattr(end_dt, "isoformat") else None
+            end_date_iso = end_dt.isoformat() if end_dt and hasattr(end_dt, "isoformat") else "unknown"
             signal = Signal(
                 market_id=market.id,
                 outcome_id=tail_outcome.id,
