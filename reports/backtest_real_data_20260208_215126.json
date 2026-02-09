@@ -1,0 +1,54 @@
+{
+  "config": {
+    "num_markets": 10,
+    "start_date": "2026-01-10T00:00:00",
+    "end_date": "2026-01-20T00:00:00",
+    "initial_capital": "10000",
+    "strategies": [
+      "value_based_market_selection",
+      "clear_win_detection",
+      "momentum_value_strategy",
+      "mean_reversion_value_strategy",
+      "contrarian_enhanced",
+      "tail_risk_optionality"
+    ],
+    "timeframe": "1h",
+    "slippage_bps": 20,
+    "fee_rate": "0.025"
+  },
+  "performance": {
+    "total_return_pct": 0.0,
+    "sharpe_ratio": 0.0,
+    "max_drawdown_pct": 0.0,
+    "win_rate": 0.0,
+    "total_trades": 0,
+    "profit_factor": null
+  },
+  "runtime": {
+    "prefetch_seconds": 0.263282,
+    "backtest_seconds": 0.281161,
+    "total_seconds": 0.544443
+  },
+  "signal_funnel": {
+    "timestamps_visited": 11,
+    "markets_evaluated": 110,
+    "markets_with_data": 110,
+    "raw_signals": 0,
+    "after_aggregation": 0,
+    "skipped_existing_position": 0,
+    "orders_created": 0,
+    "fills_executed": 0,
+    "fills_failed_no_trade": 0,
+    "fills_partial": 0,
+    "orders_zero_after_rounding": 0,
+    "entry_price_defaulted": 0,
+    "exits_stop_loss": 0,
+    "exits_take_profit": 0,
+    "exits_end_of_backtest": 0,
+    "proxy_orderbook_activations": 0,
+    "min_confidence_used": 0.5,
+    "rejection_reasons": {},
+    "biggest_drop": "signal_generation"
+  },
+  "trades": []
+}

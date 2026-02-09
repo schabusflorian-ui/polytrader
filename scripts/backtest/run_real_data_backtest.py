@@ -118,13 +118,32 @@ def main():
     # Step 4: Load specific markets directly (skip slow load_markets query)
     print(f"\n3. Loading specific markets...")
     from polytrader.data.storage.repositories.market_repository import MarketRepository
-    market_repo = MarketRepository(db)
+    from polytrader.core.models_polymarket import Market
 
-    markets = []
-    for market_id in market_ids:
-        market = market_repo.get_by_id(market_id)
-        if market:
-            markets.append(market)
+    with db.session() as session:
+        market_repo = MarketRepository(session)
+
+        markets = []
+        for market_id in market_ids:
+            db_market = market_repo.get(market_id)
+            if db_market:
+                market = Market(
+                    id=db_market.id,
+                    slug=db_market.slug,
+                    question=db_market.question,
+                    description=db_market.description,
+                    category=db_market.category,
+                    status=db_market.status,
+                    market_type=db_market.market_type,
+                    start_date=db_market.start_date,
+                    end_date=db_market.end_date,
+                    resolution_date=db_market.resolution_date,
+                    resolved_outcome_id=db_market.resolved_outcome_id,
+                    volume_total=db_market.volume_total,
+                    volume_24h=db_market.volume_24h,
+                    liquidity=db_market.liquidity,
+                )
+                markets.append(market)
 
     print(f"   Loaded {len(markets)}/{len(market_ids)} markets")
 
