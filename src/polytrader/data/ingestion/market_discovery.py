@@ -216,8 +216,7 @@ class MarketDiscoveryService:
         import traceback
         print(f"[{dt.utcnow().strftime('%H:%M:%S')}] DISCOVER_MARKETS: Method entered!", flush=True)
 
-        try:
-            logger.info(
+        logger.info(
             "market_discovery_started",
             status=status,
             category=category,
