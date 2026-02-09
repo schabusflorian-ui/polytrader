@@ -1016,21 +1016,22 @@ class UnifiedCollectionService:
                 print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: Calling discover_markets()...", flush=True)
 
                 try:
-                    # Increased timeout since Gamma API is slow (60s per 500 markets)
+                    # Full discovery mode: Discover ALL markets using pagination
+                    # Gamma API is slow (~60s per 500 markets), so allow 5 minutes for full discovery
                     new_count = await asyncio.wait_for(
                         asyncio.to_thread(
                             discovery.discover_markets,
                             status="open",  # Focus on open markets
-                            incremental=False,  # TEMP: Disabled to skip hanging query until pagination deploys
+                            incremental=True,  # Use pagination to efficiently skip existing markets
                             limit=500,  # Fetch 500 markets per API call
-                            max_markets=500,  # Stop after 500 markets (1 API call, ~60s)
+                            max_markets=None,  # No limit - discover ALL markets
                         ),
-                        timeout=90.0  # 90 seconds max (buffer for 1 API call)
+                        timeout=300.0  # 5 minutes max (allows ~5 API calls = 2,500 markets)
                     )
                     print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: discover_markets() returned: {new_count}", flush=True)
                 except asyncio.TimeoutError:
-                    logger.error("market_discovery_timeout", timeout_seconds=120)
-                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: TIMEOUT after 120s - skipping this cycle", flush=True)
+                    logger.error("market_discovery_timeout", timeout_seconds=300)
+                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: TIMEOUT after 300s - skipping this cycle", flush=True)
                     new_count = 0
 
                 self.collector_stats["market_discovery"].data_points_collected += 1
