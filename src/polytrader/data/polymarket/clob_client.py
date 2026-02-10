@@ -41,7 +41,19 @@ class CLOBClient:
         self.base_url = base_url or self.BASE_URL
         self.timeout = timeout
         self.settings = get_settings()
-        self.client = httpx.Client(timeout=timeout)
+
+        # Configure connection pooling for optimal performance
+        limits = httpx.Limits(
+            max_connections=100,           # Total TCP connections
+            max_keepalive_connections=20,  # Persistent keep-alive connections
+            keepalive_expiry=60.0           # Keep-alive TTL in seconds
+        )
+
+        self.client = httpx.Client(
+            timeout=timeout,
+            limits=limits,
+            http2=True  # Enable HTTP/2 if supported by server
+        )
         self.cache = get_cache()
         self.rate_limiter = TokenBucketRateLimiter(
             rate=15.0,  # 15 requests per second (more permissive than Gamma)
