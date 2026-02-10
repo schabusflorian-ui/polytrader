@@ -37,3 +37,19 @@ startCommand = "python scripts/backtest/run_q4_2024_backtest.py"
 [services.resources]
 memory = 8192  # 8GB RAM (Pro plan required)
 cpu = 4        # 4 vCPUs
+
+# Data Upload Service Configuration
+# One-time service to upload Q4 2024 historical data to Railway database
+
+[[services]]
+name = "data-upload"
+source = "."
+
+[services.build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "NEVER"  # One-time upload, don't restart
+startCommand = "python scripts/railway/upload_q4_2024_data.py"
