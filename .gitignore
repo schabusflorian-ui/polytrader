@@ -72,6 +72,7 @@ logs/
 # Data files (large datasets)
 data/raw/
 data/processed/
+data_exports/
 *.csv
 *.parquet
 *.h5
