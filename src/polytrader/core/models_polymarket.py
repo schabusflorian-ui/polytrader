@@ -64,6 +64,7 @@ class Market(BaseModel):
     condition_id: Optional[str] = Field(None, description="Ethereum condition ID for OHLCV matching")
     created_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Creation time (UTC)")
     updated_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Last update time (UTC)")
+    outcomes: Optional[list["Outcome"]] = Field(None, description="Market outcomes (YES/NO or options)")
 
     def is_open(self) -> bool:
         """Check if market is currently open.
@@ -309,5 +310,9 @@ class UserPosition(BaseModel):
         if self.initial_value == 0:
             return Decimal("0")
         return self.cash_pnl / self.initial_value
-    
+
     model_config = ConfigDict(frozen=False)
+
+
+# Rebuild Market model to resolve forward reference to Outcome (defined below Market)
+Market.model_rebuild()
