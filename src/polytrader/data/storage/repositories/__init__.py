@@ -38,6 +38,7 @@ from polytrader.data.storage.repositories.uma_repository import (
     UMAVoterRepository,
     ResolutionRiskRepository,
 )
+from polytrader.data.storage.repositories.factor_repository import FactorRepository
 
 __all__ = [
     # Market/Outcome
@@ -69,4 +70,6 @@ __all__ = [
     "ResolutionRiskRepository",
     # Backtesting
     "BacktestResultRepository",
+    # Factors
+    "FactorRepository",
 ]

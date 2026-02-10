@@ -591,140 +591,197 @@ class MarketFilter:
         markets: list["Market"],
         min_score: float = 50.0,
         top_n: Optional[int] = None,
+        reference_time: Optional[datetime] = None,
     ) -> list[tuple["Market", float]]:
-        """
-        Filter and rank markets by composite factor score.
+        """Filter markets by pre-computed composite factor scores.
+
+        Uses pre-computed factors from Factor Calculation Service when available.
+        Falls back to on-demand calculation only if pre-computed data is missing or stale.
 
         Args:
             markets: Markets to filter
-            min_score: Minimum composite score threshold (0-100)
-            top_n: If set, return only top N markets by score
+            min_score: Minimum composite score (0-100)
+            top_n: Optional limit to top N markets
+            reference_time: For backtesting - get factors as of this time
 
         Returns:
-            List of (market, score) tuples, sorted by score (highest first)
+            List of (market, score) tuples sorted by score descending
         """
-        from polytrader.analytics.factor_service import FactorService
-        from polytrader.analytics.factors import FactorCalculator
+        from polytrader.data.storage.repositories import FactorRepository
 
         logger.info(
             "factor_score_filtering_started",
             market_count=len(markets),
             min_score=min_score,
-            top_n=top_n
+            top_n=top_n,
+            backtest_mode=reference_time is not None,
         )
 
         market_scores = []
+        precomputed_count = 0
+        fallback_count = 0
 
-        # Create FactorService (handles async->sync conversion, caching, errors)
-        factor_service = FactorService(
-            database=self.database,
-            enable_caching=True,  # Cache factor calculations
-            cache_ttl_minutes=60,  # 1 hour cache
-            include_phase2_factors=False,  # Basic factors only (faster: ~6 queries vs 20+)
-            # Phase 2 factors (smart money, whale activity, etc.) are too slow for filtering
-            # They require 15+ DB queries per market → 750+ queries for 50 markets
-            # Basic factors (liquidity, volume, momentum, volatility) sufficient for filtering
-        )
-
-        # Step 1: Load outcomes for all markets (in a session)
-        from polytrader.data.storage.repositories import OutcomeRepository
-        market_outcomes = {}  # Map market_id -> first_outcome_id
-
+        # Primary path: Query pre-computed factors (FAST - O(1) per market)
         with self.database.session() as session:
-            outcome_repo = OutcomeRepository(session)
+            factor_repo = FactorRepository(session)
 
             for market in markets:
-                # Load outcomes if not available (domain model doesn't include them by default)
                 try:
-                    has_outcomes = hasattr(market, 'outcomes') and market.outcomes and len(market.outcomes) > 0
-                except AttributeError:
-                    has_outcomes = False
+                    # Try to get pre-computed factor score
+                    if reference_time is not None:
+                        # Backtest mode: Point-in-time lookup
+                        factor_score = factor_repo.get_market_factors_at_time(
+                            market_id=market.id,
+                            reference_time=reference_time,
+                            max_lookback_hours=24.0,
+                        )
+                    else:
+                        # Live mode: Latest fresh factors (< 2 hours old)
+                        factor_score = factor_repo.get_latest_market_factors(
+                            market_id=market.id,
+                            max_age_hours=2.0,
+                        )
 
-                if not has_outcomes:
-                    # Load outcomes from database
-                    db_outcomes = outcome_repo.get_by_market(market.id)
-                    if db_outcomes and len(db_outcomes) > 0:
-                        market_outcomes[market.id] = db_outcomes[0].id
-                else:
-                    # Use first outcome from loaded relationship
-                    market_outcomes[market.id] = market.outcomes[0].id
+                    if factor_score is not None:
+                        # Use pre-computed score
+                        score = float(factor_score.composite_score) if factor_score.composite_score else 50.0
+                        market_scores.append((market, score))
+                        precomputed_count += 1
 
-        # Step 2: Calculate factors for each market (OUTSIDE session to avoid conflicts)
-        for market in markets:
-            try:
-                # Check if we found outcomes for this market
-                if market.id not in market_outcomes:
-                    logger.debug(
-                        "market_skipped_no_outcomes",
-                        market_id=market.id,
-                    )
-                    market_scores.append((market, 50.0))  # Neutral score
-                    continue
+                        age_minutes = (datetime.utcnow() - factor_score.score_date).total_seconds() / 60
+                        logger.debug(
+                            "using_precomputed_factors",
+                            market_id=market.id,
+                            score=score,
+                            age_minutes=age_minutes,
+                        )
+                    else:
+                        # Fallback: Compute on-demand with basic factors only
+                        logger.debug(
+                            "precomputed_factors_unavailable",
+                            market_id=market.id,
+                            reason="missing_or_stale",
+                        )
 
-                outcome_id = market_outcomes[market.id]
+                        # Compute basic factors (fast - no Phase 2 factors)
+                        score = self._compute_basic_factor_score(market)
+                        market_scores.append((market, score))
+                        fallback_count += 1
 
-                # Calculate factors using FactorService (handles async, caching, errors)
-                # This creates its own async session - no conflict now
-                factors = factor_service.get_factors_sync(
-                    market=market,
-                    outcome_id=outcome_id,
-                    reference_date=None,  # Use current time
-                )
-
-                # Handle factor calculation failure gracefully
-                if factors is None:
-                    logger.debug(
-                        "market_factor_calculation_failed",
-                        market_id=market.id,
-                    )
-                    market_scores.append((market, 50.0))  # Neutral score on failure
-                    continue
-
-                # Calculate composite score (FactorService has no composite method, use FactorCalculator)
-                # Need a session for this - create a new one
-                with self.database.session() as session:
-                    temp_calc = FactorCalculator(session)
-                    score = temp_calc.calculate_composite_score(
-                        factors,
-                        category=market.category
-                    )
-
-                market_scores.append((market, score))
-
-                logger.debug(
-                    "market_factor_score",
-                    market_id=market.id,
-                    outcome_id=outcome_id,  # Track which outcome was used
-                    category=market.category,
-                    score=score
-                )
-
-            except Exception as e:
+                except Exception as e:
                     logger.warning(
-                        "factor_calculation_failed",
+                        "factor_score_retrieval_failed",
                         market_id=market.id,
-                        error=str(e)
+                        error=str(e),
                     )
                     # Assign neutral score on error
                     market_scores.append((market, 50.0))
-        
+                    fallback_count += 1
+
         # Filter by minimum score
         filtered = [(m, s) for m, s in market_scores if s >= min_score]
-        
-        # Sort by score (descending)
+
+        # Sort by score descending
         filtered.sort(key=lambda x: x[1], reverse=True)
-        
-        # Take top N if specified
+
+        # Limit to top N if specified
         if top_n and len(filtered) > top_n:
             filtered = filtered[:top_n]
-        
+
+        # Calculate average score for logging
+        avg_score = sum(s for _, s in market_scores) / len(market_scores) if market_scores else 0
+
         logger.info(
             "factor_score_filtering_completed",
             original_count=len(markets),
             filtered_count=len(filtered),
-            avg_score=sum(s for _, s in filtered) / len(filtered) if filtered else 0,
+            avg_score=avg_score,
             min_score_used=min_score,
-            top_n=top_n
+            top_n=top_n,
+            precomputed_count=precomputed_count,
+            fallback_count=fallback_count,
         )
-        
+
+        if len(filtered) == 0:
+            logger.warning(
+                "no_markets_passed_factor_filter",
+                original_count=len(markets),
+                min_score=min_score,
+            )
+
         return filtered
+
+    def _compute_basic_factor_score(self, market: "Market") -> float:
+        """Compute basic factor score on-demand when pre-computed unavailable.
+
+        Uses simplified calculation with only basic factors (no Phase 2).
+        This is a fallback mechanism - pre-computed factors should be used
+        in normal operation.
+
+        Args:
+            market: Market to score
+
+        Returns:
+            Composite score 0-100
+        """
+        try:
+            # Load outcomes if needed
+            from polytrader.data.storage.repositories import OutcomeRepository
+
+            with self.database.session() as session:
+                outcome_repo = OutcomeRepository(session)
+                db_outcomes = outcome_repo.get_by_market(market.id)
+
+                if not db_outcomes or len(db_outcomes) == 0:
+                    return 50.0  # Neutral score
+
+                outcome_id = db_outcomes[0].id
+
+            # Use FactorService with Phase 2 disabled (fast)
+            from polytrader.analytics.factor_service import FactorService
+
+            factor_service = FactorService(
+                database=self.database,
+                enable_caching=True,
+                cache_ttl_minutes=60,
+                include_phase2_factors=False,  # Basic factors only
+            )
+
+            factors = factor_service.get_factors_sync(
+                market=market,
+                outcome_id=outcome_id,
+                reference_date=None,
+            )
+
+            if factors is None:
+                return 50.0
+
+            # Simple composite from basic factors
+            # Weights based on factor_analysis.yaml global config
+            score = (
+                (factors.momentum_factor or 0) * 0.635 +
+                (factors.liquidity_factor or 0) * 0.220 +
+                (factors.volume_factor or 0) * 0.145
+            ) * 100
+
+            # Clamp to 0-100
+            score = max(0.0, min(100.0, score))
+
+            logger.debug(
+                "computed_basic_factor_score",
+                market_id=market.id,
+                score=score,
+                momentum=factors.momentum_factor,
+                liquidity=factors.liquidity_factor,
+                volume=factors.volume_factor,
+            )
+
+            return score
+
+        except Exception as e:
+            logger.warning(
+                "basic_factor_computation_failed",
+                market_id=market.id,
+                error=str(e),
+            )
+            return 50.0  # Neutral score on error

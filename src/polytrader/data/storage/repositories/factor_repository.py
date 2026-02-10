@@ -105,6 +105,72 @@ class FactorRepository:
         
         return query.first()
 
+    def get_latest_market_factors(
+        self,
+        market_id: str,
+        max_age_hours: float = 2.0,
+    ) -> Optional[MarketFactorScoreModel]:
+        """Get most recent factor scores for a market if fresh.
+
+        Used by market filter to retrieve pre-computed factors instead of
+        calculating on-demand. Ensures factors are recent enough for trading.
+
+        Args:
+            market_id: Market ID to query
+            max_age_hours: Maximum age in hours (default 2.0)
+
+        Returns:
+            MarketFactorScoreModel if found and fresh, else None
+        """
+        from datetime import timedelta
+
+        cutoff = datetime.utcnow() - timedelta(hours=max_age_hours)
+
+        return (
+            self.session.query(MarketFactorScoreModel)
+            .filter(
+                MarketFactorScoreModel.market_id == market_id,
+                MarketFactorScoreModel.score_date >= cutoff
+            )
+            .order_by(desc(MarketFactorScoreModel.score_date))
+            .first()
+        )
+
+    def get_market_factors_at_time(
+        self,
+        market_id: str,
+        reference_time: datetime,
+        max_lookback_hours: float = 24.0,
+    ) -> Optional[MarketFactorScoreModel]:
+        """Get factor scores as of a specific point in time.
+
+        Used for backtesting to retrieve historical factor scores at a specific
+        timestamp. Returns the most recent factor score available at or before
+        the reference_time.
+
+        Args:
+            market_id: Market ID
+            reference_time: Point-in-time timestamp
+            max_lookback_hours: Maximum age to look back (default 24h)
+
+        Returns:
+            MarketFactorScoreModel if found within lookback window, else None
+        """
+        from datetime import timedelta
+
+        cutoff = reference_time - timedelta(hours=max_lookback_hours)
+
+        return (
+            self.session.query(MarketFactorScoreModel)
+            .filter(
+                MarketFactorScoreModel.market_id == market_id,
+                MarketFactorScoreModel.score_date <= reference_time,
+                MarketFactorScoreModel.score_date >= cutoff,
+            )
+            .order_by(desc(MarketFactorScoreModel.score_date))
+            .first()
+        )
+
     def get_top_composite_scores(
         self,
         score_date: Optional[datetime] = None,
