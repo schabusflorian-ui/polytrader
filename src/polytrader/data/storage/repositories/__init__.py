@@ -39,6 +39,7 @@ from polytrader.data.storage.repositories.uma_repository import (
     ResolutionRiskRepository,
 )
 from polytrader.data.storage.repositories.factor_repository import FactorRepository
+from polytrader.data.storage.repositories.system_state_repository import SystemStateRepository
 
 __all__ = [
     # Market/Outcome
@@ -64,6 +65,8 @@ __all__ = [
     "AccountTransactionRepository",
     # Risk
     "RiskControlRepository",
+    # System
+    "SystemStateRepository",
     # UMA Resolution
     "UMADisputeRepository",
     "UMAVoterRepository",

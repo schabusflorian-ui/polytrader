@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from polytrader.core.exceptions import ConfigurationError
@@ -87,17 +87,18 @@ class Settings(BaseSettings):
     )
 
     # Broker API Configuration
-    broker_api_key: str = Field(
-        default="",
-        description="Broker API key",
+    # Using SecretStr to prevent accidental logging of secrets
+    broker_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        description="Broker API key (auto-redacted in logs)",
     )
-    broker_api_secret: str = Field(
-        default="",
-        description="Broker API secret",
+    broker_api_secret: SecretStr = Field(
+        default=SecretStr(""),
+        description="Broker API secret (auto-redacted in logs)",
     )
-    broker_api_passphrase: str = Field(
-        default="",
-        description="Broker API passphrase (if required by broker)",
+    broker_api_passphrase: SecretStr = Field(
+        default=SecretStr(""),
+        description="Broker API passphrase (auto-redacted in logs)",
     )
     
     # Alternative Data Configuration
@@ -105,9 +106,9 @@ class Settings(BaseSettings):
         default=False,
         description="Enable news feed collection",
     )
-    news_api_key: Optional[str] = Field(
+    news_api_key: Optional[SecretStr] = Field(
         default=None,
-        description="NewsAPI.org API key",
+        description="NewsAPI.org API key (auto-redacted in logs)",
     )
     news_update_interval_minutes: int = Field(
         default=30,
@@ -118,13 +119,13 @@ class Settings(BaseSettings):
         default=False,
         description="Enable social sentiment collection",
     )
-    reddit_client_id: Optional[str] = Field(
+    reddit_client_id: Optional[SecretStr] = Field(
         default=None,
-        description="Reddit API client ID",
+        description="Reddit API client ID (auto-redacted in logs)",
     )
-    reddit_client_secret: Optional[str] = Field(
+    reddit_client_secret: Optional[SecretStr] = Field(
         default=None,
-        description="Reddit API client secret",
+        description="Reddit API client secret (auto-redacted in logs)",
     )
     reddit_subreddits: list[str] = Field(
         default=["polymarket", "politics"],
@@ -139,9 +140,9 @@ class Settings(BaseSettings):
         default=False,
         description="Enable cross-platform market data",
     )
-    kalshi_api_key: Optional[str] = Field(
+    kalshi_api_key: Optional[SecretStr] = Field(
         default=None,
-        description="Kalshi API key",
+        description="Kalshi API key (auto-redacted in logs)",
     )
     cross_platform_update_interval_minutes: int = Field(
         default=5,
@@ -171,9 +172,9 @@ class Settings(BaseSettings):
     )
 
     # Data Provider Configuration
-    data_provider_api_key: str = Field(
-        default="",
-        description="Data provider API key",
+    data_provider_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        description="Data provider API key (auto-redacted in logs)",
     )
     data_provider_api_url: str = Field(
         default="",
@@ -191,9 +192,13 @@ class Settings(BaseSettings):
     )
 
     # Risk Management Settings
-    max_position_size: Decimal = Field(
-        default=Decimal("100000"),
-        description="Maximum position size in base currency",
+    max_position_size_pct: Decimal = Field(
+        default=Decimal("0.25"),
+        description="Maximum position size as fraction of account equity (0.25 = 25%)",
+    )
+    max_position_size: Optional[Decimal] = Field(
+        default=None,
+        description="Optional absolute maximum position size in base currency (e.g., for regulatory caps)",
     )
     max_leverage: Decimal = Field(
         default=Decimal("1.0"),
@@ -314,9 +319,9 @@ class Settings(BaseSettings):
         default=0,
         description="Redis database number",
     )
-    redis_password: str = Field(
-        default="",
-        description="Redis password (if required)",
+    redis_password: SecretStr = Field(
+        default=SecretStr(""),
+        description="Redis password (auto-redacted in logs)",
     )
     # Legacy cache settings (for backward compatibility)
     data_cache_enabled: bool = Field(
@@ -629,9 +634,9 @@ class Settings(BaseSettings):
         default=True,
         description="Enable The Graph subgraph queries for on-chain data",
     )
-    subgraph_api_key: str = Field(
-        default="",
-        description="The Graph API key (get from https://thegraph.com/studio/apikeys/)",
+    subgraph_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        description="The Graph API key (auto-redacted in logs)",
     )
     subgraph_base_url: str = Field(
         default="https://gateway.thegraph.com/api",
@@ -674,9 +679,9 @@ class Settings(BaseSettings):
     )
     
     # Alchemy RPC Configuration (for real-time blockchain events)
-    alchemy_api_key: str = Field(
-        default="",
-        description="Alchemy API key for Polygon RPC and WebSocket",
+    alchemy_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        description="Alchemy API key for Polygon RPC and WebSocket (auto-redacted in logs)",
     )
     alchemy_polygon_https_url: str = Field(
         default="",
@@ -843,17 +848,17 @@ class Settings(BaseSettings):
         default=False,
         description="Enable Slack alert notifications",
     )
-    slack_webhook_url: str = Field(
-        default="",
-        description="Slack webhook URL for alert delivery",
+    slack_webhook_url: SecretStr = Field(
+        default=SecretStr(""),
+        description="Slack webhook URL for alert delivery (auto-redacted in logs)",
     )
     email_alerts_enabled: bool = Field(
         default=False,
         description="Enable email alert notifications",
     )
-    sendgrid_api_key: str = Field(
-        default="",
-        description="SendGrid API key for email delivery",
+    sendgrid_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        description="SendGrid API key for email delivery (auto-redacted in logs)",
     )
     alert_email_recipients: str = Field(
         default="",
@@ -863,9 +868,9 @@ class Settings(BaseSettings):
         default=False,
         description="Enable PagerDuty for critical alerts",
     )
-    pagerduty_integration_key: str = Field(
-        default="",
-        description="PagerDuty integration key",
+    pagerduty_integration_key: SecretStr = Field(
+        default=SecretStr(""),
+        description="PagerDuty integration key (auto-redacted in logs)",
     )
 
     @field_validator("risk_per_trade", "max_drawdown")
@@ -910,30 +915,51 @@ class Settings(BaseSettings):
             )
         return v
 
-    @field_validator("max_position_size")
+    @field_validator("max_position_size_pct")
     @classmethod
-    def validate_position_size(cls, v: Decimal) -> Decimal:
-        """Validate position size is positive.
+    def validate_position_size_pct(cls, v: Decimal) -> Decimal:
+        """Validate position size percentage is in valid range.
 
         Args:
-            v: Position size.
+            v: Position size percentage.
 
         Returns:
             Validated decimal.
 
         Raises:
+            ConfigurationError: If percentage not in (0, 1].
+        """
+        if v <= Decimal("0") or v > Decimal("1"):
+            raise ConfigurationError(
+                f"Max position size percentage must be in (0, 1], got {v}",
+                context={"field": "max_position_size_pct", "value": str(v)},
+            )
+        return v
+
+    @field_validator("max_position_size")
+    @classmethod
+    def validate_position_size(cls, v: Optional[Decimal]) -> Optional[Decimal]:
+        """Validate position size is positive if provided.
+
+        Args:
+            v: Position size (optional).
+
+        Returns:
+            Validated decimal or None.
+
+        Raises:
             ConfigurationError: If position size <= 0.
         """
-        if v <= Decimal("0"):
+        if v is not None and v <= Decimal("0"):
             raise ConfigurationError(
-                f"Max position size must be > 0, got {v}",
+                f"Max position size must be > 0 or None, got {v}",
                 context={"field": "max_position_size", "value": str(v)},
             )
         return v
 
     @field_validator("broker_api_key", "broker_api_secret")
     @classmethod
-    def validate_broker_credentials(cls, v: str, info) -> str:
+    def validate_broker_credentials(cls, v: SecretStr, info) -> SecretStr:
         """Validate broker credentials are provided when live trading is enabled.
 
         Note: This validation only runs if enable_live_trading is True.
@@ -997,11 +1023,11 @@ class Settings(BaseSettings):
         
         # Validate broker credentials if live trading is enabled
         if self.enable_live_trading and not self.paper_trading:
-            if not self.broker_api_key:
+            if not self.broker_api_key.get_secret_value():
                 raise ConfigurationError(
                     "broker_api_key is required when enable_live_trading=True and paper_trading=False",
                 )
-            if not self.broker_api_secret:
+            if not self.broker_api_secret.get_secret_value():
                 raise ConfigurationError(
                     "broker_api_secret is required when enable_live_trading=True and paper_trading=False",
                 )

@@ -636,7 +636,7 @@ class InsiderDetector:
                     :category_specialist_score,
                     :prenews_positioning_score,
                     :confidence,
-                    :signals::jsonb,
+                    CAST(:signals AS jsonb),
                     :flagged_for_review
                 )
             """)
@@ -787,7 +787,7 @@ class InsiderDetector:
                     :market_title,
                     :description,
                     :score,
-                    :evidence::jsonb
+                    CAST(:evidence AS jsonb)
                 )
             """)
             

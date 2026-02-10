@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import text
 
+from polytrader.core.exceptions import BrokerConnectionError
 from polytrader.core.logging import get_logger
 from polytrader.data.storage.database import get_engine
 from polytrader.orchestration.kill_switch import KillSwitchTrigger, get_kill_switch
@@ -60,21 +61,36 @@ class BrokerReconciliationService:
         self.mismatch_threshold_pct = mismatch_threshold_pct
         self._last_reconciliation_time: Optional[datetime] = None
 
+        # Initialize data client for broker position queries
+        try:
+            from polytrader.data.polymarket import DataClient
+            self.data_client = DataClient()
+        except Exception as e:
+            logger.warning(
+                "data_client_init_failed",
+                error=str(e),
+                message="Reconciliation will not be able to query broker positions",
+            )
+            self.data_client = None
+
     def reconcile_positions(self) -> ReconciliationReport:
         """Compare local positions with broker positions.
 
-        NOTE: This is a placeholder implementation. You need to integrate with
-        your actual broker API to get real positions.
+        Queries actual broker positions via Data API and compares with local DB.
+        Triggers kill switch if ANY mismatch exceeds threshold.
 
         Returns:
             ReconciliationReport with findings.
         """
-        check_time = datetime.utcnow()
+        check_time = datetime.now(timezone.utc)
         mismatches: list[PositionMismatch] = []
 
         try:
+            # 1. Get broker positions from Data API
+            broker_positions_map = self._get_broker_positions()
+
+            # 2. Get local positions from database
             with self.engine.connect() as conn:
-                # Get all local positions
                 result = conn.execute(
                     text("""
                         SELECT
@@ -88,38 +104,103 @@ class BrokerReconciliationService:
 
                 local_positions = result.fetchall()
 
-                # TODO: Get broker positions from CLOB API
-                # For now, this is a placeholder implementation
-                # You need to call the actual broker API here
-                #
-                # Example:
-                # broker_positions = self._get_broker_positions()
-                #
-                # For each local position:
-                #   1. Find matching broker position
-                #   2. Compare quantities
-                #   3. If mismatch >threshold, add to mismatches list
+                # 3. Compare each local position with broker
+                for row in local_positions:
+                    market_id, outcome_id, local_qty = row
+                    local_qty = Decimal(str(local_qty))
 
-                # Placeholder: Assume all positions match for now
-                # In production, replace this with actual API calls
+                    # Get broker quantity (0 if not found)
+                    broker_qty = broker_positions_map.get((market_id, outcome_id), Decimal("0"))
 
-                logger.warning(
-                    "reconciliation_placeholder",
-                    message="Broker reconciliation needs actual API integration",
-                    local_positions_count=len(local_positions),
-                )
+                    # Calculate mismatch
+                    diff = abs(local_qty - broker_qty)
+                    diff_pct = (
+                        (diff / abs(local_qty)) * Decimal("100")
+                        if local_qty != 0
+                        else Decimal("100") if broker_qty != 0 else Decimal("0")
+                    )
+
+                    # Check if mismatch exceeds threshold
+                    if diff_pct > self.mismatch_threshold_pct:
+                        mismatch = PositionMismatch(
+                            market_id=market_id,
+                            outcome_id=outcome_id,
+                            local_quantity=local_qty,
+                            broker_quantity=broker_qty,
+                            difference=diff,
+                            difference_pct=diff_pct,
+                        )
+                        mismatches.append(mismatch)
+
+                        logger.critical(
+                            "position_mismatch_detected",
+                            market_id=market_id,
+                            outcome_id=outcome_id,
+                            local_qty=str(local_qty),
+                            broker_qty=str(broker_qty),
+                            diff_pct=str(diff_pct),
+                        )
+
+                # 4. Check for positions in broker but not in local DB
+                local_keys = {(row[0], row[1]) for row in local_positions}
+                for (market_id, outcome_id), broker_qty in broker_positions_map.items():
+                    if (market_id, outcome_id) not in local_keys and broker_qty != 0:
+                        # Position exists in broker but not locally
+                        mismatch = PositionMismatch(
+                            market_id=market_id,
+                            outcome_id=outcome_id,
+                            local_quantity=Decimal("0"),
+                            broker_quantity=broker_qty,
+                            difference=broker_qty,
+                            difference_pct=Decimal("100"),  # 100% mismatch
+                        )
+                        mismatches.append(mismatch)
+
+                        logger.critical(
+                            "position_only_in_broker",
+                            market_id=market_id,
+                            outcome_id=outcome_id,
+                            broker_qty=str(broker_qty),
+                        )
 
                 has_critical_mismatch = len(mismatches) > 0
 
+                # 5. Trigger kill switch if any mismatch
+                if has_critical_mismatch:
+                    kill_switch = get_kill_switch()
+                    mismatch_summary = "; ".join(
+                        [
+                            f"{m.market_id[:8]}.../{m.outcome_id[:8]}...: local={m.local_quantity}, broker={m.broker_quantity} ({m.difference_pct:.2f}%)"
+                            for m in mismatches[:3]  # First 3
+                        ]
+                    )
+                    kill_switch.activate(
+                        reason=f"Position mismatch detected: {len(mismatches)} position(s) differ. {mismatch_summary}",
+                        triggered_by=KillSwitchTrigger.RECONCILIATION,
+                    )
+
                 self._last_reconciliation_time = check_time
 
-                return ReconciliationReport(
+                # Create report
+                report = ReconciliationReport(
                     check_time=check_time,
                     total_positions=len(local_positions),
                     mismatches=mismatches,
                     mismatch_count=len(mismatches),
                     has_critical_mismatch=has_critical_mismatch,
                 )
+
+                # Record to history table for SLO tracking
+                self._record_reconciliation_history(report, duration_ms=None)
+
+                logger.info(
+                    "reconciliation_completed",
+                    total_positions=len(local_positions),
+                    mismatch_count=len(mismatches),
+                    has_critical_mismatch=has_critical_mismatch,
+                )
+
+                return report
 
         except Exception as e:
             logger.error(
@@ -140,28 +221,118 @@ class BrokerReconciliationService:
     def _get_broker_positions(self) -> dict[tuple[str, str], Decimal]:
         """Get positions from broker API.
 
-        This is a placeholder method. You need to implement this based on your
-        broker's API.
+        Queries Polymarket Data API for current broker positions.
 
         Returns:
             Dictionary mapping (market_id, outcome_id) -> quantity.
-        """
-        # TODO: Implement actual broker API integration
-        #
-        # Example for Polymarket CLOB:
-        # 1. Get user address from config
-        # 2. Call CLOB API to get positions
-        # 3. Parse response and return position dictionary
-        #
-        # broker_positions = {}
-        # for position in api_response:
-        #     key = (position['market_id'], position['outcome_id'])
-        #     broker_positions[key] = Decimal(position['quantity'])
-        #
-        # return broker_positions
 
-        logger.warning("broker_api_not_implemented")
-        return {}
+        Raises:
+            BrokerConnectionError: If data client not initialized or API call fails.
+        """
+        if self.data_client is None:
+            logger.error(
+                "data_client_not_initialized",
+                message="Cannot query broker positions without DataClient",
+            )
+            raise BrokerConnectionError("DataClient not initialized")
+
+        try:
+            # Query broker positions via Data API
+            broker_positions_raw = self.data_client.get_positions()
+
+            # Convert to map: (market_id, outcome_id) -> quantity
+            broker_map: dict[tuple[str, str], Decimal] = {}
+
+            for bp in broker_positions_raw:
+                # Extract market_id and outcome_id
+                # API may return different field names
+                market_id = bp.get("market_id") or bp.get("market") or bp.get("condition_id")
+                outcome_id = bp.get("outcome_id") or bp.get("outcome") or bp.get("asset_id")
+
+                if not market_id or not outcome_id:
+                    logger.warning(
+                        "invalid_broker_position",
+                        position=bp,
+                        reason="missing_market_or_outcome_id",
+                    )
+                    continue
+
+                # Extract quantity
+                quantity = Decimal(str(bp.get("quantity", bp.get("size", 0))))
+
+                broker_map[(market_id, outcome_id)] = quantity
+
+            logger.debug(
+                "broker_positions_fetched",
+                position_count=len(broker_map),
+            )
+
+            return broker_map
+
+        except Exception as e:
+            logger.error(
+                "broker_positions_query_failed",
+                error=str(e),
+                exc_info=True,
+            )
+            # Raise exception so reconciliation can fail-safe
+            raise BrokerConnectionError(f"Failed to query broker positions: {e}") from e
+
+    def _record_reconciliation_history(
+        self,
+        report: ReconciliationReport,
+        duration_ms: Optional[int] = None,
+        check_type: str = "scheduled"
+    ) -> None:
+        """Record reconciliation results to history table for SLO tracking.
+
+        Args:
+            report: Reconciliation report to record.
+            duration_ms: Duration of reconciliation check in milliseconds.
+            check_type: Type of check (scheduled, manual, startup).
+        """
+        try:
+            engine = get_engine()
+            with engine.connect() as conn:
+                # Calculate matched positions
+                matched = report.total_positions - report.mismatch_count
+
+                conn.execute(
+                    text("""
+                        INSERT INTO reconciliation_history
+                            (check_time, total_positions, matched_positions, mismatch_count,
+                             has_critical_mismatch, check_type, duration_ms, metadata)
+                        VALUES
+                            (:check_time, :total, :matched, :mismatch_count,
+                             :has_critical, :check_type, :duration_ms, :metadata::jsonb)
+                    """),
+                    {
+                        "check_time": report.check_time,
+                        "total": report.total_positions,
+                        "matched": matched,
+                        "mismatch_count": report.mismatch_count,
+                        "has_critical": report.has_critical_mismatch,
+                        "check_type": check_type,
+                        "duration_ms": duration_ms,
+                        "metadata": "{}",
+                    }
+                )
+                conn.commit()
+
+                logger.debug(
+                    "reconciliation_history_recorded",
+                    total=report.total_positions,
+                    matched=matched,
+                    mismatch_count=report.mismatch_count,
+                )
+
+        except Exception as e:
+            # Don't fail reconciliation if history recording fails
+            logger.warning(
+                "reconciliation_history_record_failed",
+                error=str(e),
+                note="SLO tracking may be incomplete"
+            )
 
 
 # Global singleton instance

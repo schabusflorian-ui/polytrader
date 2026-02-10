@@ -249,6 +249,11 @@ def analyze_trades(backtest_file: Path) -> None:
         # Categorize trade type
         entry = trade["entry_price"]
         exit_price = trade["exit_price"]
+
+        # Skip open positions (no exit price yet)
+        if exit_price is None:
+            continue
+
         if entry > 0:
             price_move_pct = abs((exit_price - entry) / entry) * 100
         else:
@@ -300,5 +305,5 @@ def analyze_trades(backtest_file: Path) -> None:
 
 
 if __name__ == "__main__":
-    backtest_file = Path("/Users/florianschabus/polytrader/reports/backtest_q4_2024_20260209_145318.json")
+    backtest_file = Path("/Users/florianschabus/polytrader/reports/backtest_q4_2024_20260210_115713.json")
     analyze_trades(backtest_file)

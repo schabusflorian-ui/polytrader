@@ -14,9 +14,11 @@ numReplicas = 1
 # Only the API service should have healthcheck: /health/live
 # Worker services (collection, trading-loop) should have NO healthcheck
 
-# Restart policy
+# Restart policy - Conservative settings to prevent cascading failures
+# Reduced from 10 to 3 retries to fail fast on persistent issues
+# Railway adds jitter between restarts automatically
 restartPolicyType = "ON_FAILURE"
-restartPolicyMaxRetries = 10
+restartPolicyMaxRetries = 3
 
 # Backtest Service Configuration
 # Dedicated service for running backtests in cloud with 8GB RAM
@@ -38,11 +40,20 @@ startCommand = "python scripts/backtest/run_q4_2024_backtest.py"
 memory = 8192  # 8GB RAM (Pro plan required)
 cpu = 4        # 4 vCPUs
 
-# Data Upload Service Configuration
-# One-time service to upload Q4 2024 historical data to Railway database
 
+# ============================================================================
+# BACKUP SERVICES - Automated Database Backups
+# ============================================================================
+# CRITICAL: Automated backups to prevent data loss
+# Requires environment variables:
+#   - DATABASE_URL: PostgreSQL connection string
+#   - BACKUP_BACKEND: local, s3, or gcs (default: local)
+#   - BACKUP_BUCKET: S3/GCS bucket name (required for s3/gcs)
+#   - SLACK_WEBHOOK_URL: (optional) For backup notifications
+
+# Daily backup at 2 AM UTC
 [[services]]
-name = "data-upload"
+name = "backup-daily"
 source = "."
 
 [services.build]
@@ -51,5 +62,22 @@ dockerfilePath = "Dockerfile"
 
 [services.deploy]
 numReplicas = 1
-restartPolicyType = "NEVER"  # One-time upload, don't restart
-startCommand = "python scripts/railway/upload_q4_2024_data.py"
+restartPolicyType = "NEVER"
+startCommand = "bash scripts/backup/scheduled_backup.sh daily"
+cronSchedule = "0 2 * * *"
+
+# Weekly backup on Sunday at 3 AM UTC (longer retention)
+[[services]]
+name = "backup-weekly"
+source = "."
+
+[services.build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "NEVER"
+startCommand = "bash scripts/backup/scheduled_backup.sh weekly"
+cronSchedule = "0 3 * * 0"
+

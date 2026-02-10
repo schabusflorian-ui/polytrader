@@ -60,6 +60,12 @@ from polytrader.analytics.ic_calculator import ICCalculator
 # Health check / heartbeat for container orchestration
 from polytrader.orchestration.health import HeartbeatManager
 
+# Alert delivery service (external notifications: Slack, Email, PagerDuty)
+from polytrader.monitoring.alert_delivery import (
+    AlertDeliveryService,
+    get_alert_delivery_service,
+)
+
 # Market Context Service (unified factors + metrics + exploitability)
 from polytrader.analytics.context import (
     MarketContextService,
@@ -238,6 +244,10 @@ class TradingOrchestrator:
             circuit_breaker_timeout_seconds=300,
         )
         logger.info("strategy_health_monitor_initialized")
+
+        # Initialize alert delivery service (external notifications)
+        self.alert_delivery_service = get_alert_delivery_service(database=self.database)
+        logger.info("alert_delivery_service_initialized")
 
         # Initialize Agent 10 & 12 infrastructure
         self._initialize_agent_infrastructure()
@@ -470,7 +480,20 @@ class TradingOrchestrator:
         """Startup callback."""
         # Initialize database with markets if empty (first run)
         await self._initialize_database()
-        
+
+        # CRITICAL: Initialize idempotency with database persistence
+        # This prevents duplicate orders on service restart
+        try:
+            from polytrader.core.idempotency import initialize_idempotency_manager
+            initialize_idempotency_manager(database=self.database)
+            logger.info("idempotency_manager_initialized_with_database")
+        except Exception as e:
+            logger.critical(
+                "idempotency_initialization_failed",
+                error=str(e),
+                warning="CRITICAL: Duplicate orders may occur on restart!"
+            )
+
         # Initialize account if it doesn't exist
         try:
             self.account_service.initialize_account(account_id="default", initial_cash=Decimal("10000"))
@@ -607,6 +630,15 @@ class TradingOrchestrator:
             func=self._health_check_task,
             interval_seconds=self.settings.health_check_interval_seconds,
         )
+
+        # Alert delivery task (deliver pending alerts to Slack/Email/PagerDuty)
+        # Runs every 30 seconds to ensure timely notification delivery
+        self.scheduler.add_periodic_task(
+            task_id="alert_delivery",
+            func=self._deliver_alerts_task,
+            interval_seconds=30,  # Check for pending alerts every 30 seconds
+        )
+        logger.info("alert_delivery_task_scheduled", interval_seconds=30)
 
         # CONSOLIDATED: Position valuation (combines price updates + equity refresh)
         # Runs every 2 minutes for better performance (was 30s + 5min = 2 separate tasks)
@@ -1236,6 +1268,38 @@ class TradingOrchestrator:
             source="orchestrator",
         )
 
+    async def _deliver_alerts_task(self) -> None:
+        """Scheduled task for delivering pending alerts to external channels.
+
+        Delivers alerts from the database to:
+        - Slack webhooks
+        - Email (SendGrid/AWS SES)
+        - PagerDuty/Opsgenie (if configured)
+
+        Runs every 30 seconds to ensure timely notification delivery.
+        """
+        try:
+            stats = await self.alert_delivery_service.deliver_pending_alerts()
+
+            if stats["delivered"] > 0 or stats["failed"] > 0:
+                logger.info(
+                    "alert_delivery_completed",
+                    delivered=stats["delivered"],
+                    failed=stats["failed"],
+                    skipped=stats["skipped"],
+                )
+
+            # Log errors if any failed
+            if stats["failed"] > 0:
+                logger.warning(
+                    "alert_delivery_failures",
+                    failed_count=stats["failed"],
+                    message="Some alerts failed to deliver - check alert_delivery logs for details",
+                )
+
+        except Exception as e:
+            logger.error("alert_delivery_task_failed", error=str(e), exc_info=True)
+
     async def _update_position_prices_task(self) -> None:
         """Scheduled task for updating position prices."""
         try:
@@ -1357,44 +1421,99 @@ class TradingOrchestrator:
             logger.error("position_valuation_failed", error=str(e), exc_info=True)
     
     async def _reconciliation_task(self) -> None:
-        """CONSOLIDATED: Order + account reconciliation (runs every 5 minutes).
-        
+        """CONSOLIDATED: Order + account + position reconciliation (runs every 5 minutes).
+
         Combines:
-        - Order reconciliation (was: every 60s)
-        - Account reconciliation (was: daily)
-        
-        Performance improvement: 2 tasks → 1 task, more frequent account checks.
+        - Order reconciliation (pending orders with broker)
+        - Account reconciliation (balance check)
+        - Position reconciliation (internal vs broker positions - CRITICAL)
+
+        Position reconciliation triggers kill switch on critical mismatch.
         """
         try:
             # Step 1: Reconcile pending orders
             from polytrader.execution.polymarket.order_reconciliation import OrderReconciliationService
-            
+
             order_service = OrderReconciliationService(database=self.database)
             reconciled = await asyncio.to_thread(order_service.reconcile_pending_orders)
-            
+
             # Step 2: Full account reconciliation
             from polytrader.core.account_reconciliation import AccountReconciliationService
-            
+
             account_service = AccountReconciliationService(database=self.database)
-            report = await asyncio.to_thread(account_service.reconcile, "default")
-            
+            account_report = await asyncio.to_thread(account_service.reconcile, "default")
+
+            # Step 3: CRITICAL - Position reconciliation with broker
+            # This checks if our internal position records match what broker reports
+            # Triggers kill switch if there's a critical mismatch
+            from polytrader.execution.reconciliation_service import (
+                get_reconciliation_service,
+                get_kill_switch,
+                KillSwitchTrigger,
+            )
+
+            position_service = get_reconciliation_service()
+            position_report = position_service.reconcile_positions()
+
+            if position_report.has_critical_mismatch:
+                logger.critical(
+                    "position_mismatch_detected",
+                    total_positions=position_report.total_positions,
+                    mismatch_count=position_report.mismatch_count,
+                    mismatches=[
+                        {
+                            "market_id": m.market_id[:16],
+                            "difference_pct": f"{m.difference_pct:.2f}%",
+                        }
+                        for m in position_report.mismatches[:5]
+                    ],
+                )
+
+                # Trigger kill switch immediately - this is a CRITICAL safety mechanism
+                kill_switch = get_kill_switch()
+                mismatch_details = ", ".join(
+                    [
+                        f"{m.market_id[:8]}... ({m.difference_pct:.2f}%)"
+                        for m in position_report.mismatches[:3]
+                    ]
+                )
+                kill_switch.activate(
+                    reason=f"Position mismatch detected: {position_report.mismatch_count} positions differ. Details: {mismatch_details}",
+                    triggered_by=KillSwitchTrigger.RECONCILIATION,
+                )
+
+                # Emit event for alerting
+                await self.event_bus.publish(
+                    EventType.ERROR,
+                    {
+                        "type": "position_mismatch",
+                        "severity": "CRITICAL",
+                        "mismatch_count": position_report.mismatch_count,
+                        "total_positions": position_report.total_positions,
+                        "action": "kill_switch_activated",
+                    },
+                    source="reconciliation_service",
+                )
+
             # Log results
-            if reconciled > 0 or not report.is_balanced:
+            if reconciled > 0 or not account_report.is_balanced or position_report.total_positions > 0:
                 logger.info(
                     "reconciliation_complete",
                     orders_reconciled=reconciled,
-                    account_balanced=report.is_balanced,
-                    balance_discrepancy=str(report.balance_discrepancy) if not report.is_balanced else None,
+                    account_balanced=account_report.is_balanced,
+                    positions_checked=position_report.total_positions,
+                    positions_matched=position_report.total_positions - position_report.mismatch_count,
+                    balance_discrepancy=str(account_report.balance_discrepancy) if not account_report.is_balanced else None,
                 )
-            
-            if not report.is_balanced:
+
+            if not account_report.is_balanced:
                 logger.warning(
                     "account_reconciliation_discrepancy",
-                    account_id=report.account_id,
-                    balance_discrepancy=str(report.balance_discrepancy),
-                    equity_discrepancy=str(report.equity_discrepancy),
+                    account_id=account_report.account_id,
+                    balance_discrepancy=str(account_report.balance_discrepancy),
+                    equity_discrepancy=str(account_report.equity_discrepancy),
                 )
-                
+
         except Exception as e:
             logger.error("reconciliation_failed", error=str(e), exc_info=True)
 

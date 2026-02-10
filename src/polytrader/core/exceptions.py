@@ -161,6 +161,10 @@ class APIAuthenticationError(APIError):
     pass
 
 
+# Alias for simpler import
+AuthenticationError = APIAuthenticationError
+
+
 class DataValidationError(DataError):
     """Data validation failed."""
 

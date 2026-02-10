@@ -746,7 +746,7 @@ class FreshWalletDetector:
                 :position_pct_of_liquidity,
                 :suspicion_score,
                 :confidence,
-                :contributing_factors::jsonb,
+                CAST(:contributing_factors AS jsonb),
                 :trade_timestamp,
                 :market_resolution_date
             )

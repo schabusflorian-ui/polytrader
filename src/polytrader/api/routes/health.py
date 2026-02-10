@@ -8,7 +8,9 @@ including database circuit breaker status.
 from typing import Optional
 
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy import text
 
 from polytrader.core.cache import CacheHealthCheck, is_redis_cache
 from polytrader.core.circuit_breaker import get_circuit_breaker
@@ -183,29 +185,86 @@ async def apis_health():
 @router.get("/ready")
 async def readiness_check():
     """Kubernetes-style readiness probe.
-    
+
     Returns 200 if system is ready to accept traffic.
+    Returns 503 if system is not ready (for proper load balancer behavior).
+
+    CRITICAL: Uses 85% threshold to prevent pool exhaustion.
     """
     try:
         db = get_database()
         pool_status = db.get_pool_status()
-        
-        # Check if we have available connections
-        if pool_status["utilization"] >= 1.0:
-            return {"ready": False, "reason": "Connection pool exhausted"}
-        
-        return {"ready": True}
+
+        # CRITICAL: Alert at 85% to prevent exhaustion (not 100%)
+        # With overflow, utilization can exceed 100% but at that point we're in trouble
+        if pool_status["utilization"] > 0.85:
+            logger.warning(
+                "connection_pool_near_capacity",
+                utilization=pool_status["utilization"],
+                active=pool_status.get("active", 0),
+                pool_size=pool_status.get("pool_size", 0),
+            )
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "ready": False,
+                    "reason": f"Connection pool at {pool_status['utilization']:.0%} capacity",
+                    "utilization": pool_status["utilization"],
+                }
+            )
+
+        # Quick database health check
+        try:
+            with db.engine.connect() as conn:
+                conn.execute(text("SELECT 1")).fetchone()
+        except Exception as db_error:
+            logger.error("database_not_ready", error=str(db_error))
+            return JSONResponse(
+                status_code=503,
+                content={"ready": False, "reason": f"Database error: {str(db_error)}"}
+            )
+
+        return {"ready": True, "utilization": pool_status["utilization"]}
     except Exception as e:
-        return {"ready": False, "reason": str(e)}
+        logger.error("readiness_check_failed", error=str(e))
+        return JSONResponse(
+            status_code=503,
+            content={"ready": False, "reason": str(e)}
+        )
 
 
 @router.get("/live")
 async def liveness_check():
     """Kubernetes-style liveness probe.
-    
-    Returns 200 if application is alive (even if degraded).
+
+    Returns 200 if application is alive and can reach the database.
+    Returns 503 if application is stuck or database unreachable.
+
+    CRITICAL: Actually checks database connectivity with timeout.
+    This allows container orchestration (Railway/K8s) to restart hung containers.
     """
-    return {"alive": True}
+    try:
+        db = get_database()
+
+        # Quick database ping with 2-second timeout
+        # If we can't reach the database in 2 seconds, we're likely stuck
+        with db.engine.connect() as conn:
+            # Use a simple query that should complete very quickly
+            result = conn.execute(text("SELECT 1")).fetchone()
+            if result is None or result[0] != 1:
+                return JSONResponse(
+                    status_code=503,
+                    content={"alive": False, "error": "Database returned unexpected result"}
+                )
+
+        return {"alive": True}
+
+    except Exception as e:
+        logger.error("liveness_check_failed", error=str(e))
+        return JSONResponse(
+            status_code=503,
+            content={"alive": False, "error": str(e)}
+        )
 
 
 @router.post("/migrate")

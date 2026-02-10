@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import text
@@ -23,6 +23,17 @@ logger = get_logger(__name__)
 
 
 @dataclass
+class DataFreshnessDetail:
+    """Detailed freshness check for a specific data type."""
+
+    data_type: str  # 'market', 'ohlcv', 'orderbook'
+    stale_count: int
+    total_count: int
+    max_staleness_minutes: float
+    stale_market_ids: list[str]
+
+
+@dataclass
 class StaleDataReport:
     """Report on stale market data."""
 
@@ -32,6 +43,8 @@ class StaleDataReport:
     stale_market_ids: list[str]
     max_staleness_minutes: float
     is_systemic: bool  # True if >5 markets are stale
+    # Detailed breakdown by data type
+    details: dict[str, DataFreshnessDetail] = None  # 'market', 'ohlcv', 'orderbook'
 
 
 class DataStalenessMonitor:
@@ -55,20 +68,28 @@ class DataStalenessMonitor:
         self._last_check_time: Optional[datetime] = None
 
     def check_market_data_staleness(self) -> StaleDataReport:
-        """Check all markets for stale data.
+        """Check all markets for stale data across all data sources.
+
+        Checks freshness of:
+        - Market metadata (updated_at)
+        - OHLCV price bars (latest bar timestamp)
+        - Orderbook snapshots (latest snapshot timestamp)
 
         Returns:
-            StaleDataReport with findings.
+            StaleDataReport with findings including detailed breakdown.
         """
-        check_time = datetime.utcnow()
+        check_time = datetime.now(timezone.utc)
         staleness_cutoff = check_time - timedelta(
             seconds=self.staleness_threshold_seconds
         )
 
         try:
             with self.engine.connect() as conn:
-                # Check markets table (last updated_at)
-                result = conn.execute(
+                details = {}
+                all_stale_markets = set()
+
+                # 1. Check markets table (last updated_at)
+                market_result = conn.execute(
                     text("""
                         SELECT
                             COUNT(*) as total_markets,
@@ -82,34 +103,123 @@ class DataStalenessMonitor:
                         FROM markets
                         WHERE status = 'open'
                     """),
-                    {
-                        "cutoff": staleness_cutoff,
-                        "check_time": check_time,
-                    },
+                    {"cutoff": staleness_cutoff, "check_time": check_time},
                 )
+                market_row = market_result.fetchone()
+                market_stale_ids = [mid for mid in (market_row[2] or []) if mid is not None]
+                details["market"] = DataFreshnessDetail(
+                    data_type="market",
+                    stale_count=market_row[1] or 0,
+                    total_count=market_row[0] or 0,
+                    max_staleness_minutes=market_row[3] or 0.0,
+                    stale_market_ids=market_stale_ids,
+                )
+                all_stale_markets.update(market_stale_ids)
 
-                row = result.fetchone()
+                # 2. Check OHLCV bars (latest bar per market)
+                ohlcv_result = conn.execute(
+                    text("""
+                        WITH latest_bars AS (
+                            SELECT
+                                market_id,
+                                MAX(timestamp) as latest_timestamp
+                            FROM ohlcv_bars
+                            GROUP BY market_id
+                        )
+                        SELECT
+                            COUNT(*) as total_markets,
+                            COUNT(CASE WHEN latest_timestamp < :cutoff THEN 1 END) as stale_count,
+                            ARRAY_AGG(
+                                CASE WHEN latest_timestamp < :cutoff THEN market_id END
+                            ) FILTER (WHERE latest_timestamp < :cutoff) as stale_market_ids,
+                            MAX(
+                                EXTRACT(EPOCH FROM (:check_time - latest_timestamp)) / 60
+                            ) as max_staleness_minutes
+                        FROM latest_bars
+                        JOIN markets m ON m.id = latest_bars.market_id
+                        WHERE m.status = 'open'
+                    """),
+                    {"cutoff": staleness_cutoff, "check_time": check_time},
+                )
+                ohlcv_row = ohlcv_result.fetchone()
+                ohlcv_stale_ids = [mid for mid in (ohlcv_row[2] or []) if mid is not None]
+                details["ohlcv"] = DataFreshnessDetail(
+                    data_type="ohlcv",
+                    stale_count=ohlcv_row[1] or 0,
+                    total_count=ohlcv_row[0] or 0,
+                    max_staleness_minutes=ohlcv_row[3] or 0.0,
+                    stale_market_ids=ohlcv_stale_ids,
+                )
+                all_stale_markets.update(ohlcv_stale_ids)
 
-                total_markets = row[0] or 0
-                stale_count = row[1] or 0
-                stale_market_ids = row[2] or []
-                max_staleness_minutes = row[3] or 0.0
+                # 3. Check orderbook snapshots (latest snapshot per market)
+                orderbook_result = conn.execute(
+                    text("""
+                        WITH latest_snapshots AS (
+                            SELECT
+                                market_id,
+                                MAX(timestamp) as latest_timestamp
+                            FROM orderbook_snapshots
+                            GROUP BY market_id
+                        )
+                        SELECT
+                            COUNT(*) as total_markets,
+                            COUNT(CASE WHEN latest_timestamp < :cutoff THEN 1 END) as stale_count,
+                            ARRAY_AGG(
+                                CASE WHEN latest_timestamp < :cutoff THEN market_id END
+                            ) FILTER (WHERE latest_timestamp < :cutoff) as stale_market_ids,
+                            MAX(
+                                EXTRACT(EPOCH FROM (:check_time - latest_timestamp)) / 60
+                            ) as max_staleness_minutes
+                        FROM latest_snapshots
+                        JOIN markets m ON m.id = latest_snapshots.market_id
+                        WHERE m.status = 'open'
+                    """),
+                    {"cutoff": staleness_cutoff, "check_time": check_time},
+                )
+                orderbook_row = orderbook_result.fetchone()
+                orderbook_stale_ids = [mid for mid in (orderbook_row[2] or []) if mid is not None]
+                details["orderbook"] = DataFreshnessDetail(
+                    data_type="orderbook",
+                    stale_count=orderbook_row[1] or 0,
+                    total_count=orderbook_row[0] or 0,
+                    max_staleness_minutes=orderbook_row[3] or 0.0,
+                    stale_market_ids=orderbook_stale_ids,
+                )
+                all_stale_markets.update(orderbook_stale_ids)
 
-                # Filter out None values from stale_market_ids
-                stale_market_ids = [mid for mid in stale_market_ids if mid is not None]
-
+                # Combine all stale markets
+                stale_market_ids = list(all_stale_markets)
+                total_markets = details["market"].total_count
+                stale_count = len(stale_market_ids)
+                max_staleness = max(
+                    details["market"].max_staleness_minutes,
+                    details["ohlcv"].max_staleness_minutes,
+                    details["orderbook"].max_staleness_minutes,
+                )
                 is_systemic = stale_count > self.systemic_threshold
 
                 self._last_check_time = check_time
-                self._stale_markets = set(stale_market_ids)
+                self._stale_markets = all_stale_markets
+
+                # Log detailed breakdown if stale data found
+                if stale_count > 0:
+                    logger.debug(
+                        "staleness_check_details",
+                        market_stale=details["market"].stale_count,
+                        ohlcv_stale=details["ohlcv"].stale_count,
+                        orderbook_stale=details["orderbook"].stale_count,
+                        combined_stale=stale_count,
+                    )
 
                 return StaleDataReport(
                     check_time=check_time,
                     total_markets_checked=total_markets,
                     stale_markets_count=stale_count,
                     stale_market_ids=stale_market_ids,
-                    max_staleness_minutes=max_staleness_minutes,
+                    max_staleness_minutes=max_staleness,
                     is_systemic=is_systemic,
+                    details=details,
                 )
 
         except Exception as e:
@@ -121,12 +231,13 @@ class DataStalenessMonitor:
 
             # Return fail-safe report (assume systemic issue)
             return StaleDataReport(
-                check_time=check_time,
+                check_time=datetime.now(timezone.utc),
                 total_markets_checked=0,
                 stale_markets_count=999,  # Large number to trigger alerts
                 stale_market_ids=[],
                 max_staleness_minutes=999.0,
                 is_systemic=True,
+                details=None,
             )
 
     def is_market_stale(self, market_id: str) -> bool:

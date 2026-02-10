@@ -7,13 +7,20 @@ Implements hard stop-loss at maximum drawdown threshold.
 
 from __future__ import annotations
 
+import concurrent.futures
+from datetime import datetime
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
 
 from polytrader.core.account_service import AccountService
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import Database, PositionRepository, get_database
+from polytrader.data.storage.repositories import SystemStateRepository
 from polytrader.risk.polymarket.drawdown_protection import DrawdownProtection, DrawdownStatus, DrawdownState
+from polytrader.risk.polymarket.drawdown_protection_error import (
+    DrawdownProtectionError,
+    PositionClosureError,
+)
 
 if TYPE_CHECKING:
     from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
@@ -37,17 +44,33 @@ class MaximumDrawdownProtector:
         database: Optional[Database] = None,
         account_id: str = "default",
         lifecycle_manager: Optional["PositionLifecycleManager"] = None,
+        require_execution_service: bool = True,
     ):
         """Initialize drawdown protector.
 
         Args:
             drawdown_protection: Drawdown protection instance (creates default if None).
             account_service: Account service (creates default if None).
-            execution_service: Execution service for closing positions (optional).
+            execution_service: Execution service for closing positions.
             database: Database instance (uses global if None).
             account_id: Account identifier.
             lifecycle_manager: Position lifecycle manager for state tracking (optional).
+            require_execution_service: If True, raises exception if execution_service is None.
+                Set to False ONLY for testing. For production, ALWAYS leave as True.
+
+        Raises:
+            DrawdownProtectionError: If require_execution_service=True and execution_service is None.
         """
+        # CRITICAL: Validate execution service is provided (fail fast)
+        if require_execution_service and execution_service is None:
+            raise DrawdownProtectionError(
+                "CRITICAL: execution_service is REQUIRED for drawdown protection. "
+                "Without an execution service, positions CANNOT be closed automatically "
+                "during drawdown breaches, which defeats the entire purpose of drawdown protection. "
+                "This is a misconfiguration that could result in catastrophic losses. "
+                "If you are testing, set require_execution_service=False explicitly."
+            )
+
         self.drawdown_protection = drawdown_protection or DrawdownProtection()
         self.account_service = account_service or AccountService(database=database)
         self.execution_service = execution_service
@@ -56,6 +79,7 @@ class MaximumDrawdownProtector:
         self.account_id = account_id
         self._positions_closed = False
         self._last_check_time = None
+        # Emergency halt is now stored in database (persistent across restarts)
 
     def check_and_protect(self) -> DrawdownState:
         """Check drawdown and protect if necessary.
@@ -101,103 +125,248 @@ class MaximumDrawdownProtector:
 
         return drawdown_state
 
+    # Position closure configuration
+    POSITION_CLOSURE_TIMEOUT_SECONDS = 30  # Timeout per position
+    POSITION_CLOSURE_MAX_RETRIES = 2  # Retry failed closures
+    PARTIAL_FAILURE_THRESHOLD = 0.5  # Set emergency halt if more than 50% fail
+
     def _close_all_positions(self) -> None:
-        """Close all open positions.
+        """Close all open positions with timeout, retries, and aggressive failure handling.
 
         Attempts to close all positions via execution service.
-        Logs errors but does not raise exceptions.
+        Each position closure has a timeout to prevent hanging.
+        Failed closures are retried up to MAX_RETRIES times.
+        Sets emergency halt if failure rate exceeds threshold.
+
+        Raises:
+            PositionClosureError: If positions cannot be closed during drawdown breach.
         """
         if not self.execution_service:
-            logger.warning(
-                "cannot_close_positions_no_execution_service",
-                message="Execution service not available, positions cannot be closed automatically",
+            error_msg = (
+                "CRITICAL: execution_service is None - cannot close positions! "
+                "Drawdown protection has FAILED. Manual intervention required."
             )
-            return
+            logger.critical("cannot_close_positions_no_execution_service", message=error_msg)
+            self._set_emergency_halt(True, reason="Execution service is None - cannot close positions")
+            raise DrawdownProtectionError(error_msg)
+
+        # Track closure results for audit trail
+        total_positions = 0
+        closed_successfully = 0
+        failed_positions: list[tuple[int, str]] = []
 
         try:
             with self.database.session() as session:
                 position_repo = PositionRepository(session)
                 positions = position_repo.get_all_active_positions()
 
+                total_positions = len(positions)
+
                 if not positions:
                     logger.info("no_positions_to_close")
                     return
 
-                logger.info("closing_all_positions", count=len(positions))
+                logger.critical(
+                    "closing_all_positions_for_drawdown_breach",
+                    count=total_positions,
+                    timeout_per_position=self.POSITION_CLOSURE_TIMEOUT_SECONDS,
+                    max_retries=self.POSITION_CLOSURE_MAX_RETRIES,
+                    message="EMERGENCY: Closing all positions due to drawdown breach"
+                )
 
-                # Close each position
+                # Close each position with timeout and retry
                 for position in positions:
-                    try:
-                        # Create close order
-                        from polytrader.core.models import Order
-                        from polytrader.core.types import OrderSide, OrderType
-
-                        # Determine close side (opposite of position)
-                        close_side = OrderSide.SELL if position.quantity > 0 else OrderSide.BUY
-
-                        close_order = Order(
-                            market_id=position.market_id,
-                            outcome_id=position.outcome_id,
-                            side=close_side,
-                            order_type=OrderType.MARKET,
-                            quantity=abs(position.quantity),
-                            price=position.current_price if position.current_price else None,
-                        )
-
-                        # Get market for execution
-                        from polytrader.data.storage.repositories import MarketRepository
-
-                        market_repo = MarketRepository(session)
-                        market = market_repo.get(position.market_id)
-
-                        if market:
-                            # Convert to Market model
-                            from polytrader.core.models_polymarket import Market as MarketModel
-
-                            market_model = MarketModel.from_db_model(market)
-
-                            # Execute close order
-                            self.execution_service.execute_order(close_order, market_model)
-
-                            # Update lifecycle state if manager available
-                            if self.lifecycle_manager:
-                                try:
-                                    position_id = f"{position.market_id}_{position.outcome_id}"
-                                    self.lifecycle_manager.trigger_stop_loss(position_id)
-                                    logger.debug(
-                                        "position_lifecycle_stop_loss_triggered",
-                                        position_id=position_id,
-                                        reason="max_drawdown_protection",
-                                    )
-                                except Exception as lifecycle_err:
-                                    logger.warning(
-                                        "position_lifecycle_update_failed",
-                                        position_id=position.id,
-                                        error=str(lifecycle_err),
-                                    )
-
-                            logger.info(
-                                "position_closed_for_drawdown",
-                                position_id=position.id,
-                                market_id=position.market_id,
-                                quantity=str(position.quantity),
-                            )
-                        else:
-                            logger.warning(
-                                "market_not_found_for_position",
-                                position_id=position.id,
-                                market_id=position.market_id,
-                            )
-
-                    except Exception as e:
-                        logger.error(
-                            "failed_to_close_position",
-                            position_id=position.id,
-                            error=str(e),
-                        )
+                    success = self._close_single_position_with_retry(
+                        position, session, failed_positions
+                    )
+                    if success:
+                        closed_successfully += 1
 
         except Exception as e:
-            logger.error("failed_to_close_positions", error=str(e))
+            logger.critical(
+                "failed_to_close_positions_exception",
+                error=str(e),
+                total_positions=total_positions,
+                closed_successfully=closed_successfully,
+                exc_info=True,
+            )
+
+        # Log final results
+        failed_count = len(failed_positions)
+        success_rate = (closed_successfully / total_positions * 100) if total_positions > 0 else 0
+        logger.critical(
+            "position_closure_complete",
+            total=total_positions,
+            closed=closed_successfully,
+            failed=failed_count,
+            success_rate=f"{success_rate:.1f}%"
+        )
+
+        # CRITICAL: Raise exception if we failed to close ANY positions
+        if total_positions > 0 and closed_successfully == 0:
+            error_msg = (
+                f"CATASTROPHIC FAILURE: Failed to close ANY positions during drawdown breach! "
+                f"{total_positions} positions remain open. EMERGENCY TRADING HALT ACTIVATED. "
+                f"Manual intervention required immediately."
+            )
+            logger.critical("catastrophic_position_closure_failure", message=error_msg)
+            self._set_emergency_halt(
+                True,
+                reason="Catastrophic position closure failure - no positions closed",
+                metadata={
+                    "total_positions": total_positions,
+                    "closed_successfully": closed_successfully,
+                    "failed_count": failed_count,
+                }
+            )
+            raise PositionClosureError(
+                error_msg,
+                total_positions=total_positions,
+                closed_successfully=closed_successfully,
+                failed_positions=failed_positions,
+            )
+
+        # EMERGENCY HALT on high failure rate (more than threshold failed)
+        failure_rate = failed_count / total_positions if total_positions > 0 else 0
+        if failure_rate > self.PARTIAL_FAILURE_THRESHOLD:
+            error_msg = (
+                f"HIGH FAILURE RATE: {failed_count}/{total_positions} positions failed to close "
+                f"({failure_rate:.0%} > {self.PARTIAL_FAILURE_THRESHOLD:.0%} threshold). "
+                f"EMERGENCY TRADING HALT ACTIVATED."
+            )
+            logger.critical("high_position_closure_failure_rate", message=error_msg)
+            self._set_emergency_halt(
+                True,
+                reason=f"High position closure failure rate: {failure_rate:.0%}",
+                metadata={
+                    "total_positions": total_positions,
+                    "closed_successfully": closed_successfully,
+                    "failed_count": failed_count,
+                    "failure_rate": failure_rate,
+                }
+            )
+
+        # WARNING: Partial failure below threshold
+        if failed_count > 0 and failure_rate <= self.PARTIAL_FAILURE_THRESHOLD:
+            logger.error(
+                "partial_position_closure_failure",
+                total=total_positions,
+                closed=closed_successfully,
+                failed=failed_count,
+                failure_rate=f"{failure_rate:.0%}",
+                failed_positions=[pos_id for pos_id, _ in failed_positions],
+                message=f"WARNING: {closed_successfully}/{total_positions} positions closed"
+            )
+
+    def _close_single_position_with_retry(
+        self,
+        position,
+        session,
+        failed_positions: list[tuple[int, str]],
+    ) -> bool:
+        """Close a single position with timeout and retry logic.
+
+        Args:
+            position: Position to close.
+            session: Database session.
+            failed_positions: List to append failures to.
+
+        Returns:
+            True if position closed successfully, False otherwise.
+        """
+        from polytrader.core.models import Order
+        from polytrader.core.types import OrderSide, OrderType
+        from polytrader.data.storage.repositories import MarketRepository
+        from polytrader.core.models_polymarket import Market as MarketModel
+
+        # Get market first (this should be fast)
+        market_repo = MarketRepository(session)
+        market = market_repo.get(position.market_id)
+
+        if not market:
+            error_msg = f"Market not found: {position.market_id}"
+            logger.error(
+                "market_not_found_for_position",
+                position_id=position.id,
+                market_id=position.market_id,
+            )
+            failed_positions.append((position.id, error_msg))
+            return False
+
+        market_model = MarketModel.from_db_model(market)
+
+        # Create close order
+        close_side = OrderSide.SELL if position.quantity > 0 else OrderSide.BUY
+        close_order = Order(
+            market_id=position.market_id,
+            outcome_id=position.outcome_id,
+            side=close_side,
+            order_type=OrderType.MARKET,
+            quantity=abs(position.quantity),
+            price=position.current_price if position.current_price else None,
+        )
+
+        # Retry loop with timeout
+        last_error = None
+        for attempt in range(self.POSITION_CLOSURE_MAX_RETRIES + 1):
+            try:
+                # Execute with timeout
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                    future = executor.submit(
+                        self.execution_service.execute_order,
+                        close_order,
+                        market_model,
+                    )
+                    try:
+                        future.result(timeout=self.POSITION_CLOSURE_TIMEOUT_SECONDS)
+                    except concurrent.futures.TimeoutError:
+                        raise TimeoutError(
+                            f"Position closure timed out after {self.POSITION_CLOSURE_TIMEOUT_SECONDS}s"
+                        )
+
+                # Success!
+                if self.lifecycle_manager:
+                    try:
+                        position_id = f"{position.market_id}_{position.outcome_id}"
+                        self.lifecycle_manager.trigger_stop_loss(position_id)
+                    except Exception as lifecycle_err:
+                        logger.warning(
+                            "position_lifecycle_update_failed",
+                            position_id=position.id,
+                            error=str(lifecycle_err),
+                        )
+
+                logger.info(
+                    "position_closed_for_drawdown",
+                    position_id=position.id,
+                    market_id=position.market_id,
+                    quantity=str(position.quantity),
+                    attempt=attempt + 1,
+                )
+                return True
+
+            except Exception as e:
+                last_error = str(e)
+                if attempt < self.POSITION_CLOSURE_MAX_RETRIES:
+                    logger.warning(
+                        "position_closure_retry",
+                        position_id=position.id,
+                        attempt=attempt + 1,
+                        max_retries=self.POSITION_CLOSURE_MAX_RETRIES,
+                        error=last_error,
+                    )
+                else:
+                    logger.error(
+                        "failed_to_close_position_after_retries",
+                        position_id=position.id,
+                        attempts=attempt + 1,
+                        error=last_error,
+                        exc_info=True,
+                    )
+
+        # All retries failed
+        failed_positions.append((position.id, last_error or "Unknown error"))
+        return False
 
     def get_status(self) -> DrawdownState:
         """Get current drawdown status.
@@ -211,14 +380,91 @@ class MaximumDrawdownProtector:
         except Exception:
             return self.drawdown_protection.update_equity(Decimal("0"))
 
+    def _get_emergency_halt(self) -> bool:
+        """Get emergency halt state from database.
+
+        Returns:
+            True if emergency halt is active.
+        """
+        try:
+            with self.database.session() as session:
+                repo = SystemStateRepository(session)
+                return repo.get_bool("emergency_halt", default=False)
+        except Exception as e:
+            logger.error("failed_to_read_emergency_halt_state", error=str(e))
+            # Fail safe: if we can't read the state, assume halt is NOT active
+            # (conservative approach - allow trading if database is down)
+            return False
+
+    def _set_emergency_halt(self, active: bool, reason: str = "", metadata: Optional[dict] = None) -> None:
+        """Set emergency halt state in database.
+
+        Args:
+            active: Whether emergency halt should be active.
+            reason: Reason for setting the halt.
+            metadata: Optional metadata about the halt.
+        """
+        try:
+            with self.database.session() as session:
+                repo = SystemStateRepository(session)
+                halt_metadata = metadata or {}
+                halt_metadata["reason"] = reason
+                halt_metadata["timestamp"] = str(datetime.utcnow())
+                repo.set_bool("emergency_halt", active, updated_by="max_drawdown_protector", metadata=halt_metadata)
+                logger.critical(
+                    "emergency_halt_state_changed",
+                    active=active,
+                    reason=reason,
+                    metadata=halt_metadata,
+                )
+        except Exception as e:
+            logger.critical("failed_to_set_emergency_halt_state", active=active, error=str(e), exc_info=True)
+            # This is critical - if we can't set the halt state, we need to fail loudly
+            raise DrawdownProtectionError(f"CRITICAL: Failed to set emergency halt state: {e}") from e
+
     def should_allow_trading(self) -> bool:
         """Check if trading should be allowed.
 
         Returns:
-            True if trading is allowed.
+            True if trading is allowed, False if emergency halt is active or drawdown breach.
         """
+        # CRITICAL: Check emergency halt first (now from database - persistent)
+        if self._get_emergency_halt():
+            logger.warning(
+                "trading_blocked_emergency_halt",
+                message="Trading blocked due to emergency halt from position closure failure"
+            )
+            return False
+
         state = self.get_status()
         return self.drawdown_protection.should_allow_new_positions(state)
+
+    def is_emergency_halt_active(self) -> bool:
+        """Check if emergency trading halt is active.
+
+        Emergency halt is activated when position closure fails catastrophically.
+        State is now persistent in database.
+
+        Returns:
+            True if emergency halt is active.
+        """
+        return self._get_emergency_halt()
+
+    def clear_emergency_halt(self) -> None:
+        """Clear emergency trading halt.
+
+        WARNING: Only call this after manually verifying all positions are closed
+        and the system is safe to resume trading.
+
+        Use with extreme caution.
+        """
+        if self._get_emergency_halt():
+            logger.warning(
+                "emergency_halt_cleared",
+                account_id=self.account_id,
+                message="Emergency halt cleared - trading may resume"
+            )
+        self._set_emergency_halt(False, reason="Manual emergency halt clear")
 
     def reset(self) -> None:
         """Reset drawdown protection state.

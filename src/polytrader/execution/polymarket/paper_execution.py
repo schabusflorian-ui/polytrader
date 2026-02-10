@@ -133,6 +133,11 @@ class PaperExecutionService:
                     order_id=order.id,
                     reason=order.error_message,
                 )
+
+                # Save rejected order to database
+                with self.database.session() as session:
+                    order_repo = OrderRepository(session)
+                    order_repo.create(order)
             else:
                 # Order filled successfully
                 trade = fill_result.trade
@@ -144,7 +149,6 @@ class PaperExecutionService:
                 order.status = OrderStatus.FILLED
                 order.filled_price = trade.price
                 order.filled_quantity = trade.quantity
-                order.filled_at = trade.timestamp
 
                 # Save order and trade to database
                 with self.database.session() as session:

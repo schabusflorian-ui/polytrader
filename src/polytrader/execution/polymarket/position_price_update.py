@@ -13,6 +13,7 @@ from polytrader.core.exceptions import DataError, DatabaseError
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import Database, get_database
 from polytrader.data.storage.repositories import OutcomeRepository, PositionRepository
+from polytrader.execution.polymarket.price_freshness import PriceFreshnessValidator
 from polytrader.observability.metrics import get_counter, get_gauge, get_histogram
 
 logger = get_logger(__name__)
@@ -71,13 +72,16 @@ def _init_metrics() -> None:
 class PositionPriceUpdateService:
     """Service for updating position prices from market data."""
 
-    def __init__(self, database: Optional[Database] = None) -> None:
+    def __init__(self, database: Optional[Database] = None, validate_freshness: bool = True) -> None:
         """Initialize position price update service.
 
         Args:
             database: Database instance (uses global if None).
+            validate_freshness: Enable price freshness validation (default: True).
         """
         self.database = database or get_database()
+        self.validate_freshness = validate_freshness
+        self.freshness_validator = PriceFreshnessValidator() if validate_freshness else None
 
     def update_all_positions(self) -> int:
         """Update all position prices from latest market data.
@@ -141,6 +145,26 @@ class PositionPriceUpdateService:
                                 reason="outcome_price_not_available",
                             )
                             continue
+
+                        # Validate price freshness
+                        if self.validate_freshness and self.freshness_validator:
+                            is_fresh = self.freshness_validator.validate_outcome_price(
+                                outcome_id=position.outcome_id,
+                                outcome_price=outcome.price,
+                                outcome_updated_at=outcome.updated_at,
+                                raise_on_stale=False,  # Log warnings but don't fail
+                            )
+                            if not is_fresh:
+                                # Price is stale, skip update
+                                skipped_count += 1
+                                _position_price_updates_skipped.inc()
+                                logger.warning(
+                                    "position_skipped_stale_price",
+                                    position_id=position.id,
+                                    outcome_id=position.outcome_id,
+                                    reason="outcome_price_stale",
+                                )
+                                continue
 
                         # Only update if price changed (avoid unnecessary writes)
                         if position.current_price != outcome.price:

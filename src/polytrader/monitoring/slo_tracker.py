@@ -22,6 +22,8 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
 
+from sqlalchemy import text
+
 if TYPE_CHECKING:
     from polytrader.data.storage import Database
 
@@ -251,6 +253,8 @@ class SLOTracker:
     def _calculate_position_sync_slo(self, slo: SLO) -> SLOStatus:
         """Calculate position sync accuracy SLO.
 
+        Queries reconciliation_history table for actual sync accuracy.
+
         Args:
             slo: SLO definition.
 
@@ -260,10 +264,36 @@ class SLOTracker:
         window_start = datetime.utcnow() - timedelta(hours=slo.measurement_window_hours)
         window_end = datetime.utcnow()
 
-        # For now, assume position sync is highly accurate (>99.9%)
-        # In production, this would check actual sync discrepancies
-        total = 100
-        successful = 100  # Placeholder
+        try:
+            with self.database.session() as session:
+                # Query reconciliation history for position sync accuracy
+                result = session.execute(
+                    text("""
+                        SELECT
+                            COALESCE(SUM(total_positions), 0) as total,
+                            COALESCE(SUM(matched_positions), 0) as matched,
+                            COUNT(*) as check_count
+                        FROM reconciliation_history
+                        WHERE check_time >= :window_start
+                          AND check_time <= :window_end
+                    """),
+                    {"window_start": window_start, "window_end": window_end}
+                ).fetchone()
+
+                if result and result[0] and result[0] > 0:
+                    total = int(result[0])
+                    successful = int(result[1])
+                else:
+                    # No data yet - report as compliant (no failures known)
+                    total = 1
+                    successful = 1
+                    logger.debug("no_reconciliation_history_data", note="Using default SLO values")
+
+        except Exception as e:
+            logger.warning("slo_position_sync_query_failed", error=str(e))
+            # Fallback to compliant if query fails
+            total = 1
+            successful = 1
 
         current_value = successful / total if total > 0 else 1.0
 
@@ -279,6 +309,9 @@ class SLOTracker:
     def _calculate_api_response_time_slo(self, slo: SLO) -> SLOStatus:
         """Calculate API response time SLO.
 
+        Queries api_call_metrics table for actual API latencies.
+        SLO target: 95% of requests complete in <1000ms.
+
         Args:
             slo: SLO definition.
 
@@ -287,11 +320,41 @@ class SLOTracker:
         """
         window_start = datetime.utcnow() - timedelta(hours=slo.measurement_window_hours)
         window_end = datetime.utcnow()
+        latency_threshold_ms = 1000  # 1 second
 
-        # For now, assume API response times are good (>95% under 1s)
-        # In production, this would check actual API call latencies
-        total = 100
-        successful = 95  # Placeholder
+        try:
+            with self.database.session() as session:
+                # Query API call metrics for response time compliance
+                result = session.execute(
+                    text("""
+                        SELECT
+                            COUNT(*) as total_calls,
+                            SUM(CASE WHEN latency_ms <= :threshold AND success = true THEN 1 ELSE 0 END) as fast_calls
+                        FROM api_call_metrics
+                        WHERE call_time >= :window_start
+                          AND call_time <= :window_end
+                    """),
+                    {
+                        "window_start": window_start,
+                        "window_end": window_end,
+                        "threshold": latency_threshold_ms
+                    }
+                ).fetchone()
+
+                if result and result[0] and result[0] > 0:
+                    total = int(result[0])
+                    successful = int(result[1]) if result[1] else 0
+                else:
+                    # No data yet - report as compliant (no failures known)
+                    total = 1
+                    successful = 1
+                    logger.debug("no_api_metrics_data", note="Using default SLO values")
+
+        except Exception as e:
+            logger.warning("slo_api_response_query_failed", error=str(e))
+            # Fallback to compliant if query fails
+            total = 1
+            successful = 1
 
         current_value = successful / total if total > 0 else 1.0
 

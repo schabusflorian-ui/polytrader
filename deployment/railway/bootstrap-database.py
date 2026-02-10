@@ -415,6 +415,36 @@ CREATE TABLE IF NOT EXISTS risk_controls (
     metadata JSONB
 );
 
+-- System state (persistent flags and configuration)
+CREATE TABLE IF NOT EXISTS system_state (
+    key VARCHAR(255) PRIMARY KEY,
+    value TEXT NOT NULL,
+    value_type VARCHAR(50) DEFAULT 'string',
+    description TEXT,
+    updated_at TIMESTAMP DEFAULT NOW(),
+    updated_by VARCHAR(255),
+    metadata JSONB DEFAULT '{}'::jsonb
+);
+
+-- Insert default emergency_halt state
+INSERT INTO system_state (key, value, value_type, description, updated_by)
+VALUES ('emergency_halt', 'false', 'boolean', 'Emergency trading halt flag - set to true to block all trading', 'system')
+ON CONFLICT (key) DO NOTHING;
+
+-- Idempotency keys (prevents duplicate orders on service restart)
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    key VARCHAR(255) PRIMARY KEY,
+    request_hash VARCHAR(64) NOT NULL,
+    result TEXT,
+    status VARCHAR(20) DEFAULT 'pending',
+    created_at TIMESTAMP DEFAULT NOW(),
+    expires_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Index for efficient cleanup of expired keys
+CREATE INDEX IF NOT EXISTS idx_idempotency_expires ON idempotency_keys(expires_at);
+
 -- Alerts
 CREATE TABLE IF NOT EXISTS alerts (
     id SERIAL PRIMARY KEY,
@@ -455,6 +485,72 @@ CREATE TABLE IF NOT EXISTS calibration_buckets (
     updated_at TIMESTAMP DEFAULT NOW(),
     UNIQUE(bucket_start, bucket_end)
 );
+
+-- ============================================================================
+-- SLO METRICS TABLES
+-- ============================================================================
+
+-- Position reconciliation history (for position sync SLO)
+CREATE TABLE IF NOT EXISTS reconciliation_history (
+    id SERIAL PRIMARY KEY,
+    check_time TIMESTAMP NOT NULL DEFAULT NOW(),
+    total_positions INTEGER NOT NULL DEFAULT 0,
+    matched_positions INTEGER NOT NULL DEFAULT 0,
+    mismatch_count INTEGER NOT NULL DEFAULT 0,
+    has_critical_mismatch BOOLEAN DEFAULT FALSE,
+    check_type VARCHAR(50) DEFAULT 'scheduled',  -- scheduled, manual, startup
+    duration_ms INTEGER,
+    metadata JSONB DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_reconciliation_history_time ON reconciliation_history(check_time DESC);
+
+-- API call metrics (for API response time SLO)
+CREATE TABLE IF NOT EXISTS api_call_metrics (
+    id SERIAL PRIMARY KEY,
+    api_name VARCHAR(100) NOT NULL,  -- clob_api, gamma_api, data_api, subgraph
+    endpoint VARCHAR(255),
+    method VARCHAR(10) DEFAULT 'GET',
+    call_time TIMESTAMP NOT NULL DEFAULT NOW(),
+    latency_ms INTEGER NOT NULL,
+    success BOOLEAN NOT NULL DEFAULT TRUE,
+    status_code INTEGER,
+    error_type VARCHAR(100),
+    metadata JSONB DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_metrics_time ON api_call_metrics(call_time DESC);
+CREATE INDEX IF NOT EXISTS idx_api_metrics_api_time ON api_call_metrics(api_name, call_time DESC);
+
+-- Signal generation metrics (for signal generation SLO)
+CREATE TABLE IF NOT EXISTS signal_generation_metrics (
+    id SERIAL PRIMARY KEY,
+    generation_time TIMESTAMP NOT NULL DEFAULT NOW(),
+    markets_processed INTEGER NOT NULL DEFAULT 0,
+    signals_generated INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL,
+    success BOOLEAN NOT NULL DEFAULT TRUE,
+    error_message TEXT,
+    metadata JSONB DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_signal_metrics_time ON signal_generation_metrics(generation_time DESC);
+
+-- Order execution metrics (for order execution SLO)
+CREATE TABLE IF NOT EXISTS order_execution_metrics (
+    id SERIAL PRIMARY KEY,
+    execution_time TIMESTAMP NOT NULL DEFAULT NOW(),
+    order_id VARCHAR(255),
+    market_id VARCHAR(255),
+    order_type VARCHAR(50),
+    success BOOLEAN NOT NULL DEFAULT TRUE,
+    latency_ms INTEGER,
+    error_type VARCHAR(100),
+    error_message TEXT,
+    metadata JSONB DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_metrics_time ON order_execution_metrics(execution_time DESC);
 
 -- ============================================================================
 -- ALTERNATIVE DATA TABLES
@@ -599,8 +695,16 @@ def _run_schema_repair(engine):
                     repaired += 1
                     print(f"  OK (exists): {stmt[:70]}")
                 elif 'timeout' in error_msg or 'lock' in error_msg:
-                    errors += 1
-                    print(f"  TIMEOUT/LOCK: {stmt[:70]} (skipping)")
+                    # CRITICAL: Don't skip on timeout - fail the entire bootstrap
+                    # Skipping could result in missing tables/indexes and silent corruption
+                    print(f"  FATAL TIMEOUT/LOCK: {stmt[:100]}")
+                    print(f"  Error: {e}")
+                    print("  Bootstrap CANNOT skip statements - this would cause silent schema corruption")
+                    raise RuntimeError(
+                        f"Bootstrap failed due to timeout/lock on: {stmt[:100]}. "
+                        "This likely indicates database contention. "
+                        "Retry bootstrap when database is less busy or increase statement_timeout."
+                    ) from e
                 else:
                     errors += 1
                     print(f"  FAIL: {stmt[:70]} — {e}")
@@ -702,20 +806,40 @@ def run_bootstrap():
                     error_msg = str(e).lower()
                     if 'already exists' in error_msg or 'duplicate' in error_msg:
                         success += 1  # Idempotent success
+                    elif 'timeout' in error_msg or 'lock' in error_msg:
+                        # CRITICAL: Don't skip on timeout - fail the entire bootstrap
+                        # Skipping could result in missing tables and silent corruption
+                        first_line = lines[0][:100] if lines else "unknown"
+                        print(f"  FATAL TIMEOUT/LOCK: {first_line}...")
+                        print(f"  Error: {e}")
+                        print("  Bootstrap CANNOT skip statements - this would cause silent schema corruption")
+                        raise RuntimeError(
+                            f"Bootstrap failed due to timeout/lock on: {first_line}. "
+                            "This likely indicates database contention. "
+                            "Retry bootstrap when database is less busy or increase statement_timeout."
+                        ) from e
                     else:
                         errors += 1
                         # Print only for real errors
                         first_line = lines[0][:60] if lines else "unknown"
-                        print(f"  Warning: {first_line}...")
-        
+                        print(f"  Error: {first_line}...")
+                        print(f"         {e}")
+
         print()
         print("=" * 60)
-        print("BOOTSTRAP COMPLETE")
-        print(f"  Statements executed: {success}")
-        print(f"  Warnings: {errors}")
-        print("=" * 60)
-        
-        return 0
+        if errors > 0:
+            print("BOOTSTRAP COMPLETED WITH ERRORS")
+            print(f"  Statements executed: {success}")
+            print(f"  Errors: {errors}")
+            print("=" * 60)
+            print("WARNING: Some statements failed. Review errors above.")
+            print("         Database may be incomplete - check schema manually.")
+            return 1  # Return error code so Railway knows bootstrap failed
+        else:
+            print("BOOTSTRAP COMPLETE")
+            print(f"  Statements executed: {success}")
+            print("=" * 60)
+            return 0
         
     except Exception as e:
         print(f"ERROR: {e}")

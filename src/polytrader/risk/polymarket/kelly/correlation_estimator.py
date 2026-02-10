@@ -78,11 +78,13 @@ class CorrelationEstimator:
         self, active_bets: list[ActiveBet], markets: dict[str, Market]
     ) -> CorrelationMatrix:
         """Estimate correlation matrix for active bets.
-        
+
+        NOW WITH AUTOMATIC REGIME DETECTION to prevent stuck-in-crisis bug.
+
         Args:
             active_bets: List of active bets.
             markets: Dictionary of market_id -> Market.
-        
+
         Returns:
             Correlation matrix for all active bets.
         """
@@ -94,7 +96,20 @@ class CorrelationEstimator:
                 last_updated=datetime.utcnow(),
                 decay_factor=self.config.correlation_decay_rate,
             )
-        
+
+        # AUTOMATIC REGIME DETECTION (prevents stuck-in-crisis bug)
+        # Check if we have sufficient return history to detect regime
+        if len(self._return_history) > 0:
+            # Collect all returns from history
+            all_returns = []
+            for bet_id, returns in self._return_history.items():
+                all_returns.extend(returns[-50:])  # Last 50 returns per bet
+
+            if len(all_returns) >= 50:
+                # Sufficient data for regime detection
+                returns_arr = np.array(all_returns)
+                self.update_regime_automatically(returns_arr)
+
         bet_ids = [bet.bet_id for bet in active_bets]
         n = len(bet_ids)
         
@@ -684,13 +699,116 @@ class CorrelationEstimator:
         self, correlation_matrix: CorrelationMatrix, hours_elapsed: float
     ) -> None:
         """Apply time-based decay to correlation matrix.
-        
+
         Args:
             correlation_matrix: Correlation matrix to decay.
             hours_elapsed: Hours since last update.
         """
         correlation_matrix.apply_time_decay(hours_elapsed)
-    
+
+    # ============================================================================
+    # AUTOMATIC REGIME DETECTION (NEW - prevents stuck-in-crisis bug)
+    # ============================================================================
+
+    def detect_regime_from_returns(
+        self,
+        returns: np.ndarray,
+        lookback_window: int = 50,
+    ) -> str:
+        """Automatically detect market regime from recent returns.
+
+        Regimes are based on realized volatility:
+        - calm: Volatility < 2% (annualized)
+        - volatile: Volatility 2-5% (annualized)
+        - crisis: Volatility > 5% (annualized)
+
+        Args:
+            returns: Recent return series (daily or hourly).
+            lookback_window: Number of periods to analyze.
+
+        Returns:
+            Detected regime: "calm", "volatile", or "crisis".
+        """
+        if len(returns) < lookback_window:
+            logger.warning(
+                "insufficient_data_for_regime_detection",
+                returns_length=len(returns),
+                required=lookback_window,
+            )
+            return "calm"  # Default to calm if insufficient data
+
+        # Calculate rolling volatility (annualized)
+        # Assuming daily returns, multiply by sqrt(252)
+        # For hourly returns, multiply by sqrt(252 * 24)
+        recent_returns = returns[-lookback_window:]
+        volatility = np.std(recent_returns) * np.sqrt(252)  # Annualized
+
+        # Detect regime based on volatility thresholds
+        if volatility < 0.02:  # < 2% volatility
+            detected_regime = "calm"
+        elif volatility < 0.05:  # 2-5% volatility
+            detected_regime = "volatile"
+        else:  # > 5% volatility
+            detected_regime = "crisis"
+
+        logger.info(
+            "regime_detected",
+            volatility=float(volatility),
+            regime=detected_regime,
+            previous_regime=self._regime,
+            lookback_window=lookback_window,
+        )
+
+        return detected_regime
+
+    def update_regime_automatically(
+        self,
+        returns: np.ndarray,
+        force_update: bool = False,
+    ) -> None:
+        """Update regime automatically based on recent market conditions.
+
+        Should be called periodically (e.g., every hour or day) to ensure
+        regime stays synchronized with actual market volatility.
+
+        Args:
+            returns: Recent return series.
+            force_update: If True, always update regime. If False, only update if
+                          regime changes.
+        """
+        detected_regime = self.detect_regime_from_returns(returns)
+
+        if detected_regime != self._regime or force_update:
+            old_regime = self._regime
+            self._regime = detected_regime
+
+            logger.warning(
+                "regime_auto_updated",
+                old_regime=old_regime,
+                new_regime=detected_regime,
+                force_update=force_update,
+            )
+
+            # Alert if transitioning FROM crisis (important for monitoring)
+            if old_regime == "crisis" and detected_regime != "crisis":
+                logger.info(
+                    "crisis_regime_ended",
+                    message="Market volatility has normalized. "
+                            "Correlation adjustments returning to normal.",
+                    old_regime=old_regime,
+                    new_regime=detected_regime,
+                )
+
+            # Alert if transitioning TO crisis (important for risk management)
+            if old_regime != "crisis" and detected_regime == "crisis":
+                logger.critical(
+                    "crisis_regime_detected",
+                    message="Market volatility has spiked. "
+                            "Correlations will be increased for conservative sizing.",
+                    old_regime=old_regime,
+                    new_regime=detected_regime,
+                )
+
     # ============================================================================
     # NON-LINEAR CORRELATION METHODS (consolidated from nonlinear_correlation.py)
     # ============================================================================

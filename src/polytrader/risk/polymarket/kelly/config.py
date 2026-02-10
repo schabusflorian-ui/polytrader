@@ -22,10 +22,11 @@ class KellyConfig:
     most of the growth benefits. 0.35 balances growth and safety.
     """
     
-    max_bet_fraction: float = 0.07
-    """Maximum fraction of bankroll per bet (7%).
-    
+    max_bet_fraction: float = 0.15
+    """Maximum fraction of bankroll per bet (15%).
+
     Caps any single bet to prevent over-concentration.
+    High enough for significant edge, conservative enough for risk management.
     """
     
     max_total_exposure: float = 0.20

@@ -200,6 +200,69 @@ class AlertDeliveryService:
 
         return results
 
+    async def deliver_pending_alerts(self) -> dict:
+        """Deliver all pending (undelivered) alerts from the database.
+
+        This method should be called periodically by a background task.
+
+        Returns:
+            Dictionary with statistics: {delivered: int, failed: int, skipped: int}
+        """
+        from polytrader.observability.alerts import get_alert_manager
+
+        stats = {"delivered": 0, "failed": 0, "skipped": 0}
+
+        try:
+            # Get alert manager to query undelivered alerts
+            alert_manager = get_alert_manager(self.database)
+
+            # Get recent unacknowledged critical/warning alerts
+            # (Limit to recent alerts to avoid flooding on startup)
+            with self.database.session() as session:
+                from polytrader.data.storage.repositories import AlertRepository
+                alert_repo = AlertRepository(session)
+
+                # Get unacknowledged alerts from last 24 hours
+                cutoff_time = datetime.utcnow() - timedelta(hours=24)
+                undelivered_alerts = alert_repo.get_unacknowledged_since(
+                    since=cutoff_time,
+                    limit=100  # Process max 100 alerts per batch
+                )
+
+                for alert in undelivered_alerts:
+                    try:
+                        results = await self.deliver_alert(alert)
+
+                        if any(results.values()):
+                            stats["delivered"] += 1
+                            logger.debug("alert_delivered", alert_id=alert.id, channels=list(results.keys()))
+                        elif results:  # Attempted but all failed
+                            stats["failed"] += 1
+                        else:  # Skipped (rate limited or deduplicated)
+                            stats["skipped"] += 1
+
+                    except Exception as e:
+                        logger.error(
+                            "alert_delivery_exception",
+                            alert_id=alert.id,
+                            error=str(e),
+                            exc_info=True
+                        )
+                        stats["failed"] += 1
+
+                if stats["delivered"] > 0 or stats["failed"] > 0:
+                    logger.info(
+                        "alert_delivery_batch_completed",
+                        delivered=stats["delivered"],
+                        failed=stats["failed"],
+                        skipped=stats["skipped"]
+                    )
+
+        except Exception as e:
+            logger.error("alert_delivery_batch_failed", error=str(e), exc_info=True)
+
+        return stats
+
     def _check_rate_limit(self) -> bool:
         """Check if rate limit allows sending.
 

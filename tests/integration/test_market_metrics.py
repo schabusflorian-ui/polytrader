@@ -28,11 +28,18 @@ pytestmark = requires_postgres_compatible_db
 
 
 @pytest.fixture
-def test_market():
-    """Create a test market."""
+def unique_id():
+    """Generate a unique ID for the test."""
+    import uuid
+    return str(uuid.uuid4())[:8]
+
+
+@pytest.fixture
+def test_market(unique_id):
+    """Create a test market with unique ID."""
     return Market(
-        id="test_market_001",
-        slug="test-market",
+        id=f"test_market_{unique_id}",
+        slug=f"test-market-{unique_id}",
         question="Will this test pass?",
         description="Test market for metrics",
         category="Testing",
@@ -45,13 +52,13 @@ def test_market():
 
 
 @pytest.fixture
-def test_outcome(test_market):
-    """Create a test outcome."""
+def test_outcome(test_market, unique_id):
+    """Create a test outcome with unique ID."""
     return Outcome(
-        id="test_outcome_001",
+        id=f"test_outcome_{unique_id}",
         market_id=test_market.id,
         name="Yes",
-        clob_token_id="test_token_001",
+        clob_token_id=f"test_token_{unique_id}",
         price=Decimal("0.65"),
     )
 
@@ -91,15 +98,18 @@ class TestMarketMetricsCalculator:
     def test_calculate_liquidity_metrics(self, test_market, test_outcome, test_ohlcv_bars):
         """Test liquidity metrics calculation."""
         db = get_database()
-        
+
         with db.session() as session:
             # Setup: Create market, outcome, and bars
             market_repo = MarketRepository(session)
             outcome_repo = OutcomeRepository(session)
             ohlcv_repo = OHLCVBarRepository(session)
-            
+
             market_repo.create(test_market)
+            session.flush()  # Flush market before creating outcome
             outcome_repo.create(test_outcome)
+            session.commit()  # Commit market and outcome before creating bars
+
             for bar in test_ohlcv_bars:
                 ohlcv_repo.create(bar)
             session.commit()
@@ -123,15 +133,18 @@ class TestMarketMetricsCalculator:
     def test_calculate_volatility_metrics(self, test_market, test_outcome, test_ohlcv_bars):
         """Test volatility metrics calculation."""
         db = get_database()
-        
+
         with db.session() as session:
             # Setup
             market_repo = MarketRepository(session)
             outcome_repo = OutcomeRepository(session)
             ohlcv_repo = OHLCVBarRepository(session)
-            
+
             market_repo.create(test_market)
+            session.flush()  # Flush market before creating outcome
             outcome_repo.create(test_outcome)
+            session.commit()  # Commit market and outcome before creating bars
+
             for bar in test_ohlcv_bars:
                 ohlcv_repo.create(bar)
             session.commit()
@@ -156,15 +169,18 @@ class TestMarketMetricsCalculator:
     def test_calculate_value_metrics(self, test_market, test_outcome, test_ohlcv_bars):
         """Test value metrics calculation (like P/E ratios)."""
         db = get_database()
-        
+
         with db.session() as session:
             # Setup
             market_repo = MarketRepository(session)
             outcome_repo = OutcomeRepository(session)
             ohlcv_repo = OHLCVBarRepository(session)
-            
+
             market_repo.create(test_market)
+            session.flush()  # Flush market before creating outcome
             outcome_repo.create(test_outcome)
+            session.commit()  # Commit market and outcome before creating bars
+
             for bar in test_ohlcv_bars:
                 ohlcv_repo.create(bar)
             session.commit()
@@ -190,15 +206,18 @@ class TestMarketMetricsCalculator:
     def test_calculate_risk_metrics(self, test_market, test_outcome, test_ohlcv_bars):
         """Test risk metrics calculation."""
         db = get_database()
-        
+
         with db.session() as session:
             # Setup
             market_repo = MarketRepository(session)
             outcome_repo = OutcomeRepository(session)
             ohlcv_repo = OHLCVBarRepository(session)
-            
+
             market_repo.create(test_market)
+            session.flush()  # Flush market before creating outcome
             outcome_repo.create(test_outcome)
+            session.commit()  # Commit market and outcome before creating bars
+
             for bar in test_ohlcv_bars:
                 ohlcv_repo.create(bar)
             session.commit()
@@ -223,16 +242,19 @@ class TestMarketMetricsCalculator:
     def test_metrics_persistence(self, test_market, test_outcome, test_ohlcv_bars):
         """Test that metrics are saved to database."""
         db = get_database()
-        
+
         with db.session() as session:
             # Setup
             market_repo = MarketRepository(session)
             outcome_repo = OutcomeRepository(session)
             ohlcv_repo = OHLCVBarRepository(session)
             metrics_repo = MarketMetricsRepository(session)
-            
+
             market_repo.create(test_market)
+            session.flush()  # Flush market before creating outcome
             outcome_repo.create(test_outcome)
+            session.commit()  # Commit market and outcome before creating bars
+
             for bar in test_ohlcv_bars:
                 ohlcv_repo.create(bar)
             session.commit()
@@ -269,16 +291,19 @@ class TestMetricsAnalyzer:
     def test_get_undervalued_markets(self, test_market, test_outcome, test_ohlcv_bars):
         """Test finding undervalued markets (like low P/E stocks)."""
         db = get_database()
-        
+
         with db.session() as session:
             # Setup: Create undervalued market
             market_repo = MarketRepository(session)
             outcome_repo = OutcomeRepository(session)
             ohlcv_repo = OHLCVBarRepository(session)
             metrics_repo = MarketMetricsRepository(session)
-            
+
             market_repo.create(test_market)
+            session.flush()  # Flush market before creating outcome
             outcome_repo.create(test_outcome)
+            session.commit()  # Commit market and outcome before creating bars
+
             for bar in test_ohlcv_bars:
                 ohlcv_repo.create(bar)
             
@@ -318,16 +343,19 @@ class TestMetricsAnalyzer:
     def test_get_market_dashboard(self, test_market, test_outcome, test_ohlcv_bars):
         """Test market dashboard generation."""
         db = get_database()
-        
+
         with db.session() as session:
             # Setup
             market_repo = MarketRepository(session)
             outcome_repo = OutcomeRepository(session)
             ohlcv_repo = OHLCVBarRepository(session)
             metrics_repo = MarketMetricsRepository(session)
-            
+
             market_repo.create(test_market)
+            session.flush()  # Flush market before creating outcome
             outcome_repo.create(test_outcome)
+            session.commit()  # Commit market and outcome before creating bars
+
             for bar in test_ohlcv_bars:
                 ohlcv_repo.create(bar)
             
@@ -361,16 +389,19 @@ class TestMetricsAnalyzer:
     def test_get_kelly_recommendations(self, test_market, test_outcome, test_ohlcv_bars):
         """Test Kelly criterion recommendations."""
         db = get_database()
-        
+
         with db.session() as session:
             # Setup
             market_repo = MarketRepository(session)
             outcome_repo = OutcomeRepository(session)
             ohlcv_repo = OHLCVBarRepository(session)
             metrics_repo = MarketMetricsRepository(session)
-            
+
             market_repo.create(test_market)
+            session.flush()  # Flush market before creating outcome
             outcome_repo.create(test_outcome)
+            session.commit()  # Commit market and outcome before creating bars
+
             for bar in test_ohlcv_bars:
                 ohlcv_repo.create(bar)
             
@@ -414,17 +445,19 @@ class TestRealTimeIntegration:
     def test_metrics_calculated_on_bar_creation(self, test_market, test_outcome):
         """Test that metrics are automatically calculated when a new bar is created."""
         db = get_database()
-        
+
         with db.session() as session:
             # Setup
             market_repo = MarketRepository(session)
             outcome_repo = OutcomeRepository(session)
             ohlcv_repo = OHLCVBarRepository(session)
             metrics_repo = MarketMetricsRepository(session)
-            
+
             market_repo.create(test_market)
+            session.flush()  # Flush market before creating outcome
             outcome_repo.create(test_outcome)
-            
+            session.commit()  # Commit market and outcome before creating bars
+
             # Create multiple bars to have enough data for metrics
             for i in range(60):
                 bar = OHLCVBar(

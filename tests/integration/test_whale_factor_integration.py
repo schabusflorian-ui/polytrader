@@ -14,11 +14,16 @@ from polytrader.core.models_polymarket import Market, Outcome, MarketStatus
 
 
 @pytest.fixture
-def mock_database():
-    """Create mock database."""
+def mock_database(mock_session):
+    """Create mock database with proper session context manager."""
     database = MagicMock()
-    database.session.return_value.__enter__ = MagicMock()
-    database.session.return_value.__exit__ = MagicMock()
+
+    # Setup context manager for session()
+    mock_context = MagicMock()
+    mock_context.__enter__ = MagicMock(return_value=mock_session)
+    mock_context.__exit__ = MagicMock(return_value=None)
+    database.session = MagicMock(return_value=mock_context)
+
     return database
 
 
@@ -30,7 +35,7 @@ def mock_session():
 
 @pytest.fixture
 def sample_outcomes():
-    """Create sample outcomes for testing (stored separately from markets)."""
+    """Create sample outcomes for testing."""
     return {
         "market1": [Outcome(id="out1", market_id="market1", name="Yes", price=Decimal("0.5"))],
         "market2": [Outcome(id="out2", market_id="market2", name="Yes", price=Decimal("0.6"))],
@@ -39,46 +44,50 @@ def sample_outcomes():
 
 
 @pytest.fixture
-def sample_markets():
-    """Create sample markets for testing."""
-    return [
-        Market(
-            id="market1",
-            condition_id="cond1",
-            question="Test Market 1",
-            status=MarketStatus.OPEN,
-            volume_24h=Decimal("10000"),
-            liquidity=Decimal("50000"),
-            category="Politics"
-        ),
-        Market(
-            id="market2",
-            condition_id="cond2",
-            question="Test Market 2",
-            status=MarketStatus.OPEN,
-            volume_24h=Decimal("20000"),
-            liquidity=Decimal("80000"),
-            category="Crypto"
-        ),
-        Market(
-            id="market3",
-            condition_id="cond3",
-            question="Test Market 3",
-            status=MarketStatus.OPEN,
-            volume_24h=Decimal("5000"),
-            liquidity=Decimal("30000"),
-            category="Sports"
-        ),
-    ]
+def sample_markets(sample_outcomes):
+    """Create sample markets with outcomes for testing."""
+    market1 = Market(
+        id="market1",
+        condition_id="cond1",
+        question="Test Market 1",
+        status=MarketStatus.OPEN,
+        volume_24h=Decimal("10000"),
+        liquidity=Decimal("50000"),
+        category="Politics"
+    )
+    market2 = Market(
+        id="market2",
+        condition_id="cond2",
+        question="Test Market 2",
+        status=MarketStatus.OPEN,
+        volume_24h=Decimal("20000"),
+        liquidity=Decimal("80000"),
+        category="Crypto"
+    )
+    market3 = Market(
+        id="market3",
+        condition_id="cond3",
+        question="Test Market 3",
+        status=MarketStatus.OPEN,
+        volume_24h=Decimal("5000"),
+        liquidity=Decimal("30000"),
+        category="Sports"
+    )
+
+    # Add outcomes as attributes using object.__setattr__ to bypass Pydantic validation
+    object.__setattr__(market1, 'outcomes', sample_outcomes["market1"])
+    object.__setattr__(market2, 'outcomes', sample_outcomes["market2"])
+    object.__setattr__(market3, 'outcomes', sample_outcomes["market3"])
+
+    return [market1, market2, market3]
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="Test needs review")
 async def test_factor_calculation_end_to_end(mock_session, sample_markets):
     """Test that factors are calculated correctly for markets."""
     # Arrange
     from polytrader.data.storage.models import MarketModel
-    
+
     mock_market = MarketModel(
         id="test_market",
         condition_id="cond1",
@@ -86,19 +95,22 @@ async def test_factor_calculation_end_to_end(mock_session, sample_markets):
         volume_24h=Decimal("10000"),
         liquidity=Decimal("50000")
     )
-    
+
     calculator = FactorCalculator(mock_session)
-    
-    # Mock database queries to return test data
-    mock_session.execute.return_value = AsyncMock(fetchall=lambda: [])
-    
+
+    # Mock database queries to return test data - properly setup async mock
+    mock_result = MagicMock()
+    mock_result.fetchall = MagicMock(return_value=[])
+    mock_result.scalars = MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+    mock_session.execute = AsyncMock(return_value=mock_result)
+
     # Act
     factors = await calculator.calculate_factors(
         market=mock_market,
         outcome_id="out1",
         include_phase2_factors=True
     )
-    
+
     # Assert
     assert factors is not None
     assert factors.market_id == "test_market"
@@ -107,7 +119,6 @@ async def test_factor_calculation_end_to_end(mock_session, sample_markets):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="Test needs review")
 async def test_market_filtering_with_whale_factors(mock_database, mock_session, sample_markets):
     """Test that markets are filtered based on whale factors."""
     # Arrange
@@ -152,14 +163,25 @@ async def test_market_filtering_with_whale_factors(mock_database, mock_session, 
     mock_calculator.calculate_factors.side_effect = mock_calculate_factors
     
     # Mock database to return market models
-    mock_repo = MagicMock()
-    mock_repo.get_by_condition_id.side_effect = lambda cid: MagicMock(
-        id=cid.replace("cond", "market"),
-        condition_id=cid,
-        question="Test"
-    )
-    
-    with patch('polytrader.signals.polymarket.market_filter.MarketRepository', return_value=mock_repo):
+    from polytrader.data.storage.models import MarketModel
+
+    def get_market_by_condition_id(cid):
+        """Return mock market model."""
+        return MarketModel(
+            id=cid.replace("cond", "market"),
+            condition_id=cid,
+            question="Test Market",
+            volume_24h=Decimal("10000"),
+            liquidity=Decimal("50000")
+        )
+
+    # Create a mock repository class that returns the right mock when instantiated
+    mock_repo_instance = MagicMock()
+    mock_repo_instance.get_by_condition_id = MagicMock(side_effect=get_market_by_condition_id)
+    MockRepoClass = MagicMock(return_value=mock_repo_instance)
+
+    # Patch at the source since it's imported inside the function
+    with patch('polytrader.data.storage.MarketRepository', MockRepoClass):
         # Act
         filtered_markets = await market_filter.filter_by_factors(
             markets=sample_markets,
@@ -175,7 +197,6 @@ async def test_market_filtering_with_whale_factors(mock_database, mock_session, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="Test needs review")
 async def test_crowding_risk_filtering(mock_database, mock_session, sample_markets):
     """Test that crowded markets are filtered out (critical for risk management)."""
     # Arrange
@@ -202,7 +223,7 @@ async def test_crowding_risk_filtering(mock_database, mock_session, sample_marke
         question="Test"
     )
     
-    with patch('polytrader.signals.polymarket.market_filter.MarketRepository', return_value=mock_repo):
+    with patch('polytrader.data.storage.MarketRepository', return_value=mock_repo):
         # Act
         filtered_markets = await market_filter.filter_by_factors(
             markets=sample_markets,
@@ -215,7 +236,6 @@ async def test_crowding_risk_filtering(mock_database, mock_session, sample_marke
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="Test needs review")
 async def test_sentiment_divergence_filtering(mock_database, mock_session, sample_markets):
     """Test filtering by sentiment divergence (whales vs retail)."""
     # Arrange
@@ -244,15 +264,24 @@ async def test_sentiment_divergence_filtering(mock_database, mock_session, sampl
             )
     
     mock_calculator.calculate_factors.side_effect = mock_calculate_factors
-    
-    mock_repo = MagicMock()
-    mock_repo.get_by_condition_id.side_effect = lambda cid: MagicMock(
-        id=cid.replace("cond", "market"),
-        condition_id=cid,
-        question="Test"
-    )
-    
-    with patch('polytrader.signals.polymarket.market_filter.MarketRepository', return_value=mock_repo):
+
+    # Mock database to return market models
+    from polytrader.data.storage.models import MarketModel
+
+    def get_market_by_condition_id(cid):
+        return MarketModel(
+            id=cid.replace("cond", "market"),
+            condition_id=cid,
+            question="Test Market",
+            volume_24h=Decimal("10000"),
+            liquidity=Decimal("50000")
+        )
+
+    mock_repo_instance = MagicMock()
+    mock_repo_instance.get_by_condition_id = MagicMock(side_effect=get_market_by_condition_id)
+    MockRepoClass = MagicMock(return_value=mock_repo_instance)
+
+    with patch('polytrader.data.storage.MarketRepository', MockRepoClass):
         # Act - require positive divergence
         filtered_markets = await market_filter.filter_by_factors(
             markets=sample_markets,
@@ -266,7 +295,6 @@ async def test_sentiment_divergence_filtering(mock_database, mock_session, sampl
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="Test needs review")
 async def test_tier_performance_filtering(mock_database, mock_session, sample_markets):
     """Test filtering based on whale performance in market."""
     # Arrange
@@ -295,15 +323,24 @@ async def test_tier_performance_filtering(mock_database, mock_session, sample_ma
             )
     
     mock_calculator.calculate_factors.side_effect = mock_calculate_factors
-    
-    mock_repo = MagicMock()
-    mock_repo.get_by_condition_id.side_effect = lambda cid: MagicMock(
-        id=cid.replace("cond", "market"),
-        condition_id=cid,
-        question="Test"
-    )
-    
-    with patch('polytrader.signals.polymarket.market_filter.MarketRepository', return_value=mock_repo):
+
+    # Mock database to return market models
+    from polytrader.data.storage.models import MarketModel
+
+    def get_market_by_condition_id(cid):
+        return MarketModel(
+            id=cid.replace("cond", "market"),
+            condition_id=cid,
+            question="Test Market",
+            volume_24h=Decimal("10000"),
+            liquidity=Decimal("50000")
+        )
+
+    mock_repo_instance = MagicMock()
+    mock_repo_instance.get_by_condition_id = MagicMock(side_effect=get_market_by_condition_id)
+    MockRepoClass = MagicMock(return_value=mock_repo_instance)
+
+    with patch('polytrader.data.storage.MarketRepository', MockRepoClass):
         # Act
         filtered_markets = await market_filter.filter_by_factors(
             markets=sample_markets,
@@ -316,7 +353,6 @@ async def test_tier_performance_filtering(mock_database, mock_session, sample_ma
     assert filtered_markets[0].id == "market1"
 
 
-@pytest.mark.xfail(reason="Test needs review")
 def test_professional_quant_thresholds():
     """Test that we're using professional quant thresholds."""
     # These thresholds are based on academic research and practitioner experience

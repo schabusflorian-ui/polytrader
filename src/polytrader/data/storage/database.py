@@ -55,10 +55,16 @@ class Database:
                 "application_name": "polytrader",  # Identify connections in pg_stat_activity
                 "options": "-c statement_timeout=300000 -c lock_timeout=10000",  # Query timeouts (5 min for backfills)
             }
+            # Connection pool limits - configured for Railway PostgreSQL Pro plan (50 max connections)
+            # Railway PostgreSQL connection limits by plan:
+            #   - Hobby: ~20 connections
+            #   - Pro: ~50 connections
+            #   - Enterprise: 100+
+            # We use 15 + 25 = 40 max to leave headroom for admin/monitoring connections
             engine_kwargs.update({
                 "pool_pre_ping": True,  # Verify connections before using
-                "pool_size": 20,  # Increased for high-frequency writes
-                "max_overflow": 40,  # More overflow for burst traffic
+                "pool_size": 15,  # Base pool size (was 20)
+                "max_overflow": 25,  # Overflow for burst traffic (was 40)
                 "pool_timeout": 300,  # Must be >= statement_timeout (300s) to avoid pool exhaustion
                 "pool_recycle": 3600,  # Recycle connections after 1 hour
             })

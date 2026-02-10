@@ -156,9 +156,13 @@ class CorrelationMatrix:
         # Ensure matrix is symmetric
         if not np.allclose(self.matrix, self.matrix.T):
             raise ValueError("Correlation matrix must be symmetric")
-        
+
         # Ensure diagonal is 1.0
-        np.fill_diagonal(self.matrix, 1.0)
+        # Note: np.fill_diagonal requires at least 2-d array, so handle 1x1 case
+        if self.matrix.shape == (1, 1):
+            self.matrix[0, 0] = 1.0
+        elif self.matrix.ndim >= 2:
+            np.fill_diagonal(self.matrix, 1.0)
     
     def get_correlation(self, bet_id_1: str, bet_id_2: str) -> float:
         """Get correlation between two bets.

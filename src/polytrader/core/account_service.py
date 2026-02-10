@@ -23,14 +23,17 @@ logger = get_logger(__name__)
 class AccountService:
     """Service for managing account state and bankroll."""
 
-    def __init__(self, database: Optional[Database] = None) -> None:
+    def __init__(self, database: Optional[Database] = None, validate_price_freshness: bool = True) -> None:
         """Initialize account service.
 
         Args:
             database: Database instance (uses global if None).
+            validate_price_freshness: Enable price freshness validation (default: True).
         """
         self.database = database or get_database()
         self.settings = get_settings()
+        self.validate_price_freshness = validate_price_freshness
+        self._freshness_validator = None  # Lazy initialization to avoid circular import
 
     def get_account(self, account_id: str = "default") -> Account:
         """Get account by ID.
@@ -129,6 +132,7 @@ class AccountService:
         transaction_type: str = "TRADE",
         reference_id: Optional[str] = None,
         metadata: Optional[dict] = None,
+        session: Optional[any] = None,
     ) -> Account:
         """Update account cash balance.
 
@@ -139,6 +143,7 @@ class AccountService:
             transaction_type: Type of transaction (TRADE, RESOLUTION, etc.).
             reference_id: Reference ID (order_id, trade_id, market_id).
             metadata: Additional transaction metadata.
+            session: Optional existing database session to participate in same transaction.
 
         Returns:
             Updated account model.
@@ -148,58 +153,99 @@ class AccountService:
         """
         from polytrader.core.exceptions import DataNotFoundError
 
+        # Use provided session or create new one
+        if session is not None:
+            # Use existing session (caller manages transaction)
+            return self._update_cash_in_session(
+                session, account_id, delta, reason, transaction_type, reference_id, metadata
+            )
+
+        # Create new session (this method manages transaction)
         with self.database.session() as session:
-            account_repo = AccountRepository(session)
-            transaction_repo = AccountTransactionRepository(session)
-
-            # Get account before update
-            db_account_before = account_repo.get(account_id)
-            if not db_account_before:
-                raise DataNotFoundError(f"Account not found: {account_id}")
-
-            balance_before = db_account_before.cash
-            equity_before = db_account_before.equity
-
-            # Update cash
-            db_account = account_repo.update_cash(account_id, delta)
-            balance_after = db_account.cash
-
-            # Recalculate equity
-            equity_after = self.calculate_equity(account_id)
-            db_account = account_repo.update_equity(account_id, equity_after)
-
-            # Log transaction
-            transaction_repo.create(
-                account_id=account_id,
-                transaction_type=transaction_type,
-                amount=delta,
-                balance_before=balance_before,
-                balance_after=balance_after,
-                equity_before=equity_before,
-                equity_after=equity_after,
-                reference_id=reference_id,
-                description=reason or f"{transaction_type}: {delta}",
-                metadata=metadata,
+            return self._update_cash_in_session(
+                session, account_id, delta, reason, transaction_type, reference_id, metadata
             )
 
-            logger.info(
-                "account_cash_updated",
-                account_id=account_id,
-                delta=str(delta),
-                new_cash=str(balance_after),
-                reason=reason,
-            )
+    def _update_cash_in_session(
+        self,
+        session: any,
+        account_id: str,
+        delta: Decimal,
+        reason: str,
+        transaction_type: str,
+        reference_id: Optional[str],
+        metadata: Optional[dict],
+    ) -> Account:
+        """Internal method to update cash within an existing session.
 
-            return Account(
-                account_id=db_account.account_id,
-                equity=db_account.equity,
-                cash=db_account.cash,
-                margin_used=db_account.margin_used,
-                margin_available=db_account.margin_available,
-                unrealized_pnl=db_account.unrealized_pnl,
-                realized_pnl=db_account.realized_pnl,
-                updated_at=db_account.updated_at,
-            )
+        Args:
+            session: Database session to use.
+            account_id: Account identifier.
+            delta: Cash delta (positive for credit, negative for debit).
+            reason: Reason for cash update.
+            transaction_type: Type of transaction.
+            reference_id: Reference ID (optional).
+            metadata: Additional metadata (optional).
+
+        Returns:
+            Updated account model.
+
+        Raises:
+            DataNotFoundError: If account not found.
+        """
+        from polytrader.core.exceptions import DataNotFoundError
+
+        account_repo = AccountRepository(session)
+        transaction_repo = AccountTransactionRepository(session)
+
+        # Get account before update
+        db_account_before = account_repo.get(account_id)
+        if not db_account_before:
+            raise DataNotFoundError(f"Account not found: {account_id}")
+
+        balance_before = db_account_before.cash
+        equity_before = db_account_before.equity
+
+        # Update cash
+        db_account = account_repo.update_cash(account_id, delta)
+        balance_after = db_account.cash
+
+        # Recalculate equity
+        equity_after = self.calculate_equity(account_id)
+        db_account = account_repo.update_equity(account_id, equity_after)
+
+        # Log transaction
+        transaction_repo.create(
+            account_id=account_id,
+            transaction_type=transaction_type,
+            amount=delta,
+            balance_before=balance_before,
+            balance_after=balance_after,
+            equity_before=equity_before,
+            equity_after=equity_after,
+            reference_id=reference_id,
+            description=reason or f"{transaction_type}: {delta}",
+            metadata=metadata,
+        )
+
+        logger.info(
+            "account_cash_updated",
+            account_id=account_id,
+            delta=str(delta),
+            new_cash=str(balance_after),
+            reason=reason,
+        )
+
+        return Account(
+            account_id=db_account.account_id,
+            equity=db_account.equity,
+            cash=db_account.cash,
+            margin_used=db_account.margin_used,
+            margin_available=db_account.margin_available,
+            unrealized_pnl=db_account.unrealized_pnl,
+            realized_pnl=db_account.realized_pnl,
+            updated_at=db_account.updated_at,
+        )
 
     def update_equity(
         self,
@@ -301,6 +347,29 @@ class AccountService:
 
             for position in positions:
                 if position.current_price and position.outcome_token_quantity:
+                    # Validate price freshness before using it
+                    if self.validate_price_freshness:
+                        # Lazy import to avoid circular dependency
+                        if self._freshness_validator is None:
+                            from polytrader.execution.polymarket.price_freshness import PriceFreshnessValidator
+                            self._freshness_validator = PriceFreshnessValidator()
+
+                        is_fresh = self._freshness_validator.validate_position_price(
+                            position_id=position.id,
+                            position_current_price=position.current_price,
+                            position_updated_at=position.updated_at,
+                            raise_on_stale=False,  # Log warnings but don't fail equity calculation
+                        )
+                        if not is_fresh:
+                            logger.warning(
+                                "position_price_stale_skipping_equity",
+                                position_id=position.id,
+                                market_id=position.market_id,
+                                outcome_id=position.outcome_id,
+                                message="Skipping position in equity calculation due to stale price",
+                            )
+                            continue
+
                     # Position value = current_price * quantity
                     position_value = position.current_price * position.outcome_token_quantity
                     positions_value += position_value

@@ -161,27 +161,44 @@ class PortfolioKellyOptimizer:
         active_bets: list[ActiveBet],
     ) -> np.ndarray:
         """Optimize using scipy.optimize.
-        
+
         Args:
             expected_returns: Expected return vector.
             covariance_matrix: Covariance matrix.
             active_bets: Active bets.
-        
+
         Returns:
             Optimal fractions.
         """
         n = len(active_bets)
-        
+
+        # CRITICAL: Check if covariance matrix is singular (perfect correlation)
+        # If singular, apply correlation-aware fallback before optimization
+        try:
+            # Test if matrix is invertible
+            _ = np.linalg.inv(covariance_matrix)
+        except np.linalg.LinAlgError:
+            # Matrix is singular - correlations are too high
+            logger.critical(
+                "covariance_matrix_singular_in_scipy",
+                message="Covariance matrix is singular (perfect correlation). "
+                        "Applying correlation-aware sizing before scipy optimization.",
+                n_bets=n,
+            )
+            return self._optimize_correlation_aware_fallback(
+                active_bets, expected_returns, covariance_matrix
+            )
+
         # Objective: maximize E[log(1 + Σ f_i * R_i)]
         # For small fractions, this approximates: Σ f_i * E[R_i] - 0.5 * Σ f_i * f_j * Cov(R_i, R_j)
         def objective(fractions: np.ndarray) -> float:
             """Negative log utility (we minimize negative)."""
             # Expected log return approximation
             expected_log_return = np.dot(fractions, expected_returns)
-            
+
             # Risk penalty (variance of portfolio)
             risk_penalty = 0.5 * np.dot(fractions, np.dot(covariance_matrix, fractions))
-            
+
             # Return negative (we minimize)
             return -(expected_log_return - risk_penalty)
         
@@ -301,9 +318,100 @@ class PortfolioKellyOptimizer:
             total_fraction=float(np.sum(fractions)),
             bets_allocated=int(np.sum(fractions > 0)),
         )
-        
+
         return fractions
-    
+
+    def _optimize_correlation_aware_fallback(
+        self,
+        active_bets: list[ActiveBet],
+        expected_returns: np.ndarray,
+        covariance_matrix: np.ndarray,
+    ) -> np.ndarray:
+        """Correlation-aware fallback for singular covariance matrices.
+
+        When the covariance matrix is singular (perfect or near-perfect correlation),
+        standard optimization fails. This method applies a conservative correlation
+        penalty to prevent over-allocation to correlated positions.
+
+        Args:
+            active_bets: Active bets.
+            expected_returns: Expected return vector.
+            covariance_matrix: Singular covariance matrix.
+
+        Returns:
+            Optimal fractions with correlation penalty applied.
+        """
+        n = len(active_bets)
+
+        # Extract correlation matrix from covariance matrix
+        # Cov(i,j) = Corr(i,j) * Vol(i) * Vol(j)
+        # → Corr(i,j) = Cov(i,j) / (Vol(i) * Vol(j))
+        variances = np.diag(covariance_matrix)
+        volatilities = np.sqrt(variances)
+
+        # Avoid division by zero
+        correlation_matrix = np.zeros((n, n))
+        for i in range(n):
+            for j in range(n):
+                if volatilities[i] > 0 and volatilities[j] > 0:
+                    correlation_matrix[i, j] = (
+                        covariance_matrix[i, j] / (volatilities[i] * volatilities[j])
+                    )
+                else:
+                    correlation_matrix[i, j] = 1.0 if i == j else 0.0
+
+        # Estimate average correlation (excluding diagonal)
+        if n > 1:
+            upper_triangle_indices = np.triu_indices(n, k=1)
+            correlations = correlation_matrix[upper_triangle_indices]
+            avg_correlation = float(np.mean(correlations))
+            # Clamp to reasonable range [0.5, 1.0] for singular matrix
+            avg_correlation = max(0.5, min(1.0, avg_correlation))
+        else:
+            avg_correlation = 0.9  # Conservative default
+
+        logger.critical(
+            "applying_correlation_aware_fallback",
+            avg_correlation=avg_correlation,
+            n_bets=n,
+            message="Singular matrix detected. Applying correlation penalty.",
+        )
+
+        # Calculate individual Kelly fractions (independent sizing)
+        individual_fractions = np.zeros(n)
+        for i, bet in enumerate(active_bets):
+            kelly_frac = bet.calculate_kelly_fraction(
+                transaction_cost_rate=self.config.transaction_cost_rate
+            )
+            # Cap by per-bet maximum
+            individual_fractions[i] = min(kelly_frac, self.config.max_bet_fraction)
+
+        # Apply correlation penalty
+        # Formula: Adjusted = Individual × √(1 - avg_correlation)
+        # For correlation 0.9: penalty = √0.1 = 0.316 (68% reduction)
+        # For correlation 1.0: penalty = 0.0 (100% reduction)
+        correlation_penalty = np.sqrt(max(0.0, 1.0 - avg_correlation))
+
+        optimal_fractions = individual_fractions * correlation_penalty
+
+        # Cap by total exposure
+        total_proposed = np.sum(optimal_fractions)
+        if total_proposed > self.config.max_total_exposure:
+            scale_factor = self.config.max_total_exposure / total_proposed
+            optimal_fractions = optimal_fractions * scale_factor
+
+        logger.critical(
+            "correlation_penalty_applied",
+            avg_correlation=avg_correlation,
+            penalty_factor=float(correlation_penalty),
+            total_before_penalty=float(np.sum(individual_fractions)),
+            total_after_penalty=float(np.sum(optimal_fractions)),
+            reduction_pct=float((1 - correlation_penalty) * 100),
+            max_individual_fraction=float(np.max(optimal_fractions)),
+        )
+
+        return optimal_fractions
+
     def optimize_arbitrage_portfolio(
         self,
         arbitrage_opportunities: list[dict],
@@ -408,15 +516,64 @@ class PortfolioKellyOptimizer:
                 optimal_fractions = optimal_fractions * scale_factor
             
         except np.linalg.LinAlgError:
-            # Fallback: simplified sizing without correlation
-            logger.warning(
-                "correlation_matrix_inversion_failed",
-                message="Falling back to simplified sizing",
+            # CRITICAL: Matrix is singular - correlations are too high
+            # This indicates perfect or near-perfect correlation between bets
+            # MUST apply correlation penalty to avoid over-betting
+
+            # Estimate average correlation from the matrix
+            # For singular matrix, correlations are VERY HIGH (typically 0.8-1.0)
+            try:
+                # Try to extract average from upper triangle (excluding diagonal)
+                if n > 1:
+                    upper_triangle_indices = np.triu_indices(n, k=1)
+                    correlations = correlation_matrix_array[upper_triangle_indices]
+                    avg_correlation = float(np.mean(correlations))
+                    # Clamp to reasonable range
+                    avg_correlation = max(0.5, min(1.0, avg_correlation))
+                else:
+                    avg_correlation = 0.9  # Conservative default for singular matrix
+            except Exception:
+                # If we can't calculate, use very conservative estimate
+                avg_correlation = 0.9
+
+            logger.critical(
+                "correlation_matrix_singular",
+                message="Correlation matrix cannot be inverted. "
+                        "This indicates perfect or near-perfect correlation. "
+                        "Applying conservative sizing with correlation penalty.",
+                n_bets=n,
+                avg_correlation=avg_correlation,
+                total_edge=float(np.sum(edges)),
             )
-            # Simple Kelly: f = edge / variance
+
+            # CONSERVATIVE FALLBACK: Correlation-aware sizing
+            # 1. Calculate individual Kelly fractions
             variances = volatilities ** 2
-            optimal_fractions = edges / (variances * 2.0)  # Half Kelly
-            optimal_fractions = np.minimum(optimal_fractions, max_per_bet)
+            individual_kelly = edges / (variances * 2.0)  # Half Kelly
+            individual_kelly = np.minimum(individual_kelly, max_per_bet)
+
+            # 2. Apply correlation penalty
+            # Formula: Adjusted fraction = Individual Kelly × √(1 - avg_correlation)
+            # For correlation 0.9: penalty factor = √0.1 = 0.316 (68% reduction)
+            # For correlation 1.0: penalty factor = 0 (100% reduction)
+            correlation_penalty = np.sqrt(max(0.0, 1.0 - avg_correlation))
+
+            optimal_fractions = individual_kelly * correlation_penalty
+
+            # 3. Further cap by total exposure
+            total_proposed = np.sum(optimal_fractions)
+            if total_proposed > self.config.max_total_exposure:
+                scale_factor = self.config.max_total_exposure / total_proposed
+                optimal_fractions = optimal_fractions * scale_factor
+
+            logger.critical(
+                "correlation_penalty_applied",
+                avg_correlation=avg_correlation,
+                penalty_factor=float(correlation_penalty),
+                total_allocation_before_penalty=float(np.sum(individual_kelly)),
+                total_allocation_after_penalty=float(np.sum(optimal_fractions)),
+                reduction_pct=float((1 - correlation_penalty) * 100),
+            )
         
         # Convert to position sizes
         position_sizes = {}

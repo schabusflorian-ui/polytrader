@@ -245,10 +245,14 @@ class KellyBetSizingEngine(BetSizingEngine):
             )
             
             # Analyze liquidity and calculate effective price
+            # Determine order side from signal direction
+            order_side = OrderSide.BUY if signal.direction.value > 0 else OrderSide.SELL
+
             liquidity_analysis = self.liquidity_analyzer.analyze_liquidity(
-                market=market,
                 order_size=account_equity * Decimal(str(self.config.max_bet_fraction)),  # Initial estimate
                 orderbook=getattr(request, 'orderbook', None),
+                side=order_side,
+                base_price=entry_price,
             )
             
             # Calculate effective entry price (with slippage)
@@ -264,12 +268,14 @@ class KellyBetSizingEngine(BetSizingEngine):
             
             # Get regime adjustment factor
             regime_adjustment = self.regime_detector.get_regime_adjustment(current_regime)
-            
-            # Calculate bankroll metrics
-            bankroll_metrics = self.bankroll_manager.calculate_bankroll_metrics(account_equity)
-            
-            # Calculate total Kelly fraction across all active bets
+
+            # Calculate total Kelly fraction across all active bets (needed for bankroll metrics)
             total_kelly_fraction = sum(b.current_fraction for b in self._active_bets.values())
+
+            # Calculate bankroll metrics
+            bankroll_metrics = self.bankroll_manager.calculate_bankroll_metrics(
+                account_equity, total_kelly_fraction
+            )
             
             # Create or update active bet
             bet_id = f"{signal.market_id}_{signal.outcome_id}"
@@ -570,6 +576,25 @@ class KellyBetSizingEngine(BetSizingEngine):
                     )
             
             # Calculate position size using effective price
+            # CRITICAL: Guard against division by zero
+            if effective_entry_price == 0 or effective_entry_price < Decimal("0.01"):
+                logger.error(
+                    "invalid_entry_price_for_position_sizing",
+                    market_id=market.id,
+                    effective_entry_price=str(effective_entry_price),
+                    message="Entry price is zero or too close to zero - cannot calculate position size"
+                )
+                return PositionSizeResult(
+                    shares=Decimal("0"),
+                    capital=Decimal("0"),
+                    kelly_fraction=final_fraction,
+                    warnings=warnings + ["invalid_entry_price"],
+                    metadata={
+                        "reason": "invalid_entry_price",
+                        "effective_entry_price": str(effective_entry_price),
+                    }
+                )
+
             position_size = Decimal(str(final_fraction)) * account_equity / effective_entry_price
             
             # Cap at maximum safe size from liquidity analysis
@@ -650,11 +675,13 @@ class KellyBetSizingEngine(BetSizingEngine):
                         position_size = Decimal(str(max_single / float(effective_entry_price)))
                         warnings.append("tail_position_pct_cap")
             
-            # Enforce minimum bet size and round to lot size
-            position_size = self.constraint_enforcer.enforce_minimum_bet_size(
-                position_size, account_equity
-            )
-            position_size = self.constraint_enforcer.round_to_lot_size(position_size)
+            # Enforce minimum bet size (0.1% of bankroll) and round to 2 decimal places
+            min_bet_size = account_equity * Decimal("0.001")  # 0.1% minimum
+            if position_size < min_bet_size:
+                position_size = Decimal("0")
+            else:
+                # Round to 2 decimal places (lot size)
+                position_size = position_size.quantize(Decimal("0.01"))
             
             if position_size == 0:
                 warnings.append("position_below_minimum")
@@ -1036,12 +1063,20 @@ class KellyBetSizingEngine(BetSizingEngine):
             Expected payoff ratio.
         """
         price = float(entry_price)
-        if price <= 0:
+        # CRITICAL: Guard against invalid prices for prediction markets
+        # Prices must be in (0, 1) range - 0 would cause division by zero
+        # and >= 1 is invalid for prediction markets
+        if price <= 0 or price >= 1:
+            logger.warning(
+                "invalid_price_for_payoff_calculation",
+                price=price,
+                message="Price must be in range (0, 1) for prediction markets"
+            )
             return 0.0
-        
+
         win_payoff = (1.0 - price) / price
         loss_payoff = -1.0
-        
+
         expected = win_probability * win_payoff + (1 - win_probability) * loss_payoff
         return expected
 
@@ -1160,14 +1195,19 @@ class KellyBetSizingEngine(BetSizingEngine):
     
     def get_bankroll_metrics(self, current_equity: Decimal):
         """Get current bankroll metrics.
-        
+
         Args:
             current_equity: Current account equity.
-        
+
         Returns:
             BankrollMetrics with current bankroll state.
         """
-        return self.bankroll_manager.calculate_bankroll_metrics(current_equity)
+        # Calculate total Kelly fraction from active bets
+        total_kelly_fraction = sum(b.current_fraction for b in self._active_bets.values())
+
+        return self.bankroll_manager.calculate_bankroll_metrics(
+            current_equity, total_kelly_fraction
+        )
     
     def get_current_regime(self) -> str:
         """Get current market regime.

@@ -1,0 +1,1092 @@
+{
+  "config": {
+    "num_markets": 60,
+    "start_date": "2024-10-01T00:00:00",
+    "end_date": "2024-12-31T00:00:00",
+    "initial_capital": "10000.0",
+    "strategies": [
+      "time_decay_strategy",
+      "temporal_pattern_strategy",
+      "optimal_timing_strategy",
+      "agent_05_enhanced",
+      "tail_risk_optionality",
+      "tail_risk_optionality_conservative",
+      "tail_risk_taleb_style",
+      "tail_risk_taleb_conservative",
+      "tail_risk_vol_scaled",
+      "favorite_overpricing",
+      "tail_risk_financed",
+      "technical_pattern_recognition",
+      "market_efficiency_strategy",
+      "orderflow_strategy",
+      "value_based_market_selection",
+      "clear_win_detection",
+      "mean_reversion_value_strategy",
+      "momentum_value_strategy",
+      "time_decay_value_strategy",
+      "contrarian_reversal",
+      "sentiment_mean_reversion",
+      "volatility_sentiment",
+      "sentiment_mean_reversion_enhanced",
+      "contrarian_enhanced",
+      "statistical_arbitrage",
+      "correlation_arbitrage",
+      "cross_platform_arbitrage",
+      "triangular_arbitrage",
+      "information_asymmetry",
+      "information_flow",
+      "predictive_orderflow",
+      "whale_following_enhanced",
+      "spread_capture_strategy",
+      "liquidity_farming_strategy",
+      "bonding_strategy",
+      "systematic_risk_parity",
+      "regime_adaptive_systematic",
+      "thorp_quantitative",
+      "imbalance_reversion",
+      "informed_flow_following"
+    ],
+    "timeframe": "1h",
+    "slippage_bps": 20,
+    "fee_rate": "0.025"
+  },
+  "performance": {
+    "total_return_pct": 1098664.9423866484,
+    "sharpe_ratio": -0.019548677046281125,
+    "max_drawdown_pct": 100.20299786537188,
+    "win_rate": 0.556680431597176,
+    "total_trades": 7507,
+    "profit_factor": 1.4295980535167179
+  },
+  "runtime": {
+    "prefetch_seconds": 0.861023,
+    "backtest_seconds": 2245.393186,
+    "total_seconds": 2246.2542089999997
+  },
+  "signal_funnel": {
+    "timestamps_visited": 2220,
+    "markets_evaluated": 25798,
+    "markets_with_data": 22551,
+    "raw_signals": 59508,
+    "after_aggregation": 14078,
+    "skipped_existing_position": 6548,
+    "orders_created": 7521,
+    "fills_executed": 7507,
+    "fills_failed_no_trade": 14,
+    "fills_partial": 0,
+    "orders_zero_after_rounding": 0,
+    "entry_price_defaulted": 6510,
+    "exits_stop_loss": 2765,
+    "exits_take_profit": 3662,
+    "exits_end_of_backtest": 10,
+    "proxy_orderbook_activations": 16787,
+    "min_confidence_used": 0.5,
+    "rejection_reasons": {
+      "risk:RiskLimitExceededError": 5,
+      "position_sizing_failed": 4
+    },
+    "biggest_drop": "aggregation"
+  },
+  "trades": [
+    {
+      "timestamp": "2024-10-01T21:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-1",
+      "side": "BUY",
+      "quantity": 130.00001500000002,
+      "entry_price": 1.0,
+      "exit_price": 0.24,
+      "pnl": -98.80001140000002
+    },
+    {
+      "timestamp": "2024-10-01T23:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-0",
+      "side": "BUY",
+      "quantity": 249.916249990625,
+      "entry_price": 0.5,
+      "exit_price": 0.75,
+      "pnl": 62.47906249765625
+    },
+    {
+      "timestamp": "2024-10-02T00:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-1",
+      "side": "BUY",
+      "quantity": 123.67245043762647,
+      "entry_price": 1.0,
+      "exit_price": 0.24,
+      "pnl": -93.99106233259612
+    },
+    {
+      "timestamp": "2024-10-02T01:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-0",
+      "side": "BUY",
+      "quantity": 338.2438101230233,
+      "entry_price": 0.5,
+      "exit_price": 0.75999999,
+      "pnl": 87.94338724954795
+    },
+    {
+      "timestamp": "2024-10-02T03:00:00",
+      "market_id": "506078",
+      "outcome_id": "506078-0",
+      "side": "BUY",
+      "quantity": 232.36620961780656,
+      "entry_price": 0.5,
+      "exit_price": 0.17,
+      "pnl": -76.68084917387617
+    },
+    {
+      "timestamp": "2024-10-02T04:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-0",
+      "side": "BUY",
+      "quantity": 337.54174523345614,
+      "entry_price": 0.5,
+      "exit_price": 0.69,
+      "pnl": 64.13293159435666
+    },
+    {
+      "timestamp": "2024-10-02T05:00:00",
+      "market_id": "507702",
+      "outcome_id": "507702-0",
+      "side": "SELL",
+      "quantity": 298.1311329618846,
+      "entry_price": 0.5,
+      "exit_price": 0.12,
+      "pnl": 113.28983052551615
+    },
+    {
+      "timestamp": "2024-10-02T06:00:00",
+      "market_id": "503272",
+      "outcome_id": "503272-0",
+      "side": "SELL",
+      "quantity": 339.24563570085184,
+      "entry_price": 0.5,
+      "exit_price": 0.25,
+      "pnl": 84.81140892521296
+    },
+    {
+      "timestamp": "2024-10-02T06:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-0",
+      "side": "BUY",
+      "quantity": 339.09805630567894,
+      "entry_price": 0.5,
+      "exit_price": 0.66,
+      "pnl": 54.25568900890863
+    },
+    {
+      "timestamp": "2024-10-02T08:00:00",
+      "market_id": "507702",
+      "outcome_id": "507702-0",
+      "side": "SELL",
+      "quantity": 344.2133681665373,
+      "entry_price": 0.5,
+      "exit_price": 0.12,
+      "pnl": 130.80107990328418
+    },
+    {
+      "timestamp": "2024-10-02T08:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-0",
+      "side": "BUY",
+      "quantity": 346.94726538852376,
+      "entry_price": 0.5,
+      "exit_price": 0.72999991,
+      "pnl": 79.79783981410658
+    },
+    {
+      "timestamp": "2024-10-02T09:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "BUY",
+      "quantity": 285.3093968117168,
+      "entry_price": 0.5,
+      "exit_price": 0.14279253,
+      "pnl": -101.91464780233943
+    },
+    {
+      "timestamp": "2024-10-02T10:00:00",
+      "market_id": "506078",
+      "outcome_id": "506078-0",
+      "side": "BUY",
+      "quantity": 354.86128821846427,
+      "entry_price": 0.5,
+      "exit_price": 0.17678881,
+      "pnl": -114.69513925002282
+    },
+    {
+      "timestamp": "2024-10-02T10:00:00",
+      "market_id": "508351",
+      "outcome_id": "508351-0",
+      "side": "BUY",
+      "quantity": 354.70707217097134,
+      "entry_price": 0.5,
+      "exit_price": 0.4,
+      "pnl": -35.470707217097136
+    },
+    {
+      "timestamp": "2024-10-02T11:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-0",
+      "side": "BUY",
+      "quantity": 358.2707026344038,
+      "entry_price": 0.5,
+      "exit_price": 0.8,
+      "pnl": 107.48121079032114
+    },
+    {
+      "timestamp": "2024-10-02T12:00:00",
+      "market_id": "507702",
+      "outcome_id": "507702-0",
+      "side": "SELL",
+      "quantity": 358.1150375857842,
+      "entry_price": 0.5,
+      "exit_price": 0.14999998,
+      "pnl": 125.34027031732522
+    },
+    {
+      "timestamp": "2024-10-02T13:00:00",
+      "market_id": "506078",
+      "outcome_id": "506078-0",
+      "side": "BUY",
+      "quantity": 357.41381587025865,
+      "entry_price": 0.5,
+      "exit_price": 0.17999999,
+      "pnl": -114.37242465262092
+    },
+    {
+      "timestamp": "2024-10-02T13:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-0",
+      "side": "BUY",
+      "quantity": 357.2585149985138,
+      "entry_price": 0.5,
+      "exit_price": 0.8,
+      "pnl": 107.17755449955413
+    },
+    {
+      "timestamp": "2024-10-02T14:00:00",
+      "market_id": "506078",
+      "outcome_id": "506078-0",
+      "side": "SELL",
+      "quantity": 227.01292381191746,
+      "entry_price": 0.5,
+      "exit_price": 0.17999999,
+      "pnl": 72.64413788994283
+    },
+    {
+      "timestamp": "2024-10-02T14:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "SELL",
+      "quantity": 355.6750951870999,
+      "entry_price": 0.5,
+      "exit_price": 0.15,
+      "pnl": 124.48628331548497
+    },
+    {
+      "timestamp": "2024-10-02T14:00:00",
+      "market_id": "508351",
+      "outcome_id": "508351-0",
+      "side": "SELL",
+      "quantity": 355.5205332716454,
+      "entry_price": 0.5,
+      "exit_price": 0.74,
+      "pnl": -85.32492798519489
+    },
+    {
+      "timestamp": "2024-10-02T15:00:00",
+      "market_id": "501842",
+      "outcome_id": "501842-0",
+      "side": "BUY",
+      "quantity": 355.36603704500493,
+      "entry_price": 0.5,
+      "exit_price": 0.14,
+      "pnl": -127.93177333620177
+    },
+    {
+      "timestamp": "2024-10-02T15:00:00",
+      "market_id": "505210",
+      "outcome_id": "505210-0",
+      "side": "BUY",
+      "quantity": 179.72207005599367,
+      "entry_price": 1.0,
+      "exit_price": 0.8,
+      "pnl": -35.94441401119873
+    },
+    {
+      "timestamp": "2024-10-02T16:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "SELL",
+      "quantity": 366.2682148114976,
+      "entry_price": 0.5,
+      "exit_price": 0.14,
+      "pnl": 131.85655733213915
+    },
+    {
+      "timestamp": "2024-10-02T19:00:00",
+      "market_id": "506078",
+      "outcome_id": "506078-0",
+      "side": "SELL",
+      "quantity": 377.2294907889964,
+      "entry_price": 0.5,
+      "exit_price": 0.17999999,
+      "pnl": 120.71344082477376
+    },
+    {
+      "timestamp": "2024-10-02T19:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "SELL",
+      "quantity": 377.06576825541106,
+      "entry_price": 0.5,
+      "exit_price": 0.14,
+      "pnl": 135.743676571948
+    },
+    {
+      "timestamp": "2024-10-02T20:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-0",
+      "side": "BUY",
+      "quantity": 340.8134509415042,
+      "entry_price": 0.5,
+      "exit_price": 0.67,
+      "pnl": 57.93828666005572
+    },
+    {
+      "timestamp": "2024-10-02T22:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "SELL",
+      "quantity": 384.91224987806766,
+      "entry_price": 0.5,
+      "exit_price": 0.12,
+      "pnl": 146.26665495366572
+    },
+    {
+      "timestamp": "2024-10-03T00:00:00",
+      "market_id": "501872",
+      "outcome_id": "501872-0",
+      "side": "BUY",
+      "quantity": 200.1297860905828,
+      "entry_price": 1.0,
+      "exit_price": 0.845,
+      "pnl": -31.020116844040334
+    },
+    {
+      "timestamp": "2024-10-03T00:00:00",
+      "market_id": "501842",
+      "outcome_id": "501842-1",
+      "side": "BUY",
+      "quantity": 235.34474227234622,
+      "entry_price": 1.0,
+      "exit_price": 0.7,
+      "pnl": -70.60342268170386
+    },
+    {
+      "timestamp": "2024-10-03T01:00:00",
+      "market_id": "507562",
+      "outcome_id": "507562-0",
+      "side": "BUY",
+      "quantity": 399.8826188320571,
+      "entry_price": 0.5,
+      "exit_price": 0.1775677,
+      "pnl": -128.9350725200435
+    },
+    {
+      "timestamp": "2024-10-03T01:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "BUY",
+      "quantity": 337.39689156351085,
+      "entry_price": 0.5,
+      "exit_price": 0.12,
+      "pnl": -128.21081879413413
+    },
+    {
+      "timestamp": "2024-10-03T01:00:00",
+      "market_id": "501842",
+      "outcome_id": "501842-0",
+      "side": "BUY",
+      "quantity": 399.56247504013896,
+      "entry_price": 0.5,
+      "exit_price": 0.25,
+      "pnl": -99.89061876003474
+    },
+    {
+      "timestamp": "2024-10-03T02:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-0",
+      "side": "SELL",
+      "quantity": 395.6050669728477,
+      "entry_price": 0.5,
+      "exit_price": 0.66999998,
+      "pnl": -67.25285347328277
+    },
+    {
+      "timestamp": "2024-10-03T04:00:00",
+      "market_id": "507562",
+      "outcome_id": "507562-0",
+      "side": "BUY",
+      "quantity": 404.45748080764787,
+      "entry_price": 0.5,
+      "exit_price": 0.28516138,
+      "pnl": -86.89308702539155
+    },
+    {
+      "timestamp": "2024-10-03T04:00:00",
+      "market_id": "507702",
+      "outcome_id": "507702-0",
+      "side": "BUY",
+      "quantity": 404.2821863783046,
+      "entry_price": 0.5,
+      "exit_price": 0.17796296,
+      "pnl": -130.19383862599753
+    },
+    {
+      "timestamp": "2024-10-03T05:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "SELL",
+      "quantity": 399.7116841271538,
+      "entry_price": 0.5,
+      "exit_price": 0.12,
+      "pnl": 151.89043996831845
+    },
+    {
+      "timestamp": "2024-10-03T06:00:00",
+      "market_id": "508351",
+      "outcome_id": "508351-0",
+      "side": "BUY",
+      "quantity": 380.42231789468894,
+      "entry_price": 0.5,
+      "exit_price": 0.74,
+      "pnl": 91.30135629472535
+    },
+    {
+      "timestamp": "2024-10-03T06:00:00",
+      "market_id": "507562",
+      "outcome_id": "507562-0",
+      "side": "BUY",
+      "quantity": 390.4320903106901,
+      "entry_price": 0.5,
+      "exit_price": 0.72999998,
+      "pnl": 89.79937296281692
+    },
+    {
+      "timestamp": "2024-10-03T06:00:00",
+      "market_id": "508616",
+      "outcome_id": "508616-0",
+      "side": "SELL",
+      "quantity": 390.2627566723081,
+      "entry_price": 0.5,
+      "exit_price": 0.34999996,
+      "pnl": 58.53942911135648
+    },
+    {
+      "timestamp": "2024-10-03T07:00:00",
+      "market_id": "507702",
+      "outcome_id": "507702-0",
+      "side": "BUY",
+      "quantity": 390.09349500072244,
+      "entry_price": 0.5,
+      "exit_price": 0.16,
+      "pnl": -132.63178830024563
+    },
+    {
+      "timestamp": "2024-10-03T07:00:00",
+      "market_id": "503512",
+      "outcome_id": "503512-0",
+      "side": "BUY",
+      "quantity": 395.0885802242699,
+      "entry_price": 0.5,
+      "exit_price": 0.14999999,
+      "pnl": -138.28100702938028
+    },
+    {
+      "timestamp": "2024-10-03T08:00:00",
+      "market_id": "507562",
+      "outcome_id": "507562-1",
+      "side": "BUY",
+      "quantity": 234.19790842845362,
+      "entry_price": 1.0,
+      "exit_price": 0.5,
+      "pnl": -117.09895421422681
+    },
+    {
+      "timestamp": "2024-10-03T08:00:00",
+      "market_id": "508606",
+      "outcome_id": "508606-0",
+      "side": "BUY",
+      "quantity": 397.933976106207,
+      "entry_price": 0.5,
+      "exit_price": 0.82,
+      "pnl": 127.33887235398625
+    },
+    {
+      "timestamp": "2024-10-03T09:00:00",
+      "market_id": "507702",
+      "outcome_id": "507702-0",
+      "side": "BUY",
+      "quantity": 393.59528866063914,
+      "entry_price": 0.5,
+      "exit_price": 0.18999757,
+      "pnl": -122.01549592134958
+    },
+    {
+      "timestamp": "2024-10-03T10:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-0",
+      "side": "SELL",
+      "quantity": 393.5285620418237,
+      "entry_price": 0.5,
+      "exit_price": 0.61,
+      "pnl": -43.28814182460061
+    },
+    {
+      "timestamp": "2024-10-03T11:00:00",
+      "market_id": "507562",
+      "outcome_id": "507562-0",
+      "side": "BUY",
+      "quantity": 396.23517210556207,
+      "entry_price": 0.5,
+      "exit_price": 0.66999997,
+      "pnl": 67.35996737089039
+    },
+    {
+      "timestamp": "2024-10-03T12:00:00",
+      "market_id": "508606",
+      "outcome_id": "508606-0",
+      "side": "BUY",
+      "quantity": 396.0633721574172,
+      "entry_price": 0.5,
+      "exit_price": 0.8,
+      "pnl": 118.81901164722515
+    },
+    {
+      "timestamp": "2024-10-03T13:00:00",
+      "market_id": "507562",
+      "outcome_id": "507562-0",
+      "side": "BUY",
+      "quantity": 394.7393812884481,
+      "entry_price": 0.5,
+      "exit_price": 0.65,
+      "pnl": 59.21090719326722
+    },
+    {
+      "timestamp": "2024-10-03T13:00:00",
+      "market_id": "508616",
+      "outcome_id": "508616-0",
+      "side": "BUY",
+      "quantity": 394.5682170514005,
+      "entry_price": 0.5,
+      "exit_price": 0.34999996,
+      "pnl": -59.185248340438754
+    },
+    {
+      "timestamp": "2024-10-03T14:00:00",
+      "market_id": "507702",
+      "outcome_id": "507702-0",
+      "side": "BUY",
+      "quantity": 397.5025021757493,
+      "entry_price": 0.5,
+      "exit_price": 0.18999996,
+      "pnl": -123.22579157458237
+    },
+    {
+      "timestamp": "2024-10-03T14:00:00",
+      "market_id": "508606",
+      "outcome_id": "508606-0",
+      "side": "BUY",
+      "quantity": 399.00086596467315,
+      "entry_price": 0.5,
+      "exit_price": 0.84,
+      "pnl": 135.66029442798887
+    },
+    {
+      "timestamp": "2024-10-03T15:00:00",
+      "market_id": "501872",
+      "outcome_id": "501872-0",
+      "side": "SELL",
+      "quantity": 173.79840356020418,
+      "entry_price": 1.0,
+      "exit_price": 0.845,
+      "pnl": 26.938752551831648
+    },
+    {
+      "timestamp": "2024-10-03T15:00:00",
+      "market_id": "501842",
+      "outcome_id": "501842-0",
+      "side": "BUY",
+      "quantity": 414.14156270877,
+      "entry_price": 0.5,
+      "exit_price": 0.07,
+      "pnl": -178.0808719647711
+    },
+    {
+      "timestamp": "2024-10-03T16:00:00",
+      "market_id": "506078",
+      "outcome_id": "506078-0",
+      "side": "SELL",
+      "quantity": 418.06822242870965,
+      "entry_price": 0.5,
+      "exit_price": 0.16504852,
+      "pnl": 140.0325698434655
+    },
+    {
+      "timestamp": "2024-10-03T16:00:00",
+      "market_id": "507562",
+      "outcome_id": "507562-0",
+      "side": "BUY",
+      "quantity": 417.8871434341774,
+      "entry_price": 0.5,
+      "exit_price": 0.57999999,
+      "pnl": 33.43096729586276
+    },
+    {
+      "timestamp": "2024-10-03T16:00:00",
+      "market_id": "501872",
+      "outcome_id": "501872-0",
+      "side": "SELL",
+      "quantity": 182.80786423545538,
+      "entry_price": 1.0,
+      "exit_price": 0.845,
+      "pnl": 28.335218956495584
+    },
+    {
+      "timestamp": "2024-10-03T16:00:00",
+      "market_id": "508606",
+      "outcome_id": "508606-0",
+      "side": "BUY",
+      "quantity": 417.54881856868275,
+      "entry_price": 0.5,
+      "exit_price": 0.82999987,
+      "pnl": 137.7910558463189
+    },
+    {
+      "timestamp": "2024-10-03T17:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "SELL",
+      "quantity": 407.03129569688565,
+      "entry_price": 0.5,
+      "exit_price": 0.11999998,
+      "pnl": 154.67190050544247
+    },
+    {
+      "timestamp": "2024-10-03T18:00:00",
+      "market_id": "507702",
+      "outcome_id": "507702-0",
+      "side": "BUY",
+      "quantity": 412.23809405100155,
+      "entry_price": 0.5,
+      "exit_price": 0.18999999,
+      "pnl": -127.79381327819142
+    },
+    {
+      "timestamp": "2024-10-03T18:00:00",
+      "market_id": "506091",
+      "outcome_id": "506091-0",
+      "side": "BUY",
+      "quantity": 422.26884907451876,
+      "entry_price": 0.5,
+      "exit_price": 0.028,
+      "pnl": -199.31089676317285
+    },
+    {
+      "timestamp": "2024-10-03T18:00:00",
+      "market_id": "508606",
+      "outcome_id": "508606-0",
+      "side": "BUY",
+      "quantity": 417.3844305746632,
+      "entry_price": 0.5,
+      "exit_price": 0.80999998,
+      "pnl": 129.38916513045697
+    },
+    {
+      "timestamp": "2024-10-03T19:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "SELL",
+      "quantity": 425.0614795381863,
+      "entry_price": 0.5,
+      "exit_price": 0.11999996,
+      "pnl": 161.52337922696998
+    },
+    {
+      "timestamp": "2024-10-03T19:00:00",
+      "market_id": "501842",
+      "outcome_id": "501842-0",
+      "side": "SELL",
+      "quantity": 375.9419128057545,
+      "entry_price": 0.5,
+      "exit_price": 0.14982767,
+      "pnl": 131.6444555518479
+    },
+    {
+      "timestamp": "2024-10-03T20:00:00",
+      "market_id": "500308",
+      "outcome_id": "500308-0",
+      "side": "BUY",
+      "quantity": 424.4111494373768,
+      "entry_price": 0.5,
+      "exit_price": 0.05,
+      "pnl": -190.98501724681955
+    },
+    {
+      "timestamp": "2024-10-03T20:00:00",
+      "market_id": "507702",
+      "outcome_id": "507702-0",
+      "side": "BUY",
+      "quantity": 424.2817334250529,
+      "entry_price": 0.5,
+      "exit_price": 0.2,
+      "pnl": -127.28452002751587
+    },
+    {
+      "timestamp": "2024-10-03T20:00:00",
+      "market_id": "503512",
+      "outcome_id": "503512-0",
+      "side": "SELL",
+      "quantity": 429.5898085820642,
+      "entry_price": 0.5,
+      "exit_price": 0.14,
+      "pnl": 154.6523310895431
+    },
+    {
+      "timestamp": "2024-10-03T21:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "SELL",
+      "quantity": 363.7355744436818,
+      "entry_price": 0.5,
+      "exit_price": 0.12,
+      "pnl": 138.2195182885991
+    },
+    {
+      "timestamp": "2024-10-03T22:00:00",
+      "market_id": "500309",
+      "outcome_id": "500309-0",
+      "side": "BUY",
+      "quantity": 445.8725790512777,
+      "entry_price": 0.5,
+      "exit_price": 0.012,
+      "pnl": -217.58581857702353
+    },
+    {
+      "timestamp": "2024-10-03T22:00:00",
+      "market_id": "506078",
+      "outcome_id": "506078-0",
+      "side": "SELL",
+      "quantity": 396.34284636396285,
+      "entry_price": 0.5,
+      "exit_price": 0.16,
+      "pnl": 134.75656776374737
+    },
+    {
+      "timestamp": "2024-10-03T22:00:00",
+      "market_id": "507702",
+      "outcome_id": "507702-0",
+      "side": "BUY",
+      "quantity": 445.5078374954762,
+      "entry_price": 0.5,
+      "exit_price": 0.2,
+      "pnl": -133.65235124864287
+    },
+    {
+      "timestamp": "2024-10-03T23:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "SELL",
+      "quantity": 362.3014306073857,
+      "entry_price": 0.5,
+      "exit_price": 0.07702568,
+      "pnl": 153.24420124618615
+    },
+    {
+      "timestamp": "2024-10-04T00:00:00",
+      "market_id": "501872",
+      "outcome_id": "501872-0",
+      "side": "BUY",
+      "quantity": 219.59366054037773,
+      "entry_price": 1.0,
+      "exit_price": 0.845,
+      "pnl": -34.037017383758545
+    },
+    {
+      "timestamp": "2024-10-04T01:00:00",
+      "market_id": "507702",
+      "outcome_id": "507702-0",
+      "side": "BUY",
+      "quantity": 441.6008859406327,
+      "entry_price": 0.5,
+      "exit_price": 0.17,
+      "pnl": -145.7282923604088
+    },
+    {
+      "timestamp": "2024-10-04T02:00:00",
+      "market_id": "501842",
+      "outcome_id": "501842-0",
+      "side": "BUY",
+      "quantity": 440.6483404818014,
+      "entry_price": 0.5,
+      "exit_price": 0.13999996,
+      "pnl": -158.63342019938213
+    },
+    {
+      "timestamp": "2024-10-04T04:00:00",
+      "market_id": "508061",
+      "outcome_id": "508061-0",
+      "side": "SELL",
+      "quantity": 217.86077632652675,
+      "entry_price": 1.0,
+      "exit_price": 0.77,
+      "pnl": 50.107978555101155
+    },
+    {
+      "timestamp": "2024-10-04T04:00:00",
+      "market_id": "501701",
+      "outcome_id": "501701-0",
+      "side": "BUY",
+      "quantity": 393.1791396858607,
+      "entry_price": 0.5,
+      "exit_price": 0.037,
+      "pnl": -182.0419416745535
+    },
+    {
+      "timestamp": "2024-10-04T05:00:00",
+      "market_id": "507562",
+      "outcome_id": "507562-0",
+      "side": "SELL",
+      "quantity": 435.35807829068665,
+      "entry_price": 0.5,
+      "exit_price": 0.57999999,
+      "pnl": -34.82864190967415
+    },
+    {
+      "timestamp": "2024-10-04T06:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "SELL",
+      "quantity": 434.31716360811345,
+      "entry_price": 0.5,
+      "exit_price": 0.08999919,
+      "pnl": 178.07038887622903
+    },
+    {
+      "timestamp": "2024-10-04T06:00:00",
+      "market_id": "507702",
+      "outcome_id": "507702-0",
+      "side": "BUY",
+      "quantity": 434.08165787671044,
+      "entry_price": 0.5,
+      "exit_price": 0.18999999,
+      "pnl": -134.56531828259682
+    },
+    {
+      "timestamp": "2024-10-04T07:00:00",
+      "market_id": "507562",
+      "outcome_id": "507562-0",
+      "side": "SELL",
+      "quantity": 434.5939735010415,
+      "entry_price": 0.5,
+      "exit_price": 0.32,
+      "pnl": 78.22691523018747
+    },
+    {
+      "timestamp": "2024-10-04T07:00:00",
+      "market_id": "503512",
+      "outcome_id": "503512-0",
+      "side": "SELL",
+      "quantity": 350.7467216417235,
+      "entry_price": 0.5,
+      "exit_price": 0.14,
+      "pnl": 126.26881979102046
+    },
+    {
+      "timestamp": "2024-10-04T07:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-0",
+      "side": "BUY",
+      "quantity": 435.73257610578935,
+      "entry_price": 0.5,
+      "exit_price": 0.69999989,
+      "pnl": 87.14646729057449
+    },
+    {
+      "timestamp": "2024-10-04T08:00:00",
+      "market_id": "500308",
+      "outcome_id": "500308-0",
+      "side": "BUY",
+      "quantity": 438.2810930719868,
+      "entry_price": 0.5,
+      "exit_price": 0.04,
+      "pnl": -201.60930281311394
+    },
+    {
+      "timestamp": "2024-10-04T08:00:00",
+      "market_id": "501872",
+      "outcome_id": "501872-0",
+      "side": "SELL",
+      "quantity": 220.92194256071696,
+      "entry_price": 1.0,
+      "exit_price": 0.845,
+      "pnl": 34.242901096911126
+    },
+    {
+      "timestamp": "2024-10-04T08:00:00",
+      "market_id": "501842",
+      "outcome_id": "501842-0",
+      "side": "SELL",
+      "quantity": 427.52717359996205,
+      "entry_price": 0.5,
+      "exit_price": 0.13999996,
+      "pnl": 153.9097995970733
+    },
+    {
+      "timestamp": "2024-10-04T08:00:00",
+      "market_id": "508351",
+      "outcome_id": "508351-0",
+      "side": "BUY",
+      "quantity": 445.932421020804,
+      "entry_price": 0.5,
+      "exit_price": 0.75,
+      "pnl": 111.483105255201
+    },
+    {
+      "timestamp": "2024-10-04T09:00:00",
+      "market_id": "503512",
+      "outcome_id": "503512-0",
+      "side": "SELL",
+      "quantity": 368.17718125162787,
+      "entry_price": 0.5,
+      "exit_price": 0.13,
+      "pnl": 136.22555706310231
+    },
+    {
+      "timestamp": "2024-10-04T09:00:00",
+      "market_id": "501842",
+      "outcome_id": "501842-0",
+      "side": "SELL",
+      "quantity": 441.08337292534304,
+      "entry_price": 0.5,
+      "exit_price": 0.13999996,
+      "pnl": 158.7900318964584
+    },
+    {
+      "timestamp": "2024-10-04T09:00:00",
+      "market_id": "507435",
+      "outcome_id": "507435-0",
+      "side": "BUY",
+      "quantity": 455.64306052367084,
+      "entry_price": 0.5,
+      "exit_price": 0.68999994,
+      "pnl": 86.57215416091383
+    },
+    {
+      "timestamp": "2024-10-04T10:00:00",
+      "market_id": "508547",
+      "outcome_id": "508547-0",
+      "side": "SELL",
+      "quantity": 458.9504558832244,
+      "entry_price": 0.5,
+      "exit_price": 0.05,
+      "pnl": 206.52770514745097
+    },
+    {
+      "timestamp": "2024-10-04T10:00:00",
+      "market_id": "505008",
+      "outcome_id": "505008-0",
+      "side": "SELL",
+      "quantity": 442.0113745791013,
+      "entry_price": 0.5,
+      "exit_price": 0.10257488,
+      "pnl": 175.66642358346428
+    },
+    {
+      "timestamp": "2024-10-04T11:00:00",
+      "market_id": "500309",
+      "outcome_id": "500309-0",
+      "side": "SELL",
+      "quantity": 452.262764307766,
+      "entry_price": 0.5,
+      "exit_price": 0.012,
+      "pnl": 220.70422898218982
+    },
+    {
+      "timestamp": "2024-10-04T11:00:00",
+      "market_id": "506078",
+      "outcome_id": "506078-0",
+      "side": "BUY",
+      "quantity": 452.0671526329353,
+      "entry_price": 0.5,
+      "exit_price": 0.17,
+      "pnl": -149.18216036886864
+    },
+    {
+      "timestamp": "2024-10-04T11:00:00",
+      "market_id": "506091",
+      "outcome_id": "506091-0",
+      "side": "BUY",
+      "quantity": 412.95750305352226,
+      "entry_price": 0.5,
+      "exit_price": 0.029,
+      "pnl": -194.50298393820898
+    },
+    {
+      "timestamp": "2024-10-04T11:00:00",
+      "market_id": "505807",
+      "outcome_id": "505807-0",
+      "side": "BUY",
+      "quantity": 456.18840520520513,
+      "entry_price": 0.5,
+      "exit_price": 0.0559999,
+      "pnl": -202.5476975299516
+    },
+    {
+      "timestamp": "2024-10-04T12:00:00",
+      "market_id": "503512",
+      "outcome_id": "503512-0",
+      "side": "SELL",
+      "quantity": 459.203427836729,
+      "entry_price": 0.5,
+      "exit_price": 0.14,
+      "pnl": 165.31323402122243
+    },
+    {
+      "timestamp": "2024-10-04T14:00:00",
+      "market_id": "508616",
+      "outcome_id": "508616-0",
+      "side": "SELL",
+      "quantity": 443.00749043310526,
+      "entry_price": 0.5,
+      "exit_price": 0.34999996,
+      "pnl": 66.45114128526541
+    },
+    {
+      "timestamp": "2024-10-04T14:00:00",
+      "market_id": "501701",
+      "outcome_id": "501701-0",
+      "side": "BUY",
+      "quantity": 399.55544222057733,
+      "entry_price": 0.5,
+      "exit_price": 0.037,
+      "pnl": -184.9941697481273
+    },
+    {
+      "timestamp": "2024-10-04T14:00:00",
+      "market_id": "508606",
+      "outcome_id": "508606-0",
+      "side": "SELL",
+      "quantity": 453.28183502960746,
+      "entry_price": 0.5,
+      "exit_price": 0.74,
+      "pnl": -108.78764040710578
+    }
+  ]
+}

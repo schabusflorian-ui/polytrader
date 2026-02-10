@@ -137,9 +137,24 @@ class PolymarketRiskManager:
             else:
                 position_size = Decimal("0")
 
-        # Apply maximum position size limit
-        max_size = self.settings.max_position_size
+        # Apply maximum position size limit (as percentage of equity)
+        max_size_pct = self.settings.max_position_size_pct * account_equity
+        max_size = max_size_pct
+
+        # Apply absolute cap if configured (e.g., for regulatory limits)
+        if self.settings.max_position_size:
+            max_size = min(max_size, self.settings.max_position_size)
+
         position_size = min(position_size, max_size)
+
+        logger.debug(
+            "position_size_capped",
+            market_id=market.id,
+            calculated_size=str(position_size) if position_size < max_size else "N/A",
+            max_size_pct=str(max_size_pct),
+            max_size_absolute=str(self.settings.max_position_size) if self.settings.max_position_size else "None",
+            final_size=str(position_size),
+        )
 
         # Apply liquidity constraints if liquidity model available
         if self.liquidity_model and market.liquidity > 0:

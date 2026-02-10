@@ -125,7 +125,7 @@ class ContextStorage:
                     :flb_score, :recency_bias_score, :herding_intensity, :anchoring_score,
                     :squeeze_risk, :crowding_risk, :smart_money_pct, :retail_pct,
                     :trade_quality_score, :risk_adjusted_opportunity,
-                    :calculation_version, :calculation_tier, :data_quality_flags::jsonb
+                    :calculation_version, :calculation_tier, CAST(:data_quality_flags AS jsonb)
                 )
                 ON CONFLICT (market_id, outcome_id, calculated_at)
                 DO UPDATE SET
