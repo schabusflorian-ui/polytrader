@@ -177,14 +177,6 @@ class MarketRepository:
         db_market.liquidity = market.liquidity
         db_market.updated_at = datetime.utcnow()
 
-        # DEBUG: Log volume/liquidity updates for first 3 markets
-        if not hasattr(self, '_volume_update_debug_count'):
-            self._volume_update_debug_count = 0
-        if self._volume_update_debug_count < 3:
-            from datetime import datetime as dt_module
-            print(f"[{dt_module.utcnow().strftime('%H:%M:%S')}] REPO_UPDATE: market_id={market.id}, volume_24h={market.volume_24h}, liquidity={market.liquidity}", flush=True)
-            self._volume_update_debug_count += 1
-
         return db_market
 
 

@@ -487,8 +487,7 @@ class GammaClient:
         # Extract conditionId for OHLCV matching (stored separately in database)
         condition_id = data.get("conditionId") or data.get("condition_id")
         
-        # DEBUG: Log volume/liquidity data from API
-        # Note: API uses 'volume24hr' (with 'hr' suffix), not 'volume24h'
+        # Note: Gamma API uses 'volume24hr' (with 'hr' suffix), not 'volume24h'
         volume_24h_raw = data.get("volume24hr", 0) or data.get("volume24h", 0) or data.get("volume_24h", 0)
         liquidity_raw = data.get("liquidity", 0)
 
@@ -507,17 +506,8 @@ class GammaClient:
             volume_total=self._parse_decimal(data.get("volume", 0) or data.get("volumeNum", 0) or data.get("volume_total", 0)),
             volume_24h=self._parse_decimal(volume_24h_raw),
             liquidity=self._parse_decimal(liquidity_raw or data.get("liquidityNum", 0)),
-            condition_id=condition_id,  # Now a proper field in Market model
+            condition_id=condition_id,
         )
-
-        # DEBUG: Log first 3 markets to check volume/liquidity parsing
-        if not hasattr(self, '_volume_debug_count'):
-            self._volume_debug_count = 0
-        if self._volume_debug_count < 3:
-            from datetime import datetime as dt
-            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] VOL_DEBUG: market_id={market_id}, volume_24h_raw={volume_24h_raw}, volume_24h_parsed={market.volume_24h}, liquidity_raw={liquidity_raw}, liquidity_parsed={market.liquidity}", flush=True)
-            print(f"[{dt.utcnow().strftime('%H:%M:%S')}] VOL_DEBUG: API keys: {list(data.keys())}", flush=True)
-            self._volume_debug_count += 1
 
         return market
 

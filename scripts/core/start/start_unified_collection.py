@@ -1076,7 +1076,8 @@ class UnifiedCollectionService:
 
                 try:
                     # Full discovery mode: Discover ALL markets using pagination
-                    # Gamma API is slow (~60s per 500 markets), so allow 5 minutes for full discovery
+                    # Gamma API is slow (~60s per 500 markets), allow 10 min for full coverage
+                    # Current performance: ~18k markets in 300s, so 600s allows ~36k markets per cycle
                     new_count = await asyncio.wait_for(
                         asyncio.to_thread(
                             discovery.discover_markets,
@@ -1085,12 +1086,12 @@ class UnifiedCollectionService:
                             limit=500,  # Fetch 500 markets per API call
                             max_markets=None,  # No limit - discover ALL markets
                         ),
-                        timeout=300.0  # 5 minutes max (allows ~5 API calls = 2,500 markets)
+                        timeout=600.0  # 10 minutes max (allows full market coverage in 1-2 cycles)
                     )
                     print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: discover_markets() returned: {new_count}", flush=True)
                 except asyncio.TimeoutError:
-                    logger.error("market_discovery_timeout", timeout_seconds=300)
-                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: TIMEOUT after 300s - skipping this cycle", flush=True)
+                    logger.error("market_discovery_timeout", timeout_seconds=600)
+                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: TIMEOUT after 600s - skipping this cycle", flush=True)
                     new_count = 0
 
                 self.collector_stats["market_discovery"].data_points_collected += 1
