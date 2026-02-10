@@ -575,6 +575,14 @@ def _run_schema_repair(engine):
     errors = 0
 
     with engine.connect() as conn:
+        # Set statement timeout to 5 seconds to prevent hanging on locks
+        try:
+            conn.execute(text("SET statement_timeout = '5s'"))
+            conn.commit()
+            print("  Set statement timeout to 5 seconds")
+        except Exception as e:
+            print(f"  Warning: Could not set statement timeout: {e}")
+
         for stmt in SCHEMA_REPAIR_SQL:
             stmt = stmt.strip()
             if not stmt:
@@ -590,6 +598,9 @@ def _run_schema_repair(engine):
                 if 'already exists' in error_msg or 'duplicate' in error_msg:
                     repaired += 1
                     print(f"  OK (exists): {stmt[:70]}")
+                elif 'timeout' in error_msg or 'lock' in error_msg:
+                    errors += 1
+                    print(f"  TIMEOUT/LOCK: {stmt[:70]} (skipping)")
                 else:
                     errors += 1
                     print(f"  FAIL: {stmt[:70]} — {e}")
@@ -646,14 +657,24 @@ def run_bootstrap():
         
         print("Creating schema...")
         print()
-        
+
         # Execute bootstrap SQL
         with engine.connect() as conn:
+            # Set statement timeout to prevent hanging on locks
+            try:
+                conn.execute(text("SET statement_timeout = '10s'"))
+                conn.commit()
+                print("Set statement timeout to 10 seconds")
+                print()
+            except Exception as e:
+                print(f"Warning: Could not set statement timeout: {e}")
+                print()
+
             # Split by double newline to get logical blocks
             # but execute each CREATE TABLE separately
             statements = []
             current = []
-            
+
             for line in BOOTSTRAP_SQL.split('\n'):
                 current.append(line)
                 if line.strip().endswith(';'):
@@ -661,10 +682,10 @@ def run_bootstrap():
                     if stmt and not all(l.strip().startswith('--') or not l.strip() for l in stmt.split('\n')):
                         statements.append(stmt)
                     current = []
-            
+
             success = 0
             errors = 0
-            
+
             for stmt in statements:
                 # Skip comment-only statements
                 lines = [l for l in stmt.split('\n') if l.strip() and not l.strip().startswith('--')]
