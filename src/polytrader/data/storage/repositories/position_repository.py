@@ -33,6 +33,7 @@ class PositionRepository:
         market_id: Optional[str] = None,
         outcome_id: Optional[str] = None,
         symbol: Optional[str] = None,
+        for_update: bool = False,
     ) -> Optional[PositionModel]:
         """Get position.
 
@@ -40,6 +41,7 @@ class PositionRepository:
             market_id: Market ID (for Polymarket).
             outcome_id: Outcome ID (for Polymarket).
             symbol: Symbol (for traditional trading).
+            for_update: If True, lock row with SELECT FOR UPDATE (prevents concurrent modification).
 
         Returns:
             Position model or None if not found.
@@ -57,6 +59,10 @@ class PositionRepository:
             query = query.filter(PositionModel.symbol == symbol)
         else:
             return None
+
+        # Apply row-level lock if requested (prevents race conditions)
+        if for_update:
+            query = query.with_for_update()
 
         return query.first()
 

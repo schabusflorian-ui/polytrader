@@ -580,11 +580,12 @@ class PolymarketExecutionService:
             trade_repo = TradeRepository(session)
             trade_repo.create(trade)
 
-            # Update position
+            # Update position (with row-level lock to prevent race conditions)
             position_repo = PositionRepository(session)
             position = position_repo.get(
                 market_id=trade.market_id,
                 outcome_id=trade.outcome_id,
+                for_update=True,  # SELECT FOR UPDATE: prevents concurrent modification
             )
 
             if position:
