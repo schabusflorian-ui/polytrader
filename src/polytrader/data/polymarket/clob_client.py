@@ -31,15 +31,26 @@ class CLOBClient:
 
     BASE_URL = "https://clob.polymarket.com"
 
+    # Operation-specific timeouts (in seconds)
+    # Different operations have different latency characteristics
+    TIMEOUTS = {
+        "order_placement": 5.0,    # Orders should be fast
+        "order_cancel": 5.0,       # Cancels should be fast
+        "order_status": 10.0,      # Status checks can be slower
+        "orderbook": 15.0,         # Orderbook data
+        "price": 10.0,             # Price queries
+        "default": 30.0,           # Fallback for other operations
+    }
+
     def __init__(self, base_url: Optional[str] = None, timeout: int = 30) -> None:
         """Initialize CLOB API client.
 
         Args:
             base_url: Override base URL (defaults to production).
-            timeout: Request timeout in seconds.
+            timeout: Default request timeout in seconds (used as fallback).
         """
         self.base_url = base_url or self.BASE_URL
-        self.timeout = timeout
+        self.timeout = timeout  # Kept for backwards compatibility
         self.settings = get_settings()
 
         # Configure connection pooling for optimal performance
@@ -51,8 +62,7 @@ class CLOBClient:
 
         self.client = httpx.Client(
             timeout=timeout,
-            limits=limits,
-            http2=True  # Enable HTTP/2 if supported by server
+            limits=limits
         )
         self.cache = get_cache()
         self.rate_limiter = TokenBucketRateLimiter(
@@ -62,11 +72,13 @@ class CLOBClient:
         )
         
         # Initialize circuit breaker for CLOB API
+        # Reduced threshold from 10 to 3 to fail fast on API issues
+        # Reduced timeout from 60s to 30s for faster recovery attempts
         self.circuit_breaker = get_circuit_breaker(
             "clob_api",
             config=CircuitBreakerConfig(
-                failure_threshold=10,
-                timeout_seconds=60,
+                failure_threshold=3,
+                timeout_seconds=30,
                 expected_exception=(BrokerConnectionError, BrokerTimeoutError, ExecutionError),
             ),
         )
@@ -188,10 +200,13 @@ class CLOBClient:
 
         try:
             headers = self._get_auth_headers("POST", path, body_str)
+            # Use order placement timeout (faster than default)
+            timeout = self.TIMEOUTS.get("order_placement", self.timeout)
             response = self.client.post(
                 f"{self.base_url}{path}",
                 json=body,
                 headers=headers,
+                timeout=timeout,
             )
 
             log_external_api_call(
@@ -208,9 +223,16 @@ class CLOBClient:
             elif response.status_code == 400:
                 error_msg = response.json().get("message", "Order rejected")
                 raise OrderRejectedError(f"Order rejected: {error_msg}")
+            elif response.status_code in (401, 403):
+                # Auth errors should NOT be retried - they're permanent
+                from polytrader.core.exceptions import AuthenticationError
+                raise AuthenticationError(f"Authentication failed: {response.status_code} - {response.text}")
             else:
                 raise ExecutionError(f"Failed to place order: {response.status_code} - {response.text}")
 
+        except httpx.TimeoutException as e:
+            logger.error("order_placement_timeout", endpoint=path, timeout=timeout, error=str(e))
+            raise BrokerTimeoutError(f"Order placement timed out after {timeout}s: {e}") from e
         except httpx.RequestError as e:
             logger.error("api_request_failed", endpoint=path, error=str(e))
             raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
@@ -353,9 +375,12 @@ class CLOBClient:
 
         try:
             headers = self._get_auth_headers("DELETE", path)
+            # Use order cancel timeout (fast operation)
+            timeout = self.TIMEOUTS.get("order_cancel", self.timeout)
             response = self.client.delete(
                 f"{self.base_url}{path}",
                 headers=headers,
+                timeout=timeout,
             )
 
             log_external_api_call(
@@ -371,6 +396,9 @@ class CLOBClient:
             else:
                 raise ExecutionError(f"Failed to cancel order: {response.status_code} - {response.text}")
 
+        except httpx.TimeoutException as e:
+            logger.error("order_cancel_timeout", endpoint=path, timeout=timeout, error=str(e))
+            raise BrokerTimeoutError(f"Order cancel timed out after {timeout}s: {e}") from e
         except httpx.RequestError as e:
             logger.error("api_request_failed", endpoint=path, error=str(e))
             raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
