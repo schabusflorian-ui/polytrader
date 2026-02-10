@@ -711,9 +711,7 @@ class PolymarketExecutionService:
                         error=str(e),
                     )
 
-            logger.info("trade_recorded", trade_id=trade.id, order_id=trade.order_id)
-
-            # Update account cash balance
+            # Update account cash balance (CRITICAL: Must be in same transaction as trade/position)
             trade_cost = trade.quantity * trade.price + trade.fee
             if trade.side == OrderSide.BUY:
                 # Debit cash for BUY
@@ -723,6 +721,8 @@ class PolymarketExecutionService:
                 cash_delta = (trade.quantity * trade.price) - trade.fee
 
             try:
+                # Pass session so cash update participates in same transaction
+                # This ensures atomicity: trade, position, and cash all commit together
                 self.account_service.update_cash(
                     account_id="default",
                     delta=cash_delta,
@@ -730,14 +730,18 @@ class PolymarketExecutionService:
                     transaction_type="TRADE",
                     reference_id=trade.id or trade.order_id,
                     metadata={"order_id": trade.order_id, "trade_id": trade.id, "market_id": trade.market_id},
+                    session=session,  # CRITICAL: Use same session for atomicity
                 )
+                logger.info("trade_recorded_with_cash_update", trade_id=trade.id, order_id=trade.order_id, cash_delta=str(cash_delta))
             except Exception as e:
                 logger.error(
-                    "account_cash_update_failed",
+                    "account_cash_update_failed_rolling_back",
                     trade_id=trade.id,
                     error=str(e),
                     exc_info=True,
                 )
+                # Re-raise to rollback entire transaction (trade, position, and cash)
+                raise
 
         return trade
 
@@ -841,19 +845,19 @@ class PolymarketExecutionService:
                 )
                 
         except Exception as e:
-            # On failure, log warning but allow order to proceed with basic validation
-            logger.warning(
-                "enhanced_validation_failed_using_basic",
+            # On failure, BLOCK the order - enhanced validation failure is critical
+            logger.error(
+                "enhanced_validation_failed_blocking_order",
                 order_id=order.id,
                 error=str(e),
             )
-            # Return a valid result that doesn't block
+            # Return rejection result - fail-safe approach
             from polytrader.risk.polymarket.risk_enforcer import RiskValidationResult
             return RiskValidationResult(
-                approved=True,
-                reason="Basic validation passed (enhanced validation unavailable)",
-                severity="warning",
-                warnings=[f"Enhanced validation failed: {e}"],
+                approved=False,
+                reason=f"Enhanced validation failed: {e}",
+                severity="critical",
+                warnings=["Enhanced validation system error - order blocked for safety"],
             )
     
     def _run_async_validation_in_thread(
