@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import List, Optional, TYPE_CHECKING
+import time
+import psutil
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Order, Position, Trade
@@ -92,6 +94,8 @@ class BacktestConfig:
     ohlcv_proxy_min_confidence: float = 0.3  # Minimum proxy confidence to use (0-1)
     ohlcv_proxy_min_bars: int = 20  # Minimum OHLCV bars needed for proxy
     skip_duplicate_positions: bool = True  # Skip orders that match an existing position's direction
+    # Risk of ruin protection
+    bankruptcy_threshold_pct: float = 0.10  # Halt backtest if equity drops below this % of initial capital (10% = stop at 10% of starting capital)
     # Position exit controls
     enable_stop_loss: bool = True  # Close positions that hit stop-loss threshold
     stop_loss_pct: float = 0.15  # Stop-loss threshold as fraction of entry price (15%)
@@ -286,6 +290,15 @@ class BacktestEngine:
         resolution_pnl: Decimal = Decimal("0")
         consecutive_losses_by_market: dict[str, int] = {}  # Circuit breaker: N consecutive losses -> scale down
 
+        # Bankruptcy protection threshold (stop trading if equity drops below this)
+        MIN_EQUITY_THRESHOLD = initial_capital * Decimal(str(self.config.bankruptcy_threshold_pct))
+        bankruptcy_triggered = False
+
+        # Heartbeat logging for Railway monitoring (logs every 5 minutes)
+        backtest_start_time = time.time()
+        last_heartbeat = backtest_start_time
+        total_timeline_steps = 0
+
         # Initialize components
         signal_engine = SignalEngine(database=self.database, enable_caching=False)
         signal_aggregator = SignalAggregator()
@@ -378,6 +391,34 @@ class BacktestEngine:
 
         for current_time in self._generate_timeline(markets, start_date, end_date, timestep):
             funnel.timestamps_visited += 1
+            total_timeline_steps += 1
+
+            # Heartbeat logging every 5 minutes (for Railway monitoring)
+            current_wall_time = time.time()
+            if current_wall_time - last_heartbeat > 300:  # 5 minutes = 300 seconds
+                elapsed_minutes = (current_wall_time - backtest_start_time) / 60
+                try:
+                    memory_mb = psutil.Process().memory_info().rss / 1024 / 1024
+                except Exception:
+                    memory_mb = 0  # If psutil fails, don't crash the backtest
+
+                # Calculate rough progress (timeline steps)
+                total_days = (end_date - start_date).days
+                timestep_hours = timestep.to_hours() if hasattr(timestep, 'to_hours') else 1
+                estimated_total_steps = total_days * 24 / timestep_hours
+                progress_pct = (total_timeline_steps / estimated_total_steps * 100) if estimated_total_steps > 0 else 0
+
+                logger.info(
+                    "backtest_heartbeat",
+                    elapsed_minutes=round(elapsed_minutes, 1),
+                    memory_mb=round(memory_mb, 1),
+                    progress_pct=f"{progress_pct:.1f}%",
+                    trades_so_far=len(trades),
+                    current_equity=str(account_equity),
+                    current_time=current_time.isoformat(),
+                )
+                last_heartbeat = current_wall_time
+
             # Record equity at this timestep
             equity_curve.append((current_time, account_equity))
 
@@ -443,8 +484,8 @@ class BacktestEngine:
                     account_equity=account_equity,
                     current_positions=positions,
                     risk_limits=RiskLimits(
-                        max_position_size=Decimal("100000"),
-                        max_category_exposure=Decimal("500000"),
+                        max_position_size=account_equity * Decimal("0.25"),  # 25% of current equity
+                        max_category_exposure=account_equity * Decimal("0.50"),  # 50% per category
                         risk_per_trade=Decimal("0.02"),
                         max_drawdown=Decimal("0.20"),
                     ),
@@ -490,6 +531,26 @@ class BacktestEngine:
                 for result in strategy_results:
                     for signal in result.signals:
                         performance_tracker.record_signal(result.strategy_name, signal)
+
+                # Check leverage constraint before creating new orders
+                total_exposure = sum(
+                    abs(pos.quantity * pos.current_price) if pos.current_price else Decimal("0")
+                    for pos in positions.values()
+                )
+                leverage = total_exposure / account_equity if account_equity > 0 else Decimal("0")
+                max_leverage = Decimal("1.0")  # No leverage in prediction markets (100% of equity max)
+
+                if leverage >= max_leverage:
+                    logger.warning(
+                        "leverage_limit_reached_skipping_signals",
+                        leverage=f"{float(leverage):.2f}",
+                        max_leverage=f"{float(max_leverage):.2f}",
+                        total_exposure=str(total_exposure),
+                        account_equity=str(account_equity),
+                        market_id=market.id,
+                    )
+                    funnel.rejection_reasons["leverage_limit"] = funnel.rejection_reasons.get("leverage_limit", 0) + len(aggregated_signals)
+                    continue  # Skip this market, already at max leverage
 
                 # Convert signals to orders
                 orders = []
@@ -784,6 +845,21 @@ class BacktestEngine:
                     funnel=funnel,
                 )
                 account_equity = cash + self._calculate_final_positions_value(positions)
+
+            # Check for bankruptcy (critical risk control)
+            if not bankruptcy_triggered and (cash <= 0 or account_equity <= MIN_EQUITY_THRESHOLD):
+                logger.critical(
+                    "bankruptcy_detected_halting_backtest",
+                    cash=str(cash),
+                    account_equity=str(account_equity),
+                    min_equity_threshold=str(MIN_EQUITY_THRESHOLD),
+                    initial_capital=str(initial_capital),
+                    current_time=current_time.isoformat(),
+                    total_trades=len(trades),
+                )
+                funnel.rejection_reasons["bankruptcy"] = funnel.rejection_reasons.get("bankruptcy", 0) + 1
+                bankruptcy_triggered = True
+                break  # HALT BACKTEST - risk of ruin reached
 
             # Check for market resolutions
             for market in markets:

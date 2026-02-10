@@ -62,15 +62,21 @@ class AntiArbitrageFilter:
         skip_reasons = []
 
         # Check 1: Spread analysis
-        if orderbook and orderbook.best_bid and orderbook.best_ask:
-            spread = float(orderbook.best_ask - orderbook.best_bid)
-            mid_price = float((orderbook.best_ask + orderbook.best_bid) / 2)
+        if orderbook:
+            best_bid = orderbook.best_bid()
+            best_ask = orderbook.best_ask()
+            if best_bid and best_ask:
+                # best_bid and best_ask return (price, size) tuples
+                bid_price, _ = best_bid
+                ask_price, _ = best_ask
+                spread = float(ask_price - bid_price)
+                mid_price = float((ask_price + bid_price) / 2)
 
-            if mid_price > 0:
-                spread_bps = (spread / mid_price) * 10000
+                if mid_price > 0:
+                    spread_bps = (spread / mid_price) * 10000
 
-                if spread_bps < self.max_spread_bps:
-                    skip_reasons.append(f"Tight spread ({spread_bps:.1f} bps)")
+                    if spread_bps < self.max_spread_bps:
+                        skip_reasons.append(f"Tight spread ({spread_bps:.1f} bps)")
 
         # Check 2: Volume threshold
         if market.volume_24h > self.max_volume:

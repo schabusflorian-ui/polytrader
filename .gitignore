@@ -104,3 +104,7 @@ signals_detected.jsonl
 paper_trades.jsonl
 htmlcov/
 .progress/
+
+# Railway deployment (DO NOT COMMIT SECRETS)
+.env.railway
+backtest_results_from_cloud.json

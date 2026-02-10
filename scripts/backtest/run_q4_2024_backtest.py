@@ -13,6 +13,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 from datetime import datetime, timedelta
 from decimal import Decimal
 import json
+import time
+import psutil
+import os
 
 from polytrader.core.logging import setup_logging, get_logger
 from polytrader.backtest import BacktestEngine, BacktestConfig
@@ -283,6 +286,7 @@ def main():
             "entry_price": float(trade.entry_price) if trade.entry_price is not None else 0.0,
             "exit_price": float(trade.exit_price) if trade.exit_price is not None else None,
             "pnl": float(trade.pnl) if trade.pnl is not None else 0.0,
+            "strategy_name": getattr(trade, 'strategy_name', None),
         })
 
     # Get signal funnel data
@@ -315,7 +319,7 @@ def main():
             "total_seconds": prefetch_time + backtest_time,
         },
         "signal_funnel": funnel_data,
-        "trades": trades_data[:100],  # Save first 100 trades
+        "trades": trades_data,  # Save all trades
     }
 
     with open(output_file, 'w') as f:

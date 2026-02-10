@@ -353,7 +353,7 @@ class OrderbookAnalyzer:
         with self.database.session() as session:
             repo = OrderbookSnapshotRepository(session)
             since = datetime.utcnow() - timedelta(hours=24)
-            historical = repo.get_by_market_outcome(market_id, outcome_id, since=since, limit=1000)
+            historical = repo.get_recent(market_id, outcome_id, limit=1000, since=since)
 
             if len(historical) < 10:
                 return None

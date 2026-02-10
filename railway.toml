@@ -17,3 +17,23 @@ numReplicas = 1
 # Restart policy
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 10
+
+# Backtest Service Configuration
+# Dedicated service for running backtests in cloud with 8GB RAM
+
+[[services]]
+name = "backtest"
+source = "."
+
+[services.build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "NEVER"  # Backtests should complete, not restart
+startCommand = "python scripts/backtest/run_q4_2024_backtest.py"
+
+[services.resources]
+memory = 8192  # 8GB RAM (Pro plan required)
+cpu = 4        # 4 vCPUs
