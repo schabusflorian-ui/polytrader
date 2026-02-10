@@ -420,56 +420,117 @@ class SignalEngine:
         market_data: MarketData,
         context: StrategyContext,
     ) -> StrategyContext:
-        """Enrich strategy context with factor scores.
-        
+        """Enrich strategy context with pre-computed factor scores.
+
+        Uses pre-computed factors from Factor Calculation Service for performance.
+        Falls back to on-demand calculation if needed.
+
         Args:
             market: Market being analyzed.
             market_data: Market data.
             context: Base strategy context.
-        
+
         Returns:
-            Enriched context (or original if factor service not available).
+            Enriched context with factor_scores populated (or original if unavailable).
         """
-        if not self.factor_service:
-            return context
-        
         try:
-            # Get primary outcome ID from market_data (not market.outcomes which doesn't exist)
-            outcome_id = None
-            if market_data.all_outcomes and len(market_data.all_outcomes) > 0:
-                outcome_id = market_data.all_outcomes[0].id
-            
-            if not outcome_id:
-                return context
-            
-            # Get factor scores (sync version)
-            factor_scores = self.factor_service.get_factors_sync(
-                market=market,
-                outcome_id=outcome_id,
-            )
-            
-            if factor_scores:
-                # Create new context with factor scores
-                from dataclasses import replace
-                enriched_context = replace(context, factor_scores=factor_scores)
-                
-                logger.debug(
-                    "context_enriched_with_factors",
+            # Primary path: Use pre-computed factors from database (FAST)
+            from polytrader.data.storage.repositories import FactorRepository
+            from polytrader.analytics.factors.factor_calculator import MarketFactors
+
+            with self.database.session() as session:
+                factor_repo = FactorRepository(session)
+
+                # Get pre-computed factors (< 2 hours old)
+                factor_score_model = factor_repo.get_latest_market_factors(
                     market_id=market.id,
-                    smart_money=factor_scores.smart_money_factor,
-                    whale_activity=factor_scores.whale_activity_factor,
-                    quality=factor_scores.quality_factor,
+                    max_age_hours=2.0,
                 )
-                
-                return enriched_context
-        
+
+                if factor_score_model is not None:
+                    # Convert MarketFactorScoreModel to MarketFactors
+                    factor_scores = MarketFactors(
+                        market_id=market.id,
+                        liquidity_factor=factor_score_model.liquidity_factor,
+                        volume_factor=factor_score_model.volume_factor,
+                        momentum_factor=factor_score_model.momentum_factor,
+                        volatility_factor=factor_score_model.volatility_factor,
+                        time_to_close_factor=factor_score_model.time_to_close_factor,
+                        # Percentiles
+                        liquidity_percentile=factor_score_model.liquidity_percentile,
+                        volume_percentile=factor_score_model.volume_percentile,
+                        momentum_percentile=factor_score_model.momentum_percentile,
+                        volatility_percentile=factor_score_model.volatility_percentile,
+                        # Category factors (map from DB column names to MarketFactors field names)
+                        is_politics=factor_score_model.category_politics or 0.0,
+                        is_crypto=factor_score_model.category_crypto or 0.0,
+                        is_sports=factor_score_model.category_sports or 0.0,
+                        # Composite score
+                        composite_score=factor_score_model.composite_score,
+                        # Note: Phase 2 factors (smart_money, whale_activity, etc.) are NOT
+                        # stored in market_factor_scores table. They're calculated on-demand
+                        # by FactorService when fallback is used. For performance, we use
+                        # pre-computed basic factors from the table.
+                    )
+
+                    from dataclasses import replace
+                    enriched_context = replace(context, factor_scores=factor_scores)
+
+                    age_minutes = (datetime.utcnow() - factor_score_model.score_date).total_seconds() / 60
+
+                    logger.debug(
+                        "context_enriched_with_precomputed_factors",
+                        market_id=market.id,
+                        age_minutes=age_minutes,
+                        liquidity=factor_scores.liquidity_factor,
+                        momentum=factor_scores.momentum_factor,
+                    )
+
+                    return enriched_context
+
+            # Fallback: Use FactorService for on-demand calculation (only if pre-computed unavailable)
+            if self.factor_service:
+                logger.debug(
+                    "using_fallback_factor_calculation",
+                    market_id=market.id,
+                    reason="no_precomputed_factors",
+                )
+
+                # Get primary outcome ID
+                outcome_id = None
+                if market_data.all_outcomes and len(market_data.all_outcomes) > 0:
+                    outcome_id = market_data.all_outcomes[0].id
+
+                if not outcome_id:
+                    return context
+
+                # Calculate factors on-demand (slower, but includes Phase 2 factors)
+                factor_scores = self.factor_service.get_factors_sync(
+                    market=market,
+                    outcome_id=outcome_id,
+                )
+
+                if factor_scores:
+                    from dataclasses import replace
+                    enriched_context = replace(context, factor_scores=factor_scores)
+
+                    logger.debug(
+                        "context_enriched_with_calculated_factors",
+                        market_id=market.id,
+                        smart_money=factor_scores.smart_money_factor,
+                        whale_activity=factor_scores.whale_activity_factor,
+                        quality=factor_scores.quality_factor,
+                    )
+
+                    return enriched_context
+
         except Exception as e:
             logger.warning(
                 "context_enrichment_failed",
                 market_id=market.id,
                 error=str(e),
             )
-        
+
         return context
 
     def _batch_load_market_data(self, markets: list[Market]) -> dict[str, MarketData]:
