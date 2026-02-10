@@ -27,12 +27,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 import json
 import argparse
+import gzip
 from datetime import datetime
 from decimal import Decimal
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 from tqdm import tqdm
-from polytrader.data.storage.database import Database
+from polytrader.data.storage.database import Database, get_database
 from polytrader.data.storage.models import MarketModel, OutcomeModel, OHLCVBarModel
 from polytrader.core.logging import setup_logging, get_logger
 
@@ -76,6 +77,11 @@ def upload_markets(db: Database, file_path: Path, resume_from: int = 0) -> dict:
     """
     logger.info("uploading_markets", file=str(file_path), resume_from=resume_from)
 
+    # Determine if file is gzipped
+    is_gzipped = str(file_path).endswith('.gz')
+    open_func = gzip.open if is_gzipped else open
+    mode = 'rt' if is_gzipped else 'r'
+
     with db.session() as session:
         # Set timeouts to prevent hanging on locks
         session.execute(text("SET statement_timeout = '300s'"))
@@ -83,14 +89,14 @@ def upload_markets(db: Database, file_path: Path, resume_from: int = 0) -> dict:
         session.commit()
 
         # Count total lines
-        with open(file_path) as f:
+        with open_func(file_path, mode) as f:
             total_lines = sum(1 for _ in f)
 
         # Process in batches
         batch = []
         rows_uploaded = 0
 
-        with open(file_path) as f:
+        with open_func(file_path, mode) as f:
             pbar = tqdm(
                 total=total_lines,
                 desc="Uploading markets",
@@ -177,19 +183,24 @@ def upload_outcomes(db: Database, file_path: Path, resume_from: int = 0) -> dict
     """
     logger.info("uploading_outcomes", file=str(file_path), resume_from=resume_from)
 
+    # Determine if file is gzipped
+    is_gzipped = str(file_path).endswith('.gz')
+    open_func = gzip.open if is_gzipped else open
+    mode = 'rt' if is_gzipped else 'r'
+
     with db.session() as session:
         session.execute(text("SET statement_timeout = '300s'"))
         session.execute(text("SET lock_timeout = '10s'"))
         session.commit()
 
         # Count total
-        with open(file_path) as f:
+        with open_func(file_path, mode) as f:
             total_lines = sum(1 for _ in f)
 
         batch = []
         rows_uploaded = 0
 
-        with open(file_path) as f:
+        with open_func(file_path, mode) as f:
             pbar = tqdm(
                 total=total_lines,
                 desc="Uploading outcomes",
@@ -267,19 +278,24 @@ def upload_ohlcv_bars(db: Database, file_path: Path, resume_from: int = 0) -> di
     """
     logger.info("uploading_ohlcv_bars", file=str(file_path), resume_from=resume_from)
 
+    # Determine if file is gzipped
+    is_gzipped = str(file_path).endswith('.gz')
+    open_func = gzip.open if is_gzipped else open
+    mode = 'rt' if is_gzipped else 'r'
+
     with db.session() as session:
         session.execute(text("SET statement_timeout = '300s'"))
         session.execute(text("SET lock_timeout = '10s'"))
         session.commit()
 
         # Count total
-        with open(file_path) as f:
+        with open_func(file_path, mode) as f:
             total_lines = sum(1 for _ in f)
 
         batch = []
         rows_uploaded = 0
 
-        with open(file_path) as f:
+        with open_func(file_path, mode) as f:
             pbar = tqdm(
                 total=total_lines,
                 desc="Uploading OHLCV bars",
@@ -357,17 +373,30 @@ def main():
     parser.add_argument("--resume", action="store_true", help="Resume from last saved progress")
     args = parser.parse_args()
 
-    # Check if data files exist
+    # Check if data files exist (support both .jsonl and .jsonl.gz)
     markets_file = INPUT_DIR / "markets.jsonl"
-    outcomes_file = INPUT_DIR / "outcomes.jsonl"
-    ohlcv_file = INPUT_DIR / "ohlcv_bars.jsonl"
-
     if not markets_file.exists():
-        print(f"ERROR: {markets_file} not found")
-        print("Please run scripts/railway/extract_q4_2024_data.py first")
-        sys.exit(1)
+        markets_file = INPUT_DIR / "markets.jsonl.gz"
+        if not markets_file.exists():
+            print(f"ERROR: markets.jsonl or markets.jsonl.gz not found in {INPUT_DIR}")
+            print("Please run scripts/railway/extract_q4_2024_data.py first")
+            sys.exit(1)
 
-    db = Database.from_env()  # Uses Railway DATABASE_URL
+    outcomes_file = INPUT_DIR / "outcomes.jsonl"
+    if not outcomes_file.exists():
+        outcomes_file = INPUT_DIR / "outcomes.jsonl.gz"
+        if not outcomes_file.exists():
+            print(f"ERROR: outcomes.jsonl or outcomes.jsonl.gz not found in {INPUT_DIR}")
+            sys.exit(1)
+
+    ohlcv_file = INPUT_DIR / "ohlcv_bars.jsonl"
+    if not ohlcv_file.exists():
+        ohlcv_file = INPUT_DIR / "ohlcv_bars.jsonl.gz"
+        if not ohlcv_file.exists():
+            print(f"ERROR: ohlcv_bars.jsonl or ohlcv_bars.jsonl.gz not found in {INPUT_DIR}")
+            sys.exit(1)
+
+    db = get_database()  # Uses DATABASE_URL from settings
 
     # Load progress for resumability
     progress = load_progress() if args.resume else {}

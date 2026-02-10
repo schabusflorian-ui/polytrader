@@ -24,7 +24,7 @@ import json
 import argparse
 from datetime import datetime, timezone
 from sqlalchemy import select, func, and_, text
-from polytrader.data.storage.database import Database
+from polytrader.data.storage.database import Database, get_database
 from polytrader.data.storage.models import MarketModel, OutcomeModel, OHLCVBarModel
 from polytrader.core.logging import setup_logging, get_logger
 
@@ -272,7 +272,7 @@ def main():
     )
     args = parser.parse_args()
 
-    db = Database.from_env()
+    db = get_database()
     metadata_file = Path("data_exports/q4_2024/metadata.json")
 
     if not metadata_file.exists():

@@ -28,7 +28,7 @@ import argparse
 from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy import select, and_, func
-from polytrader.data.storage.database import Database
+from polytrader.data.storage.database import Database, get_database
 from polytrader.data.storage.models import MarketModel, OutcomeModel, OHLCVBarModel
 from polytrader.core.logging import setup_logging, get_logger
 
@@ -246,7 +246,7 @@ def main():
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    db = Database.from_env()  # Use local database
+    db = get_database()  # Use local database
 
     print("=" * 80)
     print("Q4 2024 DATA EXTRACTION")
