@@ -12,7 +12,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Optional, TypeVar
+from typing import Any, Optional, TypeVar, Union
 
 from polytrader.core.logging import get_logger
 
@@ -169,6 +169,216 @@ class IdempotencyStore:
             del self._records[key]
 
         return len(expired_keys)
+
+
+class DatabaseIdempotencyStore:
+    """Database-backed idempotency store.
+
+    Persists idempotency keys to PostgreSQL for durability across restarts.
+    CRITICAL: Required for production to prevent duplicate orders on service restart.
+    """
+
+    def __init__(self, database: Any, default_ttl_seconds: int = 3600):
+        """Initialize database idempotency store.
+
+        Args:
+            database: Database instance with session() context manager.
+            default_ttl_seconds: Default TTL for idempotency keys (1 hour).
+        """
+        self.database = database
+        self.default_ttl = default_ttl_seconds
+
+    def get(self, key: str) -> Optional[IdempotencyRecord]:
+        """Get idempotency record from database.
+
+        Args:
+            key: Idempotency key.
+
+        Returns:
+            IdempotencyRecord or None if not found/expired.
+        """
+        try:
+            with self.database.session() as session:
+                result = session.execute(
+                    """SELECT key, request_hash, result, status, created_at, expires_at
+                       FROM idempotency_keys
+                       WHERE key = :key AND expires_at > NOW()""",
+                    {"key": key}
+                ).fetchone()
+
+                if not result:
+                    return None
+
+                return IdempotencyRecord(
+                    key=result[0],
+                    request_hash=result[1],
+                    result=json.loads(result[2]) if result[2] else None,
+                    status=result[3],
+                    created_at=result[4],
+                    expires_at=result[5],
+                )
+        except Exception as e:
+            logger.error("idempotency_get_failed", key=key, error=str(e))
+            return None
+
+    def set(
+        self,
+        key: str,
+        request_hash: str,
+        result: Any = None,
+        status: str = "pending",
+        ttl_seconds: Optional[int] = None,
+    ) -> IdempotencyRecord:
+        """Set idempotency record in database.
+
+        Args:
+            key: Idempotency key.
+            request_hash: Hash of request parameters.
+            result: Optional result to cache.
+            status: Status ('pending', 'completed', 'failed').
+            ttl_seconds: Optional TTL override.
+
+        Returns:
+            Created IdempotencyRecord.
+        """
+        now = datetime.utcnow()
+        ttl = ttl_seconds or self.default_ttl
+        expires_at = now + timedelta(seconds=ttl)
+
+        result_json = json.dumps(result) if result is not None else None
+
+        try:
+            with self.database.session() as session:
+                # Use upsert to handle race conditions
+                session.execute(
+                    """INSERT INTO idempotency_keys (key, request_hash, result, status, created_at, expires_at, updated_at)
+                       VALUES (:key, :request_hash, :result, :status, :created_at, :expires_at, :updated_at)
+                       ON CONFLICT (key) DO UPDATE SET
+                           request_hash = EXCLUDED.request_hash,
+                           result = EXCLUDED.result,
+                           status = EXCLUDED.status,
+                           expires_at = EXCLUDED.expires_at,
+                           updated_at = EXCLUDED.updated_at""",
+                    {
+                        "key": key,
+                        "request_hash": request_hash,
+                        "result": result_json,
+                        "status": status,
+                        "created_at": now,
+                        "expires_at": expires_at,
+                        "updated_at": now,
+                    }
+                )
+                session.commit()
+
+            return IdempotencyRecord(
+                key=key,
+                request_hash=request_hash,
+                result=result,
+                created_at=now,
+                expires_at=expires_at,
+                status=status,
+            )
+        except Exception as e:
+            logger.error("idempotency_set_failed", key=key, error=str(e))
+            raise
+
+    def update(
+        self,
+        key: str,
+        result: Any = None,
+        status: str = "completed",
+    ) -> bool:
+        """Update idempotency record in database.
+
+        Args:
+            key: Idempotency key.
+            result: Optional result to cache.
+            status: New status.
+
+        Returns:
+            True if record was updated, False if not found.
+        """
+        result_json = json.dumps(result) if result is not None else None
+
+        try:
+            with self.database.session() as session:
+                row_count = session.execute(
+                    """UPDATE idempotency_keys
+                       SET result = :result, status = :status, updated_at = NOW()
+                       WHERE key = :key""",
+                    {"key": key, "result": result_json, "status": status}
+                ).rowcount
+                session.commit()
+                return row_count > 0
+        except Exception as e:
+            logger.error("idempotency_update_failed", key=key, error=str(e))
+            return False
+
+    def delete(self, key: str) -> bool:
+        """Delete idempotency record from database.
+
+        Args:
+            key: Idempotency key.
+
+        Returns:
+            True if record was deleted, False if not found.
+        """
+        try:
+            with self.database.session() as session:
+                row_count = session.execute(
+                    "DELETE FROM idempotency_keys WHERE key = :key",
+                    {"key": key}
+                ).rowcount
+                session.commit()
+                return row_count > 0
+        except Exception as e:
+            logger.error("idempotency_delete_failed", key=key, error=str(e))
+            return False
+
+    def cleanup_expired(self) -> int:
+        """Clean up expired records from database.
+
+        Returns:
+            Number of records cleaned up.
+        """
+        try:
+            with self.database.session() as session:
+                row_count = session.execute(
+                    "DELETE FROM idempotency_keys WHERE expires_at < NOW()"
+                ).rowcount
+                session.commit()
+                logger.debug("idempotency_cleanup_complete", cleaned=row_count)
+                return row_count
+        except Exception as e:
+            logger.error("idempotency_cleanup_failed", error=str(e))
+            return 0
+
+
+# Type alias for either store implementation
+IdempotencyStoreType = Union[IdempotencyStore, DatabaseIdempotencyStore]
+
+
+def get_idempotency_store(database: Any = None) -> IdempotencyStoreType:
+    """Get idempotency store - uses database if available, else in-memory.
+
+    CRITICAL: For production, always pass database to ensure persistence.
+
+    Args:
+        database: Optional database instance. If None, uses in-memory store.
+
+    Returns:
+        IdempotencyStore (in-memory) or DatabaseIdempotencyStore (persistent).
+    """
+    if database is not None:
+        logger.info("using_database_idempotency_store")
+        return DatabaseIdempotencyStore(database=database)
+    else:
+        logger.warning(
+            "using_in_memory_idempotency_store",
+            warning="Idempotency will not persist across restarts - potential for duplicate orders!"
+        )
+        return IdempotencyStore()
 
 
 class IdempotencyManager:
@@ -357,15 +567,49 @@ class IdempotencyError(Exception):
 _global_manager: Optional["IdempotencyManager"] = None
 
 
-def get_idempotency_manager() -> "IdempotencyManager":
+def get_idempotency_manager(database: Any = None) -> "IdempotencyManager":
     """Get global idempotency manager instance.
-    
+
+    CRITICAL: For production, call initialize_idempotency_manager(database) during startup
+    to ensure idempotency keys are persisted across service restarts.
+
+    Args:
+        database: Optional database instance. If provided and manager not initialized,
+                  creates a database-backed idempotency store.
+
     Returns:
         Global IdempotencyManager instance.
     """
     global _global_manager
     if _global_manager is None:
-        _global_manager = IdempotencyManager()
+        store = get_idempotency_store(database=database)
+        _global_manager = IdempotencyManager(store=store)
+        if database is not None:
+            logger.info("idempotency_manager_initialized_with_database")
+        else:
+            logger.warning(
+                "idempotency_manager_initialized_without_database",
+                warning="CRITICAL: Idempotency will not persist - call initialize_idempotency_manager(database) first!"
+            )
+    return _global_manager
+
+
+def initialize_idempotency_manager(database: Any) -> "IdempotencyManager":
+    """Initialize global idempotency manager with database persistence.
+
+    CRITICAL: Call this during application startup to ensure idempotency
+    keys persist across service restarts and prevent duplicate orders.
+
+    Args:
+        database: Database instance with session() context manager.
+
+    Returns:
+        Initialized IdempotencyManager with database-backed store.
+    """
+    global _global_manager
+    store = DatabaseIdempotencyStore(database=database)
+    _global_manager = IdempotencyManager(store=store)
+    logger.info("idempotency_manager_initialized_with_database_persistence")
     return _global_manager
 
 
