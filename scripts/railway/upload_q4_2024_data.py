@@ -28,9 +28,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 import json
 import argparse
 import gzip
+import os
 from datetime import datetime
 from decimal import Decimal
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.dialects.postgresql import insert
 from tqdm import tqdm
 from polytrader.data.storage.database import Database, get_database
@@ -130,43 +132,75 @@ def upload_markets(db: Database, file_path: Path, resume_from: int = 0) -> dict:
                 batch.append(market)
 
                 if len(batch) >= BATCH_SIZE_MARKETS:
-                    # Bulk upsert
-                    stmt = insert(MarketModel).values(batch)
-                    stmt = stmt.on_conflict_do_update(
-                        index_elements=["id"],
-                        set_={
-                            "question": stmt.excluded.question,
-                            "description": stmt.excluded.description,
-                            "status": stmt.excluded.status,
-                            "volume_total": stmt.excluded.volume_total,
-                            "volume_24h": stmt.excluded.volume_24h,
-                            "liquidity": stmt.excluded.liquidity,
-                            "updated_at": stmt.excluded.updated_at,
-                        },
-                    )
-                    session.execute(stmt)
-                    session.commit()
+                    # Try bulk upsert, fall back to individual rows if constraint violations
+                    try:
+                        stmt = insert(MarketModel).values(batch)
+                        stmt = stmt.on_conflict_do_update(
+                            index_elements=["id"],
+                            set_={
+                                "question": stmt.excluded.question,
+                                "description": stmt.excluded.description,
+                                "status": stmt.excluded.status,
+                                "volume_total": stmt.excluded.volume_total,
+                                "volume_24h": stmt.excluded.volume_24h,
+                                "liquidity": stmt.excluded.liquidity,
+                                "updated_at": stmt.excluded.updated_at,
+                            },
+                        )
+                        session.execute(stmt)
+                        session.commit()
+                        rows_uploaded += len(batch)
+                    except Exception as e:
+                        # If bulk fails, try one by one to skip problematic rows
+                        session.rollback()
+                        for market in batch:
+                            try:
+                                stmt = insert(MarketModel).values([market])
+                                stmt = stmt.on_conflict_do_update(
+                                    index_elements=["id"],
+                                    set_={"question": stmt.excluded.question},
+                                )
+                                session.execute(stmt)
+                                session.commit()
+                                rows_uploaded += 1
+                            except Exception as row_error:
+                                session.rollback()
+                                logger.warning(f"Skipping market {market.get('id')}: {row_error}")
 
-                    rows_uploaded += len(batch)
                     pbar.update(len(batch))
-
                     save_progress("markets", resume_from + rows_uploaded)
                     batch = []
 
             # Upload remaining
             if batch:
-                stmt = insert(MarketModel).values(batch)
-                stmt = stmt.on_conflict_do_update(
-                    index_elements=["id"],
-                    set_={
-                        "question": stmt.excluded.question,
-                        "updated_at": stmt.excluded.updated_at,
-                    },
-                )
-                session.execute(stmt)
-                session.commit()
+                try:
+                    stmt = insert(MarketModel).values(batch)
+                    stmt = stmt.on_conflict_do_update(
+                        index_elements=["id"],
+                        set_={
+                            "question": stmt.excluded.question,
+                            "updated_at": stmt.excluded.updated_at,
+                        },
+                    )
+                    session.execute(stmt)
+                    session.commit()
+                    rows_uploaded += len(batch)
+                except Exception as e:
+                    session.rollback()
+                    for market in batch:
+                        try:
+                            stmt = insert(MarketModel).values([market])
+                            stmt = stmt.on_conflict_do_update(
+                                index_elements=["id"],
+                                set_={"question": stmt.excluded.question},
+                            )
+                            session.execute(stmt)
+                            session.commit()
+                            rows_uploaded += 1
+                        except Exception as row_error:
+                            session.rollback()
+                            logger.warning(f"Skipping market {market.get('id')}: {row_error}")
 
-                rows_uploaded += len(batch)
                 pbar.update(len(batch))
 
             pbar.close()
@@ -396,7 +430,32 @@ def main():
             print(f"ERROR: ohlcv_bars.jsonl or ohlcv_bars.jsonl.gz not found in {INPUT_DIR}")
             sys.exit(1)
 
-    db = get_database()  # Uses DATABASE_URL from settings
+    # Use RAILWAY_DATABASE_URL if provided, otherwise use default
+    railway_db_url = os.environ.get("RAILWAY_DATABASE_URL") or os.environ.get("DATABASE_URL")
+    if railway_db_url:
+        logger.info("Using Railway database from environment variable")
+        engine = create_engine(railway_db_url, pool_size=5, max_overflow=10, pool_pre_ping=True)
+        SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+
+        class DBWrapper:
+            def __init__(self, session_maker):
+                self.SessionLocal = session_maker
+                self.engine = engine
+
+            def session(self):
+                class SessionContext:
+                    def __init__(self, session_maker):
+                        self.session = session_maker()
+                    def __enter__(self):
+                        return self.session
+                    def __exit__(self, *args):
+                        self.session.close()
+
+                return SessionContext(self.SessionLocal)
+
+        db = DBWrapper(SessionLocal)
+    else:
+        db = get_database()  # Uses DATABASE_URL from settings
 
     # Load progress for resumability
     progress = load_progress() if args.resume else {}
@@ -404,7 +463,10 @@ def main():
     print("=" * 80)
     print("Q4 2024 DATA UPLOAD TO RAILWAY")
     print("=" * 80)
-    print(f"Database: {db.engine.url.host}")
+    try:
+        print(f"Database: {db.engine.url.host}:{db.engine.url.port}")
+    except:
+        print(f"Database: {db.engine.url}")
     print()
 
     if args.resume and progress:
