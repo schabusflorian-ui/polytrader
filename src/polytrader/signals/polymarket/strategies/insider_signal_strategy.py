@@ -98,10 +98,11 @@ class InsiderSignalStrategy(BaseStrategy):
         max_fp_probability: float = 0.25,
         max_position_pct: float = 0.05,
         min_liquidity_usd: float = 10000,
+        default_time_horizon_hours: float = 72,
         config_path: Optional[Path] = None,
     ):
         """Initialize Insider Signal Strategy.
-        
+
         Args:
             session: Database session for querying signals
             min_signal_strength: Minimum signal strength to trade
@@ -109,6 +110,7 @@ class InsiderSignalStrategy(BaseStrategy):
             max_fp_probability: Maximum false positive probability
             max_position_pct: Maximum position as % of portfolio
             min_liquidity_usd: Minimum market liquidity
+            default_time_horizon_hours: Default time horizon for signals in hours
             config_path: Path to threshold config file
         """
         self._name = "insider_signal"
@@ -129,6 +131,7 @@ class InsiderSignalStrategy(BaseStrategy):
         self.max_fp_probability = default_config.get("max_false_positive_probability", max_fp_probability)
         self.max_position_pct = default_config.get("max_position_pct", max_position_pct)
         self.min_liquidity_usd = default_config.get("min_liquidity_usd", min_liquidity_usd)
+        self.default_time_horizon_hours = default_config.get("default_time_horizon_hours", default_time_horizon_hours)
         
         # Source-type specific configurations
         self._source_configs = {

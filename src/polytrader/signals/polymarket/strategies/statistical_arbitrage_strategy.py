@@ -288,10 +288,10 @@ class StatisticalArbitrageStrategy(BaseStrategy):
         if self.orderbook_analyzer and market_data.orderbook:
             try:
                 # Get microstructure signals from orderbook
-                orderbook_signal = self.orderbook_analyzer.analyze_orderbook(
-                    market_data.orderbook,
+                orderbook_signal = self.orderbook_analyzer.analyze_order_book(
                     market_id=market.id,
                     outcome_id=outcomes[0].id if outcomes else None,
+                    snapshot_override=market_data.orderbook,
                 )
                 
                 # Strong orderbook imbalance validates/predicts arbitrage
