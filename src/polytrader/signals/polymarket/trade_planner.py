@@ -1110,7 +1110,7 @@ class TradePlanner:
                             )
                             
                             # Generate UMA signals for each outcome
-                            for outcome in market.outcomes:
+                            for outcome in (market.outcomes or []):
                                 uma_signals = self.uma_signal_service.generate_signals_for_risk_assessment(
                                     market_id=market.id,
                                     outcome_id=outcome.id,
@@ -1135,7 +1135,7 @@ class TradePlanner:
                 if self.enable_unified_signals and self.signal_fusion_engine:
                     # Generate unified signals for this market
                     unified_signals_list = []
-                    for outcome in market.outcomes:
+                    for outcome in (market.outcomes or []):
                         try:
                             unified_signal = await self.signal_fusion_engine.generate_unified_signal(
                                 market_id=market.id,
