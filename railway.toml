@@ -42,6 +42,38 @@ cpu = 4        # 4 vCPUs
 
 
 # ============================================================================
+# PAPER TRADING SERVICE - Live Signal Generation & Trade Execution
+# ============================================================================
+# Runs the trading orchestrator in paper trading mode with all safeguards:
+#   - Position reconciliation (every 5 min)
+#   - Data staleness detection (every 30 sec)
+#   - Kill switch monitoring
+#   - Risk limits enforcement
+# Requires environment variables:
+#   - PAPER_TRADING=true
+#   - DATABASE_URL: PostgreSQL connection string
+#   - POLYMARKET_API_KEY, POLYMARKET_SECRET, etc.
+
+[[services]]
+name = "paper-trading"
+source = "."
+
+[services.build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
+startCommand = "python scripts/start_paper_trading_with_monitoring.py"
+
+[services.resources]
+memory = 2048  # 2GB RAM
+cpu = 1        # 1 vCPU
+
+
+# ============================================================================
 # BACKUP SERVICES - Automated Database Backups
 # ============================================================================
 # CRITICAL: Automated backups to prevent data loss
