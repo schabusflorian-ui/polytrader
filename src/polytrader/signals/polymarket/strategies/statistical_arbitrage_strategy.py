@@ -393,7 +393,8 @@ class StatisticalArbitrageStrategy(BaseStrategy):
 
         # Calculate signal strength and confidence
         # Higher deviation = stronger signal
-        strength = min(1.0, float(deviation) * 10.0)  # Scale to [0, 1]
+        # Base strength of 10% for detected arbitrage, plus deviation scaling
+        strength = min(1.0, 0.10 + float(deviation) * 10.0)  # Scale to [0, 1]
         # Base confidence of 15% for any detected arbitrage, plus deviation scaling
         # This ensures small but valid arbitrage opportunities (0.5% deviation)
         # pass the 10% min_confidence threshold

@@ -1021,10 +1021,12 @@ class TradingOrchestrator:
                 account_equity = Decimal("10000")
 
             # Plan trades (async call with unified signals support)
+            # NOTE: min_signal_strength lowered to 0.05 for paper trading phase
+            # to allow statistical arbitrage signals through (strength = deviation * 10)
             orders = await self.trade_planner.plan_trades(
                 account_equity=account_equity,
                 max_trades=10,
-                min_signal_strength=0.6,
+                min_signal_strength=0.05,
             )
 
             # Phase 3.4: Removed self.last_signal_generation tracking - scheduler handles timing
