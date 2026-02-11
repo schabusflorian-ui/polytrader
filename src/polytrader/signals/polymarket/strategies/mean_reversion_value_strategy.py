@@ -53,13 +53,13 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
     
     def __init__(
         self,
-        min_deviation_zscore: float = 2.0,
+        min_deviation_zscore: float = 1.5,  # Lowered from 2.0 to catch more signals
         max_volume_spike: float = 2.5,
         mean_reversion_pct: float = 0.8,
-        min_edge_threshold: float = 0.05,
-        min_confidence: float = 0.65,
-        min_liquidity: Decimal = Decimal("1000"),
-        lookback_period: int = 5,  # Reduced for sparse data (zero-trade periods)
+        min_edge_threshold: float = 0.03,  # Lowered from 0.05 for paper trading
+        min_confidence: float = 0.60,  # Lowered from 0.65 for paper trading
+        min_liquidity: Decimal = Decimal("500"),  # Lowered from 1000 for more coverage
+        lookback_period: int = 10,  # Increased from 5 for more stable estimates
     ):
         """Initialize mean reversion value strategy.
         

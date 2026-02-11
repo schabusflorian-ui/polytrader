@@ -67,7 +67,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
         min_edge_threshold: Optional[float] = None,
         min_confidence: Optional[float] = None,
         min_liquidity: Optional[Decimal] = None,
-        lookback_period: int = 5,  # Lowered from 20 to 5 for sparse data
+        lookback_period: int = 10,  # Increased from 5 for more stable estimates
         use_category_priors: bool = True,
         use_config_thresholds: bool = True,
     ):

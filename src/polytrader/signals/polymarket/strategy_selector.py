@@ -268,23 +268,38 @@ class StrategySelector:
     
     def _filter_by_ic_performance(self, strategy_names: list[str]) -> list[str]:
         """Filter strategies by Information Coefficient performance.
-        
+
+        Cold start bypass: Strategies with no IC history (ic_metrics=None) are
+        allowed through to build a track record. Only strategies with proven
+        negative IC are filtered out.
+
         Args:
             strategy_names: List of strategy names to filter.
-        
+
         Returns:
-            Filtered list of strategies with IC >= min_ic_threshold.
+            Filtered list of strategies with IC >= min_ic_threshold or no IC history.
         """
         if not self.ic_calculator:
             return strategy_names
-        
+
         filtered = []
         for strategy_name in strategy_names:
             try:
                 # Get IC metrics for strategy
                 ic_metrics = self.ic_calculator.calculate_ic_for_strategy(strategy_name)
-                
-                if ic_metrics and ic_metrics.get("ic_score", 0.0) >= self.min_ic_threshold:
+
+                # Cold start bypass: Allow strategies with no IC history
+                # Only filter out strategies with proven negative IC
+                if ic_metrics is None:
+                    # No IC history - allow through (cold start)
+                    filtered.append(strategy_name)
+                    logger.debug(
+                        "strategy_passed_ic_filter_cold_start",
+                        strategy=strategy_name,
+                        reason="no_ic_history",
+                    )
+                elif ic_metrics.get("ic_score", 0.0) >= self.min_ic_threshold:
+                    # Proven positive IC - allow through
                     filtered.append(strategy_name)
                     logger.debug(
                         "strategy_passed_ic_filter",
@@ -292,10 +307,11 @@ class StrategySelector:
                         ic=ic_metrics.get("ic_score", 0.0),
                     )
                 else:
+                    # Proven negative IC - filter out
                     logger.info(
                         "strategy_filtered_by_ic",
                         strategy=strategy_name,
-                        ic=ic_metrics.get("ic_score", 0.0) if ic_metrics else None,
+                        ic=ic_metrics.get("ic_score", 0.0),
                         threshold=self.min_ic_threshold,
                     )
             except Exception as e:
@@ -306,7 +322,7 @@ class StrategySelector:
                     error=str(e),
                 )
                 filtered.append(strategy_name)
-        
+
         return filtered if filtered else strategy_names  # Return all if none passed
     
     def _get_ic_score_boost(self, strategy_name: str) -> float:

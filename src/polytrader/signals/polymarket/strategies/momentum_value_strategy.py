@@ -52,13 +52,13 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
     
     def __init__(
         self,
-        min_momentum_strength: float = 0.02,
-        min_momentum_consistency: float = 0.7,
-        min_volume_confirmation: float = 1.5,
-        min_edge_threshold: float = 0.05,
-        min_confidence: float = 0.65,
-        min_liquidity: Decimal = Decimal("1000"),
-        lookback_period: int = 5,  # Reduced for sparse data (zero-trade periods)
+        min_momentum_strength: float = 0.015,  # Lowered from 0.02 for more signals
+        min_momentum_consistency: float = 0.6,  # Lowered from 0.7 for more signals
+        min_volume_confirmation: float = 1.2,  # Lowered from 1.5 for more signals
+        min_edge_threshold: float = 0.03,  # Lowered from 0.05 for paper trading
+        min_confidence: float = 0.60,  # Lowered from 0.65 for paper trading
+        min_liquidity: Decimal = Decimal("500"),  # Lowered from 1000 for more coverage
+        lookback_period: int = 10,  # Increased from 5 for more stable estimates
     ):
         """Initialize momentum value strategy.
         

@@ -59,17 +59,17 @@ class ContrarianStrategy(BaseStrategy):
 
     def __init__(
         self,
-        extreme_threshold_high: float = 0.80,
-        extreme_threshold_low: float = 0.20,
+        extreme_threshold_high: float = 0.75,  # Lowered from 0.80 for more signals
+        extreme_threshold_low: float = 0.25,  # Raised from 0.20 for more signals
         rsi_period: int = 14,
-        rsi_overbought: float = 70.0,
-        rsi_oversold: float = 30.0,
-        require_rsi_confirmation: bool = True,
+        rsi_overbought: float = 65.0,  # Lowered from 70 for more signals
+        rsi_oversold: float = 35.0,  # Raised from 30 for more signals
+        require_rsi_confirmation: bool = False,  # Disabled for paper trading (more signals)
         min_liquidity: Decimal = Decimal("500"),  # Reduced from 5000 for more market coverage
-        lookback_bars: int = 50,  # Need history for RSI
+        lookback_bars: int = 30,  # Reduced from 50 for sparse data
         blocked_categories: Optional[Sequence[str]] = (),  # Removed default sports exclusion
         allowed_categories: Optional[Sequence[str]] = (),
-        use_regime_filter: bool = True,
+        use_regime_filter: bool = False,  # Disabled for paper trading (more signals)
     ):
         """Initialize contrarian strategy.
 
