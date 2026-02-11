@@ -361,8 +361,8 @@ class Settings(BaseSettings):
         description="Signal generation task interval in minutes",
     )
     signal_aggregation_min_confidence: float = Field(
-        default=0.3,
-        description="Minimum confidence for aggregated signals (0.3 = allow more signals, was 0.5)",
+        default=0.1,
+        description="Minimum confidence for aggregated signals (0.1 for paper trading - lowered from 0.3 to allow statistical arbitrage signals through)",
     )
     resolution_monitoring_interval_minutes: int = Field(
         default=10,
