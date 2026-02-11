@@ -7,6 +7,7 @@ indicating arbitrage opportunities.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
@@ -418,40 +419,38 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                 final_confidence=confidence,
             )
 
-        # Build metadata
+        # Build metadata (all values must be strings for Signal model)
         signal_metadata = {
             "total_price": str(total_price),
             "deviation": str(deviation),
             "num_outcomes": str(len(outcomes)),
             "arbitrage_type": "statistical",
             "explanation": explanation,
-            "outcome_prices": {o.id: str(o.price) for o in outcomes},
-            "has_implied_outcome": any(getattr(o, 'is_implied', False) for o in outcomes),
+            "outcome_prices": json.dumps({o.id: str(o.price) for o in outcomes}),
+            "has_implied_outcome": str(any(getattr(o, 'is_implied', False) for o in outcomes)),
             "threshold_used": str(threshold),
             "effective_threshold": str(effective_threshold),
             "position_scale_factor": str(position_scale_factor),
             "urgency": urgency,
             **regime_info,  # Include regime analysis
-            "position_scale_factor": position_scale_factor,
-            "urgency": urgency,
-            "microstructure_boost": microstructure_boost,
+            "microstructure_boost": str(microstructure_boost),
         }
         
         # Add regime information if available
         if regime_metrics:
             signal_metadata.update({
-                "volatility_regime": regime_metrics.regime.value,
-                "regime_confidence": regime_metrics.confidence,
-                "volatility_percentile": regime_metrics.volatility_percentile,
+                "volatility_regime": str(regime_metrics.regime.value),
+                "regime_confidence": str(regime_metrics.confidence),
+                "volatility_percentile": str(regime_metrics.volatility_percentile),
             })
         
         # Add orderbook information if available
         if orderbook_signal:
             signal_metadata.update({
-                "orderbook_imbalance_ratio": orderbook_signal.imbalance_ratio,
-                "orderbook_informed_score": orderbook_signal.informed_score,
-                "orderbook_net_flow": orderbook_signal.net_flow,
-                "orderbook_signal_strength": orderbook_signal.signal_strength,
+                "orderbook_imbalance_ratio": str(orderbook_signal.imbalance_ratio),
+                "orderbook_informed_score": str(orderbook_signal.informed_score),
+                "orderbook_net_flow": str(orderbook_signal.net_flow),
+                "orderbook_signal_strength": str(orderbook_signal.signal_strength),
             })
 
         # Create signal
