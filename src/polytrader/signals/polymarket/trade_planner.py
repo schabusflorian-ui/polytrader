@@ -1057,7 +1057,7 @@ class TradePlanner:
                 orderbook_signals = {}
                 if self.orderbook_analyzer:
                     try:
-                        for outcome in market.outcomes:
+                        for outcome in (market.outcomes or []):
                             ob_signal = self.orderbook_analyzer.analyze(
                                 market_id=market.id,
                                 outcome_id=outcome.id,

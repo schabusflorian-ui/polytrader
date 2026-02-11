@@ -214,7 +214,7 @@ class AlertDeliveryService:
 
         try:
             # Get alert manager to query undelivered alerts
-            alert_manager = get_alert_manager(self.database)
+            alert_manager = get_alert_manager()
 
             # Get recent unacknowledged critical/warning alerts
             # (Limit to recent alerts to avoid flooding on startup)
