@@ -378,16 +378,18 @@ class TradingOrchestrator:
             )
             strategy_names = ["mean_reversion", "trend_following", "learning_strategy"]
         
-        # Phase 1 configuration: Monitoring only
+        # Phase 2 configuration: Ranking + Regime Detection
         config = AutonomousSystemConfig(
             # Enable monitoring
             live_monitoring_enabled=True,
-            
-            # Disable all automation for Phase 1
-            ranking_loop_enabled=False,
+
+            # Phase 2: Enable observational components
+            ranking_loop_enabled=True,      # Track strategy rankings
+            regime_detection_enabled=True,  # Detect market regime changes
+
+            # Keep automation disabled for now
             ab_testing_enabled=False,
             online_learning_enabled=False,
-            regime_detection_enabled=False,
             bandit_allocation_enabled=False,
             feedback_control_enabled=False,
             
@@ -408,8 +410,9 @@ class TradingOrchestrator:
         )
         
         logger.info(
-            "autonomous_system_initialized_phase1",
-            monitoring_only=True,
+            "autonomous_system_initialized_phase2",
+            ranking_loop=True,
+            regime_detection=True,
             strategies=strategy_names,
         )
         
