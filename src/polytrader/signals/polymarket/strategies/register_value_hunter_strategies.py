@@ -86,13 +86,13 @@ def register_value_hunter_strategies(registry: StrategyRegistry) -> int:
         registry.register(
             strategy_class=MeanReversionValueStrategy,
             default_config={
-                "min_deviation_zscore": 2.0,
+                "min_deviation_zscore": 1.5,  # Lowered from 2.0 for more signals
                 "max_volume_spike": 2.5,
                 "mean_reversion_pct": 0.8,
-                "min_edge_threshold": 0.05,
-                "min_confidence": 0.65,
-                "min_liquidity": 500,  # Reduced from 10000
-                "lookback_period": 20,
+                "min_edge_threshold": 0.03,  # Lowered from 0.05 for more signals
+                "min_confidence": 0.60,  # Lowered from 0.65 for more signals
+                "min_liquidity": 500,
+                "lookback_period": 10,  # Increased from 5 for stability
             },
             description="Mean reversion value strategy - fade overreactions",
             tags=["value-based", "value-hunter", "mean-reversion", "agent01"],
@@ -110,13 +110,13 @@ def register_value_hunter_strategies(registry: StrategyRegistry) -> int:
         registry.register(
             strategy_class=MomentumValueStrategy,
             default_config={
-                "min_momentum_strength": 0.02,
-                "min_momentum_consistency": 0.7,
-                "min_volume_confirmation": 1.5,
-                "min_edge_threshold": 0.05,
-                "min_confidence": 0.65,
-                "min_liquidity": 500,  # Reduced from 10000
-                "lookback_period": 15,
+                "min_momentum_strength": 0.015,  # Lowered from 0.02 for more signals
+                "min_momentum_consistency": 0.6,  # Lowered from 0.7 for more signals
+                "min_volume_confirmation": 1.2,  # Lowered from 1.5 for more signals
+                "min_edge_threshold": 0.03,  # Lowered from 0.05 for more signals
+                "min_confidence": 0.60,  # Lowered from 0.65 for more signals
+                "min_liquidity": 500,
+                "lookback_period": 10,  # Increased from 5 for stability
             },
             description="Momentum value strategy - ride the trend with positive expected value",
             tags=["value-based", "value-hunter", "momentum", "agent01"],

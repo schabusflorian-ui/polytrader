@@ -85,14 +85,15 @@ def register_sentiment_strategies(registry: StrategyRegistry) -> int:
         registry.register(
             strategy_class=ContrarianStrategy,
             default_config={
-                "extreme_threshold_high": 0.80,
-                "extreme_threshold_low": 0.20,
+                "extreme_threshold_high": 0.75,  # Lowered from 0.80 for more signals
+                "extreme_threshold_low": 0.25,  # Raised from 0.20 for more signals
                 "rsi_period": 14,
-                "rsi_overbought": 70.0,
-                "rsi_oversold": 30.0,
-                "require_rsi_confirmation": True,
-                "min_liquidity": 500,  # Reduced from 5000
-                "lookback_bars": 50,
+                "rsi_overbought": 65.0,  # Lowered from 70 for more signals
+                "rsi_oversold": 35.0,  # Raised from 30 for more signals
+                "require_rsi_confirmation": False,  # Disabled for paper trading
+                "min_liquidity": 500,
+                "lookback_bars": 30,  # Reduced from 50 for sparse data
+                "use_regime_filter": False,  # Disabled for paper trading
             },
             description="Trade against sentiment extremes and market overreaction",
             tags=["sentiment", "sentiment-trader", "contrarian", "mean-reversion"],
