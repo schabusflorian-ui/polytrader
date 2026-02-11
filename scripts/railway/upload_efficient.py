@@ -51,7 +51,6 @@ def get_engines():
     source_engine = create_engine(
         source_url,
         poolclass=NullPool,
-        connect_args={'check_same_thread': False},
         echo=False,
     )
     target_engine = create_engine(
