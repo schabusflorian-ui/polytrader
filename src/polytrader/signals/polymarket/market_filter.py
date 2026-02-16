@@ -785,3 +785,79 @@ class MarketFilter:
                 error=str(e),
             )
             return 50.0  # Neutral score on error
+
+    def find_statistical_arbitrage_markets(
+        self,
+        min_deviation: Decimal = Decimal("0.003"),  # 0.3% minimum deviation
+        limit: int = 20,
+    ) -> list[tuple[Market, Decimal]]:
+        """Find markets with statistical arbitrage opportunities.
+
+        Statistical arbitrage exists when outcome prices don't sum to 1.0,
+        indicating market inefficiency that can be exploited.
+
+        Args:
+            min_deviation: Minimum deviation from 1.0 to consider (default 0.3%).
+            limit: Maximum number of markets to return.
+
+        Returns:
+            List of (market, deviation) tuples sorted by deviation (highest first).
+        """
+        logger.info(
+            "statistical_arbitrage_scan_started",
+            min_deviation=str(min_deviation),
+            limit=limit,
+        )
+
+        opportunities = []
+
+        with self.database.session() as session:
+            from polytrader.data.storage.models import MarketModel, OutcomeModel
+            from sqlalchemy import func
+
+            # Query to find markets where outcome prices don't sum to 1.0
+            # Subquery: sum prices by market
+            price_sum_subquery = (
+                session.query(
+                    OutcomeModel.market_id,
+                    func.sum(OutcomeModel.price).label("total_price"),
+                    func.count(OutcomeModel.id).label("outcome_count"),
+                )
+                .filter(OutcomeModel.price > 0)
+                .group_by(OutcomeModel.market_id)
+                .having(func.count(OutcomeModel.id) >= 2)
+                .subquery()
+            )
+
+            # Join with markets and filter by deviation
+            results = (
+                session.query(
+                    MarketModel,
+                    price_sum_subquery.c.total_price,
+                )
+                .join(
+                    price_sum_subquery,
+                    MarketModel.id == price_sum_subquery.c.market_id,
+                )
+                .filter(MarketModel.status == "open")
+                .filter(
+                    func.abs(price_sum_subquery.c.total_price - 1.0) >= float(min_deviation)
+                )
+                .order_by(
+                    func.abs(price_sum_subquery.c.total_price - 1.0).desc()
+                )
+                .limit(limit)
+                .all()
+            )
+
+            for db_market, total_price in results:
+                market = self._db_to_domain(db_market)
+                deviation = abs(Decimal(str(total_price)) - Decimal("1.0"))
+                opportunities.append((market, deviation))
+
+        logger.info(
+            "statistical_arbitrage_scan_completed",
+            opportunities_found=len(opportunities),
+        )
+
+        return opportunities

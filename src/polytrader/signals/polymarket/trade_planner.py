@@ -752,7 +752,29 @@ class TradePlanner:
         )
 
         logger.info("markets_filtered_basic", count=len(markets))
-        
+
+        # Step 1b: Add markets with statistical arbitrage opportunities
+        # These may not be in the top 50 by volume but have exploitable price deviations
+        try:
+            arb_markets = self.market_filter.find_statistical_arbitrage_markets(
+                min_deviation=Decimal("0.003"),  # 0.3% deviation
+                limit=20,
+            )
+            if arb_markets:
+                # Add arbitrage markets that aren't already in the selection
+                existing_ids = {m.id for m in markets}
+                new_arb_markets = [m for m, dev in arb_markets if m.id not in existing_ids]
+                if new_arb_markets:
+                    markets.extend(new_arb_markets)
+                    logger.info(
+                        "statistical_arbitrage_markets_added",
+                        added_count=len(new_arb_markets),
+                        total_arb_found=len(arb_markets),
+                        deviations=[f"{float(dev):.4f}" for _, dev in arb_markets[:5]],
+                    )
+        except Exception as e:
+            logger.warning("statistical_arbitrage_scan_failed", error=str(e))
+
         # Apply factor-based filtering if enabled
         if self.enable_factor_analysis and markets:
             try:
