@@ -184,23 +184,28 @@ class FactorService:
         Returns:
             Dictionary mapping market_id to MarketFactors.
         """
+        # Create tasks for parallel execution
         tasks = []
+        market_ids = []
         for market, outcome_id in markets:
             task = self.get_factors_async(market, outcome_id, reference_date)
-            tasks.append((market.id, task))
-        
+            tasks.append(task)
+            market_ids.append(market.id)
+
+        # Run all tasks in parallel using asyncio.gather
+        task_results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        # Map results back to market IDs
         results = {}
-        for market_id, task in tasks:
-            try:
-                factors = await task
-                if factors:
-                    results[market_id] = factors
-            except Exception as e:
+        for market_id, result in zip(market_ids, task_results):
+            if isinstance(result, Exception):
                 logger.warning(
                     "batch_factor_calculation_failed",
                     market_id=market_id,
-                    error=str(e),
+                    error=str(result),
                 )
+            elif result:
+                results[market_id] = result
         
         logger.info(
             "batch_factors_calculated",

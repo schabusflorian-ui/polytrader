@@ -92,15 +92,11 @@ class SmartMoneyFollowingStrategy(BaseStrategy):
         # Check if factor scores are available
         if not context.factor_scores:
             logger.debug(
-                "no_factor_scores_available",
+                "factors_unavailable_using_fallback",
                 strategy=self.name,
                 market_id=market.id,
             )
-            return StrategyResult.no_signal(
-                strategy_name=self.name,
-                market_id=market.id,
-                reason="Factor scores not available",
-            )
+            return self._analyze_without_factors(market, market_data, context)
         
         factors = context.factor_scores
         
@@ -217,4 +213,29 @@ class SmartMoneyFollowingStrategy(BaseStrategy):
                 "factors_used": ["smart_money", "whale_activity", "quality", "flow_imbalance"],
                 "estimated_probability": estimated_probability,
             },
+        )
+
+    def _analyze_without_factors(
+        self,
+        market: Market,
+        market_data: MarketData,
+        context: StrategyContext,
+    ) -> StrategyResult:
+        """Fallback analysis when factor scores are not available.
+
+        Smart money strategy fundamentally requires factor scores
+        (smart_money, whale_activity, flow_imbalance) to identify smart money positioning.
+        Without these factors, we cannot generate meaningful signals.
+        """
+        logger.debug(
+            "cannot_analyze_without_factors",
+            strategy=self.name,
+            market_id=market.id,
+            reason="Smart money and flow factors required for smart money strategy",
+        )
+
+        return StrategyResult.no_signal(
+            strategy_name=self.name,
+            market_id=market.id,
+            reason="Factor scores required for smart money analysis",
         )

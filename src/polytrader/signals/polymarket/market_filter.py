@@ -626,66 +626,96 @@ class MarketFilter:
             backtest_mode=reference_time is not None,
         )
 
+        # Factor age thresholds (in hours)
+        # - max_age: Maximum factor age to consider valid (6 hours allows service restarts)
+        # - stale_warning: Age at which we log a warning (factors getting old)
+        MAX_FACTOR_AGE_HOURS = 6.0
+        STALE_WARNING_HOURS = 2.0
+
         market_scores = []
         precomputed_count = 0
-        fallback_count = 0
+        missing_count = 0
+        stale_count = 0
 
-        # Primary path: Query pre-computed factors (FAST - O(1) per market)
+        # Primary path: Query pre-computed factors
+        # Markets WITHOUT factors are excluded (not assigned neutral scores)
         with self.database.session() as session:
             factor_repo = FactorRepository(session)
 
-            for market in markets:
-                try:
-                    # Try to get pre-computed factor score
-                    if reference_time is not None:
-                        # Backtest mode: Point-in-time lookup
+            if reference_time is not None:
+                # Backtest mode: Point-in-time lookup (per-market queries)
+                for market in markets:
+                    try:
                         factor_score = factor_repo.get_market_factors_at_time(
                             market_id=market.id,
                             reference_time=reference_time,
                             max_lookback_hours=24.0,
                         )
-                    else:
-                        # Live mode: Latest fresh factors (< 2 hours old)
-                        factor_score = factor_repo.get_latest_market_factors(
+                        if factor_score is not None and factor_score.composite_score is not None:
+                            score = float(factor_score.composite_score)
+                            market_scores.append((market, score))
+                            precomputed_count += 1
+                        else:
+                            # No factors available - exclude from factor-based filtering
+                            logger.debug(
+                                "market_excluded_no_factors",
+                                market_id=market.id,
+                                mode="backtest",
+                            )
+                            missing_count += 1
+                    except Exception as e:
+                        logger.warning(
+                            "factor_score_retrieval_failed",
                             market_id=market.id,
-                            max_age_hours=2.0,
+                            error=str(e),
                         )
+                        missing_count += 1
+            else:
+                # Live mode: Batch lookup for all markets in one query (FAST)
+                market_ids = [m.id for m in markets]
+                precomputed_factors = factor_repo.get_latest_market_factors_batch(
+                    market_ids=market_ids,
+                    max_age_hours=MAX_FACTOR_AGE_HOURS,
+                )
 
-                    if factor_score is not None:
+                now = datetime.utcnow()
+                for market in markets:
+                    factor_score = precomputed_factors.get(market.id)
+
+                    if factor_score is not None and factor_score.composite_score is not None:
                         # Use pre-computed score
-                        score = float(factor_score.composite_score) if factor_score.composite_score else 50.0
+                        score = float(factor_score.composite_score)
+                        age_hours = (now - factor_score.score_date).total_seconds() / 3600
+
+                        # Warn if factors are stale (but still usable)
+                        if age_hours > STALE_WARNING_HOURS:
+                            logger.warning(
+                                "using_stale_factors",
+                                market_id=market.id,
+                                score=score,
+                                age_hours=f"{age_hours:.1f}",
+                                threshold_hours=STALE_WARNING_HOURS,
+                            )
+                            stale_count += 1
+                        else:
+                            logger.debug(
+                                "using_fresh_factors",
+                                market_id=market.id,
+                                score=score,
+                                age_hours=f"{age_hours:.1f}",
+                            )
+
                         market_scores.append((market, score))
                         precomputed_count += 1
-
-                        age_minutes = (datetime.utcnow() - factor_score.score_date).total_seconds() / 60
-                        logger.debug(
-                            "using_precomputed_factors",
-                            market_id=market.id,
-                            score=score,
-                            age_minutes=age_minutes,
-                        )
                     else:
-                        # Fallback: Compute on-demand with basic factors only
+                        # No factors available - exclude from factor-based filtering
+                        # Factor-dependent strategies require real factor data
                         logger.debug(
-                            "precomputed_factors_unavailable",
+                            "market_excluded_no_factors",
                             market_id=market.id,
-                            reason="missing_or_stale",
+                            mode="live",
                         )
-
-                        # Compute basic factors (fast - no Phase 2 factors)
-                        score = self._compute_basic_factor_score(market)
-                        market_scores.append((market, score))
-                        fallback_count += 1
-
-                except Exception as e:
-                    logger.warning(
-                        "factor_score_retrieval_failed",
-                        market_id=market.id,
-                        error=str(e),
-                    )
-                    # Assign neutral score on error
-                    market_scores.append((market, 50.0))
-                    fallback_count += 1
+                        missing_count += 1
 
         # Filter by minimum score
         filtered = [(m, s) for m, s in market_scores if s >= min_score]
@@ -704,12 +734,25 @@ class MarketFilter:
             "factor_score_filtering_completed",
             original_count=len(markets),
             filtered_count=len(filtered),
-            avg_score=avg_score,
+            avg_score=f"{avg_score:.2f}" if avg_score else "N/A",
             min_score_used=min_score,
             top_n=top_n,
-            precomputed_count=precomputed_count,
-            fallback_count=fallback_count,
+            with_factors=precomputed_count,
+            missing_factors=missing_count,
+            stale_factors=stale_count,
         )
+
+        # Warn if many markets are missing factors
+        if missing_count > 0 and precomputed_count > 0:
+            missing_pct = missing_count / len(markets) * 100
+            if missing_pct > 50:
+                logger.warning(
+                    "many_markets_missing_factors",
+                    missing_count=missing_count,
+                    total=len(markets),
+                    missing_pct=f"{missing_pct:.1f}%",
+                    hint="Check if FactorCalculationService is running",
+                )
 
         if len(filtered) == 0:
             logger.warning(

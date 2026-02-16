@@ -136,6 +136,56 @@ class FactorRepository:
             .first()
         )
 
+    def get_latest_market_factors_batch(
+        self,
+        market_ids: List[str],
+        max_age_hours: float = 2.0,
+    ) -> Dict[str, MarketFactorScoreModel]:
+        """Get latest factors for multiple markets in one query.
+
+        Optimized batch query that replaces N individual queries with a single
+        query. Returns the most recent factor scores for each market if they
+        are within the freshness window.
+
+        Args:
+            market_ids: List of market IDs to query
+            max_age_hours: Maximum age in hours (default 2.0)
+
+        Returns:
+            Dictionary mapping market_id to MarketFactorScoreModel
+        """
+        from datetime import timedelta
+
+        if not market_ids:
+            return {}
+
+        cutoff = datetime.utcnow() - timedelta(hours=max_age_hours)
+
+        # Fetch all recent factors in a single query
+        results = (
+            self.session.query(MarketFactorScoreModel)
+            .filter(
+                MarketFactorScoreModel.market_id.in_(market_ids),
+                MarketFactorScoreModel.score_date >= cutoff
+            )
+            .all()
+        )
+
+        # Dedupe - keep latest per market
+        by_market: Dict[str, MarketFactorScoreModel] = {}
+        for r in results:
+            if r.market_id not in by_market or r.score_date > by_market[r.market_id].score_date:
+                by_market[r.market_id] = r
+
+        logger.debug(
+            "batch_factor_lookup_completed",
+            requested=len(market_ids),
+            found=len(by_market),
+            max_age_hours=max_age_hours,
+        )
+
+        return by_market
+
     def get_market_factors_at_time(
         self,
         market_id: str,
