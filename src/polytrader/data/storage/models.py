@@ -141,6 +141,59 @@ class OrderbookSnapshotModel(Base):
         CheckConstraint("spread IS NULL OR spread >= 0", name="check_orderbook_spread"),
     )
 
+    @property
+    def imbalance_ratio(self) -> float | None:
+        """Calculate bid/ask imbalance ratio from orderbook levels.
+
+        Returns:
+            Ratio of total bid depth to total ask depth.
+            > 1.0 means more buy pressure, < 1.0 means more sell pressure.
+            Returns None if data is unavailable.
+        """
+        try:
+            bid_total = 0.0
+            ask_total = 0.0
+
+            if self.bids:
+                for level in self.bids:
+                    size = level.get("size") or level.get("s") or 0
+                    bid_total += float(size)
+
+            if self.asks:
+                for level in self.asks:
+                    size = level.get("size") or level.get("s") or 0
+                    ask_total += float(size)
+
+            if ask_total > 0:
+                return bid_total / ask_total
+            return None
+        except (TypeError, ValueError):
+            return None
+
+    @property
+    def total_depth(self) -> float:
+        """Calculate total orderbook depth (bids + asks).
+
+        Returns:
+            Total depth as sum of all bid and ask sizes.
+        """
+        try:
+            total = 0.0
+
+            if self.bids:
+                for level in self.bids:
+                    size = level.get("size") or level.get("s") or 0
+                    total += float(size)
+
+            if self.asks:
+                for level in self.asks:
+                    size = level.get("size") or level.get("s") or 0
+                    total += float(size)
+
+            return total
+        except (TypeError, ValueError):
+            return 0.0
+
 
 class OHLCVBarModel(Base):
     """SQLAlchemy model for ohlcv_bars table."""
