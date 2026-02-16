@@ -334,7 +334,13 @@ class OrderbookAnalyzer:
         # Fall back to database
         with self.database.session() as session:
             repo = OrderbookSnapshotRepository(session)
-            return repo.get_latest(market_id, outcome_id)
+            snapshot = repo.get_latest(market_id, outcome_id)
+            if snapshot:
+                # Eagerly load all attributes before session closes
+                # to prevent DetachedInstanceError
+                session.refresh(snapshot)
+                session.expunge(snapshot)
+            return snapshot
 
     def _calculate_spread_pct(self, snapshot: OrderbookSnapshot) -> float:
         """Calculate spread as percentage of mid price."""
