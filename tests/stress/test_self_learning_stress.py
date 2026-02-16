@@ -241,10 +241,13 @@ class TestCapacityAnalyzerStress:
         position_sizer._daily_capital_limit = Decimal("5000")
         position_sizer._daily_capital_used = Decimal("4800")  # Near limit
 
+        # Use high liquidity to avoid triggering market capacity limit first
+        # With capacity analyzer: market_limit = liquidity * 0.01 = 10,000
+        # Proposed size 500 < 10,000 so market limit won't trigger
         factor, constrained, reason = position_sizer.calculate_capacity_factor(
             proposed_size_usd=Decimal("500"),
             market_id="market1",
-            market_liquidity=Decimal("10000"),
+            market_liquidity=Decimal("1000000"),  # High liquidity
         )
 
         # Only $200 remaining in daily limit
@@ -307,28 +310,42 @@ class TestCapacityAnalyzerStress:
 
     def test_position_size_includes_capacity_constraint(self, position_sizer):
         """Full position size calculation should include capacity constraint."""
-        from polytrader.core.models_polymarket import Market, MarketStatus, MarketType
+        from polytrader.analytics.factors.whale_quality_scorer import WhaleQualityMetrics
 
-        market = Market(
-            id="test_market",
-            question="Test",
-            description="Test",
-            status=MarketStatus.OPEN,
-            market_type=MarketType.BINARY,
-            end_date=datetime.utcnow() + timedelta(days=7),
-            liquidity=Decimal("5000"),  # Low liquidity
+        # Create whale quality metrics (mock high-quality whale)
+        whale_quality = WhaleQualityMetrics(
+            whale_address="0xtest",
+            overall_quality_score=0.85,
+            recent_win_rate_score=0.80,
+            sharpe_ratio_score=0.90,
+            market_expertise_score=0.85,
+            conviction_score=0.80,
+            timing_accuracy_score=0.75,
+            win_rate_30d=0.65,
+            win_rate_90d=0.60,
+            sharpe_ratio=2.5,
+            total_trades=100,
+            profitable_trades=65,
+            avg_position_size=Decimal("1000"),
+            recent_pnl_30d=Decimal("5000"),
+            recent_pnl_90d=Decimal("12000"),
+            tier="elite",
+            calculated_at=datetime.utcnow(),
+            lookback_days=90,
         )
 
         # Large signal strength but low liquidity
         result = position_sizer.calculate_position_size(
-            signal_strength=0.95,
-            edge_estimate=0.10,
-            market=market,
+            signal_strength=0.75,  # Good signal
+            whale_quality=whale_quality,
+            market_liquidity=Decimal("5000"),  # Low liquidity
+            current_portfolio_value=Decimal("100000"),
+            current_exposure=0.0,
+            market_correlation=0.0,
             market_id="test_market",
-            portfolio_equity=Decimal("100000"),
         )
 
-        # Should be capacity constrained
+        # Should be capacity constrained due to low liquidity
         assert result.capacity_constrained is True
         assert result.capacity_factor < 1.0
 

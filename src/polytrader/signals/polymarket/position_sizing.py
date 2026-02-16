@@ -183,7 +183,9 @@ class AdaptivePositionSizer:
 
         # If no capacity analyzer, use simple rule: max 10% of liquidity
         if not self.capacity_analyzer:
-            return market_liquidity * Decimal("0.10")
+            limit = market_liquidity * Decimal("0.10")
+            self._market_capacity_cache[market_id] = float(limit)
+            return limit
 
         # Calculate based on impact model: target 1% impact
         # impact = 0.1 * sqrt(size / liquidity)
@@ -191,6 +193,9 @@ class AdaptivePositionSizer:
         # sqrt(size / liquidity) = 0.1
         # size = liquidity * 0.01
         max_size = float(market_liquidity) * 0.01  # 1% impact target
+
+        # Cache the result
+        self._market_capacity_cache[market_id] = max_size
 
         return Decimal(str(max_size))
 
@@ -211,10 +216,17 @@ class AdaptivePositionSizer:
         Returns:
             Tuple of (factor, was_constrained, reason)
         """
+        # Check for zero/negative liquidity first
+        if market_liquidity <= 0:
+            return (0.0, True, "Zero liquidity - cannot trade")
+
         # Check market-level capacity
         market_limit = self.get_market_capacity_limit(market_id, market_liquidity)
 
-        if proposed_size_usd > market_limit and market_limit > 0:
+        if market_limit <= 0:
+            return (0.0, True, "Market capacity limit: $0")
+
+        if proposed_size_usd > market_limit:
             factor = float(market_limit / proposed_size_usd)
             return (
                 factor,
@@ -225,15 +237,15 @@ class AdaptivePositionSizer:
         # Check daily capital limit
         if self._daily_capital_limit:
             remaining_daily = self._daily_capital_limit - self._daily_capital_used
-            if proposed_size_usd > remaining_daily and remaining_daily > 0:
+            if remaining_daily <= 0:
+                return (0.0, True, "Daily capital limit exhausted")
+            if proposed_size_usd > remaining_daily:
                 factor = float(remaining_daily / proposed_size_usd)
                 return (
                     factor,
                     True,
                     f"Daily capital limit: ${float(remaining_daily):,.0f} remaining",
                 )
-            elif remaining_daily <= 0:
-                return (0.0, True, "Daily capital limit exhausted")
 
         return (1.0, False, "")
 

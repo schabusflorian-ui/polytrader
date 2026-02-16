@@ -63,9 +63,10 @@ RUN mkdir -p /app/logs /app/data
 # Don't run as root in production (Railway handles this)
 # Railway runs containers as non-root by default
 
-# Health check for API service (use /health/live for basic liveness)
-HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-    CMD curl -f http://localhost:${PORT}/health/live || exit 1
+# NOTE: Healthcheck removed from Dockerfile
+# Configure healthcheck per-service in Railway UI:
+# - API service: /health/live
+# - Worker services (paper-trading, backtest, etc.): No healthcheck
 
 # Default command (overridden per service)
 CMD ["uvicorn", "polytrader.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
