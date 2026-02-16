@@ -752,7 +752,7 @@ class KellyBetSizingEngine(BetSizingEngine):
                         )
                         
                         # Recalculate scaled and final fractions with adjusted Kelly
-                        scaled_fraction = kelly_fraction * self.config.kelly_fraction
+                        scaled_fraction = kelly_fraction * self.config.base_fraction
                         final_fraction = min(
                             scaled_fraction,
                             self.config.max_bet_fraction,
