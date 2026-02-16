@@ -232,16 +232,22 @@ class OrderbookIntegrationMixin:
             with self.orderbook_analyzer.database.session() as session:
                 from polytrader.data.storage.models import OrderbookSnapshotModel
                 from sqlalchemy import desc
-                
+
                 snapshot = session.query(OrderbookSnapshotModel).filter(
                     OrderbookSnapshotModel.market_id == market_id,
                     OrderbookSnapshotModel.outcome_id == outcome_id,
                 ).order_by(
                     desc(OrderbookSnapshotModel.timestamp)
                 ).first()
-                
+
+                if snapshot:
+                    # Eagerly load all attributes before session closes
+                    # to prevent DetachedInstanceError
+                    session.refresh(snapshot)
+                    session.expunge(snapshot)
+
                 return snapshot
-                
+
         except Exception as e:
             logger.warning(
                 "failed_to_get_orderbook",
