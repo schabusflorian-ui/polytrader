@@ -1073,6 +1073,28 @@ class TradePlanner:
                 if not results:
                     continue
 
+                # DIAGNOSTIC: Trace signal flow from generation to aggregation
+                total_signals_in_results = sum(len(r.signals) for r in results if r.signals)
+                results_with_signals = [r for r in results if r.signals and len(r.signals) > 0]
+                if total_signals_in_results > 0:
+                    logger.info(
+                        "DIAGNOSTIC_signals_before_aggregation",
+                        market_id=market.id,
+                        total_results=len(results),
+                        total_signals=total_signals_in_results,
+                        results_with_signals=len(results_with_signals),
+                        signal_sources=[r.strategy_name for r in results_with_signals],
+                        signal_details=[
+                            {
+                                "strategy": r.strategy_name,
+                                "signal_count": len(r.signals),
+                                "directions": [s.direction.value if hasattr(s.direction, 'value') else str(s.direction) for s in r.signals],
+                                "strengths": [s.strength for s in r.signals],
+                            }
+                            for r in results_with_signals
+                        ],
+                    )
+
                 # Step 5: Aggregate signals (with optional unified signals)
                 t0 = time.time()
                 
@@ -1206,6 +1228,25 @@ class TradePlanner:
                     )
                 
                 timings["signal_aggregation"] += time.time() - t0
+
+                # DIAGNOSTIC: Log aggregation results when we had signals going in
+                if total_signals_in_results > 0:
+                    logger.info(
+                        "DIAGNOSTIC_aggregation_result",
+                        market_id=market.id,
+                        input_signals=total_signals_in_results,
+                        output_signals=len(aggregated_signals),
+                        aggregated_details=[
+                            {
+                                "market_id": sig.market_id,
+                                "outcome_id": sig.outcome_id,
+                                "direction": sig.direction.value if hasattr(sig.direction, 'value') else str(sig.direction),
+                                "strength": sig.strength,
+                                "confidence": sig.confidence,
+                            }
+                            for sig in aggregated_signals
+                        ] if aggregated_signals else [],
+                    )
 
                 logger.info(
                     "aggregation_complete",
