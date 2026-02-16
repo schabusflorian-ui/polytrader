@@ -552,6 +552,24 @@ class Settings(BaseSettings):
         default=True,
         description="Enable real-time orderbook streaming via WebSocket",
     )
+
+    # Real-time Arbitrage Detection Configuration
+    realtime_arbitrage_enabled: bool = Field(
+        default=True,
+        description="Enable real-time statistical arbitrage detection via WebSocket",
+    )
+    realtime_arbitrage_min_deviation: Decimal = Field(
+        default=Decimal("0.003"),
+        ge=Decimal("0.001"),
+        le=Decimal("0.10"),
+        description="Minimum price sum deviation (0.3% default) to trigger arbitrage signal",
+    )
+    realtime_arbitrage_cooldown_seconds: float = Field(
+        default=5.0,
+        ge=1.0,
+        le=60.0,
+        description="Cooldown seconds between arbitrage signals for same market",
+    )
     orderbook_max_snapshot_history: int = Field(
         default=1000,
         ge=10,

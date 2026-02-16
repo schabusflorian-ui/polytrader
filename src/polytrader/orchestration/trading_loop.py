@@ -145,16 +145,24 @@ class TradingOrchestrator:
             )
             logger.info("orderbook_streaming_initialized")
 
-        # Initialize real-time arbitrage detector
+        # Initialize real-time arbitrage detector (if enabled)
         # Monitors WebSocket price updates for statistical arbitrage opportunities
-        self.realtime_arbitrage_detector = RealtimeArbitrageDetector(
-            database=self.database,
-            min_deviation=Decimal("0.003"),  # 0.3% minimum deviation
-            cooldown_seconds=5.0,  # Prevent signal spam
-            on_opportunity=self._handle_arbitrage_opportunity,
-        )
-        self._realtime_ingestion = None  # Initialized in run() if arbitrage markets found
-        logger.info("realtime_arbitrage_detector_initialized")
+        self.realtime_arbitrage_detector = None
+        self._realtime_ingestion = None
+        if getattr(self.settings, 'realtime_arbitrage_enabled', True):
+            self.realtime_arbitrage_detector = RealtimeArbitrageDetector(
+                database=self.database,
+                min_deviation=getattr(
+                    self.settings, 'realtime_arbitrage_min_deviation', Decimal("0.003")
+                ),
+                cooldown_seconds=getattr(
+                    self.settings, 'realtime_arbitrage_cooldown_seconds', 5.0
+                ),
+                on_opportunity=self._handle_arbitrage_opportunity,
+            )
+            logger.info("realtime_arbitrage_detector_initialized")
+        else:
+            logger.info("realtime_arbitrage_detector_disabled")
         
         # Check for HRP environment variable
         enable_hrp = os.environ.get("USE_HRP_PORTFOLIO_OPTIMIZATION", "false").lower() == "true"
@@ -841,6 +849,31 @@ class TradingOrchestrator:
             opportunity: Detected arbitrage opportunity.
         """
         try:
+            # Idempotency check: prevent duplicate orders within 10-second window
+            # Key format: arb:{market_id}:{10-second-bucket}
+            from polytrader.core.idempotency import get_idempotency_manager
+
+            time_bucket = int(datetime.utcnow().timestamp() // 10)  # 10-second buckets
+            idempotency_key = f"arb:{opportunity.market_id}:{time_bucket}"
+
+            idempotency_manager = get_idempotency_manager()
+            if idempotency_manager:
+                existing = idempotency_manager.store.get(idempotency_key)
+                if existing:
+                    logger.debug(
+                        "arbitrage_opportunity_duplicate_skipped",
+                        market_id=opportunity.market_id,
+                        idempotency_key=idempotency_key,
+                    )
+                    return
+                # Mark as pending
+                idempotency_manager.store.set(
+                    key=idempotency_key,
+                    request_hash=f"{opportunity.deviation}:{opportunity.direction.value}",
+                    status="pending",
+                    ttl_seconds=30,  # Short TTL for arbitrage
+                )
+
             logger.info(
                 "realtime_arbitrage_opportunity_received",
                 market_id=opportunity.market_id,
@@ -1064,17 +1097,18 @@ class TradingOrchestrator:
                     logger.error("orderbook_streaming_start_failed", error=str(e), exc_info=True)
                     # Continue without orderbook streaming
 
-            # Start real-time arbitrage ingestion
+            # Start real-time arbitrage ingestion (if enabled)
             # Subscribes to WebSocket price updates for arbitrage-candidate markets
-            try:
-                await self._start_realtime_arbitrage_ingestion()
-            except Exception as e:
-                logger.error(
-                    "realtime_arbitrage_ingestion_start_failed",
-                    error=str(e),
-                    exc_info=True,
-                )
-                # Continue without real-time arbitrage detection
+            if self.realtime_arbitrage_detector:
+                try:
+                    await self._start_realtime_arbitrage_ingestion()
+                except Exception as e:
+                    logger.error(
+                        "realtime_arbitrage_ingestion_start_failed",
+                        error=str(e),
+                        exc_info=True,
+                    )
+                    # Continue without real-time arbitrage detection
 
             self.running = True
             await self.event_bus.publish(
