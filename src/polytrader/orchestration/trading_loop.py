@@ -401,22 +401,31 @@ class TradingOrchestrator:
             )
             strategy_names = ["mean_reversion", "trend_following", "learning_strategy"]
         
-        # Phase 2 configuration: Ranking + Regime Detection
+        # Phase 3 configuration: Autonomous optimization enabled
+        # Now that signal generation and trade planning are working,
+        # enable optimization features to learn from trade outcomes.
         config = AutonomousSystemConfig(
             # Enable monitoring
             live_monitoring_enabled=True,
 
-            # Phase 2: Enable observational components
+            # Observational components
             ranking_loop_enabled=True,      # Track strategy rankings
             regime_detection_enabled=True,  # Detect market regime changes
 
-            # Keep automation disabled for now
-            ab_testing_enabled=False,
-            online_learning_enabled=False,
-            bandit_allocation_enabled=False,
-            feedback_control_enabled=False,
-            
-            # Conservative alert thresholds (will log but not act)
+            # Enable autonomous optimization (Phase 3)
+            ab_testing_enabled=True,        # 3 concurrent tests, 20% allocation
+            bandit_allocation_enabled=True, # Thompson Sampling for strategy selection
+            feedback_control_enabled=True,  # Auto-pause on drawdown
+
+            # Keep online learning disabled until more trade history
+            online_learning_enabled=False,  # Enable after 100+ trades
+
+            # A/B testing settings
+            max_concurrent_ab_tests=3,
+            ab_test_allocation=0.20,        # 20% of capital to test variants
+            ab_test_min_samples=50,         # Lower for paper trading
+
+            # Alert thresholds (will trigger feedback actions)
             alert_thresholds=AlertThresholds(
                 min_sharpe=0.3,
                 max_drawdown=0.40,
@@ -433,9 +442,13 @@ class TradingOrchestrator:
         )
         
         logger.info(
-            "autonomous_system_initialized_phase2",
+            "autonomous_system_initialized_phase3",
             ranking_loop=True,
             regime_detection=True,
+            ab_testing=True,
+            bandit_allocation=True,
+            feedback_control=True,
+            online_learning=False,
             strategies=strategy_names,
         )
         
