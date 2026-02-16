@@ -16,6 +16,7 @@ import pandas as pd
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import Market
+from polytrader.core.types import MarketRegime as UnifiedMarketRegime
 
 logger = get_logger(__name__)
 
@@ -50,6 +51,19 @@ class MarketRegime(str, Enum):
     TRENDING = "trending"
     RANGING = "ranging"
     VOLATILE = "volatile"
+
+    def to_unified(self) -> UnifiedMarketRegime:
+        """Convert to unified MarketRegime from core.types.
+
+        Returns:
+            Unified MarketRegime enum value.
+        """
+        mapping = {
+            MarketRegime.TRENDING: UnifiedMarketRegime.TRENDING,
+            MarketRegime.RANGING: UnifiedMarketRegime.MEAN_REVERTING,  # Ranging ≈ Mean reverting
+            MarketRegime.VOLATILE: UnifiedMarketRegime.VOLATILE,
+        }
+        return mapping.get(self, UnifiedMarketRegime.NORMAL)
 
 
 @dataclass

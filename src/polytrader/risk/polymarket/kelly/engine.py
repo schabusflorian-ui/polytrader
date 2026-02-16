@@ -269,6 +269,10 @@ class KellyBetSizingEngine(BetSizingEngine):
             # Get regime adjustment factor
             regime_adjustment = self.regime_detector.get_regime_adjustment(current_regime)
 
+            # Set regime on correlation estimator BEFORE calculating correlations
+            # This ensures regime-aware correlation adjustments are applied
+            self.correlation_estimator.set_regime(current_regime)
+
             # Calculate total Kelly fraction across all active bets (needed for bankroll metrics)
             total_kelly_fraction = sum(b.current_fraction for b in self._active_bets.values())
 
@@ -312,11 +316,23 @@ class KellyBetSizingEngine(BetSizingEngine):
             variances = self.correlation_estimator.estimate_variance_vector(
                 active_bets_list
             )
-            
-            # Update correlation estimator with current regime
-            # (regime was set earlier, but ensure it's applied)
-            self.correlation_estimator.set_regime(current_regime)
-            
+
+            # Apply regime-based variance adjustment
+            # In volatile/crisis regimes, increase variance estimates for more conservative sizing
+            regime_variance_multipliers = {
+                "calm": 1.0,
+                "volatile": 1.3,  # 30% higher variance estimate
+                "crisis": 1.6,   # 60% higher variance estimate
+            }
+            variance_multiplier = regime_variance_multipliers.get(current_regime, 1.0)
+            if variance_multiplier != 1.0:
+                variances = variances * variance_multiplier
+                logger.debug(
+                    "regime_variance_adjustment",
+                    regime=current_regime,
+                    multiplier=variance_multiplier,
+                )
+
             # Optimize portfolio
             optimal_fractions = self.portfolio_optimizer.optimize(
                 active_bets_list, correlation_matrix, variances

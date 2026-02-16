@@ -175,7 +175,15 @@ class MarketRegimeDetector:
             if bars[i].close and bars[i-1].close:
                 change = float((bars[i].close - bars[i-1].close) / bars[i-1].close)
                 price_changes.append(change)
-        
+
+        if not price_changes:
+            logger.warning(
+                "no_market_data_for_regime",
+                lookback_days=lookback_days,
+                category=category,
+                bars_found=len(bars),
+            )
+
         return price_changes
     
     def _calculate_hurst_exponent(self, data: List[float]) -> float:
@@ -193,6 +201,11 @@ class MarketRegimeDetector:
             Hurst exponent
         """
         if len(data) < 20:
+            logger.warning(
+                "insufficient_data_for_hurst",
+                data_points=len(data),
+                required=20,
+            )
             return 0.5  # Default to random walk
         
         # Simplified Hurst calculation (R/S analysis)

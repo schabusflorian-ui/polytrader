@@ -25,6 +25,7 @@ from typing import Optional, Dict
 
 import numpy as np
 import pandas as pd
+from sqlalchemy import text
 
 from polytrader.core.logging import get_logger
 from polytrader.core.types import (
@@ -592,32 +593,40 @@ class RegimeDetector:
     
     def _save_regime_to_db(self, detection: RegimeDetection) -> None:
         """Save regime detection to database.
-        
+
         Args:
             detection: RegimeDetection to save.
         """
         if not self.database:
             return
-        
+
         try:
             with self.database.session() as session:
                 session.execute(
-                    """
-                    INSERT INTO market_regime_history (
-                        regime, confidence, volatility, trend_strength,
-                        volume_profile, detected_at
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        detection.regime.value,
-                        detection.confidence,
-                        detection.metrics.volatility,
-                        detection.metrics.trend_strength,
-                        detection.metrics.volume_profile,
-                        detection.timestamp,
-                    ),
+                    text("""
+                        INSERT INTO market_regime_history (
+                            regime, confidence, volatility, trend_strength,
+                            volume_profile, detected_at
+                        ) VALUES (
+                            :regime, :confidence, :volatility, :trend_strength,
+                            :volume_profile, :detected_at
+                        )
+                    """),
+                    {
+                        "regime": detection.regime.value,
+                        "confidence": detection.confidence,
+                        "volatility": detection.metrics.volatility,
+                        "trend_strength": detection.metrics.trend_strength,
+                        "volume_profile": detection.metrics.volume_profile,
+                        "detected_at": detection.timestamp,
+                    },
                 )
                 session.commit()
+                logger.debug(
+                    "regime_saved_to_db",
+                    regime=detection.regime.value,
+                    confidence=detection.confidence,
+                )
         except Exception as e:
             logger.error(
                 "save_regime_to_db_failed",

@@ -13,6 +13,7 @@ from typing import Dict, Optional
 
 from polytrader.analytics.factors.factor_calculator import MarketFactors
 from polytrader.core.logging import get_logger
+from polytrader.core.types import MarketRegime as UnifiedMarketRegime
 
 logger = get_logger(__name__)
 
@@ -25,6 +26,22 @@ class MarketRegime(str, Enum):
     EFFICIENT = "EFFICIENT"  # Tight spreads, high volume
     INEFFICIENT = "INEFFICIENT"  # Wide spreads, low volume
     UNKNOWN = "UNKNOWN"  # Cannot determine
+
+    def to_unified(self) -> UnifiedMarketRegime:
+        """Convert to unified MarketRegime from core.types.
+
+        Returns:
+            Unified MarketRegime enum value.
+        """
+        mapping = {
+            MarketRegime.VOLATILE: UnifiedMarketRegime.VOLATILE,
+            MarketRegime.STABLE: UnifiedMarketRegime.STABLE,
+            MarketRegime.CROWDED: UnifiedMarketRegime.INEFFICIENT,  # Crowded ≈ Inefficient
+            MarketRegime.EFFICIENT: UnifiedMarketRegime.EFFICIENT,
+            MarketRegime.INEFFICIENT: UnifiedMarketRegime.INEFFICIENT,
+            MarketRegime.UNKNOWN: UnifiedMarketRegime.UNKNOWN,
+        }
+        return mapping.get(self, UnifiedMarketRegime.NORMAL)
 
 
 @dataclass
