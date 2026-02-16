@@ -14,6 +14,7 @@ from polytrader.data.storage.repositories.account_repository import (
     AccountRepository,
     AccountTransactionRepository,
 )
+from polytrader.data.storage.repositories.alert_repository import AlertRepository
 from polytrader.data.storage.repositories.market_repository import (
     MarketRepository,
     OutcomeRepository,
@@ -42,6 +43,8 @@ from polytrader.data.storage.repositories.factor_repository import FactorReposit
 from polytrader.data.storage.repositories.system_state_repository import SystemStateRepository
 
 __all__ = [
+    # Alerts
+    "AlertRepository",
     # Market/Outcome
     "MarketRepository",
     "OutcomeRepository",
