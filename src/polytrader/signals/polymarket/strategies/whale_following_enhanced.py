@@ -450,14 +450,22 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             if same_category_count > 0:
                 market_correlation = min(0.4 + 0.1 * same_category_count, 0.8)
         
-        # Calculate position size
+        # Phase 2: Wire capacity analyzer from context if available
+        if context.capacity_analyzer and self.position_sizer.capacity_analyzer is None:
+            self.position_sizer.capacity_analyzer = context.capacity_analyzer
+
+        # Get market_id for capacity constraints
+        market_id = market_data.market.condition_id if market_data.market else None
+
+        # Calculate position size (with capacity constraints if market_id provided)
         position_size_calc = self.position_sizer.calculate_position_size(
             signal_strength=signal_strength,
             whale_quality=best_whale,
             market_liquidity=estimated_liquidity,
             current_portfolio_value=portfolio_value,
             current_exposure=current_exposure,
-            market_correlation=market_correlation
+            market_correlation=market_correlation,
+            market_id=market_id,  # Phase 2: Enable capacity constraints
         )
         
         return position_size_calc

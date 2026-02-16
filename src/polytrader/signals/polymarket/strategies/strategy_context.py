@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from polytrader.portfolio.strategy_context import PortfolioState
     from polytrader.analytics.biases.exploitability_service import MarketExploitabilityMetrics
     from polytrader.analytics.context.models import MarketContext
+    from polytrader.backtest.capacity_analyzer import CapacityAnalyzer
 
 
 @dataclass
@@ -227,6 +228,22 @@ class StrategyContext:
         # Use edge
         if context.market_context and context.market_context.has_edge(0.03):
             kelly = context.market_context.metrics.kelly_fraction
+    """
+
+    # Capacity analyzer for market impact modeling (Phase 2)
+    capacity_analyzer: Optional["CapacityAnalyzer"] = None
+    """Capacity analyzer for market impact limits (Phase 2 integration).
+
+    When available, strategies can use this to constrain position sizes
+    based on market liquidity and impact. This prevents taking positions
+    that would move the market too much.
+
+    Usage:
+        if context.capacity_analyzer:
+            capacity = context.capacity_analyzer.get_market_capacity(market_id)
+            if capacity and capacity.max_position_usd < desired_size:
+                # Reduce position size to avoid market impact
+                pass
     """
 
     def get_position(self, market_id: str) -> Optional[Position]:

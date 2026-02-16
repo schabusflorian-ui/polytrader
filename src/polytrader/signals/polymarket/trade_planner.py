@@ -46,6 +46,10 @@ from polytrader.signals.polymarket.strategy_selector import StrategySelector
 # Phase 4.4: Safety controls
 from polytrader.safety import SafetyConfig, get_safety_controls
 
+# Phase 2: Regime-adjusted position sizing and capacity constraints
+from polytrader.core.regime_service import RegimeService
+# Note: CapacityAnalyzer imported lazily below to avoid circular import
+
 logger = get_logger(__name__)
 
 
@@ -63,6 +67,8 @@ class TradePlanner:
         enable_unified_signals: bool = False,
         orderbook_analyzer=None,
         entry_timing_optimizer=None,
+        regime_service: Optional[RegimeService] = None,
+        capacity_analyzer=None,  # Optional[CapacityAnalyzer] - lazy import to avoid circular
     ) -> None:
         """Initialize trade planner.
 
@@ -78,6 +84,8 @@ class TradePlanner:
             enable_unified_signals: Enable unified signal fusion engine (default: False).
             orderbook_analyzer: Optional OrderbookAnalyzer instance for microstructure signals.
             entry_timing_optimizer: Optional EntryTimingOptimizer for Agent 08 timing (ENTER/WAIT/SKIP).
+            regime_service: Optional RegimeService for regime-adjusted position sizing.
+            capacity_analyzer: Optional CapacityAnalyzer for market impact limits.
         """
         self.database = database or get_database()
         self.event_bus = event_bus
@@ -87,7 +95,41 @@ class TradePlanner:
         self.enable_unified_signals = enable_unified_signals
         self.orderbook_analyzer = orderbook_analyzer
         self.entry_timing_optimizer = entry_timing_optimizer
-        
+
+        # Phase 2: Initialize regime service for regime-adjusted position sizing
+        # If not provided, create with default settings
+        if regime_service is not None:
+            self.regime_service = regime_service
+        else:
+            self.regime_service = RegimeService(
+                database=database,
+                stability_minutes=15.0,
+                stability_count=3,
+            )
+        logger.info(
+            "regime_service_configured",
+            stability_minutes=self.regime_service.stability_minutes,
+            stability_count=self.regime_service.stability_count,
+        )
+
+        # Phase 2: Initialize capacity analyzer for market impact limits
+        # Lazy import to avoid circular import
+        from polytrader.backtest.capacity_analyzer import CapacityAnalyzer
+
+        if capacity_analyzer is not None:
+            self.capacity_analyzer = capacity_analyzer
+        else:
+            self.capacity_analyzer = CapacityAnalyzer(
+                target_impact_pct=0.01,  # 1% target impact
+                max_impact_pct=0.02,  # Max 2% price impact
+                min_fill_rate=0.90,  # 90% min fill rate
+            )
+        logger.info(
+            "capacity_analyzer_configured",
+            target_impact_pct=self.capacity_analyzer.target_impact_pct,
+            max_impact_pct=self.capacity_analyzer.max_impact_pct,
+        )
+
         # Lazy imports to avoid circular dependencies
         from polytrader.risk.polymarket import PolymarketRiskManager
         from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
@@ -904,6 +946,38 @@ class TradePlanner:
                     current_positions[pos.market_id] = pos
         timings["position_loading"] = time.time() - t0
 
+        # Update regime from recent price returns if we have positions
+        # This provides regime-adjusted position sizing for new orders
+        regime_position_scale = 1.0
+        try:
+            if current_positions:
+                # Build returns dict from position data (simplified - uses recent PnL as proxy)
+                market_returns = {}
+                for market_id, pos in current_positions.items():
+                    if pos.unrealized_pnl is not None and pos.cost_basis:
+                        # Use unrealized return as proxy for recent market return
+                        ret = float(pos.unrealized_pnl / pos.cost_basis) if float(pos.cost_basis) > 0 else 0.0
+                        market_returns[market_id] = [ret]
+
+                if market_returns:
+                    self.regime_service.update_from_returns(market_returns)
+
+            # Get position scale from current regime
+            regime_state = self.regime_service.get_current_state()
+            if regime_state:
+                regime_adjustments = self.regime_service.get_regime_adjustments()
+                regime_position_scale = regime_adjustments.position_scale
+                logger.info(
+                    "regime_position_scale_applied",
+                    regime=regime_state.market_regime.value,
+                    position_scale=regime_position_scale,
+                    kelly_fraction=regime_adjustments.kelly_fraction,
+                    volatility=regime_state.volatility,
+                )
+        except Exception as e:
+            logger.warning("regime_update_failed", error=str(e))
+            regime_position_scale = 1.0
+
         # Create portfolio state if HRP enabled
         portfolio_state = None
         if self.enable_hrp and hasattr(self, 'category_filter'):
@@ -932,6 +1006,7 @@ class TradePlanner:
             market_conditions=None,  # Will be set per market
             available_capital=account_equity,
             portfolio_state=portfolio_state,  # Add portfolio state for HRP-aware strategies
+            capacity_analyzer=self.capacity_analyzer,  # Phase 2: Market impact limits
         )
 
         planned_orders = []
@@ -1368,6 +1443,18 @@ class TradePlanner:
                     )
 
                     if order:
+                        # Apply regime-adjusted position scaling (Phase 2)
+                        if regime_position_scale != 1.0 and order.quantity:
+                            original_quantity = order.quantity
+                            order.quantity = Decimal(str(float(order.quantity) * regime_position_scale))
+                            logger.debug(
+                                "regime_position_scaled",
+                                market_id=market.id,
+                                original_quantity=float(original_quantity),
+                                scaled_quantity=float(order.quantity),
+                                regime_scale=regime_position_scale,
+                            )
+
                         # Wire recommend_exit_time into order metadata for execution (Agent 08 / expert panel)
                         if self.entry_timing_optimizer and market.end_date:
                             exit_time = self.entry_timing_optimizer.recommend_exit_time_for_market(market)
@@ -1381,6 +1468,7 @@ class TradePlanner:
                             outcome_id=aggregated_signal.outcome_id,
                             signal_strength=aggregated_signal.strength,
                             confidence=aggregated_signal.confidence,
+                            regime_position_scale=regime_position_scale,
                         )
 
                         if len(planned_orders) >= max_trades:
