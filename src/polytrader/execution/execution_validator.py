@@ -162,6 +162,12 @@ class ExecutionValidator:
             with self.database.session() as session:
                 repo = OrderbookSnapshotRepository(session)
                 snapshot = repo.get_latest(market_id=market_id, outcome_id=outcome_id)
+                if snapshot:
+                    # Eagerly load all attributes before session closes
+                    # to prevent DetachedInstanceError
+                    session.refresh(snapshot)
+                    # Make a detached copy that won't need the session
+                    session.expunge(snapshot)
                 return snapshot
         except Exception as e:
             logger.warning(
