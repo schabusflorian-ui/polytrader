@@ -50,6 +50,7 @@ def register_arbitrage_strategies(registry: StrategyRegistry | None = None) -> i
                 "min_liquidity": 1.0,  # $1 minimum (essentially no filter)
                 "max_time_to_close_hours": 87600.0,  # 10 years (no time filter)
                 "min_outcomes": 2,
+                "enable_dynamic_thresholds": False,  # Disable for paper trading - use base threshold only
             },
             description=(
                 "Statistical arbitrage strategy that detects market inefficiencies "
