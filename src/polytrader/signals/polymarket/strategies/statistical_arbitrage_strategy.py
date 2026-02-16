@@ -204,6 +204,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
         # PROFESSIONAL ENHANCEMENT: Dynamic threshold based on volatility regime
         threshold = self.min_deviation
         regime_info = {}
+        regime_metrics = None  # Initialize to None in case dynamic_thresholds is disabled
         position_scale_factor = Decimal("1.0")
         
         if self.enable_dynamic_thresholds and self.dynamic_detector:
@@ -457,13 +458,10 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                 "orderbook_signal_strength": str(orderbook_signal.signal_strength),
             })
 
-        # Create signal
-        # Use stored outcome ID (not implied outcome ID)
-        signal_outcome_id = signal_outcome.id if 'signal_outcome' in locals() else market_data.all_outcomes[0].id
-        
+        # Create signal using best_outcome (the outcome we're trading)
         signal = Signal(
             market_id=market.id,
-            outcome_id=signal_outcome_id,  # Use stored outcome ID
+            outcome_id=best_outcome.id,
             direction=direction,
             strength=strength,
             source=self.name,

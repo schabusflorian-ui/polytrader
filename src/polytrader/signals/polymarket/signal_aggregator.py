@@ -131,7 +131,7 @@ class SignalAggregator:
 
         for (market_id, outcome_id), signal_group in signal_groups.items():
             aggregated = self._aggregate_group(
-                market_id, outcome_id, signal_group, min_confidence,
+                market_id, outcome_id, signal_group, threshold,
                 strategy_weights=strategy_weights,
                 direction_threshold=direction_threshold,
             )
