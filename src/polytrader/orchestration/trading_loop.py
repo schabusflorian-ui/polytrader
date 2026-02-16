@@ -562,12 +562,10 @@ class TradingOrchestrator:
         """Populate database with markets if empty (first run)."""
         try:
             with self.database.session() as session:
-                from polytrader.data.storage.repositories import MarketRepository
-                
-                market_repo = MarketRepository(session)
-                
+                from polytrader.data.storage.models import MarketModel
+
                 # Check if markets table is empty
-                count = session.query(market_repo.model_class).count()
+                count = session.query(MarketModel).count()
                 
                 if count == 0:
                     logger.info("database_empty_running_initial_discovery")
