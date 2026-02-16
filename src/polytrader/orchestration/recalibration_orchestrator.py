@@ -30,6 +30,7 @@ from typing import Callable, Dict, List, Optional, TYPE_CHECKING
 
 from polytrader.analytics.factors.ic_monitor import ICMonitor
 from polytrader.analytics.factors.weight_optimizer import FactorWeightOptimizer
+from polytrader.backtest.signal_decay_tracker import SignalDecayTracker, DecayMetrics
 from polytrader.core.logging import get_logger
 from polytrader.optimization.online_learning_engine import (
     OnlineLearningEngine,
@@ -436,6 +437,15 @@ class RecalibrationOrchestrator:
         self.online_learning: Optional[OnlineLearningEngine] = None
         self.feedback_controller: Optional[FeedbackController] = None
         self.performance_monitor = performance_monitor
+
+        # Signal decay tracker for decay-adjusted IC (Project 1.1)
+        self.decay_tracker = SignalDecayTracker(
+            min_samples_for_ic=30,
+            lookback_windows=[7, 14, 30, 60, 90],
+        )
+
+        # Cache decay metrics per factor (updated during IC checks)
+        self.factor_decay_metrics: Dict[str, DecayMetrics] = {}
         
         # Current factor weights - GLOBAL (all factors from registry)
         self.current_weights: Dict[str, float] = get_default_weights()
@@ -743,11 +753,28 @@ class RecalibrationOrchestrator:
                 # 2. Calculate recent ICs
                 recent_ics = await self.ic_monitor._calculate_recent_ics(lookback_days=30)
                 details["recent_ics"] = recent_ics
-                
-                if recent_ics:
-                    # 3. Optimize weights
+
+                # 2.5. Update IC history for decay tracking
+                for factor, ic in recent_ics.items():
+                    if factor not in self.global_ic_history:
+                        self.global_ic_history[factor] = []
+                    self.global_ic_history[factor].append(ic)
+                    # Keep last 52 weeks (1 year)
+                    self.global_ic_history[factor] = self.global_ic_history[factor][-52:]
+
+                # 3. Update decay metrics and apply decay adjustment (Project 1.1)
+                await self.update_factor_decay_metrics(session, lookback_days=90)
+                decay_adjusted_ics = self.compute_decay_adjusted_ics(recent_ics)
+                details["decay_adjusted_ics"] = decay_adjusted_ics
+                details["decay_metrics"] = {
+                    f: {"half_life_days": m.half_life_days, "status": m.decay_status}
+                    for f, m in self.factor_decay_metrics.items()
+                }
+
+                if decay_adjusted_ics:
+                    # 4. Optimize weights using DECAY-ADJUSTED ICs
                     new_weights = self.weight_optimizer.optimize_weights(
-                        recent_ics=recent_ics,
+                        recent_ics=decay_adjusted_ics,  # Use decay-adjusted, not raw
                         current_weights=self.current_weights,
                     )
                     
@@ -762,8 +789,8 @@ class RecalibrationOrchestrator:
                         self.total_weight_updates += 1
                     
                     details["optimized_weights"] = new_weights
-                
-                # 4. Get retirement report
+
+                # 5. Get retirement report
                 retirement_report = self.ic_monitor.get_retirement_report()
                 details["retirement_report"] = retirement_report
                 
@@ -797,11 +824,152 @@ class RecalibrationOrchestrator:
         
         self._record_event(event)
         return event
-    
+
+    # =========================================================================
+    # DECAY-ADJUSTED IC CALCULATION (Project 1.1)
+    # =========================================================================
+
+    def compute_decay_adjusted_ics(
+        self,
+        raw_ics: Dict[str, float],
+        decay_half_life_threshold_days: float = 90.0,
+    ) -> Dict[str, float]:
+        """
+        Adjust IC values based on signal decay metrics.
+
+        Factors with faster decay (shorter half-life) get penalized.
+        This prevents over-weighting factors that are losing predictive power.
+
+        Formula: adjusted_ic = raw_ic * decay_penalty
+
+        Where decay_penalty is:
+        - 1.0 if half_life >= threshold (healthy signal)
+        - half_life / threshold if half_life < threshold (decaying signal)
+        - 0.1 if signal is "dead" or "critical"
+
+        Args:
+            raw_ics: Dictionary of raw factor ICs
+            decay_half_life_threshold_days: Half-life threshold for full weight
+
+        Returns:
+            Dictionary of decay-adjusted ICs
+        """
+        adjusted_ics = {}
+
+        for factor, raw_ic in raw_ics.items():
+            decay_metrics = self.factor_decay_metrics.get(factor)
+
+            if decay_metrics is None:
+                # No decay data yet - use raw IC
+                adjusted_ics[factor] = raw_ic
+                continue
+
+            # Apply penalty based on decay status
+            if decay_metrics.decay_status in ("dead", "critical"):
+                # Severely penalize dying signals
+                decay_penalty = 0.1
+                logger.warning(
+                    "factor_decay_penalized",
+                    factor=factor,
+                    decay_status=decay_metrics.decay_status,
+                    penalty=decay_penalty,
+                )
+            elif decay_metrics.half_life_days < decay_half_life_threshold_days:
+                # Proportional penalty for decaying signals
+                decay_penalty = min(
+                    1.0,
+                    decay_metrics.half_life_days / decay_half_life_threshold_days
+                )
+                logger.info(
+                    "factor_decay_adjustment",
+                    factor=factor,
+                    half_life_days=f"{decay_metrics.half_life_days:.1f}",
+                    decay_penalty=f"{decay_penalty:.2f}",
+                )
+            else:
+                # Healthy signal - no penalty
+                decay_penalty = 1.0
+
+            adjusted_ics[factor] = raw_ic * decay_penalty
+
+        logger.info(
+            "decay_adjusted_ics_computed",
+            raw_ics=raw_ics,
+            adjusted_ics=adjusted_ics,
+            factors_penalized=sum(
+                1 for f in raw_ics
+                if adjusted_ics.get(f, raw_ics[f]) < raw_ics[f]
+            ),
+        )
+
+        return adjusted_ics
+
+    async def update_factor_decay_metrics(
+        self,
+        session,
+        lookback_days: int = 90,
+    ) -> Dict[str, DecayMetrics]:
+        """
+        Update decay metrics for all tracked factors.
+
+        Queries historical IC values and fits decay curves.
+
+        Args:
+            session: Database session
+            lookback_days: Historical lookback period
+
+        Returns:
+            Dictionary of factor -> DecayMetrics
+        """
+        from polytrader.backtest.signal_decay_tracker import ICTimeSeries
+
+        logger.info("updating_factor_decay_metrics", lookback_days=lookback_days)
+
+        for factor in get_ic_trackable_factors():
+            # Get IC history for this factor from our stored history
+            ic_history = self.global_ic_history.get(factor, [])
+
+            if len(ic_history) < 5:
+                # Not enough history to calculate decay
+                logger.debug(
+                    "insufficient_decay_history",
+                    factor=factor,
+                    history_length=len(ic_history),
+                )
+                continue
+
+            # Create time series (assume weekly observations)
+            now = datetime.utcnow()
+            timestamps = [
+                now - timedelta(weeks=len(ic_history) - i - 1)
+                for i in range(len(ic_history))
+            ]
+
+            ic_timeseries = ICTimeSeries(
+                timestamps=timestamps,
+                ic_values=ic_history,
+                sample_sizes=[30] * len(ic_history),  # Assumed
+                p_values=[0.05] * len(ic_history),  # Placeholder
+            )
+
+            # Calculate decay metrics
+            decay_metrics = self.decay_tracker.calculate_decay_half_life(ic_timeseries)
+            self.factor_decay_metrics[factor] = decay_metrics
+
+            logger.info(
+                "factor_decay_metrics_updated",
+                factor=factor,
+                half_life_days=f"{decay_metrics.half_life_days:.1f}",
+                decay_status=decay_metrics.decay_status,
+                ic_decay_pct=f"{decay_metrics.ic_decay_pct:.1f}%",
+            )
+
+        return self.factor_decay_metrics
+
     # =========================================================================
     # WEEKLY: Factor Retirement
     # =========================================================================
-    
+
     async def run_weekly_retirement_check(self) -> RecalibrationEvent:
         """
         Run weekly factor retirement check.

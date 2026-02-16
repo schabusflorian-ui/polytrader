@@ -659,5 +659,175 @@ class TestOnlineLearningIntegration:
         assert result is False
 
 
+class TestDecayAdjustedIC:
+    """Tests for signal decay-adjusted IC calculation (Project 1.1)."""
+
+    @pytest.fixture
+    def mock_database(self):
+        """Create mock database."""
+        db = Mock()
+        db.async_session = MagicMock()
+        return db
+
+    @pytest.fixture
+    def orchestrator(self, mock_database):
+        """Create orchestrator instance."""
+        return RecalibrationOrchestrator(
+            database=mock_database,
+            config=RecalibrationConfig(dry_run=True),
+        )
+
+    def test_decay_tracker_initialized(self, orchestrator):
+        """Test decay tracker is initialized."""
+        assert orchestrator.decay_tracker is not None
+        assert orchestrator.factor_decay_metrics == {}
+
+    def test_compute_decay_adjusted_ics_no_decay_data(self, orchestrator):
+        """Test decay adjustment when no decay metrics exist."""
+        raw_ics = {
+            "momentum_factor": 0.10,
+            "liquidity_factor": 0.05,
+        }
+
+        adjusted = orchestrator.compute_decay_adjusted_ics(raw_ics)
+
+        # With no decay data, should return raw ICs unchanged
+        assert adjusted["momentum_factor"] == 0.10
+        assert adjusted["liquidity_factor"] == 0.05
+
+    def test_compute_decay_adjusted_ics_healthy_signal(self, orchestrator):
+        """Test decay adjustment for healthy signals."""
+        from polytrader.backtest.signal_decay_tracker import DecayMetrics
+
+        # Add decay metrics for healthy signal (long half-life)
+        orchestrator.factor_decay_metrics["momentum_factor"] = DecayMetrics(
+            half_life_days=120.0,  # 120 days > 90 day threshold
+            decay_rate=0.006,
+            initial_ic=0.15,
+            current_ic=0.12,
+            ic_decay_pct=20.0,
+            estimated_death_date=None,
+            r_squared=0.85,
+            decay_status="healthy",
+        )
+
+        raw_ics = {"momentum_factor": 0.10}
+        adjusted = orchestrator.compute_decay_adjusted_ics(raw_ics)
+
+        # Healthy signal should not be penalized
+        assert adjusted["momentum_factor"] == 0.10
+
+    def test_compute_decay_adjusted_ics_decaying_signal(self, orchestrator):
+        """Test decay adjustment for decaying signals."""
+        from polytrader.backtest.signal_decay_tracker import DecayMetrics
+
+        # Add decay metrics for decaying signal (45 day half-life)
+        orchestrator.factor_decay_metrics["momentum_factor"] = DecayMetrics(
+            half_life_days=45.0,  # 45 days < 90 day threshold
+            decay_rate=0.015,
+            initial_ic=0.15,
+            current_ic=0.08,
+            ic_decay_pct=47.0,
+            estimated_death_date=None,
+            r_squared=0.75,
+            decay_status="decaying",
+        )
+
+        raw_ics = {"momentum_factor": 0.10}
+        adjusted = orchestrator.compute_decay_adjusted_ics(raw_ics)
+
+        # 45/90 = 0.5 penalty
+        assert adjusted["momentum_factor"] == pytest.approx(0.05, rel=0.01)
+
+    def test_compute_decay_adjusted_ics_dead_signal(self, orchestrator):
+        """Test decay adjustment for dead signals."""
+        from polytrader.backtest.signal_decay_tracker import DecayMetrics
+
+        # Add decay metrics for dead signal
+        orchestrator.factor_decay_metrics["momentum_factor"] = DecayMetrics(
+            half_life_days=10.0,
+            decay_rate=0.07,
+            initial_ic=0.15,
+            current_ic=0.01,
+            ic_decay_pct=93.0,
+            estimated_death_date=None,
+            r_squared=0.60,
+            decay_status="dead",
+        )
+
+        raw_ics = {"momentum_factor": 0.10}
+        adjusted = orchestrator.compute_decay_adjusted_ics(raw_ics)
+
+        # Dead signal should be severely penalized (0.1 multiplier)
+        assert adjusted["momentum_factor"] == pytest.approx(0.01, rel=0.01)
+
+    def test_compute_decay_adjusted_ics_critical_signal(self, orchestrator):
+        """Test decay adjustment for critical signals."""
+        from polytrader.backtest.signal_decay_tracker import DecayMetrics
+
+        # Add decay metrics for critical signal
+        orchestrator.factor_decay_metrics["momentum_factor"] = DecayMetrics(
+            half_life_days=20.0,
+            decay_rate=0.035,
+            initial_ic=0.15,
+            current_ic=0.03,
+            ic_decay_pct=80.0,
+            estimated_death_date=None,
+            r_squared=0.65,
+            decay_status="critical",
+        )
+
+        raw_ics = {"momentum_factor": 0.10}
+        adjusted = orchestrator.compute_decay_adjusted_ics(raw_ics)
+
+        # Critical signal should be severely penalized (0.1 multiplier)
+        assert adjusted["momentum_factor"] == pytest.approx(0.01, rel=0.01)
+
+    def test_compute_decay_adjusted_ics_mixed_factors(self, orchestrator):
+        """Test decay adjustment with mix of healthy/decaying factors."""
+        from polytrader.backtest.signal_decay_tracker import DecayMetrics
+
+        # Healthy momentum
+        orchestrator.factor_decay_metrics["momentum_factor"] = DecayMetrics(
+            half_life_days=180.0,
+            decay_rate=0.004,
+            initial_ic=0.12,
+            current_ic=0.10,
+            ic_decay_pct=17.0,
+            estimated_death_date=None,
+            r_squared=0.90,
+            decay_status="healthy",
+        )
+
+        # Decaying liquidity (half-life = 30 days)
+        orchestrator.factor_decay_metrics["liquidity_factor"] = DecayMetrics(
+            half_life_days=30.0,
+            decay_rate=0.023,
+            initial_ic=0.08,
+            current_ic=0.04,
+            ic_decay_pct=50.0,
+            estimated_death_date=None,
+            r_squared=0.70,
+            decay_status="decaying",
+        )
+
+        raw_ics = {
+            "momentum_factor": 0.10,
+            "liquidity_factor": 0.06,
+            "volume_factor": 0.08,  # No decay data
+        }
+
+        adjusted = orchestrator.compute_decay_adjusted_ics(raw_ics)
+
+        # Momentum: healthy, no penalty
+        assert adjusted["momentum_factor"] == 0.10
+
+        # Liquidity: 30/90 = 0.33 penalty
+        assert adjusted["liquidity_factor"] == pytest.approx(0.02, rel=0.1)
+
+        # Volume: no decay data, no penalty
+        assert adjusted["volume_factor"] == 0.08
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
