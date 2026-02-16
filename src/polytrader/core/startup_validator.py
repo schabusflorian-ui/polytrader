@@ -155,7 +155,7 @@ class StartupValidator:
             )
         
         # Check if paper trading with live trading enabled
-        if self.settings.enable_live_trading and self.settings.use_paper_trading:
+        if self.settings.enable_live_trading and self.settings.paper_trading:
             self.warnings.append(
                 "Live trading enabled with paper trading - orders will be simulated"
             )
