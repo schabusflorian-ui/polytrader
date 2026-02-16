@@ -181,19 +181,45 @@ class FlowTracker:
     ) -> Decimal:
         """
         Calculate flow imbalance over a time window.
-        
+
+        First tries to read pre-calculated values from market_flow_metrics table
+        (populated by OHLCV-based flow calculation). Falls back to calculating
+        from trades table if no pre-calculated data exists.
+
         Args:
             market_id: Market ID
             outcome_id: Outcome ID
             window_minutes: Time window in minutes (default: 60)
-            
+
         Returns:
             Flow imbalance (-1 to 1, positive = buy pressure)
         """
         cutoff_time = datetime.utcnow() - timedelta(minutes=window_minutes)
-        
-        query = text("""
-            SELECT 
+
+        # First, try to get pre-calculated flow metrics from market_flow_metrics table
+        precalc_query = text("""
+            SELECT flow_imbalance
+            FROM market_flow_metrics
+            WHERE market_id = :market_id
+              AND outcome_id = :outcome_id
+              AND timestamp >= :cutoff_time
+            ORDER BY timestamp DESC
+            LIMIT 1
+        """)
+
+        result = await self.session.execute(precalc_query, {
+            "market_id": market_id,
+            "outcome_id": outcome_id,
+            "cutoff_time": cutoff_time
+        })
+        row = result.fetchone()
+
+        if row and row.flow_imbalance is not None:
+            return Decimal(str(row.flow_imbalance))
+
+        # Fall back to calculating from trades table
+        trades_query = text("""
+            SELECT
                 SUM(CASE WHEN side = 'BUY' THEN quantity * price ELSE 0 END) as buy_volume,
                 SUM(CASE WHEN side = 'SELL' THEN quantity * price ELSE 0 END) as sell_volume
             FROM trades
@@ -201,27 +227,27 @@ class FlowTracker:
               AND outcome_id = :outcome_id
               AND timestamp >= :cutoff_time
         """)
-        
-        result = await self.session.execute(query, {
+
+        result = await self.session.execute(trades_query, {
             "market_id": market_id,
             "outcome_id": outcome_id,
             "cutoff_time": cutoff_time
         })
         row = result.fetchone()
-        
+
         if not row:
             return Decimal("0")
-        
+
         buy_vol = Decimal(str(row.buy_volume or 0))
         sell_vol = Decimal(str(row.sell_volume or 0))
         total_vol = buy_vol + sell_vol
-        
+
         if total_vol == 0:
             return Decimal("0")
-        
+
         net_flow = buy_vol - sell_vol
         imbalance = net_flow / total_vol
-        
+
         return imbalance
     
     async def detect_large_trades(
@@ -302,22 +328,70 @@ class FlowTracker:
     async def calculate_whale_flows(
         self,
         market_id: str,
-        window_minutes: int = 60
+        window_minutes: int = 60,
+        outcome_id: Optional[str] = None
     ) -> Dict:
         """
         Calculate whale-specific flow metrics.
-        
+
+        First tries to read pre-calculated values from market_flow_metrics table.
+        Falls back to calculating from trades table if no pre-calculated data exists.
+
         Args:
             market_id: Market ID to analyze
             window_minutes: Time window in minutes
-            
+            outcome_id: Optional outcome ID for more specific lookup
+
         Returns:
             Dict with whale flow metrics
         """
         cutoff_time = datetime.utcnow() - timedelta(minutes=window_minutes)
-        
-        query = text("""
-            SELECT 
+
+        # First, try to get pre-calculated whale metrics from market_flow_metrics
+        if outcome_id:
+            precalc_query = text("""
+                SELECT whale_buy_volume, whale_sell_volume, whale_net_flow, whale_imbalance
+                FROM market_flow_metrics
+                WHERE market_id = :market_id
+                  AND outcome_id = :outcome_id
+                  AND timestamp >= :cutoff_time
+                ORDER BY timestamp DESC
+                LIMIT 1
+            """)
+            result = await self.session.execute(precalc_query, {
+                "market_id": market_id,
+                "outcome_id": outcome_id,
+                "cutoff_time": cutoff_time
+            })
+        else:
+            precalc_query = text("""
+                SELECT whale_buy_volume, whale_sell_volume, whale_net_flow, whale_imbalance
+                FROM market_flow_metrics
+                WHERE market_id = :market_id
+                  AND timestamp >= :cutoff_time
+                ORDER BY timestamp DESC
+                LIMIT 1
+            """)
+            result = await self.session.execute(precalc_query, {
+                "market_id": market_id,
+                "cutoff_time": cutoff_time
+            })
+
+        row = result.fetchone()
+
+        if row and row.whale_imbalance is not None:
+            return {
+                "whale_buy_volume": float(row.whale_buy_volume or 0),
+                "whale_sell_volume": float(row.whale_sell_volume or 0),
+                "whale_net_flow": float(row.whale_net_flow or 0),
+                "whale_imbalance": float(row.whale_imbalance or 0),
+                "whale_count": 0,  # Not available in pre-calculated metrics
+                "avg_whale_win_rate": None  # Not available in pre-calculated metrics
+            }
+
+        # Fall back to calculating from trades table
+        trades_query = text("""
+            SELECT
                 SUM(CASE WHEN t.side = 'BUY' THEN t.quantity * t.price ELSE 0 END) as whale_buy,
                 SUM(CASE WHEN t.side = 'SELL' THEN t.quantity * t.price ELSE 0 END) as whale_sell,
                 COUNT(DISTINCT tp.trader_id) as whale_count,
@@ -328,13 +402,13 @@ class FlowTracker:
               AND t.timestamp >= :cutoff_time
               AND tp.trader_tier = 'whale'
         """)
-        
-        result = await self.session.execute(query, {
+
+        result = await self.session.execute(trades_query, {
             "market_id": market_id,
             "cutoff_time": cutoff_time
         })
         row = result.fetchone()
-        
+
         if not row or row.whale_count == 0:
             return {
                 "whale_buy_volume": 0.0,
@@ -344,16 +418,16 @@ class FlowTracker:
                 "whale_count": 0,
                 "avg_whale_win_rate": None
             }
-        
+
         whale_buy = Decimal(str(row.whale_buy or 0))
         whale_sell = Decimal(str(row.whale_sell or 0))
         whale_total = whale_buy + whale_sell
         whale_net = whale_buy - whale_sell
-        
+
         whale_imbalance = 0.0
         if whale_total > 0:
             whale_imbalance = float(whale_net / whale_total)
-        
+
         return {
             "whale_buy_volume": float(whale_buy),
             "whale_sell_volume": float(whale_sell),
