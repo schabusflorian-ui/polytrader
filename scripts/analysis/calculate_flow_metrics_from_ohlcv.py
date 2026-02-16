@@ -136,7 +136,7 @@ async def calculate_flow_from_ohlcv(
     return {
         "market_id": market_id,
         "outcome_id": outcome_id,
-        "timestamp": datetime.now(timezone.utc),
+        "timestamp": datetime.now(timezone.utc).replace(tzinfo=None),  # Naive for PostgreSQL
         "buy_volume": buy_volume,
         "sell_volume": sell_volume,
         "total_volume": total_volume,
