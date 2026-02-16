@@ -1016,6 +1016,7 @@ class TradingOrchestrator:
         Subscribes to WebSocket price updates for markets with
         historical price deviations, enabling real-time arbitrage detection.
         """
+        logger.info("realtime_arbitrage_ingestion_starting")
         try:
             from polytrader.data.ingestion import RealtimeIngestionService
             from polytrader.signals.polymarket.market_filter import MarketFilter
@@ -1025,6 +1026,11 @@ class TradingOrchestrator:
             arb_markets = market_filter.find_statistical_arbitrage_markets(
                 min_deviation=Decimal("0.003"),
                 limit=30,  # Focus on top 30 arbitrage candidates
+            )
+
+            logger.info(
+                "arbitrage_markets_found_for_subscription",
+                count=len(arb_markets) if arb_markets else 0,
             )
 
             if not arb_markets:
