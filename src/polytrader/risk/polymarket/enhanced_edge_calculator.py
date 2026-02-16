@@ -50,19 +50,28 @@ class EnhancedEdgeCalculator:
         cost_model: Optional[ExecutionCostModel] = None,
         bayesian_calibrator: Optional[BayesianEdgeCalibrator] = None,
         base_calculator: Optional[EdgeCalculator] = None,
+        enable_bayesian_shrinkage: Optional[bool] = None,
     ):
         """Initialize enhanced edge calculator.
-        
+
         Args:
             min_edge_threshold: Minimum edge to consider (default 2%).
             cost_model: Cost model (creates default if None).
             bayesian_calibrator: Bayesian calibrator (creates default if None).
             base_calculator: Base edge calculator (creates default if None).
+            enable_bayesian_shrinkage: Enable Bayesian shrinkage (reads from KellyConfig if None).
         """
         self.min_edge_threshold = min_edge_threshold
         self.cost_model = cost_model or ExecutionCostModel()
         self.bayesian_calibrator = bayesian_calibrator or BayesianEdgeCalibrator()
         self.base_calculator = base_calculator or EdgeCalculator(min_edge_threshold)
+
+        # Read from KellyConfig if not explicitly passed (lazy import to avoid circular dep)
+        if enable_bayesian_shrinkage is not None:
+            self.enable_bayesian_shrinkage = enable_bayesian_shrinkage
+        else:
+            from polytrader.risk.polymarket.kelly.config import KellyConfig
+            self.enable_bayesian_shrinkage = KellyConfig().enable_bayesian_shrinkage
         
         # Regime adjustment factors (for efficient/semi-efficient markets)
         self.efficient_regime_factor = 0.5  # Reduce edge estimate in efficient markets
@@ -415,13 +424,30 @@ class EnhancedEdgeCalculator:
         sample_size = 0
         if historical_performance:
             sample_size = historical_performance.total_trades
-        
+
+        # Skip Bayesian shrinkage if disabled (paper trading simplification)
+        if not self.enable_bayesian_shrinkage:
+            # Return raw edge without shrinkage
+            from polytrader.risk.polymarket.edge_estimation_models import CalibratedEdge
+            calibrated = CalibratedEdge(
+                observed_edge=raw_edge,
+                calibrated_edge=raw_edge,  # No shrinkage
+                prior_edge=0.0,
+                sample_size=sample_size,
+                prior_strength=0.0,
+                shrinkage_factor=0.0,  # No shrinkage applied
+                uncertainty=0.1,  # Default low uncertainty
+                confidence_intervals=(raw_edge - 0.1, raw_edge + 0.1),
+            )
+            logger.debug("bayesian_shrinkage_disabled", raw_edge=raw_edge)
+            return calibrated, sample_size
+
         # Apply Bayesian calibration
         calibrated = self.bayesian_calibrator.calibrate_with_prior(
             observed_edge=raw_edge,
             sample_size=sample_size,
         )
-        
+
         # Further adjust for regime-specific data if available
         if historical_performance and historical_performance.performance_by_condition:
             regime_data = historical_performance.performance_by_condition.get(regime)
@@ -432,14 +458,14 @@ class EnhancedEdgeCalculator:
                     regime_pnl = regime_data.get("pnl", 0.0)
                     # Rough edge estimate from PnL
                     regime_edge = regime_pnl / regime_sample if regime_sample > 0 else None
-                
+
                 if regime_edge is not None:
                     calibrated = self.bayesian_calibrator.adjust_for_regime_uncertainty(
                         calibrated=calibrated,
                         regime_sample_size=regime_sample,
                         regime_edge=regime_edge,
                     )
-        
+
         return calibrated, sample_size
     
     def _calculate_confidence_score(

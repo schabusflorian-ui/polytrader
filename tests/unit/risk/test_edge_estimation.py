@@ -174,7 +174,7 @@ class TestEnhancedEdgeCalculator:
     
     def test_edge_with_no_history(self):
         """Test edge estimation with no historical data."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         market = Market(
             id="test",
@@ -207,7 +207,7 @@ class TestEnhancedEdgeCalculator:
     
     def test_regime_adjustment(self):
         """Test that regime affects edge estimate."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         market = Market(
             id="test",
@@ -259,7 +259,7 @@ class TestEnhancedEdgeCalculator:
     
     def test_cost_adjustment_reduces_edge(self):
         """Test that costs reduce edge estimate."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         market = Market(
             id="test",
@@ -290,7 +290,7 @@ class TestEnhancedEdgeCalculator:
     
     def test_confidence_intervals(self):
         """Test that confidence intervals are sensible."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         market = Market(
             id="test",
@@ -354,9 +354,10 @@ class TestEdgeIntegration:
         
         # Should return a number
         assert isinstance(conservative_edge, float)
-        # Should be less than raw edge
+        # Should be less than or equal to raw edge
+        # (With Bayesian shrinkage disabled for paper trading, may equal raw edge)
         raw_edge = 0.60 - 0.50
-        assert conservative_edge < raw_edge
+        assert conservative_edge <= raw_edge
     
     def test_should_trade_decision(self):
         """Test trade decision logic."""

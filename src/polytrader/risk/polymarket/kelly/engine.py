@@ -829,37 +829,41 @@ class KellyBetSizingEngine(BetSizingEngine):
                 warnings.append("low_liquidity")
             
             # Calculate tail risk metrics and adjust Kelly if needed
-            try:
-                # Simulate returns for tail risk analysis
-                simulated_returns = np.array([
-                    bet.expected_payoff if np.random.random() < calibrated.probability else -1.0
-                    for _ in range(1000)
-                ])
-                
-                tail_metrics = self.tail_risk_manager.calculate_tail_metrics(
-                    simulated_returns, kelly_fraction
-                )
-                
-                # Apply tail risk adjustment
-                tail_adjusted_kelly = self.tail_risk_manager.calculate_tail_adjusted_kelly(
-                    kelly_fraction, tail_metrics
-                )
-                
-                # Use the more conservative of the two
-                if tail_adjusted_kelly < kelly_fraction:
-                    kelly_fraction = tail_adjusted_kelly
-                    warnings.append("tail_risk_adjusted")
-                
-                # Add tail risk metrics
-                risk_metrics.update({
-                    "var_95": tail_metrics.var_95,
-                    "cvar_95": tail_metrics.cvar_95,
-                    "tail_index": tail_metrics.tail_index,
-                    "is_fat_tailed": tail_metrics.is_fat_tailed,
-                    "risk_of_ruin": tail_metrics.risk_of_ruin,
-                })
-            except Exception as e:
-                logger.warning("tail_risk_calculation_failed", error=str(e))
+            # Skip if disabled in config (paper trading simplification)
+            if self.config.enable_tail_risk_adjustment:
+                try:
+                    # Simulate returns for tail risk analysis
+                    simulated_returns = np.array([
+                        bet.expected_payoff if np.random.random() < calibrated.probability else -1.0
+                        for _ in range(1000)
+                    ])
+
+                    tail_metrics = self.tail_risk_manager.calculate_tail_metrics(
+                        simulated_returns, kelly_fraction
+                    )
+
+                    # Apply tail risk adjustment
+                    tail_adjusted_kelly = self.tail_risk_manager.calculate_tail_adjusted_kelly(
+                        kelly_fraction, tail_metrics
+                    )
+
+                    # Use the more conservative of the two
+                    if tail_adjusted_kelly < kelly_fraction:
+                        kelly_fraction = tail_adjusted_kelly
+                        warnings.append("tail_risk_adjusted")
+
+                    # Add tail risk metrics
+                    risk_metrics.update({
+                        "var_95": tail_metrics.var_95,
+                        "cvar_95": tail_metrics.cvar_95,
+                        "tail_index": tail_metrics.tail_index,
+                        "is_fat_tailed": tail_metrics.is_fat_tailed,
+                        "risk_of_ruin": tail_metrics.risk_of_ruin,
+                    })
+                except Exception as e:
+                    logger.warning("tail_risk_calculation_failed", error=str(e))
+            else:
+                logger.debug("tail_risk_adjustment_disabled")
             
             # Generate additional warnings
             if calibrated.uncertainty > 0.3:

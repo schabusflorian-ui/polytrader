@@ -70,17 +70,42 @@ class KellyConfig:
     Higher alpha trusts strategy more, lower alpha trusts history more.
     """
     
-    uncertainty_shrinkage_factor: float = 0.5
+    uncertainty_shrinkage_factor: float = 0.0
     """Factor to adjust uncertainty-based shrinkage.
 
     Higher values = more conservative when uncertainty is high.
-    Reduced from 1.0 to 0.5 for paper trading.
+    Set to 0.0 for paper trading to DISABLE uncertainty adjustment.
     """
-    
-    drawdown_adjustment_enabled: bool = True
+
+    drawdown_adjustment_enabled: bool = False
     """Whether to adjust bet sizes based on current drawdown.
-    
-    When enabled, reduces position sizes during drawdowns.
+
+    DISABLED for paper trading - we want to see full position sizes.
+    Re-enable for live trading.
+    """
+
+    # === PAPER TRADING SIMPLIFICATION FLAGS ===
+    # These flags disable complex adjustment layers for paper trading
+    # to get closer to professional-style simple Kelly sizing.
+
+    enable_bayesian_shrinkage: bool = False
+    """Enable Bayesian edge shrinkage based on sample size.
+
+    DISABLED for paper trading - strategies need to prove themselves
+    without artificial handicapping. Re-enable for live trading.
+    """
+
+    enable_tail_risk_adjustment: bool = False
+    """Enable tail risk (fat tail / CVaR / ruin) Kelly adjustments.
+
+    DISABLED for paper trading - too aggressive reduction.
+    Re-enable for live trading after validating strategies.
+    """
+
+    enable_spread_penalty: bool = True
+    """Enable spread cost penalty on Kelly fraction.
+
+    ENABLED - spread costs are real and should be accounted for.
     """
     
     max_drawdown_threshold: float = 0.20

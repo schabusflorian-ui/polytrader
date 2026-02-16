@@ -69,7 +69,7 @@ class TestEnhancedEdgeCalculatorBasic:
     
     def test_initialization(self):
         """Test calculator initialization with defaults."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         assert calculator.min_edge_threshold == 0.02
         assert calculator.cost_model is not None
@@ -84,7 +84,7 @@ class TestEnhancedEdgeCalculatorBasic:
     
     def test_basic_edge_estimation(self):
         """Test basic edge estimation returns EdgeEstimate."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         context = create_edge_context()
         
         result = calculator.estimate_edge_with_uncertainty(
@@ -103,10 +103,11 @@ class TestEnhancedEdgeCalculatorBasic:
 
 class TestBayesianCalibration:
     """Tests for Bayesian calibration effects."""
-    
+
     def test_small_sample_shrinks_edge(self):
         """Test that small sample sizes shrink edge toward prior."""
-        calculator = EnhancedEdgeCalculator()
+        # Explicitly enable Bayesian shrinkage for this test
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         # No historical performance = small sample
         context = create_edge_context()
@@ -127,7 +128,8 @@ class TestBayesianCalibration:
     
     def test_large_sample_preserves_edge(self):
         """Test that large sample sizes preserve edge estimate."""
-        calculator = EnhancedEdgeCalculator()
+        # Explicitly enable Bayesian shrinkage for this test
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         # Create mock historical performance with large sample
         mock_perf = Mock()
@@ -151,7 +153,8 @@ class TestBayesianCalibration:
     
     def test_uncertainty_decreases_with_sample_size(self):
         """Test that uncertainty decreases as sample size increases."""
-        calculator = EnhancedEdgeCalculator()
+        # Explicitly enable Bayesian shrinkage for this test
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         # Small sample
         small_perf = Mock()
@@ -192,7 +195,7 @@ class TestCostAdjustment:
     
     def test_costs_reduce_edge(self):
         """Test that costs reduce the adjusted edge."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         context = create_edge_context()
         
         # Without order size (no cost calculation)
@@ -217,7 +220,7 @@ class TestCostAdjustment:
     
     def test_high_costs_trigger_warning(self):
         """Test that high costs relative to edge trigger warning."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         # Low liquidity = higher costs
         context = create_edge_context(liquidity_tier=LiquidityTier.LOW)
@@ -240,7 +243,7 @@ class TestRegimeAdjustment:
     
     def test_high_liquidity_no_adjustment(self):
         """Test high liquidity has no penalty."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         context = create_edge_context(liquidity_tier=LiquidityTier.HIGH)
         
         adjustment = calculator.adjust_for_regime(
@@ -254,7 +257,7 @@ class TestRegimeAdjustment:
     
     def test_low_liquidity_reduces_edge(self):
         """Test low liquidity reduces edge estimate."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         high_liq_context = create_edge_context(liquidity_tier=LiquidityTier.HIGH)
         low_liq_context = create_edge_context(liquidity_tier=LiquidityTier.LOW)
@@ -268,7 +271,7 @@ class TestRegimeAdjustment:
     
     def test_high_bot_activity_reduces_edge(self):
         """Test high bot activity reduces edge estimate."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         low_bot_context = create_edge_context(recent_bot_activity=0.1)
         high_bot_context = create_edge_context(recent_bot_activity=0.9)
@@ -282,7 +285,7 @@ class TestRegimeAdjustment:
     
     def test_high_volatility_reduces_edge(self):
         """Test high volatility reduces edge estimate."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         low_vol_context = create_edge_context(volatility=0.03)
         high_vol_context = create_edge_context(volatility=0.20)
@@ -296,7 +299,7 @@ class TestRegimeAdjustment:
     
     def test_closing_soon_reduces_edge(self):
         """Test that markets closing soon have reduced edge."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         long_context = create_edge_context(hours_to_close=168)  # 1 week
         short_context = create_edge_context(hours_to_close=0.5)  # 30 min
@@ -310,7 +313,7 @@ class TestRegimeAdjustment:
     
     def test_efficient_market_regime_reduces_edge(self):
         """Test efficient market regime reduces edge."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         normal_context = create_edge_context(market_regime=None)
         efficient_context = create_edge_context(market_regime="efficient")
@@ -328,7 +331,7 @@ class TestConfidenceIntervals:
     
     def test_confidence_interval_contains_mean(self):
         """Test that confidence interval contains the mean."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         context = create_edge_context()
         
         result = calculator.estimate_edge_with_uncertainty(
@@ -343,7 +346,7 @@ class TestConfidenceIntervals:
     
     def test_confidence_width_is_positive(self):
         """Test that confidence width is positive."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         context = create_edge_context()
         
         result = calculator.estimate_edge_with_uncertainty(
@@ -361,7 +364,7 @@ class TestConfidenceIntervals:
     
     def test_worse_conditions_widen_interval(self):
         """Test that worse conditions widen confidence interval."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         good_context = create_edge_context(
             liquidity_tier=LiquidityTier.HIGH,
@@ -398,7 +401,7 @@ class TestConfidenceScore:
     
     def test_confidence_score_range(self):
         """Test confidence score is in [0, 1]."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         context = create_edge_context()
         
         result = calculator.estimate_edge_with_uncertainty(
@@ -412,7 +415,7 @@ class TestConfidenceScore:
     
     def test_better_conditions_higher_confidence(self):
         """Test that better conditions yield higher confidence."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         # Good conditions
         good_perf = Mock()
@@ -452,7 +455,7 @@ class TestConfidenceScore:
     
     def test_low_confidence_triggers_warning(self):
         """Test that low confidence triggers a warning."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         # Very bad conditions
         bad_context = create_edge_context(
@@ -477,7 +480,7 @@ class TestHistoricalEdgeTracking:
     
     def test_record_realized_edge(self):
         """Test recording realized edge."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         calculator.record_realized_edge(
             strategy_name="test_strategy",
@@ -495,7 +498,7 @@ class TestHistoricalEdgeTracking:
     
     def test_multiple_realized_edges(self):
         """Test recording multiple realized edges."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         edges = [(0.10, 0.08), (0.12, 0.15), (0.08, 0.05)]
         
@@ -517,7 +520,7 @@ class TestHistoricalEdgeTracking:
     
     def test_regime_specific_tracking(self):
         """Test regime-specific edge tracking."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         # Record in different regimes
         calculator.record_realized_edge("test", 0.10, 0.08, "normal")
@@ -535,7 +538,7 @@ class TestHistoricalEdgeTracking:
     
     def test_efficiency_regime_metrics(self):
         """Test efficiency regime metrics extraction."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         # Record with efficiency regime keys
         calculator.record_realized_edge("test", 0.10, 0.08, "eff_inefficient")
@@ -553,7 +556,7 @@ class TestHistoricalEdgeTracking:
     
     def test_get_nonexistent_metrics(self):
         """Test getting metrics for nonexistent strategy."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         metrics = calculator.get_historical_metrics("nonexistent")
         
@@ -565,7 +568,7 @@ class TestEdgeEstimateWarnings:
     
     def test_very_small_sample_warning(self):
         """Test warning for very small sample size (<10)."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         small_perf = Mock()
         small_perf.total_trades = 5
@@ -585,7 +588,7 @@ class TestEdgeEstimateWarnings:
     
     def test_small_sample_warning(self):
         """Test warning for small sample size (10-50)."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         small_perf = Mock()
         small_perf.total_trades = 30
@@ -605,7 +608,7 @@ class TestEdgeEstimateWarnings:
     
     def test_regime_adjustment_warning(self):
         """Test warning when regime adjustment is applied."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         context = create_edge_context(
             liquidity_tier=LiquidityTier.LOW,
@@ -628,7 +631,7 @@ class TestEdgeEstimateFields:
     
     def test_all_fields_populated(self):
         """Test that all EdgeEstimate fields are populated."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         context = create_edge_context()
         
         result = calculator.estimate_edge_with_uncertainty(
@@ -654,7 +657,7 @@ class TestEdgeEstimateFields:
     
     def test_adjusted_edge_reflects_adjustments(self):
         """Test that adjusted edge reflects all adjustments."""
-        calculator = EnhancedEdgeCalculator()
+        calculator = EnhancedEdgeCalculator(enable_bayesian_shrinkage=True)
         
         # Create context with multiple adjustments
         context = create_edge_context(

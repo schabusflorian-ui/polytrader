@@ -22,11 +22,11 @@ from polytrader.core.types import OrderSide, SignalDirection
 
 @pytest.fixture
 def kelly_config():
-    """Standard Kelly configuration for testing."""
+    """Standard Kelly configuration for testing (paper trading settings)."""
     config = KellyConfig(
-        base_fraction=0.35,  # 35% Kelly
+        base_fraction=0.50,  # 50% Kelly (paper trading)
         max_bet_fraction=0.15,  # Max 15% per bet
-        max_total_exposure=0.20,  # Max 20% total
+        max_total_exposure=0.30,  # Max 30% total (paper trading)
         min_edge_threshold=0.01,  # Min 1% edge
         transaction_cost_rate=0.02,  # 2% transaction cost
     )
@@ -451,8 +451,8 @@ class TestKellyFractionalScaling:
     """Test fractional Kelly scaling."""
 
     def test_fractional_kelly_default_value(self, kelly_engine):
-        """Default fractional Kelly should be 35%."""
-        assert kelly_engine.config.base_fraction == 0.35
+        """Default fractional Kelly should be 50% (paper trading)."""
+        assert kelly_engine.config.base_fraction == 0.50
 
     def test_fractional_kelly_reduces_variance(
         self, kelly_engine, sample_signal, sample_market
