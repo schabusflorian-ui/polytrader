@@ -357,6 +357,18 @@ async def reconciliation_monitor_loop(check_interval: int = 300) -> None:
     Args:
         check_interval: Seconds between checks (default: 300 = 5 minutes).
     """
+    from polytrader.core.config import get_settings
+
+    settings = get_settings()
+
+    # Skip reconciliation in paper trading mode - no real positions to reconcile
+    if settings.paper_trading:
+        logger.info(
+            "reconciliation_skipped_paper_trading",
+            message="Position reconciliation disabled in paper trading mode",
+        )
+        return
+
     service = get_reconciliation_service()
     kill_switch = get_kill_switch()
 
