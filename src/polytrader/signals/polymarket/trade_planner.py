@@ -1381,10 +1381,12 @@ class TradePlanner:
                 timings["order_creation"] += time.time() - t0
 
             except Exception as e:
+                import traceback
                 logger.warning(
                     "market_processing_failed",
                     market_id=market.id,
                     error=str(e),
+                    traceback=traceback.format_exc(),
                 )
                 continue
         
