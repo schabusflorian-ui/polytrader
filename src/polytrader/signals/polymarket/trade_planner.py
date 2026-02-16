@@ -1347,6 +1347,7 @@ class TradePlanner:
                         entry_price = float(outcome.price) if outcome and outcome.price else 0.5
 
                     # Pass representative strategy result so integrated evaluation (value-bet + Kelly) is used
+                    from polytrader.signals.polymarket.signal_to_order import get_representative_strategy_result
                     representative_result = get_representative_strategy_result(
                         aggregated_signal, results
                     )
