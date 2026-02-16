@@ -177,3 +177,60 @@ class BacktestResultTradeModel(Base):
         Index("idx_backtest_trades_market", "market_id"),
         Index("idx_backtest_trades_pnl", "pnl"),
     )
+
+
+class StrategyRejectionModel(Base):
+    """SQLAlchemy model for tracking strategy rejections (false negative analysis).
+
+    Records markets that were rejected by strategies for later analysis
+    to identify false negatives (markets that were rejected but would have
+    been profitable trades).
+    """
+
+    __tablename__ = "strategy_rejections"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+
+    # Market identification
+    market_id = Column(String(255), nullable=False, index=True)
+    outcome_id = Column(String(255), nullable=True)
+
+    # Strategy that rejected
+    strategy_name = Column(String(255), nullable=False, index=True)
+
+    # Rejection details
+    rejection_reason = Column(String(100), nullable=False)
+    rejection_timestamp = Column(DateTime(timezone=True), nullable=False)
+
+    # Context at rejection time
+    signal_confidence = Column(Numeric(5, 4), nullable=True)
+    edge_estimate = Column(Numeric(8, 4), nullable=True)
+    market_category = Column(String(100), nullable=True, index=True)
+    market_regime = Column(String(50), nullable=True, index=True)
+    price_at_rejection = Column(Numeric(10, 6), nullable=True)
+
+    # Resolution data (filled in after market resolves)
+    resolution_price = Column(Numeric(10, 6), nullable=True)
+    resolution_timestamp = Column(DateTime(timezone=True), nullable=True)
+    hypothetical_pnl = Column(Numeric(20, 6), nullable=True)
+    hypothetical_direction = Column(String(10), nullable=True)  # LONG or SHORT
+
+    # Analysis result
+    was_false_negative = Column(Boolean, default=False, index=True)
+
+    # Research run tracking
+    research_run_id = Column(UUID(as_uuid=True), nullable=True, index=True)
+
+    # Metadata
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Indexes for efficient querying
+    __table_args__ = (
+        Index("idx_rejections_strategy_category", "strategy_name", "market_category"),
+        Index("idx_rejections_strategy_regime", "strategy_name", "market_regime"),
+        Index("idx_rejections_reason", "rejection_reason"),
+        Index("idx_rejections_fn", "was_false_negative", "strategy_name"),
+        Index("idx_rejections_market_strategy", "market_id", "strategy_name"),
+        Index("idx_rejections_timestamp", "rejection_timestamp"),
+    )

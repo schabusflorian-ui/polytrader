@@ -174,6 +174,24 @@ from polytrader.backtest.alpha_decomposition import (
     FactorBeta,
 )
 
+# False negative tracking for strategy research
+from polytrader.backtest.false_negative_tracker import (
+    FalseNegativeTracker,
+    FalseNegativeAnalysis,
+    RejectionRecord,
+)
+
+# Strategy research pipeline
+from polytrader.backtest.research_runner import (
+    StrategyResearchRunner,
+    StrategyResearchResult,
+    ResearchConfig,
+    CategoryConfig,
+    RegimeConfig,
+    export_research_config,
+    export_research_summary,
+)
+
 __all__ = [
     "BacktestEngine",
     "BacktestConfig",
@@ -328,4 +346,16 @@ __all__ = [
     "CampaignConfig",
     "CampaignReport",
     "StageResult",
+    # False negative tracking
+    "FalseNegativeTracker",
+    "FalseNegativeAnalysis",
+    "RejectionRecord",
+    # Strategy research pipeline
+    "StrategyResearchRunner",
+    "StrategyResearchResult",
+    "ResearchConfig",
+    "CategoryConfig",
+    "RegimeConfig",
+    "export_research_config",
+    "export_research_summary",
 ]

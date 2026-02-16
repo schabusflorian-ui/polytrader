@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""
+Railway-Optimized Strategy Research Pipeline.
+
+Runs strategy research with memory constraints suitable for Railway's 8GB limit.
+Uses chunked processing, periodic GC, and checkpointing.
+
+Configuration via environment variables:
+    RESEARCH_STRATEGIES: Comma-separated strategy names, agent tag (e.g., "agent08"),
+                         or "all" for all strategies. Default: all
+    RESEARCH_START_DATE: Start date (YYYY-MM-DD). Default: 2023-01-01
+    RESEARCH_END_DATE: End date (YYYY-MM-DD). Default: 2025-12-31
+    RESEARCH_OOS_START: OOS start date (overrides ratio). Optional.
+    RESEARCH_CAPITAL: Initial capital. Default: 10000
+    RESEARCH_MAX_STRATEGIES_PER_BATCH: Max strategies per batch. Default: 5
+    RESEARCH_CHECKPOINT_INTERVAL_MIN: Checkpoint interval in minutes. Default: 30
+    RESEARCH_OUTPUT_DIR: Output directory. Default: /app/reports/research
+
+Example Railway deployment:
+    railway variables set RESEARCH_STRATEGIES=agent08
+    railway up --service research
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
+
+import gc
+import json
+import os
+import psutil
+import signal
+import time
+from collections import defaultdict
+from datetime import datetime
+from decimal import Decimal
+from typing import Optional
+
+from polytrader.backtest.research_runner import (
+    ResearchConfig,
+    StrategyResearchResult,
+    StrategyResearchRunner,
+    export_research_config,
+    export_research_summary,
+)
+from polytrader.core.logging import get_logger, setup_logging
+from polytrader.data.storage import get_database
+from polytrader.signals.polymarket.strategies.auto_register import get_default_registry
+
+setup_logging()
+logger = get_logger(__name__)
+
+
+# =============================================================================
+# Configuration from Environment
+# =============================================================================
+
+
+class RailwayConfig:
+    """Configuration loaded from environment variables."""
+
+    def __init__(self):
+        self.strategies_spec = os.environ.get("RESEARCH_STRATEGIES", "all")
+        self.start_date = os.environ.get("RESEARCH_START_DATE", "2023-01-01")
+        self.end_date = os.environ.get("RESEARCH_END_DATE", "2025-12-31")
+        self.oos_start_date = os.environ.get("RESEARCH_OOS_START")
+        self.capital = float(os.environ.get("RESEARCH_CAPITAL", "10000"))
+        self.max_strategies_per_batch = int(
+            os.environ.get("RESEARCH_MAX_STRATEGIES_PER_BATCH", "5")
+        )
+        self.checkpoint_interval_min = int(
+            os.environ.get("RESEARCH_CHECKPOINT_INTERVAL_MIN", "30")
+        )
+        self.output_dir = Path(
+            os.environ.get("RESEARCH_OUTPUT_DIR", "/app/reports/research")
+        )
+
+        # Memory thresholds (for 8GB Railway instance)
+        self.memory_warning_mb = 6000  # Warn at 6GB
+        self.memory_critical_mb = 7000  # Force GC at 7GB
+        self.gc_interval_strategies = 3  # GC every N strategies
+
+    def log_config(self):
+        """Log configuration."""
+        logger.info(
+            "railway_research_config",
+            strategies_spec=self.strategies_spec,
+            start_date=self.start_date,
+            end_date=self.end_date,
+            capital=self.capital,
+            max_strategies_per_batch=self.max_strategies_per_batch,
+            output_dir=str(self.output_dir),
+        )
+
+
+# =============================================================================
+# Memory Management
+# =============================================================================
+
+
+def get_memory_usage_mb() -> float:
+    """Get current process memory usage in MB."""
+    process = psutil.Process()
+    return process.memory_info().rss / (1024 * 1024)
+
+
+def check_memory(config: RailwayConfig) -> bool:
+    """Check memory usage and trigger GC if needed.
+
+    Returns:
+        True if memory is OK, False if critically high.
+    """
+    mem_mb = get_memory_usage_mb()
+
+    if mem_mb > config.memory_critical_mb:
+        logger.warning(
+            "memory_critical",
+            memory_mb=round(mem_mb, 1),
+            threshold_mb=config.memory_critical_mb,
+        )
+        gc.collect()
+        time.sleep(1)
+        mem_mb = get_memory_usage_mb()
+        logger.info("memory_after_gc", memory_mb=round(mem_mb, 1))
+        return mem_mb < config.memory_critical_mb
+
+    elif mem_mb > config.memory_warning_mb:
+        logger.warning(
+            "memory_warning",
+            memory_mb=round(mem_mb, 1),
+            threshold_mb=config.memory_warning_mb,
+        )
+        gc.collect()
+
+    return True
+
+
+# =============================================================================
+# Checkpointing
+# =============================================================================
+
+
+class Checkpoint:
+    """Manages research progress checkpointing."""
+
+    def __init__(self, checkpoint_path: Path):
+        self.path = checkpoint_path
+        self.completed_strategies: set[str] = set()
+        self.results: list[dict] = []
+        self.last_save = datetime.utcnow()
+        self._load()
+
+    def _load(self):
+        """Load checkpoint from disk."""
+        if self.path.exists():
+            try:
+                with open(self.path) as f:
+                    data = json.load(f)
+                    self.completed_strategies = set(data.get("completed", []))
+                    self.results = data.get("results", [])
+                    logger.info(
+                        "checkpoint_loaded",
+                        completed_count=len(self.completed_strategies),
+                    )
+            except Exception as e:
+                logger.warning("checkpoint_load_failed", error=str(e))
+
+    def save(self, force: bool = False):
+        """Save checkpoint to disk."""
+        if not force:
+            # Only save periodically
+            elapsed = (datetime.utcnow() - self.last_save).seconds / 60
+            if elapsed < 5:  # Save at most every 5 minutes
+                return
+
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "completed": list(self.completed_strategies),
+            "results": self.results,
+            "last_updated": datetime.utcnow().isoformat(),
+        }
+        with open(self.path, "w") as f:
+            json.dump(data, f, indent=2)
+        self.last_save = datetime.utcnow()
+        logger.info("checkpoint_saved", completed_count=len(self.completed_strategies))
+
+    def mark_completed(self, strategy_name: str, result_summary: dict):
+        """Mark a strategy as completed."""
+        self.completed_strategies.add(strategy_name)
+        self.results.append(result_summary)
+        self.save()
+
+    def is_completed(self, strategy_name: str) -> bool:
+        """Check if strategy research is already completed."""
+        return strategy_name in self.completed_strategies
+
+
+# =============================================================================
+# Strategy Resolution
+# =============================================================================
+
+
+def resolve_strategies(spec: str) -> list[str]:
+    """Resolve strategy specification to list of strategy names.
+
+    Args:
+        spec: "all", agent tag (e.g., "agent08"), or comma-separated names.
+
+    Returns:
+        List of strategy names.
+    """
+    registry = get_default_registry()
+    all_strategies = registry.get_all_strategies()
+
+    if spec.lower() == "all":
+        return [meta.name for meta in all_strategies]
+
+    # Check if it's an agent tag
+    if spec.startswith("agent"):
+        strategies = [
+            meta.name
+            for meta in all_strategies
+            if spec in (meta.tags or [])
+        ]
+        if strategies:
+            return strategies
+
+    # Treat as comma-separated list
+    return [s.strip() for s in spec.split(",") if s.strip()]
+
+
+# =============================================================================
+# Main Research Loop
+# =============================================================================
+
+
+def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
+    """Run research with Railway-specific optimizations."""
+    config.log_config()
+
+    # Initialize
+    db = get_database()
+    config.output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Resolve strategies
+    strategy_names = resolve_strategies(config.strategies_spec)
+    logger.info("strategies_resolved", count=len(strategy_names))
+
+    if not strategy_names:
+        logger.error("no_strategies_found", spec=config.strategies_spec)
+        return []
+
+    # Initialize checkpoint
+    checkpoint = Checkpoint(config.output_dir / ".checkpoint.json")
+
+    # Filter out already completed strategies
+    remaining = [s for s in strategy_names if not checkpoint.is_completed(s)]
+    logger.info(
+        "checkpoint_status",
+        total=len(strategy_names),
+        completed=len(checkpoint.completed_strategies),
+        remaining=len(remaining),
+    )
+
+    # Parse dates
+    start_date = datetime.strptime(config.start_date, "%Y-%m-%d")
+    end_date = datetime.strptime(config.end_date, "%Y-%m-%d")
+    initial_capital = Decimal(str(config.capital))
+
+    # Research configuration (memory-optimized)
+    research_config = ResearchConfig(
+        train_ratio=0.60,
+        purge_ratio=0.05,
+        validation_ratio=0.15,
+        oos_ratio=0.20,
+        outer_folds=3,
+        inner_folds=2,
+        purge_days=7,
+        wf_train_days=90,
+        wf_test_days=30,
+        wf_step_days=30,
+        gc_interval_markets=100,
+        max_markets_per_chunk=200,
+    )
+
+    runner = StrategyResearchRunner(database=db, config=research_config)
+
+    results: list[StrategyResearchResult] = []
+    start_time = time.time()
+
+    print(f"\n{'=' * 80}")
+    print("RAILWAY STRATEGY RESEARCH PIPELINE")
+    print(f"{'=' * 80}")
+    print(f"\nPeriod: {start_date.date()} to {end_date.date()}")
+    print(f"Strategies: {len(remaining)} remaining of {len(strategy_names)} total")
+    print(f"Capital: ${initial_capital:,}")
+    print(f"Output: {config.output_dir}")
+    print(f"Memory Limit: {config.memory_critical_mb}MB")
+
+    for i, strategy_name in enumerate(remaining, 1):
+        print(f"\n[{i}/{len(remaining)}] Researching: {strategy_name}")
+        print("-" * 60)
+
+        # Memory check before each strategy
+        if not check_memory(config):
+            logger.error(
+                "memory_exceeded",
+                strategy=strategy_name,
+                memory_mb=round(get_memory_usage_mb(), 1),
+            )
+            print(f"  SKIPPED: Memory limit exceeded")
+            continue
+
+        try:
+            result = runner.run_strategy_research(
+                strategy_name=strategy_name,
+                start_date=start_date,
+                end_date=end_date,
+                initial_capital=initial_capital,
+            )
+
+            results.append(result)
+
+            # Print summary
+            status = "PASSED" if result.passed_validation else "FAILED"
+            print(f"\n  Status: {status}")
+            print(f"  OOS Sharpe: {result.oos_sharpe:.3f}")
+            print(f"  Overfitting: {result.overfitting_score:.3f}")
+            print(f"  Confidence: {result.confidence_level}")
+
+            # Export config
+            config_path = export_research_config(
+                result, config.output_dir / "strategy_configs"
+            )
+            print(f"  Config: {config_path}")
+
+            # Update checkpoint
+            checkpoint.mark_completed(
+                strategy_name,
+                {
+                    "name": strategy_name,
+                    "oos_sharpe": result.oos_sharpe,
+                    "passed": result.passed_validation,
+                },
+            )
+
+        except Exception as e:
+            logger.error(
+                "strategy_research_failed",
+                strategy_name=strategy_name,
+                error=str(e),
+            )
+            print(f"\n  ERROR: {e}")
+
+            # Still mark as completed to avoid infinite retry
+            checkpoint.mark_completed(
+                strategy_name,
+                {
+                    "name": strategy_name,
+                    "error": str(e),
+                    "passed": False,
+                },
+            )
+
+        # Periodic GC
+        if i % config.gc_interval_strategies == 0:
+            gc.collect()
+            mem_mb = get_memory_usage_mb()
+            print(f"\n  Memory: {mem_mb:.0f}MB")
+
+        # Checkpoint save
+        checkpoint.save()
+
+    # Final save
+    checkpoint.save(force=True)
+
+    # Export summary
+    summary_path = config.output_dir / "research_summary.json"
+    export_research_summary(results, summary_path)
+
+    # Print final summary
+    elapsed = time.time() - start_time
+    print(f"\n{'=' * 80}")
+    print("RESEARCH COMPLETE")
+    print(f"{'=' * 80}")
+
+    passed = [r for r in results if r.passed_validation]
+    deployable = [r for r in results if r.is_deployable]
+
+    print(f"\nTotal Researched: {len(results)}")
+    print(f"Passed Validation: {len(passed)}")
+    print(f"Deployable: {len(deployable)}")
+    print(f"Elapsed Time: {elapsed / 60:.1f} minutes")
+    print(f"Final Memory: {get_memory_usage_mb():.0f}MB")
+
+    if deployable:
+        print(f"\nDEPLOYABLE STRATEGIES:")
+        for r in sorted(deployable, key=lambda x: x.oos_sharpe, reverse=True)[:10]:
+            print(f"  {r.strategy_name:<40} Sharpe: {r.oos_sharpe:.3f}")
+
+    print(f"\nSummary: {summary_path}")
+    print(f"{'=' * 80}\n")
+
+    return results
+
+
+# =============================================================================
+# Signal Handlers
+# =============================================================================
+
+
+def handle_shutdown(signum, frame):
+    """Handle graceful shutdown."""
+    logger.info("shutdown_signal_received", signal=signum)
+    print("\nShutdown signal received. Saving checkpoint...")
+    # Checkpoint is saved periodically, so just exit
+    sys.exit(0)
+
+
+# =============================================================================
+# Entry Point
+# =============================================================================
+
+
+def main():
+    # Register signal handlers for graceful shutdown
+    signal.signal(signal.SIGTERM, handle_shutdown)
+    signal.signal(signal.SIGINT, handle_shutdown)
+
+    config = RailwayConfig()
+
+    logger.info(
+        "railway_research_started",
+        memory_mb=round(get_memory_usage_mb(), 1),
+    )
+
+    try:
+        run_railway_research(config)
+    except Exception as e:
+        logger.error("railway_research_failed", error=str(e))
+        raise
+
+
+if __name__ == "__main__":
+    main()

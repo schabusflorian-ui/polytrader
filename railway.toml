@@ -133,3 +133,48 @@ restartPolicyType = "NEVER"
 startCommand = "bash scripts/backup/scheduled_backup.sh weekly"
 cronSchedule = "0 3 * * 0"
 
+
+# ============================================================================
+# RESEARCH SERVICE - Strategy Research & Optimization Pipeline
+# ============================================================================
+# Runs comprehensive per-strategy research with:
+#   - Nested cross-validation for parameter optimization
+#   - Walk-forward analysis for overfitting detection
+#   - Out-of-sample validation with false negative tracking
+#   - Category/regime-specific analysis
+#   - Paper trading config generation
+#
+# Configure via environment variables in Railway dashboard:
+#   RESEARCH_STRATEGIES: "all", agent tag (e.g., "agent08"), or comma-separated names
+#   RESEARCH_START_DATE: Start date (YYYY-MM-DD). Default: 2023-01-01
+#   RESEARCH_END_DATE: End date (YYYY-MM-DD). Default: 2025-12-31
+#   RESEARCH_CAPITAL: Initial capital. Default: 10000
+#
+# Examples:
+#   RESEARCH_STRATEGIES=agent08           -> Research all Agent 08 strategies
+#   RESEARCH_STRATEGIES=all               -> Research all 43 strategies
+#   RESEARCH_STRATEGIES=whale_following_enhanced -> Research single strategy
+#
+# To trigger: Redeploy the service in Railway dashboard
+# Output: reports/research/strategy_configs/*.yaml (paper trading ready)
+
+[[services]]
+name = "research"
+source = "."
+
+[services.build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "NEVER"  # Research should complete, not restart
+startCommand = "python scripts/research/run_research_railway.py"
+# No healthcheck - this is a batch job
+healthcheckPath = ""
+healthcheckTimeout = 300
+
+[services.resources]
+memory = 8192  # 8GB RAM (Pro plan required)
+cpu = 4        # 4 vCPUs
+
