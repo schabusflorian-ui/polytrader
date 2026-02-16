@@ -9,12 +9,15 @@ Expected impact: +40% alpha by betting bigger on high-quality signals.
 """
 
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 from dataclasses import dataclass
 import numpy as np
 
 from polytrader.core.logging import get_logger
 from polytrader.analytics.factors.whale_quality_scorer import WhaleQualityMetrics
+
+if TYPE_CHECKING:
+    from polytrader.backtest.capacity_analyzer import CapacityAnalyzer, CapacityMetrics
 
 logger = get_logger(__name__)
 
@@ -22,23 +25,27 @@ logger = get_logger(__name__)
 @dataclass
 class PositionSizeCalculation:
     """Result of position size calculation."""
-    
+
     recommended_size: Decimal  # Final position size (% of capital)
     kelly_size: Decimal        # Raw Kelly calculation
     quality_adjusted: Decimal  # After whale quality adjustment
     liquidity_adjusted: Decimal # After liquidity adjustment
     heat_adjusted: Decimal     # After portfolio heat limit
-    
+
     # Factors used
     edge: float               # Estimated edge (0-1)
     win_rate: float          # Estimated win rate (0-1)
     whale_quality: float     # Whale quality score (0-1)
     liquidity_factor: float  # Liquidity adjustment (0-1)
     portfolio_heat: float    # Current portfolio heat (0-1)
-    
+
     # Metadata
     reasoning: str           # Explanation of sizing decision
     warnings: list[str]      # Any warnings or constraints applied
+
+    # Capacity constraints (Project 1.2) - defaults must be last
+    capacity_constrained: bool = False  # Was size reduced by capacity?
+    capacity_factor: float = 1.0  # Capacity adjustment factor (0-1)
 
 
 class AdaptivePositionSizer:
@@ -78,11 +85,12 @@ class AdaptivePositionSizer:
         max_size: Decimal = Decimal("0.10"),      # 10% maximum
         fractional_kelly: float = 0.25,           # 25% of Kelly (conservative)
         max_portfolio_heat: float = 0.25,         # 25% max total exposure
-        liquidity_threshold: Decimal = Decimal("10000")  # Min market liquidity
+        liquidity_threshold: Decimal = Decimal("10000"),  # Min market liquidity
+        capacity_analyzer: Optional["CapacityAnalyzer"] = None,  # Project 1.2
     ):
         """
         Initialize position sizer.
-        
+
         Args:
             base_size: Base position size (as fraction of capital)
             min_size: Minimum position size
@@ -90,6 +98,7 @@ class AdaptivePositionSizer:
             fractional_kelly: Fraction of Kelly to use (0.25 = quarter Kelly)
             max_portfolio_heat: Maximum portfolio heat (correlation-adjusted exposure)
             liquidity_threshold: Minimum market liquidity for full size
+            capacity_analyzer: Optional capacity analyzer for market impact limits
         """
         self.base_size = base_size
         self.min_size = min_size
@@ -97,7 +106,156 @@ class AdaptivePositionSizer:
         self.fractional_kelly = fractional_kelly
         self.max_portfolio_heat = max_portfolio_heat
         self.liquidity_threshold = liquidity_threshold
-    
+
+        # Project 1.2: Capacity constraints
+        self.capacity_analyzer = capacity_analyzer
+        self._market_capacity_cache: dict[str, float] = {}  # market_id -> max_trade_size
+        self._daily_capital_used: Decimal = Decimal("0")
+        self._daily_capital_limit: Optional[Decimal] = None
+
+    # =========================================================================
+    # PROJECT 1.2: Capacity Constraint Methods
+    # =========================================================================
+
+    def set_capacity_limits(
+        self,
+        market_liquidity: dict[str, float],
+        daily_capital_limit: Optional[float] = None,
+    ) -> None:
+        """
+        Set capacity limits from capacity analyzer.
+
+        Should be called at the start of each trading day to update limits.
+
+        Args:
+            market_liquidity: Market ID -> liquidity map
+            daily_capital_limit: Optional daily capital limit (if None, computed)
+        """
+        if not self.capacity_analyzer:
+            logger.debug("capacity_analyzer_not_configured")
+            return
+
+        # Calculate impact curve for optimal trade sizes
+        impact_curve = self.capacity_analyzer.calculate_impact_curve(market_liquidity)
+
+        # Use optimal size from impact curve as base market limit
+        self._market_capacity_cache = {
+            market_id: min(impact_curve.optimal_size, liquidity * 0.1)  # Max 10% of market
+            for market_id, liquidity in market_liquidity.items()
+        }
+
+        # Set daily capital limit
+        if daily_capital_limit:
+            self._daily_capital_limit = Decimal(str(daily_capital_limit))
+        else:
+            # Estimate from capacity analyzer
+            capacity = self.capacity_analyzer.estimate_capacity(
+                trades=[],  # No historical trades
+                market_liquidity=market_liquidity,
+            )
+            self._daily_capital_limit = Decimal(str(capacity.optimal_capital_usd))
+
+        logger.info(
+            "capacity_limits_set",
+            daily_limit=float(self._daily_capital_limit) if self._daily_capital_limit else None,
+            markets_with_limits=len(self._market_capacity_cache),
+            optimal_trade_size=impact_curve.optimal_size,
+        )
+
+    def get_market_capacity_limit(
+        self,
+        market_id: str,
+        market_liquidity: Decimal,
+    ) -> Decimal:
+        """
+        Get the maximum trade size for a specific market.
+
+        Args:
+            market_id: Market ID
+            market_liquidity: Current market liquidity
+
+        Returns:
+            Maximum trade size in USD
+        """
+        # Check cache first
+        if market_id in self._market_capacity_cache:
+            return Decimal(str(self._market_capacity_cache[market_id]))
+
+        # If no capacity analyzer, use simple rule: max 10% of liquidity
+        if not self.capacity_analyzer:
+            return market_liquidity * Decimal("0.10")
+
+        # Calculate based on impact model: target 1% impact
+        # impact = 0.1 * sqrt(size / liquidity)
+        # 0.01 = 0.1 * sqrt(size / liquidity)
+        # sqrt(size / liquidity) = 0.1
+        # size = liquidity * 0.01
+        max_size = float(market_liquidity) * 0.01  # 1% impact target
+
+        return Decimal(str(max_size))
+
+    def calculate_capacity_factor(
+        self,
+        proposed_size_usd: Decimal,
+        market_id: str,
+        market_liquidity: Decimal,
+    ) -> tuple[float, bool, str]:
+        """
+        Calculate capacity adjustment factor for a proposed trade.
+
+        Args:
+            proposed_size_usd: Proposed trade size in USD
+            market_id: Market ID
+            market_liquidity: Market liquidity
+
+        Returns:
+            Tuple of (factor, was_constrained, reason)
+        """
+        # Check market-level capacity
+        market_limit = self.get_market_capacity_limit(market_id, market_liquidity)
+
+        if proposed_size_usd > market_limit and market_limit > 0:
+            factor = float(market_limit / proposed_size_usd)
+            return (
+                factor,
+                True,
+                f"Market capacity limit: ${float(market_limit):,.0f}",
+            )
+
+        # Check daily capital limit
+        if self._daily_capital_limit:
+            remaining_daily = self._daily_capital_limit - self._daily_capital_used
+            if proposed_size_usd > remaining_daily and remaining_daily > 0:
+                factor = float(remaining_daily / proposed_size_usd)
+                return (
+                    factor,
+                    True,
+                    f"Daily capital limit: ${float(remaining_daily):,.0f} remaining",
+                )
+            elif remaining_daily <= 0:
+                return (0.0, True, "Daily capital limit exhausted")
+
+        return (1.0, False, "")
+
+    def record_trade_capital(self, trade_size_usd: Decimal) -> None:
+        """Record capital used for daily tracking."""
+        self._daily_capital_used += trade_size_usd
+        logger.debug(
+            "trade_capital_recorded",
+            trade_size=float(trade_size_usd),
+            daily_total=float(self._daily_capital_used),
+            daily_limit=float(self._daily_capital_limit) if self._daily_capital_limit else None,
+        )
+
+    def reset_daily_capital(self) -> None:
+        """Reset daily capital tracking (call at start of each day)."""
+        self._daily_capital_used = Decimal("0")
+        logger.info("daily_capital_reset")
+
+    # =========================================================================
+    # CORE POSITION SIZING
+    # =========================================================================
+
     def calculate_position_size(
         self,
         signal_strength: float,
@@ -105,11 +263,12 @@ class AdaptivePositionSizer:
         market_liquidity: Decimal,
         current_portfolio_value: Decimal,
         current_exposure: float = 0.0,
-        market_correlation: float = 0.0
+        market_correlation: float = 0.0,
+        market_id: Optional[str] = None,  # Project 1.2: For capacity constraints
     ) -> PositionSizeCalculation:
         """
         Calculate optimal position size for a signal.
-        
+
         Args:
             signal_strength: Signal confidence (0-1, where 0.65 = 65% likely to win)
             whale_quality: Whale quality metrics
@@ -117,7 +276,8 @@ class AdaptivePositionSizer:
             current_portfolio_value: Total portfolio value ($)
             current_exposure: Current portfolio exposure (0-1)
             market_correlation: Correlation with existing positions (-1 to 1)
-            
+            market_id: Optional market ID for capacity constraints
+
         Returns:
             PositionSizeCalculation with all details
         """
@@ -175,9 +335,33 @@ class AdaptivePositionSizer:
             warnings.append(
                 f"Reduced size due to portfolio heat (current={effective_exposure:.2%})"
             )
-        
-        # Step 5: Apply min/max bounds
-        final_size = max(self.min_size, min(self.max_size, heat_adjusted))
+
+        # Step 5: Apply capacity constraints (Project 1.2)
+        capacity_factor = 1.0
+        capacity_constrained = False
+
+        if market_id and self.capacity_analyzer:
+            # Convert to USD for capacity check
+            proposed_size_usd = heat_adjusted * current_portfolio_value
+
+            capacity_factor, capacity_constrained, capacity_reason = self.calculate_capacity_factor(
+                proposed_size_usd, market_id, market_liquidity
+            )
+
+            if capacity_constrained:
+                warnings.append(f"Capacity constraint: {capacity_reason}")
+                logger.info(
+                    "position_size_capacity_constrained",
+                    market_id=market_id,
+                    proposed_size=float(proposed_size_usd),
+                    capacity_factor=capacity_factor,
+                    reason=capacity_reason,
+                )
+
+        capacity_adjusted = heat_adjusted * Decimal(str(capacity_factor))
+
+        # Step 6: Apply min/max bounds
+        final_size = max(self.min_size, min(self.max_size, capacity_adjusted))
         
         if final_size == self.min_size:
             warnings.append(f"At minimum position size ({self.min_size:.2%})")
@@ -187,9 +371,10 @@ class AdaptivePositionSizer:
         # Generate reasoning
         reasoning = self._generate_reasoning(
             kelly_size, quality_multiplier, liquidity_factor,
-            heat_factor, final_size, whale_quality
+            heat_factor, final_size, whale_quality,
+            capacity_factor=capacity_factor,  # Project 1.2
         )
-        
+
         return PositionSizeCalculation(
             recommended_size=final_size,
             kelly_size=kelly_size,
@@ -201,6 +386,8 @@ class AdaptivePositionSizer:
             whale_quality=whale_quality.overall_quality_score,
             liquidity_factor=liquidity_factor,
             portfolio_heat=effective_exposure,
+            capacity_constrained=capacity_constrained,  # Project 1.2
+            capacity_factor=capacity_factor,  # Project 1.2
             reasoning=reasoning,
             warnings=warnings
         )
@@ -320,22 +507,26 @@ class AdaptivePositionSizer:
         liquidity_factor: float,
         heat_factor: float,
         final_size: Decimal,
-        whale_quality: WhaleQualityMetrics
+        whale_quality: WhaleQualityMetrics,
+        capacity_factor: float = 1.0,  # Project 1.2
     ) -> str:
         """Generate human-readable reasoning for position size."""
         parts = []
-        
+
         parts.append(f"Kelly size: {kelly_size:.2%}")
         parts.append(f"Whale quality: {whale_quality.tier} ({whale_quality.overall_quality_score:.2f}) → {quality_multiplier:.2f}x")
-        
+
         if liquidity_factor < 1.0:
             parts.append(f"Liquidity constraint → {liquidity_factor:.2f}x")
-        
+
         if heat_factor < 1.0:
             parts.append(f"Portfolio heat limit → {heat_factor:.2f}x")
-        
+
+        if capacity_factor < 1.0:
+            parts.append(f"Capacity constraint → {capacity_factor:.2f}x")
+
         parts.append(f"Final: {final_size:.2%}")
-        
+
         return " | ".join(parts)
     
     def _create_zero_size_result(
