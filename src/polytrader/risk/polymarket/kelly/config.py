@@ -132,13 +132,16 @@ class KellyConfig:
     For performance, limit to top N bets by edge when portfolio is large.
     """
     
-    transaction_cost_rate: float = 0.02
-    """Transaction cost rate (2% default for Polymarket).
-    
+    transaction_cost_rate: float = 0.005
+    """Transaction cost rate (0.5% for paper trading).
+
     Trading fees that reduce the effective edge. Kelly formula should be
     adjusted: f* = (p * b - q - c) / b where c is transaction cost.
-    
-    For Polymarket, typical fees are 2-3% on some markets.
+
+    Lowered from 2% to 0.5% for paper trading. Polymarket fees are:
+    - Maker: 0% on most markets
+    - Taker: 0-0.5% depending on market
+    - For live trading, re-evaluate based on actual execution costs.
     """
     
     def validate(self) -> None:
