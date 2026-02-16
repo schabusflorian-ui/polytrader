@@ -68,7 +68,39 @@ class EnhancedEdgeCalculator:
         
         # Historical edge tracking (for calibration)
         self._historical_edges: dict[str, HistoricalEdgeMetrics] = {}
-    
+
+    def calculate_edge(
+        self,
+        strategy_probability: float,
+        market_price: Decimal,
+        direction,  # SignalDirection
+        min_edge_threshold: Optional[float] = None,
+    ):
+        """Calculate edge using base calculator (backward compatibility).
+
+        Delegates to the underlying EdgeCalculator for basic edge calculation.
+        For uncertainty-aware edge estimation, use estimate_edge_with_uncertainty().
+        """
+        return self.base_calculator.calculate_edge(
+            strategy_probability=strategy_probability,
+            market_price=market_price,
+            direction=direction,
+            min_edge_threshold=min_edge_threshold,
+        )
+
+    def calculate_binary_kelly_fraction(
+        self,
+        strategy_probability: float,
+        market_price: Decimal,
+        transaction_cost_rate: float = 0.0,
+    ) -> float:
+        """Calculate Kelly fraction using base calculator (backward compatibility)."""
+        return self.base_calculator.calculate_binary_kelly_fraction(
+            strategy_probability=strategy_probability,
+            market_price=market_price,
+            transaction_cost_rate=transaction_cost_rate,
+        )
+
     def estimate_edge_with_uncertainty(
         self,
         strategy_name: str,
