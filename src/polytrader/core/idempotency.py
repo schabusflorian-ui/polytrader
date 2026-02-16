@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Optional, TypeVar, Union
 
+from sqlalchemy import text
+
 from polytrader.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -200,9 +202,9 @@ class DatabaseIdempotencyStore:
         try:
             with self.database.session() as session:
                 result = session.execute(
-                    """SELECT key, request_hash, result, status, created_at, expires_at
+                    text("""SELECT key, request_hash, result, status, created_at, expires_at
                        FROM idempotency_keys
-                       WHERE key = :key AND expires_at > NOW()""",
+                       WHERE key = :key AND expires_at > NOW()"""),
                     {"key": key}
                 ).fetchone()
 
@@ -251,14 +253,14 @@ class DatabaseIdempotencyStore:
             with self.database.session() as session:
                 # Use upsert to handle race conditions
                 session.execute(
-                    """INSERT INTO idempotency_keys (key, request_hash, result, status, created_at, expires_at, updated_at)
+                    text("""INSERT INTO idempotency_keys (key, request_hash, result, status, created_at, expires_at, updated_at)
                        VALUES (:key, :request_hash, :result, :status, :created_at, :expires_at, :updated_at)
                        ON CONFLICT (key) DO UPDATE SET
                            request_hash = EXCLUDED.request_hash,
                            result = EXCLUDED.result,
                            status = EXCLUDED.status,
                            expires_at = EXCLUDED.expires_at,
-                           updated_at = EXCLUDED.updated_at""",
+                           updated_at = EXCLUDED.updated_at"""),
                     {
                         "key": key,
                         "request_hash": request_hash,
