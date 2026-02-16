@@ -107,7 +107,7 @@ class MarketRepository:
         return self.create(market)
 
     def list_open(self, category: Optional[str] = None, limit: int = 100) -> list[MarketModel]:
-        """List open markets.
+        """List open markets that haven't passed their end date.
 
         Args:
             category: Filter by category (optional).
@@ -116,7 +116,15 @@ class MarketRepository:
         Returns:
             List of open market models.
         """
-        query = self.session.query(MarketModel).filter(MarketModel.status == "open")
+        now = datetime.utcnow()
+        query = self.session.query(MarketModel).filter(
+            and_(
+                MarketModel.status == "open",
+                # Exclude markets that have passed their end_date
+                # Markets with NULL end_date are included (no expiry)
+                (MarketModel.end_date.is_(None)) | (MarketModel.end_date > now),
+            )
+        )
         if category:
             query = query.filter(MarketModel.category == category)
         return query.order_by(desc(MarketModel.volume_24h)).limit(limit).all()
