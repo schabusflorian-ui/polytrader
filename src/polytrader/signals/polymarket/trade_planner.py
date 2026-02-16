@@ -422,7 +422,7 @@ class TradePlanner:
             
             # Initialize integrated strategy evaluator (world-class features)
             # Uses existing Kelly engine if available, otherwise falls back to simple calculations
-            from polytrader.risk.polymarket import EdgeCalculator
+            from polytrader.risk.polymarket.edge_calculator import EdgeCalculator
             from polytrader.signals.polymarket.integrated_strategy_evaluator import (
                 IntegratedStrategyEvaluator,
             )
