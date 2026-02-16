@@ -1041,7 +1041,8 @@ class TradePlanner:
                 # Step 4: Filter markets per strategy and generate signals
                 # For each selected strategy, check if market matches preferences
                 selected_strategies = []
-                for selection in strategy_selections[:3]:  # Top 3 strategies
+                # NOTE: Increased from 3 to 10 for paper trading to allow more strategy diversity
+                for selection in strategy_selections[:10]:  # Top 10 strategies
                     metadata = self.strategy_registry.get_metadata(selection.strategy_name)
                     if metadata:
                         # Filter this single market through strategy preferences
