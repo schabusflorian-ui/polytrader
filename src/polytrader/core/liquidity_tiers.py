@@ -147,18 +147,18 @@ DEFAULT_TIER_CONFIGS = {
     ),
     LiquidityTier.MEDIUM: LiquidityTierConfig(
         tier=LiquidityTier.MEDIUM,
-        kelly_multiplier=0.5,  # Quarter Kelly
-        min_edge_threshold=0.03,  # 3% minimum edge
+        kelly_multiplier=0.7,  # Raised from 0.5 for paper trading
+        min_edge_threshold=0.02,  # 2% minimum edge (lowered from 3%)
         max_position_size=None,  # Kelly determines, but reduced by multiplier
         allow_market_orders=False,  # Limit orders only
         use_stop_losses=False,  # Wide stops or none
-        spread_penalty_factor=3.0,  # More tolerant of spreads
+        spread_penalty_factor=2.0,  # Lowered from 3.0 for paper trading
     ),
     LiquidityTier.LOW: LiquidityTierConfig(
         tier=LiquidityTier.LOW,
-        kelly_multiplier=0.2,  # Minimal sizing
-        min_edge_threshold=0.10,  # 10% minimum edge (opportunistic only)
-        max_position_size=Decimal("500"),  # Hard cap at $500
+        kelly_multiplier=0.4,  # Raised from 0.2 for paper trading
+        min_edge_threshold=0.05,  # 5% minimum edge (lowered from 10%)
+        max_position_size=Decimal("1000"),  # Raised cap from $500 to $1000
         allow_market_orders=False,  # Patient limit orders only
         use_stop_losses=False,  # Hold to expiry
         spread_penalty_factor=1.0,  # Very tolerant (expect wide spreads)

@@ -14,25 +14,26 @@ class KellyConfig:
     All parameters are tunable to adjust risk appetite and behavior.
     """
 
-    base_fraction: float = 0.35
-    """Base fractional Kelly (0.35 = optimal for prediction markets).
+    base_fraction: float = 0.50
+    """Base fractional Kelly (0.50 for paper trading).
 
     Full Kelly can lead to large drawdowns. Using fractional Kelly
-    (typically 0.3 to 0.4) reduces volatility while maintaining
-    most of the growth benefits. 0.35 balances growth and safety.
+    reduces volatility while maintaining most of the growth benefits.
+    Raised from 0.35 to 0.50 for paper trading to increase position sizes.
     """
-    
+
     max_bet_fraction: float = 0.15
     """Maximum fraction of bankroll per bet (15%).
 
     Caps any single bet to prevent over-concentration.
     High enough for significant edge, conservative enough for risk management.
     """
-    
-    max_total_exposure: float = 0.20
-    """Maximum total exposure across all active bets (20%).
-    
+
+    max_total_exposure: float = 0.30
+    """Maximum total exposure across all active bets (30% for paper trading).
+
     Limits total capital at risk across the entire portfolio.
+    Raised from 0.20 to 0.30 for paper trading.
     """
     
     min_edge_threshold: float = 0.01
@@ -69,10 +70,11 @@ class KellyConfig:
     Higher alpha trusts strategy more, lower alpha trusts history more.
     """
     
-    uncertainty_shrinkage_factor: float = 1.0
+    uncertainty_shrinkage_factor: float = 0.5
     """Factor to adjust uncertainty-based shrinkage.
-    
+
     Higher values = more conservative when uncertainty is high.
+    Reduced from 1.0 to 0.5 for paper trading.
     """
     
     drawdown_adjustment_enabled: bool = True

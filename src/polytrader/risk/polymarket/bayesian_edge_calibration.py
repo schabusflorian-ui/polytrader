@@ -26,16 +26,18 @@ class BayesianEdgeCalibrator:
     def __init__(
         self,
         prior_edge: float = 0.0,
-        prior_strength: float = 20.0,
-        min_sample_for_trust: int = 50,
+        prior_strength: float = 10.0,
+        min_sample_for_trust: int = 20,
     ):
         """Initialize Bayesian calibrator.
-        
+
         Args:
             prior_edge: Prior belief about edge (typically 0.0 = no edge).
             prior_strength: Strength of prior (equivalent sample size).
-                Higher = more shrinkage. 20 means prior equals 20 observations.
+                Higher = more shrinkage. Reduced from 20 to 10 for paper trading
+                to allow strategies to demonstrate edge faster.
             min_sample_for_trust: Minimum samples before we start trusting observed edge.
+                Reduced from 50 to 20 for paper trading.
         """
         self.prior_edge = prior_edge
         self.prior_strength = prior_strength

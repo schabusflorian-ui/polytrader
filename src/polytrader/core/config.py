@@ -215,16 +215,16 @@ class Settings(BaseSettings):
 
     # Kelly Bet Sizing Settings
     kelly_base_fraction: float = Field(
-        default=0.35,
-        description="Base fractional Kelly (0.35 = optimal for prediction markets, was 0.5)",
+        default=0.50,
+        description="Base fractional Kelly (0.50 for paper trading - raised from 0.35 to increase position sizes)",
     )
     kelly_max_bet_fraction: float = Field(
-        default=0.07,
-        description="Maximum fraction of bankroll per bet (7%)",
+        default=0.15,
+        description="Maximum fraction of bankroll per bet (15% for paper trading - raised from 7%)",
     )
     kelly_max_total_exposure: float = Field(
-        default=0.20,
-        description="Maximum total exposure across all active bets (20%)",
+        default=0.30,
+        description="Maximum total exposure across all active bets (30% for paper trading - raised from 20%)",
     )
     kelly_min_edge_threshold: float = Field(
         default=0.01,

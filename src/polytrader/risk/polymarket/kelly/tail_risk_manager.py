@@ -138,9 +138,10 @@ class TailRiskManager:
         
         # Adjust for fat tails
         if tail_metrics.is_fat_tailed:
-            # Fat tails: reduce Kelly more aggressively
+            # Fat tails: reduce Kelly (less aggressively for paper trading)
             # Tail index < 3.0 means fatter tails
-            fat_tail_penalty = max(0.3, tail_metrics.tail_index / 3.0)
+            # Raised minimum from 0.3 to 0.5 for paper trading
+            fat_tail_penalty = max(0.5, tail_metrics.tail_index / 3.0)
             adjustment_factor *= fat_tail_penalty
             logger.debug(
                 "fat_tail_adjustment",
@@ -148,23 +149,23 @@ class TailRiskManager:
                 fat_tail_penalty=fat_tail_penalty,
                 adjustment_factor=adjustment_factor,
             )
-        
+
         # Adjust for high CVaR (expected shortfall)
         # If CVaR is very negative, reduce Kelly
-        if tail_metrics.cvar_95 < -0.2:  # >20% expected loss in tail
+        if tail_metrics.cvar_95 < -0.3:  # >30% expected loss in tail (raised from 20%)
             cvar_penalty = 1.0 + tail_metrics.cvar_95  # Reduces factor
-            adjustment_factor *= max(0.2, cvar_penalty)
+            adjustment_factor *= max(0.4, cvar_penalty)  # Raised min from 0.2 to 0.4
             logger.debug(
                 "cvar_adjustment",
                 cvar_95=tail_metrics.cvar_95,
                 cvar_penalty=cvar_penalty,
                 adjustment_factor=adjustment_factor,
             )
-        
+
         # Adjust for risk of ruin
-        if tail_metrics.risk_of_ruin > 0.01:  # >1% risk of ruin
-            ruin_penalty = 1.0 - (tail_metrics.risk_of_ruin * 10)  # Scale by 10x
-            adjustment_factor *= max(0.1, ruin_penalty)
+        if tail_metrics.risk_of_ruin > 0.02:  # >2% risk of ruin (raised from 1%)
+            ruin_penalty = 1.0 - (tail_metrics.risk_of_ruin * 5)  # Reduced scale from 10x to 5x
+            adjustment_factor *= max(0.3, ruin_penalty)  # Raised min from 0.1 to 0.3
             logger.debug(
                 "ruin_risk_adjustment",
                 risk_of_ruin=tail_metrics.risk_of_ruin,
