@@ -13,6 +13,7 @@ from typing import Any, Optional
 
 import httpx
 
+import polytrader
 from polytrader.core.cache import get_cache
 from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerConfig, CircuitBreakerOpenError
 from polytrader.core.config import get_settings
@@ -24,6 +25,12 @@ from polytrader.core.rate_limiter import TokenBucketRateLimiter
 from polytrader.core.retry import retry_api_call
 
 logger = get_logger(__name__)
+
+
+# API Version Management
+# Track expected API version to detect breaking changes
+EXPECTED_API_VERSION = "v1"
+CLIENT_VERSION = f"polytrader/{polytrader.__version__}"
 
 
 class CLOBClient:
@@ -83,17 +90,21 @@ class CLOBClient:
             ),
         )
 
+        # Track API version from responses for compatibility monitoring
+        self._last_api_version: Optional[str] = None
+        self._version_warning_logged: bool = False
+
     def _call_with_circuit_breaker(self, func, *args, **kwargs):
         """Call function with circuit breaker protection.
-        
+
         Args:
             func: Function to call.
             *args: Function arguments.
             **kwargs: Function keyword arguments.
-            
+
         Returns:
             Function result.
-            
+
         Raises:
             CircuitBreakerOpenError: If circuit breaker is open.
         """
@@ -107,6 +118,75 @@ class CLOBClient:
             # Could fallback to paper trading here if needed
             raise
 
+    def _get_version_headers(self) -> dict[str, str]:
+        """Get headers for API version management.
+
+        Returns:
+            Dictionary of version-related headers.
+        """
+        return {
+            "Accept-Version": EXPECTED_API_VERSION,
+            "X-Client-Version": CLIENT_VERSION,
+            "User-Agent": CLIENT_VERSION,
+        }
+
+    def _check_api_version(self, response: httpx.Response, endpoint: str) -> None:
+        """Check API version from response headers and log warnings if changed.
+
+        This helps detect API version changes that might break the client.
+        Common version headers: X-API-Version, API-Version, X-Version
+
+        Args:
+            response: HTTP response object.
+            endpoint: API endpoint for logging context.
+        """
+        # Check common version headers
+        version_headers = ["X-API-Version", "API-Version", "X-Version", "Version"]
+        api_version = None
+
+        for header in version_headers:
+            if header.lower() in (h.lower() for h in response.headers):
+                # Case-insensitive header lookup
+                for h, v in response.headers.items():
+                    if h.lower() == header.lower():
+                        api_version = v
+                        break
+                if api_version:
+                    break
+
+        if api_version:
+            # Track version changes
+            if self._last_api_version is None:
+                self._last_api_version = api_version
+                logger.info(
+                    "api_version_detected",
+                    api_version=api_version,
+                    expected_version=EXPECTED_API_VERSION,
+                    client_version=CLIENT_VERSION,
+                )
+            elif api_version != self._last_api_version and not self._version_warning_logged:
+                logger.warning(
+                    "api_version_changed",
+                    previous_version=self._last_api_version,
+                    new_version=api_version,
+                    expected_version=EXPECTED_API_VERSION,
+                    endpoint=endpoint,
+                    message="API version changed - monitor for breaking changes",
+                )
+                self._last_api_version = api_version
+                self._version_warning_logged = True
+
+        # Check for deprecation warnings
+        deprecation_header = response.headers.get("Deprecation") or response.headers.get("X-Deprecation")
+        if deprecation_header:
+            logger.warning(
+                "api_deprecation_warning",
+                deprecation=deprecation_header,
+                sunset=response.headers.get("Sunset"),
+                endpoint=endpoint,
+                message="API endpoint may be deprecated soon",
+            )
+
     def _get_auth_headers(self, method: str, path: str, body: Optional[str] = None) -> dict[str, str]:
         """Generate authentication headers for CLOB API.
 
@@ -116,27 +196,46 @@ class CLOBClient:
             body: Request body (if any).
 
         Returns:
-            Dictionary of headers including authentication.
+            Dictionary of headers including authentication and version info.
         """
         timestamp = str(int(time.time() * 1000))
         message = f"{timestamp}{method}{path}"
         if body:
             message += body
 
+        # Get API secret - handle SecretStr
+        api_secret = self.settings.broker_api_secret
+        if hasattr(api_secret, "get_secret_value"):
+            api_secret = api_secret.get_secret_value()
+
+        # Get API key - handle SecretStr
+        api_key = self.settings.broker_api_key
+        if hasattr(api_key, "get_secret_value"):
+            api_key = api_key.get_secret_value()
+
+        # Get passphrase - handle SecretStr
+        passphrase = self.settings.broker_api_passphrase
+        if hasattr(passphrase, "get_secret_value"):
+            passphrase = passphrase.get_secret_value()
+
         # Create signature
         signature = hmac.new(
-            self.settings.broker_api_secret.encode(),
+            api_secret.encode(),
             message.encode(),
             hashlib.sha256,
         ).hexdigest()
 
-        return {
-            "Authorization": f"Bearer {self.settings.broker_api_key}",
+        # Combine auth headers with version headers
+        headers = {
+            "Authorization": f"Bearer {api_key}",
             "X-PolySignature": signature,
             "X-PolyTimestamp": timestamp,
-            "X-PolyPassphrase": self.settings.broker_api_passphrase,
+            "X-PolyPassphrase": passphrase,
             "Content-Type": "application/json",
         }
+        headers.update(self._get_version_headers())
+
+        return headers
 
     def place_order(
         self,
@@ -218,6 +317,9 @@ class CLOBClient:
                 outcome_id=outcome_id,
             )
 
+            # Check API version for compatibility monitoring
+            self._check_api_version(response, path)
+
             if response.status_code in (200, 201):
                 return response.json()
             elif response.status_code == 400:
@@ -274,6 +376,9 @@ class CLOBClient:
                 status_code=response.status_code,
                 order_id=order_id,
             )
+
+            # Check API version for compatibility monitoring
+            self._check_api_version(response, path)
 
             if response.status_code == 200:
                 return response.json()
@@ -343,6 +448,9 @@ class CLOBClient:
                 status_code=response.status_code,
             )
 
+            # Check API version for compatibility monitoring
+            self._check_api_version(response, path)
+
             if response.status_code == 200:
                 data = response.json()
                 return data if isinstance(data, list) else data.get("orders", [])
@@ -391,6 +499,9 @@ class CLOBClient:
                 order_id=order_id,
             )
 
+            # Check API version for compatibility monitoring
+            self._check_api_version(response, path)
+
             if response.status_code == 200:
                 return response.json()
             else:
@@ -438,7 +549,10 @@ class CLOBClient:
         path = f"/book?token_id={outcome_id}"
 
         try:
-            response = self.client.get(f"{self.base_url}{path}")
+            response = self.client.get(
+                f"{self.base_url}{path}",
+                headers=self._get_version_headers(),
+            )
 
             log_external_api_call(
                 logger,
@@ -446,6 +560,9 @@ class CLOBClient:
                 url=f"{self.base_url}{path}",
                 status_code=response.status_code,
             )
+
+            # Check API version for compatibility monitoring
+            self._check_api_version(response, path)
 
             if response.status_code == 200:
                 data = response.json()
@@ -492,7 +609,10 @@ class CLOBClient:
         path = f"/price?market={market_id}&asset={outcome_id}"
 
         try:
-            response = self.client.get(f"{self.base_url}{path}")
+            response = self.client.get(
+                f"{self.base_url}{path}",
+                headers=self._get_version_headers(),
+            )
 
             log_external_api_call(
                 logger,
@@ -500,6 +620,9 @@ class CLOBClient:
                 url=f"{self.base_url}{path}",
                 status_code=response.status_code,
             )
+
+            # Check API version for compatibility monitoring
+            self._check_api_version(response, path)
 
             if response.status_code == 200:
                 return response.json()
@@ -527,7 +650,10 @@ class CLOBClient:
         path = f"/midpoint?market={market_id}&asset={outcome_id}"
 
         try:
-            response = self.client.get(f"{self.base_url}{path}")
+            response = self.client.get(
+                f"{self.base_url}{path}",
+                headers=self._get_version_headers(),
+            )
 
             log_external_api_call(
                 logger,
@@ -535,6 +661,9 @@ class CLOBClient:
                 url=f"{self.base_url}{path}",
                 status_code=response.status_code,
             )
+
+            # Check API version for compatibility monitoring
+            self._check_api_version(response, path)
 
             if response.status_code == 200:
                 data = response.json()
@@ -665,7 +794,11 @@ class CLOBClient:
             params["fidelity"] = fidelity
 
         try:
-            response = self.client.get(f"{self.base_url}/prices-history", params=params)
+            response = self.client.get(
+                f"{self.base_url}/prices-history",
+                params=params,
+                headers=self._get_version_headers(),
+            )
 
             log_external_api_call(
                 logger,
@@ -675,6 +808,9 @@ class CLOBClient:
                 token_id=token_id,
                 interval=interval,
             )
+
+            # Check API version for compatibility monitoring
+            self._check_api_version(response, "/prices-history")
 
             if response.status_code == 200:
                 data = response.json()
@@ -764,11 +900,14 @@ class CLOBClient:
         # Build path - per docs: /data/trades (requires L2 auth)
         path = "/data/trades"
         
-        # Get auth headers if available
-        headers = {}
+        # Get auth headers if available, always include version headers
+        headers = self._get_version_headers()
         try:
-            if self.settings.broker_api_key:
-                headers = self._get_auth_headers("GET", path)
+            api_key = self.settings.broker_api_key
+            if hasattr(api_key, "get_secret_value"):
+                api_key = api_key.get_secret_value()
+            if api_key:
+                headers.update(self._get_auth_headers("GET", path))
             else:
                 logger.debug("no_auth_available_for_trades", endpoint=path)
         except Exception as e:
@@ -788,6 +927,9 @@ class CLOBClient:
                 limit=limit,
                 offset=offset,
             )
+
+            # Check API version for compatibility monitoring
+            self._check_api_version(response, path)
 
             if response.status_code == 200:
                 data = response.json()
