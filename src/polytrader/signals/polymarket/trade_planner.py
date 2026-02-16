@@ -133,9 +133,27 @@ class TradePlanner:
         # Lazy imports to avoid circular dependencies
         from polytrader.risk.polymarket import PolymarketRiskManager
         from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
-        
+        from polytrader.execution.execution_validator import ExecutionValidator
+
         self.risk_manager = PolymarketRiskManager(database)
         self.execution_service = PolymarketExecutionService(database)
+
+        # Initialize execution validator for orderbook-aware edge validation
+        self.execution_validator = ExecutionValidator(
+            database=self.database,
+            min_net_edge_pct=3.0,      # Require 3% net edge after costs
+            max_spread_pct=10.0,       # Reject if spread > 10%
+            max_orderbook_age_seconds=30.0,  # Reject if orderbook > 30s old
+            fee_rate=0.025,            # 2.5% trading fee
+            min_execution_price=0.03,  # Skip extreme low prices
+            max_execution_price=0.97,  # Skip extreme high prices
+        )
+        logger.info(
+            "execution_validator_initialized",
+            min_net_edge_pct=3.0,
+            max_spread_pct=10.0,
+            max_orderbook_age_seconds=30.0,
+        )
 
         # Initialize factor validation (always enabled for IC tracking)
         self.factor_validator = None
@@ -1420,13 +1438,36 @@ class TradePlanner:
                             )
                             continue
 
-                    # Get outcome price for entry price
-                    with self.database.session() as session:
-                        from polytrader.data.storage import OutcomeRepository
+                    # ===== EXECUTION VALIDATION (Priority 1) =====
+                    # Validate signal against real orderbook prices before order creation
+                    # This ensures edge remains positive after spread and fee costs
+                    validation_result = self.execution_validator.validate(
+                        signal=aggregated_signal,
+                        fair_value=None,  # Will extract from signal metadata
+                        orderbook=None,   # Will fetch latest
+                    )
 
-                        outcome_repo = OutcomeRepository(session)
-                        outcome = outcome_repo.get(aggregated_signal.outcome_id)
-                        entry_price = float(outcome.price) if outcome and outcome.price else 0.5
+                    if not validation_result.is_valid:
+                        logger.info(
+                            "signal_rejected_execution_validation",
+                            market_id=market.id,
+                            outcome_id=aggregated_signal.outcome_id,
+                            rejection_reason=validation_result.rejection_reason,
+                        )
+                        continue
+
+                    # Use validated execution price instead of stale outcome.price
+                    entry_price = float(validation_result.execution_price)
+
+                    logger.debug(
+                        "execution_validated_price",
+                        market_id=market.id,
+                        outcome_id=aggregated_signal.outcome_id,
+                        execution_price=entry_price,
+                        gross_edge_pct=validation_result.gross_edge_pct,
+                        net_edge_pct=validation_result.net_edge_pct,
+                        spread_cost_pct=validation_result.spread_cost_pct,
+                    )
 
                     # Pass representative strategy result so integrated evaluation (value-bet + Kelly) is used
                     from polytrader.signals.polymarket.signal_to_order import get_representative_strategy_result
