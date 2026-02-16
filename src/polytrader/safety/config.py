@@ -178,3 +178,41 @@ class SafetyConfig:
             log_all_safety_checks=False,  # Less verbose
             log_rejected_signals=True,
         )
+
+    @classmethod
+    def paper_trading(cls) -> SafetyConfig:
+        """Paper trading configuration - realistic limits for simulated trading.
+
+        Balances between:
+        - Allowing sufficient trades to validate the system
+        - Maintaining realistic risk constraints
+        - Protecting against runaway losses in simulation
+
+        Returns:
+            SafetyConfig with paper trading limits.
+        """
+        return cls(
+            # Reasonable position limits for paper trading
+            max_position_size_per_market=500.0,  # $500 per market
+            max_total_exposure=10000.0,  # $10k total
+            max_category_exposure_pct=0.35,  # 35% max per category
+            max_single_position_pct=0.10,  # 10% max per position
+            # Moderate drawdown limits
+            max_daily_drawdown_pct=0.05,  # 5% daily
+            max_weekly_drawdown_pct=0.12,  # 12% weekly
+            max_drawdown_pct=0.20,  # 20% max
+            # Reasonable rate limits
+            max_orders_per_minute=10,  # 10/min
+            max_orders_per_hour=100,  # 100/hour
+            max_order_size=500.0,  # $500 max order
+            # Standard compliance
+            min_liquidity=1000.0,  # $1k min liquidity
+            min_volume_24h=100.0,  # $100 min volume (low - Gamma API limitation)
+            min_time_to_close_hours=2.0,  # 2 hours buffer
+            max_spread_pct=0.05,  # 5% max spread
+            # Paper trading defaults
+            kill_switch_enabled=False,
+            require_manual_restart=False,  # Auto-restart for paper trading
+            log_all_safety_checks=True,  # Verbose logging to analyze behavior
+            log_rejected_signals=True,
+        )

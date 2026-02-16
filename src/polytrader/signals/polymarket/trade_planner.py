@@ -608,19 +608,26 @@ class TradePlanner:
 
         # Phase 4.4: Initialize safety controls
         # Determine environment and use appropriate config
+        # Check for paper trading mode first (PAPER_TRADING=true in Railway)
+        paper_trading = os.environ.get("PAPER_TRADING", "").lower() == "true"
         environment = os.environ.get("ENVIRONMENT", "development")
-        if environment == "production":
+
+        if paper_trading:
+            safety_config = SafetyConfig.paper_trading()
+            config_name = "paper_trading"
+        elif environment == "production":
             safety_config = SafetyConfig.production()
-            logger.info("safety_controls_initializing", config="production")
+            config_name = "production"
         else:
             safety_config = SafetyConfig.testing()
-            logger.info("safety_controls_initializing", config="testing")
+            config_name = "testing"
 
+        logger.info("safety_controls_initializing", config=config_name)
         self.safety_controls = get_safety_controls(safety_config)
 
         logger.info(
             "safety_controls_initialized",
-            config=environment,
+            config=config_name,
             max_position_per_market=safety_config.max_position_size_per_market,
             max_total_exposure=safety_config.max_total_exposure,
             max_daily_drawdown=safety_config.max_daily_drawdown_pct,
