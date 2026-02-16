@@ -458,15 +458,16 @@ class DataProvider:
             return bars
 
         # Determine frequency string for timeframe
+        # Note: pandas 2.x uses lowercase 'h' for hours, 'd' for days
         freq_map = {
             Timeframe.MINUTE_1: "1min",
             Timeframe.MINUTE_5: "5min",
             Timeframe.MINUTE_15: "15min",
-            Timeframe.HOUR_1: "1H",
-            Timeframe.HOUR_4: "4H",
-            Timeframe.DAY_1: "1D",
+            Timeframe.HOUR_1: "1h",
+            Timeframe.HOUR_4: "4h",
+            Timeframe.DAY_1: "1d",
         }
-        freq = freq_map.get(timeframe, "1H")
+        freq = freq_map.get(timeframe, "1h")
 
         # Apply gap filling
         original_len = len(df)

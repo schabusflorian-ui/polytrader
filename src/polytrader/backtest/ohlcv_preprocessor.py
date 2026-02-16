@@ -16,7 +16,7 @@ logger = get_logger(__name__)
 
 def fill_ohlcv_gaps(
     ohlcv: pd.DataFrame,
-    freq: str = "1H",
+    freq: str = "1h",
     method: str = "ffill",
     max_gap_hours: int = 24,
 ) -> pd.DataFrame:
@@ -24,7 +24,7 @@ def fill_ohlcv_gaps(
 
     Args:
         ohlcv: OHLCV DataFrame with timestamp index
-        freq: Frequency string (e.g., "1H" for hourly)
+        freq: Frequency string (e.g., "1h" for hourly, pandas 2.x compatible)
         method: Fill method - "ffill" (forward-fill) or "interpolate"
         max_gap_hours: Maximum gap to fill (default 24h)
 

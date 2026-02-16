@@ -79,9 +79,12 @@ def main():
         print(f"   Found {len(markets_with_data)} markets with Q4 2024 data")
 
         if len(markets_with_data) == 0:
-            print("\n❌ No markets found with Q4 2024 data")
-            print("   The database may not have historical data for this period.")
-            sys.exit(1)
+            print("\n⚠️  No markets found with Q4 2024 data")
+            print("   The database does not have historical OHLCV data for Oct-Dec 2024.")
+            print("   This backtest requires Q4 2024 data to be uploaded first.")
+            print("   See: scripts/railway/upload_q4_2024_data.py")
+            print("\n   Exiting gracefully (no error) to prevent restart loops.")
+            sys.exit(0)  # Exit successfully to prevent Railway restart loops
 
         # Show sample markets
         print(f"\n   Top 10 markets by data quality:")
