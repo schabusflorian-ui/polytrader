@@ -3,14 +3,15 @@ Execution validator for realistic order pricing.
 
 Validates signals against actual orderbook prices before order creation.
 Ensures edge remains positive after accounting for spread and execution costs.
+Includes slippage estimation and market quality scoring.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, List, Dict
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Signal
@@ -20,6 +21,55 @@ from polytrader.data.storage import Database, get_database
 from polytrader.data.storage.repositories import OrderbookSnapshotRepository
 
 logger = get_logger(__name__)
+
+
+@dataclass
+class SlippageEstimate:
+    """Estimate of execution slippage for a given order size."""
+
+    order_size: Decimal
+    """Order size in shares."""
+
+    average_fill_price: Decimal
+    """Volume-weighted average fill price after walking the book."""
+
+    best_price: Decimal
+    """Best available price (before slippage)."""
+
+    slippage_pct: float
+    """Slippage as percentage of best price."""
+
+    levels_consumed: int
+    """Number of price levels consumed to fill the order."""
+
+    partial_fill: bool
+    """Whether the order would only partially fill."""
+
+    fillable_quantity: Decimal
+    """Quantity that can actually be filled from available liquidity."""
+
+
+@dataclass
+class MarketQuality:
+    """Market quality score for execution assessment."""
+
+    liquidity_score: float
+    """Liquidity quality (0-1). Higher = more liquid."""
+
+    spread_score: float
+    """Spread quality (0-1). Higher = tighter spread."""
+
+    depth_score: float
+    """Depth quality (0-1). Higher = more depth at each level."""
+
+    freshness_score: float
+    """Data freshness (0-1). Higher = more recent data."""
+
+    overall_score: float
+    """Combined quality score (0-1)."""
+
+    tier: str
+    """Quality tier: 'excellent', 'good', 'acceptable', 'poor'."""
 
 
 @dataclass
@@ -38,11 +88,20 @@ class ExecutionEstimate:
     available_liquidity: Decimal
     """Available liquidity at execution price."""
 
+    total_depth: Decimal
+    """Total depth on relevant side of book."""
+
     orderbook_age_seconds: float
     """Age of orderbook snapshot in seconds."""
 
     is_stale: bool
     """Whether orderbook data is too old to trust."""
+
+    slippage: Optional[SlippageEstimate] = None
+    """Slippage estimate for the order size."""
+
+    quality: Optional[MarketQuality] = None
+    """Market quality assessment."""
 
 
 @dataclass
@@ -70,6 +129,12 @@ class ValidationResult:
     fee_cost_pct: Optional[float]
     """Fee cost as percentage (2.5% default)."""
 
+    slippage_cost_pct: Optional[float] = None
+    """Estimated slippage cost as percentage."""
+
+    market_quality: Optional[MarketQuality] = None
+    """Market quality assessment."""
+
     @classmethod
     def reject(cls, reason: str) -> "ValidationResult":
         """Create a rejection result."""
@@ -81,6 +146,8 @@ class ValidationResult:
             net_edge_pct=None,
             spread_cost_pct=None,
             fee_cost_pct=None,
+            slippage_cost_pct=None,
+            market_quality=None,
         )
 
     @classmethod
@@ -91,6 +158,8 @@ class ValidationResult:
         net_edge_pct: float,
         spread_cost_pct: float,
         fee_cost_pct: float,
+        slippage_cost_pct: float = 0.0,
+        market_quality: Optional[MarketQuality] = None,
     ) -> "ValidationResult":
         """Create an acceptance result."""
         return cls(
@@ -101,7 +170,155 @@ class ValidationResult:
             net_edge_pct=net_edge_pct,
             spread_cost_pct=spread_cost_pct,
             fee_cost_pct=fee_cost_pct,
+            slippage_cost_pct=slippage_cost_pct,
+            market_quality=market_quality,
         )
+
+
+@dataclass
+class ExecutionRecord:
+    """Record of an execution for analytics tracking."""
+
+    market_id: str
+    outcome_id: str
+    direction: str
+    timestamp: datetime
+    expected_price: Decimal
+    actual_price: Optional[Decimal] = None
+    expected_slippage_pct: float = 0.0
+    actual_slippage_pct: Optional[float] = None
+    order_size: Decimal = Decimal("0")
+    fill_size: Optional[Decimal] = None
+    market_quality_score: float = 0.0
+
+
+class ExecutionAnalytics:
+    """Track and analyze execution quality over time."""
+
+    def __init__(self, max_records: int = 1000):
+        """Initialize analytics tracker.
+
+        Args:
+            max_records: Maximum records to keep in memory.
+        """
+        self.max_records = max_records
+        self.records: List[ExecutionRecord] = []
+        self._stats_cache: Dict[str, float] = {}
+
+    def record_expected(
+        self,
+        market_id: str,
+        outcome_id: str,
+        direction: str,
+        expected_price: Decimal,
+        expected_slippage_pct: float,
+        order_size: Decimal,
+        market_quality_score: float,
+    ) -> ExecutionRecord:
+        """Record expected execution parameters before order.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+            direction: Trade direction.
+            expected_price: Expected execution price.
+            expected_slippage_pct: Expected slippage percentage.
+            order_size: Order size.
+            market_quality_score: Market quality score.
+
+        Returns:
+            ExecutionRecord for later update with actual values.
+        """
+        record = ExecutionRecord(
+            market_id=market_id,
+            outcome_id=outcome_id,
+            direction=direction,
+            timestamp=datetime.utcnow(),
+            expected_price=expected_price,
+            expected_slippage_pct=expected_slippage_pct,
+            order_size=order_size,
+            market_quality_score=market_quality_score,
+        )
+
+        self.records.append(record)
+
+        # Trim old records
+        if len(self.records) > self.max_records:
+            self.records = self.records[-self.max_records:]
+
+        # Invalidate stats cache
+        self._stats_cache = {}
+
+        return record
+
+    def update_actual(
+        self,
+        record: ExecutionRecord,
+        actual_price: Decimal,
+        fill_size: Decimal,
+    ) -> None:
+        """Update record with actual execution results.
+
+        Args:
+            record: Record to update.
+            actual_price: Actual fill price.
+            fill_size: Actual fill size.
+        """
+        record.actual_price = actual_price
+        record.fill_size = fill_size
+
+        if record.expected_price > 0:
+            price_diff = float(actual_price - record.expected_price)
+            record.actual_slippage_pct = (price_diff / float(record.expected_price)) * 100
+
+        # Invalidate stats cache
+        self._stats_cache = {}
+
+    def get_slippage_stats(self) -> Dict[str, float]:
+        """Get slippage statistics.
+
+        Returns:
+            Dictionary with slippage stats.
+        """
+        if "slippage_mean" in self._stats_cache:
+            return self._stats_cache
+
+        completed = [r for r in self.records if r.actual_slippage_pct is not None]
+
+        if not completed:
+            return {
+                "slippage_mean": 0.0,
+                "slippage_std": 0.0,
+                "slippage_max": 0.0,
+                "prediction_error_mean": 0.0,
+                "fill_rate": 0.0,
+                "sample_count": 0,
+            }
+
+        slippages = [r.actual_slippage_pct for r in completed]
+        prediction_errors = [
+            abs(r.actual_slippage_pct - r.expected_slippage_pct)
+            for r in completed
+        ]
+        fill_rates = [
+            float(r.fill_size / r.order_size) if r.order_size > 0 else 1.0
+            for r in completed
+            if r.fill_size is not None
+        ]
+
+        import statistics
+
+        stats = {
+            "slippage_mean": statistics.mean(slippages) if slippages else 0.0,
+            "slippage_std": statistics.stdev(slippages) if len(slippages) > 1 else 0.0,
+            "slippage_max": max(slippages) if slippages else 0.0,
+            "prediction_error_mean": statistics.mean(prediction_errors) if prediction_errors else 0.0,
+            "fill_rate": statistics.mean(fill_rates) if fill_rates else 1.0,
+            "sample_count": len(completed),
+        }
+
+        self._stats_cache = stats
+        return stats
 
 
 class ExecutionValidator:
@@ -110,7 +327,7 @@ class ExecutionValidator:
     Ensures that after accounting for:
     - Spread (half-spread cost to cross)
     - Trading fees (2.5% default)
-    - Slippage buffer
+    - Slippage (estimated by walking the book)
 
     The net edge is still positive and above threshold.
     """
@@ -124,6 +341,9 @@ class ExecutionValidator:
         fee_rate: float = 0.025,
         min_execution_price: float = 0.03,
         max_execution_price: float = 0.97,
+        min_liquidity_ratio: float = 1.0,
+        max_slippage_pct: float = 5.0,
+        min_market_quality: float = 0.3,
     ):
         """Initialize execution validator.
 
@@ -135,6 +355,9 @@ class ExecutionValidator:
             fee_rate: Trading fee rate (default 2.5%).
             min_execution_price: Minimum price to trade (default 0.03).
             max_execution_price: Maximum price to trade (default 0.97).
+            min_liquidity_ratio: Min ratio of available liquidity to order size (default 1.0).
+            max_slippage_pct: Maximum acceptable slippage (default 5%).
+            min_market_quality: Minimum market quality score (default 0.3).
         """
         self.database = database or get_database()
         self.min_net_edge_pct = min_net_edge_pct
@@ -143,6 +366,12 @@ class ExecutionValidator:
         self.fee_rate = fee_rate
         self.min_execution_price = min_execution_price
         self.max_execution_price = max_execution_price
+        self.min_liquidity_ratio = min_liquidity_ratio
+        self.max_slippage_pct = max_slippage_pct
+        self.min_market_quality = min_market_quality
+
+        # Analytics tracking
+        self.analytics = ExecutionAnalytics()
 
     def get_orderbook(
         self,
@@ -164,9 +393,7 @@ class ExecutionValidator:
                 snapshot = repo.get_latest(market_id=market_id, outcome_id=outcome_id)
                 if snapshot:
                     # Eagerly load all attributes before session closes
-                    # to prevent DetachedInstanceError
                     session.refresh(snapshot)
-                    # Make a detached copy that won't need the session
                     session.expunge(snapshot)
                 return snapshot
         except Exception as e:
@@ -178,29 +405,192 @@ class ExecutionValidator:
             )
             return None
 
+    def estimate_slippage(
+        self,
+        orderbook: OrderbookSnapshot,
+        direction: SignalDirection,
+        order_size: Decimal,
+    ) -> SlippageEstimate:
+        """Estimate slippage by walking the orderbook.
+
+        Args:
+            orderbook: Orderbook snapshot.
+            direction: Trade direction.
+            order_size: Order size in shares.
+
+        Returns:
+            SlippageEstimate with average fill price and slippage.
+        """
+        # Get the relevant side of the book
+        if direction == SignalDirection.LONG:
+            levels = orderbook.asks or []
+            best_price = orderbook.best_ask_price
+        else:
+            levels = orderbook.bids or []
+            best_price = orderbook.best_bid_price
+
+        if not levels or best_price is None:
+            # No orderbook depth - return worst case
+            return SlippageEstimate(
+                order_size=order_size,
+                average_fill_price=best_price or Decimal("0.5"),
+                best_price=best_price or Decimal("0.5"),
+                slippage_pct=0.0,
+                levels_consumed=0,
+                partial_fill=True,
+                fillable_quantity=Decimal("0"),
+            )
+
+        # Walk the book
+        remaining = order_size
+        total_cost = Decimal("0")
+        levels_consumed = 0
+        fillable_quantity = Decimal("0")
+
+        for level in levels:
+            level_price = Decimal(str(level.get("price", 0)))
+            level_size = Decimal(str(level.get("size", 0)))
+
+            if level_size <= 0:
+                continue
+
+            fill_at_level = min(remaining, level_size)
+            total_cost += fill_at_level * level_price
+            fillable_quantity += fill_at_level
+            remaining -= fill_at_level
+            levels_consumed += 1
+
+            if remaining <= 0:
+                break
+
+        partial_fill = remaining > 0
+
+        # Calculate average fill price
+        if fillable_quantity > 0:
+            average_fill_price = total_cost / fillable_quantity
+        else:
+            average_fill_price = best_price
+
+        # Calculate slippage percentage
+        if best_price > 0:
+            if direction == SignalDirection.LONG:
+                # Buying: slippage is how much more we pay
+                slippage_pct = float((average_fill_price - best_price) / best_price * 100)
+            else:
+                # Selling: slippage is how much less we receive
+                slippage_pct = float((best_price - average_fill_price) / best_price * 100)
+        else:
+            slippage_pct = 0.0
+
+        return SlippageEstimate(
+            order_size=order_size,
+            average_fill_price=average_fill_price,
+            best_price=best_price,
+            slippage_pct=max(0.0, slippage_pct),  # Slippage is always positive (cost)
+            levels_consumed=levels_consumed,
+            partial_fill=partial_fill,
+            fillable_quantity=fillable_quantity,
+        )
+
+    def calculate_market_quality(
+        self,
+        orderbook: OrderbookSnapshot,
+        age_seconds: float,
+    ) -> MarketQuality:
+        """Calculate market quality score.
+
+        Args:
+            orderbook: Orderbook snapshot.
+            age_seconds: Age of orderbook data in seconds.
+
+        Returns:
+            MarketQuality assessment.
+        """
+        # Liquidity score (based on total depth)
+        total_depth = Decimal("0")
+        if orderbook.bid_depth:
+            total_depth += orderbook.bid_depth
+        if orderbook.ask_depth:
+            total_depth += orderbook.ask_depth
+
+        # Scale: $0 = 0, $1000+ = 1.0
+        liquidity_score = min(1.0, float(total_depth) / 1000.0)
+
+        # Spread score (tighter = better)
+        spread_pct = 0.0
+        if orderbook.best_bid_price and orderbook.best_ask_price:
+            midpoint = (orderbook.best_bid_price + orderbook.best_ask_price) / 2
+            if midpoint > 0:
+                spread = orderbook.best_ask_price - orderbook.best_bid_price
+                spread_pct = float(spread / midpoint * 100)
+
+        # Scale: 0% = 1.0, 10%+ = 0.0
+        spread_score = max(0.0, 1.0 - spread_pct / 10.0)
+
+        # Depth score (number of levels)
+        num_bid_levels = len(orderbook.bids or [])
+        num_ask_levels = len(orderbook.asks or [])
+        total_levels = num_bid_levels + num_ask_levels
+
+        # Scale: 0 levels = 0, 20+ levels = 1.0
+        depth_score = min(1.0, total_levels / 20.0)
+
+        # Freshness score (newer = better)
+        # Scale: 0s = 1.0, 30s+ = 0.0
+        freshness_score = max(0.0, 1.0 - age_seconds / 30.0)
+
+        # Combined score (weighted average)
+        overall_score = (
+            0.35 * liquidity_score +
+            0.30 * spread_score +
+            0.20 * depth_score +
+            0.15 * freshness_score
+        )
+
+        # Determine tier
+        if overall_score >= 0.8:
+            tier = "excellent"
+        elif overall_score >= 0.6:
+            tier = "good"
+        elif overall_score >= 0.4:
+            tier = "acceptable"
+        else:
+            tier = "poor"
+
+        return MarketQuality(
+            liquidity_score=liquidity_score,
+            spread_score=spread_score,
+            depth_score=depth_score,
+            freshness_score=freshness_score,
+            overall_score=overall_score,
+            tier=tier,
+        )
+
     def get_execution_estimate(
         self,
         orderbook: OrderbookSnapshot,
         direction: SignalDirection,
+        order_size: Optional[Decimal] = None,
     ) -> Optional[ExecutionEstimate]:
         """Get execution price estimate from orderbook.
 
         Args:
             orderbook: Orderbook snapshot.
             direction: Trade direction (LONG=buy, SHORT=sell).
+            order_size: Optional order size for slippage estimation.
 
         Returns:
             ExecutionEstimate or None if no liquidity.
         """
         # Get execution price based on direction
         if direction == SignalDirection.LONG:
-            # Buying: pay the ask
             execution_price = orderbook.best_ask_price
             available_liquidity = orderbook.best_ask_size or Decimal("0")
+            total_depth = orderbook.ask_depth or available_liquidity
         else:
-            # Selling: receive the bid
             execution_price = orderbook.best_bid_price
             available_liquidity = orderbook.best_bid_size or Decimal("0")
+            total_depth = orderbook.bid_depth or available_liquidity
 
         if execution_price is None:
             return None
@@ -221,13 +611,24 @@ class ExecutionValidator:
         age_seconds = (datetime.utcnow() - orderbook.timestamp).total_seconds()
         is_stale = age_seconds > self.max_orderbook_age_seconds
 
+        # Estimate slippage if order size provided
+        slippage = None
+        if order_size is not None and order_size > 0:
+            slippage = self.estimate_slippage(orderbook, direction, order_size)
+
+        # Calculate market quality
+        quality = self.calculate_market_quality(orderbook, age_seconds)
+
         return ExecutionEstimate(
             execution_price=execution_price,
             spread=spread,
             spread_cost_pct=spread_cost_pct,
             available_liquidity=available_liquidity,
+            total_depth=total_depth,
             orderbook_age_seconds=age_seconds,
             is_stale=is_stale,
+            slippage=slippage,
+            quality=quality,
         )
 
     def validate(
@@ -235,6 +636,7 @@ class ExecutionValidator:
         signal: Signal,
         fair_value: Optional[float] = None,
         orderbook: Optional[OrderbookSnapshot] = None,
+        order_size: Optional[Decimal] = None,
     ) -> ValidationResult:
         """Validate a signal against real execution conditions.
 
@@ -242,13 +644,13 @@ class ExecutionValidator:
             signal: Trading signal to validate.
             fair_value: Strategy's fair value estimate (from signal metadata if not provided).
             orderbook: Optional orderbook (fetched if not provided).
+            order_size: Optional order size for liquidity/slippage checks.
 
         Returns:
             ValidationResult indicating if trade should proceed.
         """
         # Get fair value from signal metadata if not provided
         if fair_value is None:
-            # Use getattr for safety - AggregatedSignal may not have metadata attribute
             signal_metadata = getattr(signal, "metadata", None)
             if signal_metadata and "fair_value" in signal_metadata:
                 try:
@@ -258,9 +660,6 @@ class ExecutionValidator:
 
         if fair_value is None:
             # Fall back to using strength as a fair value proxy for paper trading
-            # For BUY signals (direction=1), estimate fair_value as current + (strength * 0.5)
-            # For SELL signals (direction=-1), estimate fair_value as current - (strength * 0.5)
-            # This is a rough approximation for paper trading validation
             logger.debug(
                 "estimating_fair_value_from_strength",
                 market_id=signal.market_id,
@@ -268,11 +667,9 @@ class ExecutionValidator:
                 strength=signal.strength,
                 direction=signal.direction,
             )
-            # Use signal strength scaled to estimate fair value
-            # For paper trading, assume strength represents confidence in price movement
             direction_value = signal.direction if isinstance(signal.direction, int) else signal.direction.value
             fair_value = 0.5 + (direction_value * signal.strength * 0.3)
-            fair_value = max(0.01, min(0.99, fair_value))  # Clamp to valid price range
+            fair_value = max(0.01, min(0.99, fair_value))
 
         # Fetch orderbook if not provided
         if orderbook is None:
@@ -288,7 +685,7 @@ class ExecutionValidator:
 
         # Get execution estimate
         direction = SignalDirection(signal.direction) if isinstance(signal.direction, int) else signal.direction
-        estimate = self.get_execution_estimate(orderbook, direction)
+        estimate = self.get_execution_estimate(orderbook, direction, order_size)
 
         if estimate is None:
             logger.debug(
@@ -343,24 +740,73 @@ class ExecutionValidator:
             )
             return ValidationResult.reject("price_too_high")
 
+        # Check market quality
+        if estimate.quality and estimate.quality.overall_score < self.min_market_quality:
+            logger.debug(
+                "market_quality_too_low",
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                quality_score=estimate.quality.overall_score,
+                min_quality=self.min_market_quality,
+                tier=estimate.quality.tier,
+            )
+            return ValidationResult.reject("market_quality_too_low")
+
+        # Check liquidity depth vs order size (Priority 2)
+        if order_size is not None and order_size > 0:
+            liquidity_ratio = float(estimate.total_depth / order_size) if order_size > 0 else float('inf')
+            if liquidity_ratio < self.min_liquidity_ratio:
+                logger.debug(
+                    "insufficient_liquidity_depth",
+                    market_id=signal.market_id,
+                    outcome_id=signal.outcome_id,
+                    order_size=float(order_size),
+                    total_depth=float(estimate.total_depth),
+                    liquidity_ratio=liquidity_ratio,
+                    min_ratio=self.min_liquidity_ratio,
+                )
+                return ValidationResult.reject("insufficient_liquidity_depth")
+
+        # Check slippage (Priority 3)
+        slippage_cost_pct = 0.0
+        if estimate.slippage:
+            slippage_cost_pct = estimate.slippage.slippage_pct
+
+            if slippage_cost_pct > self.max_slippage_pct:
+                logger.debug(
+                    "slippage_too_high",
+                    market_id=signal.market_id,
+                    outcome_id=signal.outcome_id,
+                    slippage_pct=slippage_cost_pct,
+                    max_slippage=self.max_slippage_pct,
+                    levels_consumed=estimate.slippage.levels_consumed,
+                )
+                return ValidationResult.reject("slippage_too_high")
+
+            if estimate.slippage.partial_fill:
+                logger.debug(
+                    "partial_fill_expected",
+                    market_id=signal.market_id,
+                    outcome_id=signal.outcome_id,
+                    order_size=float(estimate.slippage.order_size),
+                    fillable=float(estimate.slippage.fillable_quantity),
+                )
+                # Don't reject, but log the warning
+
         # Calculate gross edge (fair_value vs execution_price)
         if direction == SignalDirection.LONG:
-            # Buying: edge = fair_value - execution_price
             gross_edge = fair_value - exec_price_float
         else:
-            # Selling: edge = execution_price - fair_value
             gross_edge = exec_price_float - fair_value
 
         gross_edge_pct = (gross_edge / exec_price_float * 100) if exec_price_float > 0 else 0
 
         # Calculate costs
-        # Half-spread cost (we cross the spread)
-        spread_cost_pct = estimate.spread_cost_pct / 2
-        # Fee cost
+        spread_cost_pct = estimate.spread_cost_pct / 2  # Half-spread to cross
         fee_cost_pct = self.fee_rate * 100
 
-        # Net edge after costs
-        total_cost_pct = spread_cost_pct + fee_cost_pct
+        # Net edge after ALL costs (including slippage)
+        total_cost_pct = spread_cost_pct + fee_cost_pct + slippage_cost_pct
         net_edge_pct = gross_edge_pct - total_cost_pct
 
         # Check minimum net edge
@@ -372,11 +818,13 @@ class ExecutionValidator:
                 gross_edge_pct=gross_edge_pct,
                 spread_cost_pct=spread_cost_pct,
                 fee_cost_pct=fee_cost_pct,
+                slippage_cost_pct=slippage_cost_pct,
                 net_edge_pct=net_edge_pct,
                 min_net_edge=self.min_net_edge_pct,
             )
             return ValidationResult.reject("insufficient_net_edge")
 
+        # Log successful validation
         logger.info(
             "execution_validated",
             market_id=signal.market_id,
@@ -387,7 +835,20 @@ class ExecutionValidator:
             gross_edge_pct=round(gross_edge_pct, 2),
             spread_cost_pct=round(spread_cost_pct, 2),
             fee_cost_pct=round(fee_cost_pct, 2),
+            slippage_cost_pct=round(slippage_cost_pct, 2),
             net_edge_pct=round(net_edge_pct, 2),
+            market_quality=estimate.quality.tier if estimate.quality else "unknown",
+        )
+
+        # Record for analytics
+        self.analytics.record_expected(
+            market_id=signal.market_id,
+            outcome_id=signal.outcome_id,
+            direction=direction.name,
+            expected_price=estimate.execution_price,
+            expected_slippage_pct=slippage_cost_pct,
+            order_size=order_size or Decimal("0"),
+            market_quality_score=estimate.quality.overall_score if estimate.quality else 0.0,
         )
 
         return ValidationResult.accept(
@@ -396,4 +857,6 @@ class ExecutionValidator:
             net_edge_pct=net_edge_pct,
             spread_cost_pct=spread_cost_pct,
             fee_cost_pct=fee_cost_pct,
+            slippage_cost_pct=slippage_cost_pct,
+            market_quality=estimate.quality,
         )

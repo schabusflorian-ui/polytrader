@@ -141,18 +141,24 @@ class TradePlanner:
         # Initialize execution validator for orderbook-aware edge validation
         self.execution_validator = ExecutionValidator(
             database=self.database,
-            min_net_edge_pct=3.0,      # Require 3% net edge after costs
-            max_spread_pct=10.0,       # Reject if spread > 10%
+            min_net_edge_pct=3.0,         # Require 3% net edge after costs
+            max_spread_pct=10.0,          # Reject if spread > 10%
             max_orderbook_age_seconds=30.0,  # Reject if orderbook > 30s old
-            fee_rate=0.025,            # 2.5% trading fee
-            min_execution_price=0.03,  # Skip extreme low prices
-            max_execution_price=0.97,  # Skip extreme high prices
+            fee_rate=0.025,               # 2.5% trading fee
+            min_execution_price=0.03,     # Skip extreme low prices
+            max_execution_price=0.97,     # Skip extreme high prices
+            min_liquidity_ratio=1.0,      # Require 1x liquidity vs order size
+            max_slippage_pct=5.0,         # Reject if slippage > 5%
+            min_market_quality=0.3,       # Minimum market quality score
         )
         logger.info(
             "execution_validator_initialized",
             min_net_edge_pct=3.0,
             max_spread_pct=10.0,
             max_orderbook_age_seconds=30.0,
+            min_liquidity_ratio=1.0,
+            max_slippage_pct=5.0,
+            min_market_quality=0.3,
         )
 
         # Initialize factor validation (always enabled for IC tracking)
@@ -1495,6 +1501,36 @@ class TradePlanner:
                                 scaled_quantity=float(order.quantity),
                                 regime_scale=regime_position_scale,
                             )
+
+                        # ===== SLIPPAGE & LIQUIDITY CHECK (Priority 2 & 3) =====
+                        # Now that we know order size, check slippage and liquidity depth
+                        if order.quantity and order.quantity > 0:
+                            slippage_validation = self.execution_validator.validate(
+                                signal=aggregated_signal,
+                                fair_value=None,
+                                orderbook=None,
+                                order_size=order.quantity,
+                            )
+
+                            if not slippage_validation.is_valid:
+                                logger.info(
+                                    "order_rejected_slippage_validation",
+                                    market_id=market.id,
+                                    outcome_id=aggregated_signal.outcome_id,
+                                    order_size=float(order.quantity),
+                                    rejection_reason=slippage_validation.rejection_reason,
+                                )
+                                continue  # Skip this order
+
+                            # Log slippage info if available
+                            if slippage_validation.slippage_cost_pct and slippage_validation.slippage_cost_pct > 0:
+                                logger.debug(
+                                    "slippage_estimated",
+                                    market_id=market.id,
+                                    order_size=float(order.quantity),
+                                    slippage_pct=slippage_validation.slippage_cost_pct,
+                                    market_quality=slippage_validation.market_quality.tier if slippage_validation.market_quality else "unknown",
+                                )
 
                         # Wire recommend_exit_time into order metadata for execution (Agent 08 / expert panel)
                         if self.entry_timing_optimizer and market.end_date:
