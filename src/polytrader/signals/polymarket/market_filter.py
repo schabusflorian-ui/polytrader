@@ -317,10 +317,19 @@ class MarketFilter:
             if max_time_to_close_hours and hours_to_close > max_time_to_close_hours:
                 return False
 
-            # TEMPORARILY REMOVED: Allow negative time_to_close (recently closed markets awaiting resolution)
-            # Markets marked "open" in database but past end_date can still be valid trading opportunities
-            # if min_time_to_close_hours and hours_to_close < min_time_to_close_hours:
-            #     return False
+            # Filter out markets that have already passed their end_date
+            # These cannot be traded even if database still shows status="open"
+            if hours_to_close < 0:
+                logger.debug(
+                    "market_filtered_already_closed",
+                    market_id=market.id[:16] if market.id else "unknown",
+                    hours_to_close=hours_to_close,
+                )
+                return False
+
+            # Filter markets that are too close to closing
+            if min_time_to_close_hours and hours_to_close < min_time_to_close_hours:
+                return False
 
         # Price spread filter (requires outcome data)
         if min_price_spread is not None:
