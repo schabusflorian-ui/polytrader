@@ -98,9 +98,71 @@ class PaperExecutionService:
             side=order.side.name,
             quantity=str(order.quantity),
             order_type=order.order_type.value,
+            has_orderbook=orderbook is not None,
         )
 
         try:
+            # Pre-execution liquidity validation
+            if orderbook:
+                # Check orderbook staleness (> 5 minutes is stale)
+                if orderbook.timestamp:
+                    age_seconds = (datetime.utcnow() - orderbook.timestamp).total_seconds()
+                    if age_seconds > 300:  # 5 minutes
+                        logger.warning(
+                            "stale_orderbook_for_execution",
+                            order_id=order.id,
+                            age_seconds=age_seconds,
+                        )
+
+                # Check available liquidity
+                if order.side == OrderSide.BUY:
+                    available_liq = sum(
+                        Decimal(str(ask.get("size", 0))) for ask in (orderbook.asks or [])
+                    )
+                    best_price = orderbook.best_ask_price
+                else:
+                    available_liq = sum(
+                        Decimal(str(bid.get("size", 0))) for bid in (orderbook.bids or [])
+                    )
+                    best_price = orderbook.best_bid_price
+
+                logger.info(
+                    "liquidity_check",
+                    order_id=order.id,
+                    side=order.side.name,
+                    order_quantity=str(order.quantity),
+                    available_liquidity=str(available_liq),
+                    best_price=str(best_price) if best_price else None,
+                )
+
+                # Reject if no liquidity at all
+                if available_liq <= 0:
+                    order.status = OrderStatus.REJECTED
+                    order.error_message = f"No liquidity available on {order.side.name} side"
+                    logger.warning(
+                        "paper_order_rejected_no_liquidity",
+                        order_id=order.id,
+                        side=order.side.name,
+                    )
+                    with self.database.session() as session:
+                        order_repo = OrderRepository(session)
+                        order_repo.create(order)
+                    return order
+
+                # Reject if best price not available
+                if best_price is None:
+                    order.status = OrderStatus.REJECTED
+                    order.error_message = f"No executable price available on {order.side.name} side"
+                    logger.warning(
+                        "paper_order_rejected_no_price",
+                        order_id=order.id,
+                        side=order.side.name,
+                    )
+                    with self.database.session() as session:
+                        order_repo = OrderRepository(session)
+                        order_repo.create(order)
+                    return order
+
             # Get current price if not provided
             if current_price is None and orderbook:
                 if order.side == OrderSide.BUY:
@@ -109,13 +171,17 @@ class PaperExecutionService:
                     current_price = orderbook.best_bid_price or orderbook.midpoint
 
             if current_price is None:
-                # Fallback to market price from market data
-                current_price = Decimal("0.5")  # Default midpoint for binary markets
+                # Reject if no orderbook and no price provided
+                order.status = OrderStatus.REJECTED
+                order.error_message = "No orderbook or price data available for execution"
                 logger.warning(
-                    "no_price_available_using_default",
+                    "paper_order_rejected_no_data",
                     order_id=order.id,
-                    default_price=str(current_price),
                 )
+                with self.database.session() as session:
+                    order_repo = OrderRepository(session)
+                    order_repo.create(order)
+                return order
 
             # Simulate order fill
             fill_result = self.simulator.simulate_fill(
@@ -125,9 +191,20 @@ class PaperExecutionService:
             )
 
             if not fill_result.trade:
-                # Order couldn't be filled
+                # Order couldn't be filled - provide specific reason
                 order.status = OrderStatus.REJECTED
-                order.error_message = "Insufficient liquidity or price out of range"
+                # Check if we can provide specific liquidity error
+                if orderbook:
+                    if order.side == OrderSide.BUY:
+                        avail_liq = sum(Decimal(str(a.get("size", 0))) for a in (orderbook.asks or []))
+                    else:
+                        avail_liq = sum(Decimal(str(b.get("size", 0))) for b in (orderbook.bids or []))
+                    if order.quantity > avail_liq:
+                        order.error_message = f"Insufficient liquidity: needed {order.quantity}, available {avail_liq}"
+                    else:
+                        order.error_message = "Order fill failed: price out of valid range after slippage"
+                else:
+                    order.error_message = "Order fill failed: no orderbook data available"
                 logger.warning(
                     "paper_order_rejected",
                     order_id=order.id,

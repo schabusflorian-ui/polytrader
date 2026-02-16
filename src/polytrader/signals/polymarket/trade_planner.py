@@ -23,9 +23,10 @@ from typing import Optional, TYPE_CHECKING
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Order, Signal
-from polytrader.core.models_polymarket import Market
+from polytrader.core.models_polymarket import Market, OrderbookSnapshot
 from polytrader.core.types import OrderSide, OrderType
 from polytrader.data.storage import Database, get_database
+from polytrader.data.storage.repositories import OrderbookSnapshotRepository
 from polytrader.signals.polymarket.market_conditions import MarketConditionAnalyzer
 
 if TYPE_CHECKING:
@@ -1792,9 +1793,38 @@ class TradePlanner:
                 # Fail safe: reject trade if safety check fails
                 continue
 
-            # Execute the order
+            # Fetch orderbook for better fill simulation and liquidity checks
+            orderbook = None
             try:
-                executed_order = self.execution_service.execute_order(order, market)
+                with self.database.session() as session:
+                    orderbook_repo = OrderbookSnapshotRepository(session)
+                    orderbook = orderbook_repo.get_latest(
+                        market_id=order.market_id or "",
+                        outcome_id=order.outcome_id or "",
+                    )
+                    if orderbook:
+                        # Eagerly load before session closes
+                        session.refresh(orderbook)
+                        session.expunge(orderbook)
+
+                if not orderbook:
+                    logger.warning(
+                        "no_orderbook_for_execution",
+                        market_id=order.market_id,
+                        outcome_id=order.outcome_id,
+                    )
+            except Exception as e:
+                logger.warning(
+                    "orderbook_fetch_failed_for_execution",
+                    market_id=order.market_id,
+                    error=str(e),
+                )
+
+            # Execute the order with orderbook data
+            try:
+                executed_order = self.execution_service.execute_order(
+                    order, market, orderbook=orderbook
+                )
                 executed_orders.append(executed_order)
 
                 # Phase 4.4: Record order submission for rate limiting

@@ -21,6 +21,7 @@ from polytrader.core.logging import get_logger
 from polytrader.data.ingestion.market_discovery import MarketDiscoveryService
 from polytrader.data.ingestion.orderbook_streaming import OrderbookStreamingService
 from polytrader.data.storage import Database, MarketRepository, get_database
+from polytrader.data.storage.repositories import OrderbookSnapshotRepository
 from polytrader.execution.polymarket.resolution_monitor import ResolutionMonitor
 from polytrader.orchestration.events import EventBus, EventType
 from polytrader.orchestration.lifecycle import LifecycleManager
@@ -972,6 +973,25 @@ class TradingOrchestrator:
                 },
             )
 
+            # Fetch orderbook for better fill simulation
+            orderbook = None
+            try:
+                with self.database.session() as session:
+                    orderbook_repo = OrderbookSnapshotRepository(session)
+                    orderbook = orderbook_repo.get_latest(
+                        market_id=opportunity.market_id,
+                        outcome_id=best_outcome_id,
+                    )
+                    if orderbook:
+                        session.refresh(orderbook)
+                        session.expunge(orderbook)
+            except Exception as e:
+                logger.warning(
+                    "orderbook_fetch_failed_for_arbitrage",
+                    market_id=opportunity.market_id,
+                    error=str(e),
+                )
+
             # Execute immediately
             logger.info(
                 "executing_urgent_arbitrage_order",
@@ -979,12 +999,14 @@ class TradingOrchestrator:
                 side=side.value,
                 quantity=str(quantity),
                 deviation=str(opportunity.deviation),
+                has_orderbook=orderbook is not None,
             )
 
             result = await asyncio.to_thread(
                 self.execution_service.execute_order,
                 order=order,
                 market=market,
+                orderbook=orderbook,
             )
 
             if result and result.success:
