@@ -31,6 +31,8 @@ from polytrader.risk.polymarket.liquidity_tiers import LiquidityTier
 
 if TYPE_CHECKING:
     from polytrader.signals.polymarket.strategy_performance import StrategyPerformance
+    from polytrader.risk.polymarket.edge_calculator import EdgeCalculation
+    from polytrader.core.types import SignalDirection
 
 logger = get_logger(__name__)
 
@@ -90,15 +92,21 @@ class EnhancedEdgeCalculator:
 
     def calculate_binary_kelly_fraction(
         self,
-        strategy_probability: float,
-        market_price: Decimal,
-        transaction_cost_rate: float = 0.0,
+        edge_calculation: "EdgeCalculation",
+        direction: "SignalDirection",
     ) -> float:
-        """Calculate Kelly fraction using base calculator (backward compatibility)."""
+        """Calculate Kelly fraction using base calculator (backward compatibility).
+
+        Args:
+            edge_calculation: Edge calculation result.
+            direction: Signal direction.
+
+        Returns:
+            Kelly fraction [0.0, 1.0].
+        """
         return self.base_calculator.calculate_binary_kelly_fraction(
-            strategy_probability=strategy_probability,
-            market_price=market_price,
-            transaction_cost_rate=transaction_cost_rate,
+            edge_calculation=edge_calculation,
+            direction=direction,
         )
 
     def estimate_edge_with_uncertainty(
