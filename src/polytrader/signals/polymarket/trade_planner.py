@@ -1076,6 +1076,18 @@ class TradePlanner:
                 # DIAGNOSTIC: Trace signal flow from generation to aggregation
                 total_signals_in_results = sum(len(r.signals) for r in results if r.signals)
                 results_with_signals = [r for r in results if r.signals and len(r.signals) > 0]
+
+                # Always log for signal-generating markets to trace the issue
+                if market.id in ("635516", "1303355", "1349991", "1360259"):
+                    logger.info(
+                        "DIAGNOSTIC_target_market",
+                        market_id=market.id,
+                        total_results=len(results),
+                        total_signals=total_signals_in_results,
+                        strategies_in_results=[r.strategy_name for r in results],
+                        signals_per_strategy={r.strategy_name: len(r.signals) if r.signals else 0 for r in results},
+                    )
+
                 if total_signals_in_results > 0:
                     logger.info(
                         "DIAGNOSTIC_signals_before_aggregation",
@@ -1259,6 +1271,14 @@ class TradePlanner:
                 # Step 6: Convert signals to orders
                 t0 = time.time()
                 for aggregated_signal in aggregated_signals:
+                    # Skip signals with None or insufficient strength
+                    if aggregated_signal.strength is None:
+                        logger.debug(
+                            "signal_skipped_no_strength",
+                            market_id=market.id,
+                            outcome_id=aggregated_signal.outcome_id,
+                        )
+                        continue
                     if aggregated_signal.strength < min_signal_strength:
                         continue
 
