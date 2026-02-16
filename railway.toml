@@ -21,24 +21,30 @@ restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
 
 # ============================================================================
-# BACKTEST SERVICE - Configurable Strategy Backtesting
+# BACKTEST SERVICE - Strategy Research & Optimization Pipeline
 # ============================================================================
-# Dedicated service for running backtests in cloud with 8GB RAM
+# Runs comprehensive per-strategy research on ALL strategies by default:
+#   - Nested cross-validation for parameter optimization
+#   - Walk-forward analysis for overfitting detection
+#   - Out-of-sample validation with false negative tracking
+#   - Category/regime-specific analysis
+#   - Paper trading config generation
 #
 # Configure via environment variables in Railway dashboard:
-#   BACKTEST_AGENTS: comma-separated agents (e.g., "agent03,agent08")
-#   BACKTEST_STRATEGIES: comma-separated strategies (e.g., "tail_risk_taleb_style")
-#   BACKTEST_START: start date (default: 2024-10-01)
-#   BACKTEST_END: end date (default: 2024-12-31)
-#   BACKTEST_CAPITAL: initial capital (default: 10000)
+#   RESEARCH_STRATEGIES: "all" (default), agent tag, or comma-separated names
+#   RESEARCH_START_DATE: Start date (default: 2023-01-01)
+#   RESEARCH_END_DATE: End date (default: 2025-12-31)
+#   RESEARCH_CAPITAL: Initial capital (default: 10000)
 #
 # Examples:
-#   BACKTEST_AGENTS=agent08           -> Run all Agent 08 strategies
-#   BACKTEST_AGENTS=agent03,agent08   -> Run Agent 03 and Agent 08
-#   BACKTEST_STRATEGIES=statistical_arbitrage -> Run single strategy
+#   (no env vars)                      -> Research ALL 43 strategies
+#   RESEARCH_STRATEGIES=agent08        -> Research Agent 08 only
+#   RESEARCH_STRATEGIES=whale_following_enhanced -> Single strategy
 #
-# To trigger a new backtest: Redeploy the service in Railway dashboard
-# or use: railway up --service backtest
+# Output: reports/research/strategy_configs/*.yaml (paper trading ready)
+# Runtime: ~8-15 hours for all strategies, ~1-2 hours per agent
+#
+# To trigger: Redeploy the service in Railway dashboard
 
 [[services]]
 name = "backtest"
@@ -50,8 +56,8 @@ dockerfilePath = "Dockerfile"
 
 [services.deploy]
 numReplicas = 1
-restartPolicyType = "NEVER"  # Backtests should complete, not restart
-startCommand = "python scripts/backtest/run_agent_backtest.py"
+restartPolicyType = "NEVER"  # Research should complete, not restart
+startCommand = "python scripts/research/run_research_railway.py"
 
 [services.resources]
 memory = 8192  # 8GB RAM (Pro plan required)
@@ -135,31 +141,26 @@ cronSchedule = "0 3 * * 0"
 
 
 # ============================================================================
-# RESEARCH SERVICE - Strategy Research & Optimization Pipeline
+# FACTOR CALCULATION SERVICE - Background Factor Pre-computation
 # ============================================================================
-# Runs comprehensive per-strategy research with:
-#   - Nested cross-validation for parameter optimization
-#   - Walk-forward analysis for overfitting detection
-#   - Out-of-sample validation with false negative tracking
-#   - Category/regime-specific analysis
-#   - Paper trading config generation
+# Runs the factor calculation service with tiered scheduling:
+#   - Tier 1: Top 100 markets every 15 minutes (high priority)
+#   - Tier 2: All active markets every 60 minutes (comprehensive)
+#   - Tier 3: Category aggregates hourly
 #
-# Configure via environment variables in Railway dashboard:
-#   RESEARCH_STRATEGIES: "all", agent tag (e.g., "agent08"), or comma-separated names
-#   RESEARCH_START_DATE: Start date (YYYY-MM-DD). Default: 2023-01-01
-#   RESEARCH_END_DATE: End date (YYYY-MM-DD). Default: 2025-12-31
-#   RESEARCH_CAPITAL: Initial capital. Default: 10000
+# This service pre-computes factors so the trading loop can use fast DB lookups
+# instead of computing factors synchronously (which was causing 3+ minute cycles).
 #
-# Examples:
-#   RESEARCH_STRATEGIES=agent08           -> Research all Agent 08 strategies
-#   RESEARCH_STRATEGIES=all               -> Research all 43 strategies
-#   RESEARCH_STRATEGIES=whale_following_enhanced -> Research single strategy
+# Configure via environment variables:
+#   FACTOR_TIER1_INTERVAL: Minutes between tier 1 calculations (default: 15)
+#   FACTOR_TIER2_INTERVAL: Minutes between tier 2 calculations (default: 60)
+#   FACTOR_TIER1_COUNT: Number of markets in tier 1 (default: 100)
 #
-# To trigger: Redeploy the service in Railway dashboard
-# Output: reports/research/strategy_configs/*.yaml (paper trading ready)
+# Requires:
+#   - DATABASE_URL: PostgreSQL connection string
 
 [[services]]
-name = "research"
+name = "factor-calculation"
 source = "."
 
 [services.build]
@@ -168,13 +169,12 @@ dockerfilePath = "Dockerfile"
 
 [services.deploy]
 numReplicas = 1
-restartPolicyType = "NEVER"  # Research should complete, not restart
-startCommand = "python scripts/research/run_research_railway.py"
-# No healthcheck - this is a batch job
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
+startCommand = "python scripts/core/start/start_factor_calculation_service.py"
+# No healthcheck - this service doesn't expose HTTP endpoints
 healthcheckPath = ""
-healthcheckTimeout = 300
 
 [services.resources]
-memory = 8192  # 8GB RAM (Pro plan required)
-cpu = 4        # 4 vCPUs
-
+memory = 2048  # 2GB RAM
+cpu = 1        # 1 vCPU
