@@ -12,15 +12,22 @@ class TestKellyConfig:
     """Test Kelly configuration."""
 
     def test_default_config(self):
-        """Test default configuration values."""
+        """Test default configuration values.
+
+        Note: Values are optimized for paper trading:
+        - Higher base_fraction (0.50) for more aggressive sizing
+        - Higher max_bet_fraction (0.15) for larger positions
+        - Higher max_total_exposure (0.30) for more capital deployment
+        - Drawdown adjustment disabled to see full position sizes
+        """
         config = KellyConfig()
 
-        assert config.base_fraction == 0.35
-        assert config.max_bet_fraction == 0.07
-        assert config.max_total_exposure == 0.20
+        assert config.base_fraction == 0.50  # Paper trading: raised from 0.35
+        assert config.max_bet_fraction == 0.15  # Paper trading: raised from 0.07
+        assert config.max_total_exposure == 0.30  # Paper trading: raised from 0.20
         assert config.min_edge_threshold == 0.01
         assert config.rebalance_interval_seconds == 300
-        assert config.drawdown_adjustment_enabled is True
+        assert config.drawdown_adjustment_enabled is False  # Disabled for paper trading
 
     def test_custom_config(self):
         """Test custom configuration."""
