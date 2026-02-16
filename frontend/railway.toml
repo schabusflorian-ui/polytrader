@@ -26,4 +26,4 @@ restartPolicyMaxRetries = 5
 
 # Health check for the static server
 healthcheckPath = "/"
-healthcheckTimeout = 10
+healthcheckTimeout = 120

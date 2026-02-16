@@ -1,0 +1,57 @@
+# Exclude large directories from Railway uploads
+reports/
+logs/
+data_exports/
+htmlcov/
+archive/
+
+# Python artifacts
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.coverage
+.tox/
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Test artifacts
+.coverage*
+htmlcov/
+
+# Local data
+*.db
+*.sqlite
+*.pkl
+*.parquet
+*.feather
+
+# Notebooks outputs
+notebooks/.ipynb_checkpoints/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Large binary files
+*.zip
+*.tar.gz
+*.tar
+*.rar
+
+# Cursor/Claude artifacts
+.cursor/

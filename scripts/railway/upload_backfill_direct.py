@@ -61,6 +61,12 @@ def get_target_db():
         print("ERROR: DATABASE_URL not set (target railway database)")
         sys.exit(1)
 
+    # Convert internal Railway URL to public proxy if needed
+    if "postgres.railway.internal" in target_url:
+        print("Converting Railway internal URL to public proxy...")
+        target_url = target_url.replace("postgres.railway.internal", "turntable.proxy.rlwy.net")
+        target_url = target_url.replace(":5432/", ":55916/")
+
     engine = create_engine(
         target_url,
         pool_size=5,
@@ -96,6 +102,11 @@ def upload_markets(source_session, target_session):
         markets = source_session.execute(batch_query).scalars().all()
 
         for market in markets:
+            # Skip markets that violate check_market_dates constraint
+            if market.resolution_date and market.end_date:
+                if market.resolution_date < market.end_date:
+                    continue  # Skip bad data
+
             market_dict = {
                 "id": market.id,
                 "slug": market.slug,
@@ -119,23 +130,31 @@ def upload_markets(source_session, target_session):
 
         if batch:
             stmt = insert(MarketModel).values(batch)
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["id"],
-                set_={
-                    "question": stmt.excluded.question,
-                    "description": stmt.excluded.description,
-                    "status": stmt.excluded.status,
-                    "volume_total": stmt.excluded.volume_total,
-                    "volume_24h": stmt.excluded.volume_24h,
-                    "liquidity": stmt.excluded.liquidity,
-                    "updated_at": stmt.excluded.updated_at,
-                },
-            )
-            target_session.execute(stmt)
-            target_session.commit()
-
-            rows_uploaded += len(batch)
-            pbar.update(len(batch))
+            # Use DO NOTHING to skip conflicts
+            stmt = stmt.on_conflict_do_nothing()
+            try:
+                target_session.execute(stmt)
+                target_session.commit()
+                rows_uploaded += len(batch)
+                pbar.update(len(batch))
+            except Exception as e:
+                # Batch failed - retry row by row to skip problematic records
+                target_session.rollback()
+                skipped = 0
+                for market_dict in batch:
+                    try:
+                        stmt = insert(MarketModel).values([market_dict])
+                        stmt = stmt.on_conflict_do_nothing()
+                        target_session.execute(stmt)
+                        target_session.commit()
+                        rows_uploaded += 1
+                        pbar.update(1)
+                    except Exception:
+                        # Skip this individual market
+                        target_session.rollback()
+                        skipped += 1
+                if skipped > 0:
+                    logger.warning(f"Skipped {skipped} markets due to constraint violations")
             batch = []
 
         offset += BATCH_SIZE_MARKETS
@@ -186,21 +205,28 @@ def upload_outcomes(source_session, target_session):
 
         if batch:
             stmt = insert(OutcomeModel).values(batch)
-            stmt = stmt.on_conflict_do_update(
-                constraint="uq_outcomes_market_name",
-                set_={
-                    "price": stmt.excluded.price,
-                    "resolved_price": stmt.excluded.resolved_price,
-                    "is_winning": stmt.excluded.is_winning,
-                    "clob_token_id": stmt.excluded.clob_token_id,
-                    "updated_at": stmt.excluded.updated_at,
-                },
-            )
-            target_session.execute(stmt)
-            target_session.commit()
-
-            rows_uploaded += len(batch)
-            pbar.update(len(batch))
+            stmt = stmt.on_conflict_do_nothing()
+            try:
+                target_session.execute(stmt)
+                target_session.commit()
+                rows_uploaded += len(batch)
+                pbar.update(len(batch))
+            except Exception as e:
+                target_session.rollback()
+                skipped = 0
+                for outcome_dict in batch:
+                    try:
+                        stmt = insert(OutcomeModel).values([outcome_dict])
+                        stmt = stmt.on_conflict_do_nothing()
+                        target_session.execute(stmt)
+                        target_session.commit()
+                        rows_uploaded += 1
+                        pbar.update(1)
+                    except Exception:
+                        target_session.rollback()
+                        skipped += 1
+                if skipped > 0:
+                    logger.warning(f"Skipped {skipped} outcomes due to constraint violations")
             batch = []
 
         offset += BATCH_SIZE_OUTCOMES
@@ -252,21 +278,28 @@ def upload_ohlcv_bars(source_session, target_session):
 
         if batch:
             stmt = insert(OHLCVBarModel).values(batch)
-            stmt = stmt.on_conflict_do_update(
-                constraint="uq_ohlcv_bars_market_outcome_timestamp_timeframe",
-                set_={
-                    "open": stmt.excluded.open,
-                    "high": stmt.excluded.high,
-                    "low": stmt.excluded.low,
-                    "close": stmt.excluded.close,
-                    "volume": stmt.excluded.volume,
-                },
-            )
-            target_session.execute(stmt)
-            target_session.commit()
-
-            rows_uploaded += len(batch)
-            pbar.update(len(batch))
+            stmt = stmt.on_conflict_do_nothing()
+            try:
+                target_session.execute(stmt)
+                target_session.commit()
+                rows_uploaded += len(batch)
+                pbar.update(len(batch))
+            except Exception as e:
+                target_session.rollback()
+                skipped = 0
+                for bar_dict in batch:
+                    try:
+                        stmt = insert(OHLCVBarModel).values([bar_dict])
+                        stmt = stmt.on_conflict_do_nothing()
+                        target_session.execute(stmt)
+                        target_session.commit()
+                        rows_uploaded += 1
+                        pbar.update(1)
+                    except Exception:
+                        target_session.rollback()
+                        skipped += 1
+                if skipped > 0:
+                    logger.warning(f"Skipped {skipped} OHLCV bars due to constraint violations")
 
             # Log progress every 500k rows
             if offset % 500000 == 0:

@@ -753,6 +753,22 @@ class TradePlanner:
 
         logger.info("markets_filtered_basic", count=len(markets))
 
+        # DIAGNOSTIC: Track specific markets through the filtering pipeline
+        target_market_ids = {"635516", "1303355", "1349991", "1360259"}
+        selected_market_ids = {m.id for m in markets}
+        found_targets_basic = target_market_ids & selected_market_ids
+        if found_targets_basic:
+            logger.info(
+                "DIAGNOSTIC_target_markets_after_basic_filter",
+                found_targets=list(found_targets_basic),
+                total_selected=len(markets),
+            )
+        else:
+            logger.info(
+                "DIAGNOSTIC_target_markets_not_in_basic_filter",
+                selected_market_ids=list(selected_market_ids)[:20],  # First 20 for debugging
+            )
+
         # Step 1b: Add markets with statistical arbitrage opportunities
         # These may not be in the top 50 by volume but have exploitable price deviations
         try:
@@ -804,6 +820,21 @@ class TradePlanner:
                 # Continue with unfiltered markets on error
 
         logger.info("markets_after_all_filters", count=len(markets))
+
+        # DIAGNOSTIC: Check which target markets made it through all filters
+        final_market_ids = {m.id for m in markets}
+        found_targets_final = target_market_ids & final_market_ids
+        if found_targets_final:
+            logger.info(
+                "DIAGNOSTIC_target_markets_after_all_filters",
+                found_targets=list(found_targets_final),
+                total_selected=len(markets),
+            )
+        else:
+            logger.info(
+                "DIAGNOSTIC_target_markets_excluded",
+                final_market_ids=list(final_market_ids)[:10],  # First 10 for debugging
+            )
 
         if self.use_new_framework:
             return await self._plan_trades_new_framework(
