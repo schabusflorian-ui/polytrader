@@ -93,7 +93,10 @@ class MarketRepository:
         return self.session.query(MarketModel).filter(MarketModel.slug == slug).first()
 
     def get_or_create(self, market: Market) -> MarketModel:
-        """Get existing market or create new one.
+        """Get existing market or create new one (idempotent on id and slug).
+
+        Under concurrency, another session may insert the same market/slug
+        before we do; we handle IntegrityError and return the existing row.
 
         Args:
             market: Market model.
@@ -101,10 +104,60 @@ class MarketRepository:
         Returns:
             Market model (existing or newly created).
         """
+        # Check by ID first
         db_market = self.get(market.id)
         if db_market:
             return db_market
-        return self.create(market)
+
+        # Check by slug (unique constraint) - prevents duplicate slug errors
+        if market.slug:
+            db_market = self.get_by_slug(market.slug)
+            if db_market:
+                # Market exists with same slug but different ID - update it
+                logger.info(
+                    "market_slug_exists_different_id",
+                    existing_id=db_market.id,
+                    new_id=market.id,
+                    slug=market.slug,
+                )
+                # Update the existing market with new data
+                db_market.question = market.question
+                db_market.description = market.description
+                db_market.category = market.category
+                db_market.status = market.status.value
+                db_market.volume_total = market.volume_total
+                db_market.volume_24h = market.volume_24h
+                db_market.liquidity = market.liquidity
+                db_market.updated_at = datetime.utcnow()
+                return db_market
+
+        # Try to create, handle race condition
+        try:
+            return self.create(market)
+        except IntegrityError as e:
+            self.session.rollback()
+            # Another process may have inserted - try to find it
+            if market.slug:
+                db_market = self.get_by_slug(market.slug)
+                if db_market:
+                    logger.info(
+                        "market_created_by_concurrent_process",
+                        market_id=market.id,
+                        slug=market.slug,
+                    )
+                    return db_market
+            # Also check by ID in case that was the conflict
+            db_market = self.get(market.id)
+            if db_market:
+                return db_market
+            # Re-raise if we can't find the conflicting row
+            logger.error(
+                "market_integrity_error_unknown",
+                market_id=market.id,
+                slug=market.slug,
+                error=str(e),
+            )
+            raise
 
     def list_open(self, category: Optional[str] = None, limit: int = 100) -> list[MarketModel]:
         """List open markets that haven't passed their end date.
