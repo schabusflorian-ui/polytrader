@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 import argparse
+import os
 from datetime import datetime
 from decimal import Decimal
 import json
@@ -261,6 +262,22 @@ def main():
     )
 
     args = parser.parse_args()
+
+    # Environment variable overrides (for Railway)
+    # BACKTEST_AGENTS: comma-separated agents (e.g., "agent03,agent08")
+    # BACKTEST_STRATEGIES: comma-separated strategies
+    # BACKTEST_START, BACKTEST_END: date strings
+    # BACKTEST_CAPITAL: initial capital
+    if os.environ.get('BACKTEST_AGENTS'):
+        args.agents = [a.strip() for a in os.environ['BACKTEST_AGENTS'].split(',')]
+    if os.environ.get('BACKTEST_STRATEGIES'):
+        args.strategies = [s.strip() for s in os.environ['BACKTEST_STRATEGIES'].split(',')]
+    if os.environ.get('BACKTEST_START'):
+        args.start = os.environ['BACKTEST_START']
+    if os.environ.get('BACKTEST_END'):
+        args.end = os.environ['BACKTEST_END']
+    if os.environ.get('BACKTEST_CAPITAL'):
+        args.capital = float(os.environ['BACKTEST_CAPITAL'])
 
     # Load registry
     registry = get_default_registry()

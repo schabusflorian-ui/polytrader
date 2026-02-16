@@ -20,8 +20,25 @@ numReplicas = 1
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
 
-# Backtest Service Configuration
+# ============================================================================
+# BACKTEST SERVICE - Configurable Strategy Backtesting
+# ============================================================================
 # Dedicated service for running backtests in cloud with 8GB RAM
+#
+# Configure via environment variables in Railway dashboard:
+#   BACKTEST_AGENTS: comma-separated agents (e.g., "agent03,agent08")
+#   BACKTEST_STRATEGIES: comma-separated strategies (e.g., "tail_risk_taleb_style")
+#   BACKTEST_START: start date (default: 2024-10-01)
+#   BACKTEST_END: end date (default: 2024-12-31)
+#   BACKTEST_CAPITAL: initial capital (default: 10000)
+#
+# Examples:
+#   BACKTEST_AGENTS=agent08           -> Run all Agent 08 strategies
+#   BACKTEST_AGENTS=agent03,agent08   -> Run Agent 03 and Agent 08
+#   BACKTEST_STRATEGIES=statistical_arbitrage -> Run single strategy
+#
+# To trigger a new backtest: Redeploy the service in Railway dashboard
+# or use: railway up --service backtest
 
 [[services]]
 name = "backtest"
@@ -34,7 +51,7 @@ dockerfilePath = "Dockerfile"
 [services.deploy]
 numReplicas = 1
 restartPolicyType = "NEVER"  # Backtests should complete, not restart
-startCommand = "python scripts/backtest/run_q4_2024_backtest.py"
+startCommand = "python scripts/backtest/run_agent_backtest.py"
 
 [services.resources]
 memory = 8192  # 8GB RAM (Pro plan required)
