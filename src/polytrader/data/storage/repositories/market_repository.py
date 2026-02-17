@@ -6,9 +6,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, Generator
 
-from sqlalchemy import and_, desc
+from sqlalchemy import and_, desc, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -181,6 +181,78 @@ class MarketRepository:
         if category:
             query = query.filter(MarketModel.category == category)
         return query.order_by(desc(MarketModel.volume_24h)).limit(limit).all()
+
+    def list_active_by_volume(
+        self,
+        min_volume_24h: Decimal = Decimal("0"),
+        min_liquidity: Decimal = Decimal("0"),
+        category: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> list[MarketModel]:
+        """List active markets filtered by volume and liquidity.
+
+        Smart filtering that prioritizes markets with actual trading activity.
+        Use this instead of loading ALL markets when you need tradeable markets.
+
+        Args:
+            min_volume_24h: Minimum 24h volume (default: 0, returns all).
+            min_liquidity: Minimum liquidity (default: 0, returns all).
+            category: Filter by category (optional).
+            limit: Maximum markets to return (None = no limit).
+
+        Returns:
+            List of active market models, ordered by volume.
+        """
+        now = datetime.utcnow()
+        query = self.session.query(MarketModel).filter(
+            and_(
+                MarketModel.status == "open",
+                or_(MarketModel.end_date.is_(None), MarketModel.end_date > now),
+                MarketModel.volume_24h >= min_volume_24h,
+                MarketModel.liquidity >= min_liquidity,
+            )
+        )
+
+        if category:
+            query = query.filter(MarketModel.category == category)
+
+        query = query.order_by(desc(MarketModel.volume_24h))
+
+        if limit:
+            query = query.limit(limit)
+
+        return query.all()
+
+    def stream_all_markets(
+        self,
+        status: Optional[str] = None,
+        min_volume_24h: Optional[Decimal] = None,
+        batch_size: int = 5000,
+    ) -> Generator[MarketModel, None, None]:
+        """Stream all markets without loading into memory.
+
+        Memory-efficient method for processing large numbers of markets.
+        Uses server-side cursor to stream results.
+
+        Args:
+            status: Filter by status (e.g., "open", "resolved").
+            min_volume_24h: Optional minimum volume filter.
+            batch_size: Number of rows per server round-trip.
+
+        Yields:
+            MarketModel instances one at a time.
+        """
+        query = self.session.query(MarketModel)
+
+        if status:
+            query = query.filter(MarketModel.status == status)
+
+        if min_volume_24h is not None:
+            query = query.filter(MarketModel.volume_24h >= min_volume_24h)
+
+        # Use yield_per for server-side cursor streaming
+        for market in query.order_by(MarketModel.id).yield_per(batch_size):
+            yield market
 
     def get_all_by_category(self, category: str, limit: int = 100) -> list[MarketModel]:
         """Get all markets in a category.

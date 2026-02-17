@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, Iterator, Generator
 
 from sqlalchemy import and_, desc
 from sqlalchemy.orm import Session
@@ -322,6 +322,104 @@ class OHLCVBarRepository:
         )
         
         return prices_by_market
+
+    def stream_prices_for_markets(
+        self,
+        market_ids: list[str],
+        hours: int = 168,  # 7 days
+        timeframe: str = "1h",
+        batch_size: int = 5000,
+    ) -> Generator[tuple[str, datetime, Decimal], None, None]:
+        """Stream prices for correlation calculation without loading all into memory.
+
+        Memory-efficient alternative to get_recent_prices_for_markets.
+        Uses server-side cursor to stream results.
+
+        Args:
+            market_ids: List of market IDs to fetch prices for.
+            hours: Number of hours to look back (default: 168 = 7 days).
+            timeframe: Timeframe of OHLCV bars (default: "1h").
+            batch_size: Number of rows to fetch per server round-trip.
+
+        Yields:
+            Tuples of (market_id, timestamp, close_price).
+        """
+        if not market_ids:
+            return
+
+        since = datetime.utcnow() - timedelta(hours=hours)
+
+        # Use yield_per for server-side cursor streaming
+        query = (
+            self.session.query(
+                OHLCVBarModel.market_id,
+                OHLCVBarModel.timestamp,
+                OHLCVBarModel.close
+            )
+            .filter(
+                and_(
+                    OHLCVBarModel.market_id.in_(market_ids),
+                    OHLCVBarModel.timeframe == timeframe,
+                    OHLCVBarModel.timestamp >= since,
+                )
+            )
+            .order_by(OHLCVBarModel.market_id, OHLCVBarModel.timestamp)
+            .yield_per(batch_size)
+        )
+
+        for market_id, timestamp, close in query:
+            yield (market_id, timestamp, close)
+
+    def stream_bars(
+        self,
+        market_id: Optional[str] = None,
+        outcome_id: Optional[str] = None,
+        timeframe: Optional[str] = None,
+        since: Optional[datetime] = None,
+        until: Optional[datetime] = None,
+        batch_size: int = 5000,
+    ) -> Generator[OHLCVBarModel, None, None]:
+        """Stream OHLCV bars without loading all into memory.
+
+        Memory-efficient alternative to get_recent for large datasets.
+        Uses server-side cursor to stream results.
+
+        Args:
+            market_id: Market ID filter.
+            outcome_id: Outcome ID filter.
+            timeframe: Timeframe filter.
+            since: Start timestamp filter.
+            until: End timestamp filter.
+            batch_size: Number of rows to fetch per server round-trip.
+
+        Yields:
+            OHLCVBarModel instances one at a time.
+        """
+        query = self.session.query(OHLCVBarModel)
+
+        if market_id and outcome_id:
+            query = query.filter(
+                and_(
+                    OHLCVBarModel.market_id == market_id,
+                    OHLCVBarModel.outcome_id == outcome_id,
+                )
+            )
+        elif market_id:
+            query = query.filter(OHLCVBarModel.market_id == market_id)
+
+        if timeframe:
+            timeframe_value = timeframe.value if hasattr(timeframe, "value") else str(timeframe)
+            query = query.filter(OHLCVBarModel.timeframe == timeframe_value)
+
+        if since:
+            query = query.filter(OHLCVBarModel.timestamp >= since)
+
+        if until:
+            query = query.filter(OHLCVBarModel.timestamp <= until)
+
+        # Use yield_per for server-side cursor streaming
+        for bar in query.order_by(OHLCVBarModel.timestamp).yield_per(batch_size):
+            yield bar
 
     def create_or_update(self, bar: OHLCVBar) -> OHLCVBarModel:
         """Create or update an OHLCV bar (upsert pattern).

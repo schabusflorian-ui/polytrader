@@ -21,6 +21,14 @@ from polytrader.monitoring.slo_tracker import (
     get_slo_tracker,
     initialize_slo_tracker,
 )
+from polytrader.monitoring.db_monitor import (
+    DatabaseMonitor,
+    SlowQuery,
+    ConnectionStats,
+    TableSize,
+    LongTransaction,
+    log_health_status,
+)
 
 __all__ = [
     "AlertDeliveryService",
@@ -34,4 +42,10 @@ __all__ = [
     "SLOTracker",
     "get_slo_tracker",
     "initialize_slo_tracker",
+    "DatabaseMonitor",
+    "SlowQuery",
+    "ConnectionStats",
+    "TableSize",
+    "LongTransaction",
+    "log_health_status",
 ]
