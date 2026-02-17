@@ -691,13 +691,24 @@ class CLOBClient:
         bids = data.get("bids", [])
         asks = data.get("asks", [])
 
-        # Validate bid/ask entries are [price, size] pairs
+        # Validate bid/ask entries - handles both formats:
+        # - dict format: {"price": "0.5", "size": "100"} (current API)
+        # - list format: ["0.5", "100"] or [0.5, 100] (legacy)
         def _parse_level(level) -> tuple[Optional[Decimal], Optional[Decimal]]:
-            """Parse a [price, size] pair, returning (None, None) on invalid data."""
-            if not isinstance(level, (list, tuple)) or len(level) < 2:
-                return None, None
+            """Parse a price/size level, returning (None, None) on invalid data."""
             try:
-                return Decimal(str(level[0])), Decimal(str(level[1]))
+                if isinstance(level, dict):
+                    # Dict format: {"price": "...", "size": "..."}
+                    price = level.get("price")
+                    size = level.get("size")
+                    if price is None or size is None:
+                        return None, None
+                    return Decimal(str(price)), Decimal(str(size))
+                elif isinstance(level, (list, tuple)) and len(level) >= 2:
+                    # List format: [price, size]
+                    return Decimal(str(level[0])), Decimal(str(level[1]))
+                else:
+                    return None, None
             except (InvalidOperation, ValueError, TypeError):
                 return None, None
 
