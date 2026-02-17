@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
-from datetime import datetime
+from datetime import datetime, timezone
 import uuid
 
 from polytrader.core.account_service import AccountService
@@ -106,7 +106,7 @@ class PaperExecutionService:
             if orderbook:
                 # Check orderbook staleness (> 5 minutes is stale)
                 if orderbook.timestamp:
-                    age_seconds = (datetime.utcnow() - orderbook.timestamp).total_seconds()
+                    age_seconds = (datetime.now(timezone.utc) - orderbook.timestamp).total_seconds()
                     if age_seconds > 300:  # 5 minutes
                         logger.warning(
                             "stale_orderbook_for_execution",

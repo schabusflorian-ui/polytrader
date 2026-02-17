@@ -98,9 +98,11 @@ def sample_orderbook():
         best_bid_price=Decimal("0.48"),
         best_ask_price=Decimal("0.52"),
         midpoint=Decimal("0.50"),
-        spread_bps=400,  # 4% spread
-        bid_quantity=Decimal("1000"),
-        ask_quantity=Decimal("1000"),
+        spread=Decimal("0.04"),  # 4% spread
+        bids=[{"price": "0.48", "size": "1000"}],
+        asks=[{"price": "0.52", "size": "1000"}],
+        bid_depth=Decimal("1000"),
+        ask_depth=Decimal("1000"),
     )
 
 

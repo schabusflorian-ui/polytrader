@@ -58,8 +58,11 @@ class TestLiquidityTierClassification:
         assert tier == LiquidityTier.LOW
     
     def test_filter_tier(self):
-        """Test filter tier classification."""
-        market = create_test_market(Decimal("100"))
+        """Test filter tier classification.
+
+        NOTE: FILTER threshold temporarily lowered to < $1.
+        """
+        market = create_test_market(Decimal("0.50"))
         tier = get_liquidity_tier(market)
         assert tier == LiquidityTier.FILTER
     
@@ -84,22 +87,30 @@ class TestLiquidityTierClassification:
         assert tier == LiquidityTier.LOW
     
     def test_boundary_low_filter(self):
-        """Test boundary between LOW and FILTER."""
-        market = create_test_market(Decimal("500"))
+        """Test boundary between LOW and FILTER.
+
+        NOTE: Thresholds temporarily lowered to $1 while market data
+        collection is being fixed. Original threshold was $500.
+        """
+        market = create_test_market(Decimal("1"))
         tier = get_liquidity_tier(market)
         assert tier == LiquidityTier.LOW
-        
-        market = create_test_market(Decimal("499"))
+
+        market = create_test_market(Decimal("0.99"))
         tier = get_liquidity_tier(market)
         assert tier == LiquidityTier.FILTER
-    
+
     def test_should_filter_market(self):
-        """Test market filtering function."""
+        """Test market filtering function.
+
+        NOTE: FILTER threshold temporarily lowered to < $1.
+        """
         high_liq_market = create_test_market(Decimal("100000"))
         assert not should_filter_market(high_liq_market)
-        
-        low_liq_market = create_test_market(Decimal("100"))
-        assert should_filter_market(low_liq_market)
+
+        # Markets with < $1 liquidity should be filtered
+        very_low_liq_market = create_test_market(Decimal("0.50"))
+        assert should_filter_market(very_low_liq_market)
 
 
 class TestTierConfigurations:
@@ -115,21 +126,27 @@ class TestTierConfigurations:
         assert config.use_stop_losses is True
     
     def test_medium_tier_config(self):
-        """Test MEDIUM tier configuration."""
+        """Test MEDIUM tier configuration.
+
+        NOTE: Values raised for paper trading (kelly 0.5->0.7, edge 3%->2%).
+        """
         config = get_tier_config(LiquidityTier.MEDIUM)
         assert config.tier == LiquidityTier.MEDIUM
-        assert config.kelly_multiplier == 0.5
-        assert config.min_edge_threshold == 0.03
+        assert config.kelly_multiplier == 0.7
+        assert config.min_edge_threshold == 0.02
         assert config.allow_market_orders is False
         assert config.use_stop_losses is False
-    
+
     def test_low_tier_config(self):
-        """Test LOW tier configuration."""
+        """Test LOW tier configuration.
+
+        NOTE: Values raised for paper trading (kelly 0.2->0.4, edge 10%->5%, max $500->$1000).
+        """
         config = get_tier_config(LiquidityTier.LOW)
         assert config.tier == LiquidityTier.LOW
-        assert config.kelly_multiplier == 0.2
-        assert config.min_edge_threshold == 0.10
-        assert config.max_position_size == Decimal("500")
+        assert config.kelly_multiplier == 0.4
+        assert config.min_edge_threshold == 0.05
+        assert config.max_position_size == Decimal("1000")
         assert config.allow_market_orders is False
         assert config.use_stop_losses is False
     
@@ -190,46 +207,55 @@ class TestKellyAdjustment:
         assert len(warnings) == 0
     
     def test_medium_tier_kelly_reduction(self):
-        """Test MEDIUM tier Kelly reduction."""
+        """Test MEDIUM tier Kelly reduction.
+
+        NOTE: Multiplier raised from 0.5 to 0.7 for paper trading.
+        """
         market = create_test_market(Decimal("25000"))
         kelly_fraction = 0.5
-        
+
         adjusted, tier, warnings = adjust_kelly_for_liquidity(
             kelly_fraction=kelly_fraction,
             market=market,
             spread_cost=None,
         )
-        
+
         assert tier == LiquidityTier.MEDIUM
-        assert adjusted == 0.25  # 0.5 * 0.5 multiplier
-        assert any("50%" in w for w in warnings)
-    
+        assert adjusted == 0.35  # 0.5 * 0.7 multiplier
+        assert any("70%" in w for w in warnings)
+
     def test_low_tier_kelly_reduction(self):
-        """Test LOW tier Kelly reduction."""
+        """Test LOW tier Kelly reduction.
+
+        NOTE: Multiplier raised from 0.2 to 0.4 for paper trading.
+        """
         market = create_test_market(Decimal("2000"))
         kelly_fraction = 0.5
-        
+
         adjusted, tier, warnings = adjust_kelly_for_liquidity(
             kelly_fraction=kelly_fraction,
             market=market,
             spread_cost=None,
         )
-        
+
         assert tier == LiquidityTier.LOW
-        assert adjusted == 0.1  # 0.5 * 0.2 multiplier
-        assert any("20%" in w for w in warnings)
-    
+        assert adjusted == 0.2  # 0.5 * 0.4 multiplier
+        assert any("40%" in w for w in warnings)
+
     def test_filter_tier_zero_kelly(self):
-        """Test FILTER tier sets Kelly to zero."""
-        market = create_test_market(Decimal("100"))
+        """Test FILTER tier sets Kelly to zero.
+
+        NOTE: FILTER threshold temporarily lowered to < $1.
+        """
+        market = create_test_market(Decimal("0.50"))
         kelly_fraction = 0.5
-        
+
         adjusted, tier, warnings = adjust_kelly_for_liquidity(
             kelly_fraction=kelly_fraction,
             market=market,
             spread_cost=None,
         )
-        
+
         assert tier == LiquidityTier.FILTER
         assert adjusted == 0.0
         assert any("filtered" in w.lower() for w in warnings)
@@ -254,22 +280,25 @@ class TestKellyAdjustment:
         assert any("spread cost" in w.lower() for w in warnings)
     
     def test_spread_penalty_low_tier(self):
-        """Test spread penalty on LOW tier (more tolerant)."""
+        """Test spread penalty on LOW tier (more tolerant).
+
+        NOTE: Multiplier raised from 0.2 to 0.4 for paper trading.
+        """
         market = create_test_market(Decimal("2000"))
         kelly_fraction = 0.5
         spread_cost = 0.10  # 10% spread cost
-        
+
         adjusted, tier, warnings = adjust_kelly_for_liquidity(
             kelly_fraction=kelly_fraction,
             market=market,
             spread_cost=spread_cost,
         )
-        
+
         assert tier == LiquidityTier.LOW
-        # Tier multiplier = 0.2, penalty_factor = 1.0 for LOW tier
+        # Tier multiplier = 0.4, penalty_factor = 1.0 for LOW tier
         # penalty = 1.0 - (0.10 * 1.0) = 0.90
-        # adjusted = 0.5 * 0.2 * 0.90 = 0.09
-        assert abs(adjusted - 0.09) < 0.01
+        # adjusted = 0.5 * 0.4 * 0.90 = 0.18
+        assert abs(adjusted - 0.18) < 0.01
 
 
 class TestLiquidityTierAnalyzer:
@@ -303,12 +332,15 @@ class TestLiquidityTierAnalyzer:
         assert analysis.recommended_max_size <= Decimal("500")
     
     def test_analyze_filter_tier_market(self):
-        """Test analyzing filtered market."""
+        """Test analyzing filtered market.
+
+        NOTE: FILTER threshold temporarily lowered to < $1.
+        """
         analyzer = LiquidityTierAnalyzer()
-        market = create_test_market(Decimal("100"))
-        
+        market = create_test_market(Decimal("0.50"))
+
         analysis = analyzer.analyze_market(market)
-        
+
         assert analysis.tier == LiquidityTier.FILTER
         assert not analysis.is_tradeable
         assert analysis.recommended_max_size == Decimal("0")
@@ -357,18 +389,21 @@ class TestLiquidityTierAnalyzer:
         assert profile.filter_rate == 0.0
     
     def test_portfolio_analysis_mixed_tiers(self):
-        """Test portfolio analysis with mixed liquidity tiers."""
+        """Test portfolio analysis with mixed liquidity tiers.
+
+        NOTE: FILTER threshold temporarily lowered to < $1.
+        """
         analyzer = LiquidityTierAnalyzer()
         markets = [
             create_test_market(Decimal("100000"), "market_1"),  # HIGH
             create_test_market(Decimal("50000"), "market_2"),   # HIGH
             create_test_market(Decimal("25000"), "market_3"),   # MEDIUM
             create_test_market(Decimal("2000"), "market_4"),    # LOW
-            create_test_market(Decimal("100"), "market_5"),     # FILTER
+            create_test_market(Decimal("0.50"), "market_5"),    # FILTER
         ]
-        
+
         profile = analyzer.analyze_portfolio(markets)
-        
+
         assert profile.total_markets == 5
         assert profile.tier_distribution[LiquidityTier.HIGH] == 2
         assert profile.tier_distribution[LiquidityTier.MEDIUM] == 1
@@ -379,19 +414,22 @@ class TestLiquidityTierAnalyzer:
         assert profile.high_liquidity_rate == 0.4  # 2/5
     
     def test_get_tradeable_markets(self):
-        """Test filtering tradeable markets."""
+        """Test filtering tradeable markets.
+
+        NOTE: FILTER threshold temporarily lowered to < $1.
+        """
         analyzer = LiquidityTierAnalyzer()
         markets = [
             create_test_market(Decimal("100000"), "market_1"),  # HIGH - tradeable
             create_test_market(Decimal("2000"), "market_2"),    # LOW - tradeable
-            create_test_market(Decimal("100"), "market_3"),     # FILTER - not tradeable
-            create_test_market(Decimal("200"), "market_4"),     # FILTER - not tradeable
+            create_test_market(Decimal("0.50"), "market_3"),    # FILTER - not tradeable
+            create_test_market(Decimal("0.25"), "market_4"),    # FILTER - not tradeable
         ]
-        
+
         tradeable = analyzer.get_tradeable_markets(markets)
-        
+
         assert len(tradeable) == 2
-        assert all(m.liquidity >= 500 for m in tradeable)
+        assert all(m.liquidity >= 1 for m in tradeable)
     
     def test_analyzer_caching(self):
         """Test analysis result caching."""
