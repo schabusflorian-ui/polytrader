@@ -4,18 +4,40 @@ Database connection and session management.
 
 from __future__ import annotations
 
+import os
+import random
+import time
 from contextlib import contextmanager, asynccontextmanager
 from typing import Generator, AsyncGenerator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+from sqlalchemy.exc import OperationalError
 
 from polytrader.core.config import get_settings
 from polytrader.core.logging import get_logger
 from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerConfig
 
 logger = get_logger(__name__)
+
+# Default pool sizes - conservative to work within Railway PostgreSQL limits
+# Railway Pro: ~50 max connections shared across ALL services
+# With 5+ services, each service should use no more than ~8-10 connections max
+DEFAULT_SYNC_POOL_SIZE = 3
+DEFAULT_SYNC_MAX_OVERFLOW = 5
+DEFAULT_ASYNC_POOL_SIZE = 3
+DEFAULT_ASYNC_MAX_OVERFLOW = 5
+
+# Startup retry configuration
+# Increased for Railway's variable startup times (services may start before PostgreSQL is ready)
+MAX_CONNECTION_RETRIES = 10
+INITIAL_RETRY_DELAY_SECONDS = 2.0
+MAX_RETRY_DELAY_SECONDS = 30.0
+
+# Startup jitter to stagger service connections
+# Increased for better service staggering on Railway
+STARTUP_JITTER_MAX_SECONDS = 10.0
 
 _database: Database | None = None
 
@@ -55,19 +77,25 @@ class Database:
                 "application_name": "polytrader",  # Identify connections in pg_stat_activity
                 "options": "-c statement_timeout=300000 -c lock_timeout=10000",  # Query timeouts (5 min for backfills)
             }
-            # Connection pool limits - configured for Railway PostgreSQL Pro plan (50 max connections)
-            # Railway PostgreSQL connection limits by plan:
-            #   - Hobby: ~20 connections
-            #   - Pro: ~50 connections
-            #   - Enterprise: 100+
-            # We use 15 + 25 = 40 max to leave headroom for admin/monitoring connections
+            # Connection pool limits - CONSERVATIVE for Railway PostgreSQL
+            # Railway PostgreSQL Pro: ~50 max connections SHARED across ALL services
+            # With 5-6 services, each service gets ~8 connections max
+            # Configurable via env vars for tuning per-service
+            sync_pool_size = int(os.environ.get("DB_SYNC_POOL_SIZE", DEFAULT_SYNC_POOL_SIZE))
+            sync_max_overflow = int(os.environ.get("DB_SYNC_MAX_OVERFLOW", DEFAULT_SYNC_MAX_OVERFLOW))
+
             engine_kwargs.update({
                 "pool_pre_ping": True,  # Verify connections before using
-                "pool_size": 15,  # Base pool size (was 20)
-                "max_overflow": 25,  # Overflow for burst traffic (was 40)
-                "pool_timeout": 300,  # Must be >= statement_timeout (300s) to avoid pool exhaustion
-                "pool_recycle": 3600,  # Recycle connections after 1 hour
+                "pool_size": sync_pool_size,
+                "max_overflow": sync_max_overflow,
+                "pool_timeout": 30,  # Reduced from 300s - fail fast if no connections
+                "pool_recycle": 1800,  # Recycle connections after 30 min (was 1 hour)
             })
+            logger.info(
+                "postgres_sync_pool_configured",
+                pool_size=sync_pool_size,
+                max_overflow=sync_max_overflow,
+            )
         elif is_sqlite:
             # SQLite-specific connection arguments
             connect_args = {
@@ -95,13 +123,21 @@ class Database:
         # Create async engine with similar settings
         async_engine_kwargs = {"echo": echo}
         if is_postgres:
+            async_pool_size = int(os.environ.get("DB_ASYNC_POOL_SIZE", DEFAULT_ASYNC_POOL_SIZE))
+            async_max_overflow = int(os.environ.get("DB_ASYNC_MAX_OVERFLOW", DEFAULT_ASYNC_MAX_OVERFLOW))
+
             async_engine_kwargs.update({
                 "pool_pre_ping": True,
-                "pool_size": 20,
-                "max_overflow": 40,
-                "pool_timeout": 300,  # Must be >= statement_timeout (300s) to avoid pool exhaustion
-                "pool_recycle": 3600,
+                "pool_size": async_pool_size,
+                "max_overflow": async_max_overflow,
+                "pool_timeout": 30,  # Reduced from 300s - fail fast if no connections
+                "pool_recycle": 1800,  # Recycle after 30 min
             })
+            logger.info(
+                "postgres_async_pool_configured",
+                pool_size=async_pool_size,
+                max_overflow=async_max_overflow,
+            )
         
         self.async_engine = create_async_engine(async_url, **async_engine_kwargs)
         self.AsyncSessionLocal = async_sessionmaker(
@@ -169,6 +205,21 @@ class Database:
             "utilization": pool.checkedout() / max(1, pool.size() + pool.overflow()),
             "max_overflow": getattr(pool, "_max_overflow", 0),
         }
+
+    def verify_connection(self) -> bool:
+        """Verify database connection is working.
+
+        Returns:
+            True if connection is successful, False otherwise.
+        """
+        try:
+            with self.engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            logger.info("database_connection_verified")
+            return True
+        except Exception as e:
+            logger.error("database_connection_failed", error=str(e))
+            return False
 
     @contextmanager
     def session(self) -> Generator[Session, None, None]:
@@ -247,16 +298,89 @@ class Database:
         logger.warning("database_tables_dropped")
 
 
-def get_database() -> Database:
-    """Get or create the global database instance.
+def get_database(verify: bool = True, retry: bool = True, jitter: bool = True) -> Database:
+    """Get or create the global database instance with retry logic.
+
+    Args:
+        verify: Whether to verify the connection works (default True).
+        retry: Whether to retry on connection failure (default True).
+        jitter: Whether to add random startup delay to stagger connections (default True).
 
     Returns:
         Database instance.
+
+    Raises:
+        OperationalError: If connection fails after all retries.
     """
     global _database
     if _database is None:
         settings = get_settings()
-        _database = Database(settings.database_url, echo=settings.is_development())
+        delay = INITIAL_RETRY_DELAY_SECONDS
+        last_error = None
+
+        # Add random jitter to stagger service startups
+        if jitter and os.environ.get("RAILWAY_ENVIRONMENT"):
+            jitter_delay = random.uniform(0, STARTUP_JITTER_MAX_SECONDS)
+            logger.info("database_startup_jitter", delay_seconds=jitter_delay)
+            time.sleep(jitter_delay)
+
+        for attempt in range(1, MAX_CONNECTION_RETRIES + 1):
+            try:
+                logger.info(
+                    "database_connection_attempt",
+                    attempt=attempt,
+                    max_attempts=MAX_CONNECTION_RETRIES,
+                )
+                db = Database(settings.database_url, echo=settings.is_development())
+
+                if verify:
+                    if not db.verify_connection():
+                        raise OperationalError(
+                            "Connection verification failed", None, None
+                        )
+
+                _database = db
+                logger.info(
+                    "database_connection_established",
+                    attempt=attempt,
+                )
+                return _database
+
+            except (OperationalError, ConnectionError, TimeoutError) as e:
+                last_error = e
+                if not retry or attempt == MAX_CONNECTION_RETRIES:
+                    # Extract host from database URL for diagnostics
+                    db_host = "unknown"
+                    try:
+                        if "@" in settings.database_url:
+                            db_host = settings.database_url.split("@")[-1].split("/")[0]
+                    except Exception:
+                        pass
+
+                    logger.error(
+                        "database_connection_failed_final",
+                        attempt=attempt,
+                        max_attempts=MAX_CONNECTION_RETRIES,
+                        error=str(e),
+                        database_host=db_host,
+                        railway_env=os.environ.get("RAILWAY_ENVIRONMENT", "not_set"),
+                    )
+                    raise
+
+                logger.warning(
+                    "database_connection_retry",
+                    attempt=attempt,
+                    delay_seconds=delay,
+                    error=str(e),
+                )
+                time.sleep(delay)
+                # Exponential backoff with cap
+                delay = min(delay * 2, MAX_RETRY_DELAY_SECONDS)
+
+        # Should not reach here, but just in case
+        if last_error:
+            raise last_error
+
     return _database
 
 

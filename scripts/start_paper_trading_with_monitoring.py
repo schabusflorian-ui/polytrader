@@ -12,10 +12,19 @@ All critical safeguards from UPDATED_PRODUCTION_READINESS.md are active.
 """
 
 import asyncio
+import os
 import signal
 import sys
 from datetime import datetime
 from pathlib import Path
+
+# IMPORTANT: Set latency-optimized pool sizes BEFORE any database imports
+# Paper trading is latency-critical, so we use larger pools than other services
+# This ensures we never wait for a connection during trading operations
+os.environ.setdefault("DB_SYNC_POOL_SIZE", "5")
+os.environ.setdefault("DB_SYNC_MAX_OVERFLOW", "10")
+os.environ.setdefault("DB_ASYNC_POOL_SIZE", "5")
+os.environ.setdefault("DB_ASYNC_MAX_OVERFLOW", "10")
 
 # Add project root to path
 project_root = Path(__file__).parent.parent
@@ -46,6 +55,22 @@ async def main():
     # Register signal handlers
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
+
+    # IMPORTANT: Establish database connection FIRST with retry logic
+    # This ensures we wait for PostgreSQL to be ready before any other initialization
+    # The retry logic in get_database() will handle Railway startup timing issues
+    from polytrader.data.storage.database import get_database
+    logger.info("waiting_for_database_connection")
+    try:
+        db = get_database(verify=True, retry=True, jitter=True)
+        logger.info("database_connection_established", pool_status=db.get_pool_status())
+    except Exception as e:
+        logger.critical("database_unavailable_after_retries", error=str(e))
+        print("\n" + "="*80)
+        print("  FATAL: Could not connect to database after multiple retries")
+        print(f"  Error: {e}")
+        print("="*80 + "\n")
+        sys.exit(1)
 
     settings = get_settings()
 
