@@ -7,6 +7,7 @@ Processes multiple markets and strategies in parallel for high throughput.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -307,9 +308,29 @@ class SignalEngine:
             
             # Enrich context with factor scores if available
             enriched_context = self._enrich_context(market, market_data, context)
-            
+
             # Generate signal (latency tracked by caller)
             result = strategy.analyze(market, market_data, enriched_context)
+
+            # Handle async strategies (e.g., Agent05Enhanced)
+            # TODO: Refactor Agent05Enhanced to be sync like all other strategies
+            if inspect.iscoroutine(result):
+                logger.debug(
+                    "running_async_strategy_in_sync_context",
+                    strategy_name=strategy.name,
+                    market_id=market.id,
+                )
+                try:
+                    # Try to get existing event loop
+                    loop = asyncio.get_running_loop()
+                    # We're in an async context - run in thread pool to avoid blocking
+                    import concurrent.futures
+                    with concurrent.futures.ThreadPoolExecutor() as pool:
+                        future = pool.submit(asyncio.run, result)
+                        result = future.result(timeout=30.0)
+                except RuntimeError:
+                    # No running loop - safe to use asyncio.run
+                    result = asyncio.run(result)
 
             # Calculate latency
             latency_ms = (time.time() - start_time) * 1000
