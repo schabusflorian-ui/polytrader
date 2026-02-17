@@ -286,11 +286,11 @@ class IntelligenceCollector:
             # Query whale positions for this market from snapshots (per-row schema from migration 026d)
             query = text("""
                 SELECT
-                    COUNT(DISTINCT wps.trader_address) as whale_count,
+                    COUNT(DISTINCT wps.whale_address) as whale_count,
                     SUM(wps.position_value_usd) as total_volume,
                     AVG(wps.position_value_usd / NULLIF(tp.total_volume_traded, 0)) as avg_conviction
                 FROM whale_position_snapshots wps
-                JOIN trader_profiles tp ON tp.trader_id = wps.trader_address
+                JOIN trader_profiles tp ON tp.trader_id = wps.whale_address
                 WHERE tp.trader_tier = 'whale'
                   AND wps.snapshot_timestamp > NOW() - INTERVAL '24 hours'
                   AND wps.position_value_usd > 1000
@@ -310,7 +310,7 @@ class IntelligenceCollector:
                         SUM(CASE WHEN wps.unrealized_pnl > 0 THEN wps.position_value_usd ELSE 0 END) as buy_volume,
                         SUM(CASE WHEN wps.unrealized_pnl < 0 THEN wps.position_value_usd ELSE 0 END) as sell_volume
                     FROM whale_position_snapshots wps
-                    JOIN trader_profiles tp ON tp.trader_id = wps.trader_address
+                    JOIN trader_profiles tp ON tp.trader_id = wps.whale_address
                     WHERE tp.trader_tier = 'whale'
                       AND wps.snapshot_timestamp > NOW() - INTERVAL '24 hours'
                 """)

@@ -150,7 +150,7 @@ class WhaleAlignmentCalculator:
             # Get whale positions active at signal time (within 6-hour window)
             query = text("""
                 SELECT 
-                    wps.trader_address,
+                    wps.whale_address,
                     wps.outcome_id,
                     wps.shares,
                     wps.position_value_usd,
@@ -158,7 +158,7 @@ class WhaleAlignmentCalculator:
                     wps.trader_tier,
                     -- Get final P&L for this position
                     LAST_VALUE(wps.unrealized_pnl) OVER (
-                        PARTITION BY wps.trader_address, wps.outcome_id 
+                        PARTITION BY wps.whale_address, wps.outcome_id 
                         ORDER BY wps.snapshot_timestamp
                         ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
                     ) as final_pnl
@@ -182,7 +182,7 @@ class WhaleAlignmentCalculator:
             
             # Calculate whale alignment for this signal
             whale_direction_score = 0
-            whale_count = len(set(w.trader_address for w in whale_positions))
+            whale_count = len(set(w.whale_address for w in whale_positions))
             total_whale_value = sum(w.position_value_usd for w in whale_positions)
             
             for whale_pos in whale_positions:

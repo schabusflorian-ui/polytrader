@@ -253,7 +253,7 @@ class CopyTradingSignalGenerator:
         ts_query = text("""
             SELECT snapshot_timestamp
             FROM whale_position_snapshots
-            WHERE trader_address = :trader_id
+            WHERE whale_address = :trader_id
               AND snapshot_timestamp >= :cutoff_time
             ORDER BY snapshot_timestamp DESC
             LIMIT 1
@@ -284,7 +284,7 @@ class CopyTradingSignalGenerator:
             SELECT market_id, outcome_id, shares, position_value_usd, unrealized_pnl,
                    market_title, outcome_title
             FROM whale_position_snapshots
-            WHERE trader_address = :trader_id AND snapshot_timestamp = :snapshot_ts
+            WHERE whale_address = :trader_id AND snapshot_timestamp = :snapshot_ts
         """)
         rows_result = await self.session.execute(rows_query, {
             "trader_id": trader_id,

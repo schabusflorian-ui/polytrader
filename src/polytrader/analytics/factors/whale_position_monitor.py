@@ -478,13 +478,13 @@ class WhalePositionMonitor:
             query = text("""
                 SELECT
                     snapshot_timestamp,
-                    trader_address,
+                    whale_address,
                     COUNT(*) as position_count,
                     COALESCE(SUM(position_value_usd), 0) as total_value,
                     COALESCE(SUM(unrealized_pnl), 0) as total_pnl
                 FROM whale_position_snapshots
-                WHERE trader_address = :whale_address
-                GROUP BY snapshot_timestamp, trader_address
+                WHERE whale_address = :whale_address
+                GROUP BY snapshot_timestamp, whale_address
                 ORDER BY snapshot_timestamp DESC
                 LIMIT 1
             """)
@@ -514,7 +514,7 @@ class WhalePositionMonitor:
     async def _save_snapshot(self, snapshot: WhaleSnapshot) -> None:
         """Save a whale position snapshot to database (per-row schema from migration 026d).
 
-        Each position is stored as a separate row with trader_address, market_id,
+        Each position is stored as a separate row with whale_address, market_id,
         outcome_id, shares, current_price, position_value_usd, unrealized_pnl.
 
         Args:
@@ -536,7 +536,7 @@ class WhalePositionMonitor:
                     insert_query = text("""
                         INSERT INTO whale_position_snapshots (
                             snapshot_timestamp,
-                            trader_address,
+                            whale_address,
                             market_id,
                             outcome_id,
                             shares,
@@ -548,7 +548,7 @@ class WhalePositionMonitor:
                             created_at
                         ) VALUES (
                             :snapshot_timestamp,
-                            :trader_address,
+                            :whale_address,
                             :market_id,
                             :outcome_id,
                             :shares,
@@ -559,7 +559,7 @@ class WhalePositionMonitor:
                             :trader_tier,
                             :created_at
                         )
-                        ON CONFLICT (snapshot_timestamp, trader_address, market_id, outcome_id)
+                        ON CONFLICT (snapshot_timestamp, whale_address, market_id, outcome_id)
                         DO UPDATE SET
                             shares = EXCLUDED.shares,
                             current_price = EXCLUDED.current_price,
@@ -587,7 +587,7 @@ class WhalePositionMonitor:
 
                     await self.session.execute(insert_query, {
                         "snapshot_timestamp": snapshot_timestamp,
-                        "trader_address": snapshot.whale_address,
+                        "whale_address": snapshot.whale_address,
                         "market_id": str(market_id),
                         "outcome_id": str(outcome_id),
                         "shares": float(shares) if shares else 0,

@@ -111,8 +111,8 @@ class WhaleDataProvider:
             # Use a 6-hour window to account for snapshot intervals
             query = text("""
                 WITH latest_snapshots AS (
-                    SELECT DISTINCT ON (trader_address, outcome_id)
-                        trader_address,
+                    SELECT DISTINCT ON (whale_address, outcome_id)
+                        whale_address AS trader_address,
                         market_id,
                         outcome_id,
                         shares,
@@ -128,7 +128,7 @@ class WhaleDataProvider:
                       AND snapshot_timestamp >= :timestamp - INTERVAL '6 hours'
                       AND trader_tier = ANY(:trader_tiers)
                       AND position_value_usd >= :min_position_value
-                    ORDER BY trader_address, outcome_id, snapshot_timestamp DESC
+                    ORDER BY whale_address, outcome_id, snapshot_timestamp DESC
                 )
                 SELECT * FROM latest_snapshots
                 ORDER BY position_value_usd DESC

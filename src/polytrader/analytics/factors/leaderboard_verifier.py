@@ -145,7 +145,7 @@ class LeaderboardVerifier:
                         CASE 
                             WHEN COALESCE((
                                 SELECT SUM(wps.shares) FROM whale_position_snapshots wps
-                                WHERE wps.trader_address = :trader_id
+                                WHERE wps.whale_address = :trader_id
                                   AND wps.market_id = tm.market_id
                                   AND wps.outcome_id = tm.resolved_outcome_id
                                   AND wps.snapshot_timestamp <= tm.resolution_date
@@ -195,7 +195,7 @@ class LeaderboardVerifier:
                         m.resolved_outcome_id
                     FROM whale_position_snapshots wps
                     JOIN markets m ON wps.market_id = m.id
-                    WHERE wps.trader_address = :trader_id
+                    WHERE wps.whale_address = :trader_id
                       AND m.resolved_outcome_id IS NOT NULL
                       AND m.resolution_date >= :cutoff_date
                       AND wps.snapshot_timestamp = (

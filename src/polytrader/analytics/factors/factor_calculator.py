@@ -951,17 +951,17 @@ class FactorCalculator:
             # Query historical snapshots for these whales (normalized: aggregate by trader, timestamp)
             query = text("""
                 WITH whale_snapshots AS (
-                    SELECT 
-                        trader_address AS whale_address,
+                    SELECT
+                        whale_address,
                         snapshot_timestamp,
                         SUM(unrealized_pnl) AS total_pnl,
                         COUNT(*) AS position_count
                     FROM whale_position_snapshots
-                    WHERE trader_address = ANY(:trader_ids)
+                    WHERE whale_address = ANY(:trader_ids)
                       AND snapshot_timestamp >= NOW() - INTERVAL '30 days'
-                    GROUP BY trader_address, snapshot_timestamp
+                    GROUP BY whale_address, snapshot_timestamp
                     HAVING COUNT(*) > 0
-                    ORDER BY trader_address, snapshot_timestamp
+                    ORDER BY whale_address, snapshot_timestamp
                 ),
                 pnl_changes AS (
                     SELECT 

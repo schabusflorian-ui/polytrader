@@ -371,13 +371,13 @@ class WhaleQualityScorer:
         try:
             cutoff_date = datetime.utcnow() - timedelta(days=days)
             
-            # Query whale_position_snapshots (normalized: trader_address, snapshot_timestamp, shares, unrealized_pnl)
+            # Query whale_position_snapshots (normalized: whale_address, snapshot_timestamp, shares, unrealized_pnl)
             with self.db.session() as session:
                 from sqlalchemy import text
                 query = text("""
                     SELECT snapshot_timestamp, shares, unrealized_pnl
                     FROM whale_position_snapshots
-                    WHERE trader_address = :whale_address
+                    WHERE whale_address = :whale_address
                       AND snapshot_timestamp >= :cutoff_date
                 """)
                 result = session.execute(query, {

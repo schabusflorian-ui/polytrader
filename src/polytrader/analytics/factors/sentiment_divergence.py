@@ -170,18 +170,18 @@ class SentimentDivergenceCalculator:
         query = text("""
             WITH position_changes AS (
                 SELECT 
-                    wps.trader_address AS trader_id,
+                    wps.whale_address AS trader_id,
                     tp.trader_tier,
                     wps.snapshot_timestamp AS timestamp,
                     SUM(CASE WHEN wps.market_id = :market_id THEN wps.shares ELSE 0 END) AS current_size,
                     LAG(SUM(CASE WHEN wps.market_id = :market_id THEN wps.shares ELSE 0 END))
-                        OVER (PARTITION BY wps.trader_address ORDER BY wps.snapshot_timestamp) AS previous_size
+                        OVER (PARTITION BY wps.whale_address ORDER BY wps.snapshot_timestamp) AS previous_size
                 FROM whale_position_snapshots wps
-                JOIN trader_profiles tp ON wps.trader_address = tp.trader_id
+                JOIN trader_profiles tp ON wps.whale_address = tp.trader_id
                 WHERE wps.snapshot_timestamp >= :cutoff_time
                   AND tp.trader_tier = ANY(:tiers)
-                GROUP BY wps.trader_address, wps.snapshot_timestamp, tp.trader_tier
-                ORDER BY wps.trader_address, wps.snapshot_timestamp
+                GROUP BY wps.whale_address, wps.snapshot_timestamp, tp.trader_tier
+                ORDER BY wps.whale_address, wps.snapshot_timestamp
             )
             SELECT 
                 trader_id,

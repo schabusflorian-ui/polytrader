@@ -423,8 +423,8 @@ class InsiderDetector:
         snapshot_count_query = text("""
             SELECT COUNT(*) FROM (
                 SELECT 1 FROM whale_position_snapshots
-                WHERE trader_address = :address
-                GROUP BY trader_address, snapshot_timestamp
+                WHERE whale_address = :address
+                GROUP BY whale_address, snapshot_timestamp
             ) t
         """)
         
@@ -448,14 +448,14 @@ class InsiderDetector:
         """Analyze pre-news positioning using historical snapshots (normalized schema)."""
         query = text("""
             WITH agg AS (
-                SELECT 
-                    trader_address,
+                SELECT
+                    whale_address,
                     snapshot_timestamp,
                     SUM(position_value_usd) AS total_value,
                     COUNT(*) AS position_count
                 FROM whale_position_snapshots
-                WHERE trader_address = :trader_address
-                GROUP BY trader_address, snapshot_timestamp
+                WHERE whale_address = :trader_address
+                GROUP BY whale_address, snapshot_timestamp
                 HAVING COUNT(*) > 0
             )
             SELECT 
