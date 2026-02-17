@@ -261,21 +261,18 @@ class BatchMarketDataLoader:
         market_ids: list[str],
     ) -> dict[str, any]:
         """Batch load orderbook snapshots for multiple markets.
-        
+
+        Uses a single batch query instead of N individual queries.
+
         Args:
             orderbook_repo: Orderbook repository.
             market_ids: List of market IDs.
-            
+
         Returns:
             Dict mapping market_id → latest orderbook snapshot.
         """
-        result = {}
-        
-        # For now, query individually
-        # Can be optimized with a batch method later
-        for market_id in market_ids:
-            snapshot = orderbook_repo.get_latest_snapshot(market_id)
-            if snapshot:
-                result[market_id] = snapshot
-        
-        return result
+        if not market_ids:
+            return {}
+
+        # Use batch query - O(1) instead of O(N)
+        return orderbook_repo.get_latest_batch(market_ids)

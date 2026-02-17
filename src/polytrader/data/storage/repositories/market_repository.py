@@ -159,6 +159,84 @@ class MarketRepository:
             )
             raise
 
+    def upsert(self, market: Market) -> MarketModel:
+        """Insert or update market (idempotent on id and slug).
+
+        Unlike get_or_create, this always updates market data if found.
+        Handles the case where Polymarket returns the same slug with a different ID.
+
+        Args:
+            market: Market model.
+
+        Returns:
+            Market model (existing updated or newly created).
+        """
+        # Check by ID first
+        db_market = self.get(market.id)
+        if db_market:
+            return self._update_market_fields(db_market, market)
+
+        # Check by slug (unique constraint) - handles relisted markets
+        if market.slug:
+            db_market = self.get_by_slug(market.slug)
+            if db_market:
+                logger.info(
+                    "market_slug_exists_different_id",
+                    existing_id=db_market.id,
+                    new_id=market.id,
+                    slug=market.slug,
+                )
+                return self._update_market_fields(db_market, market)
+
+        # Try to create, handle race condition
+        try:
+            return self.create(market)
+        except IntegrityError:
+            self.session.rollback()
+            # Another process may have inserted - try to find and update
+            if market.slug:
+                db_market = self.get_by_slug(market.slug)
+                if db_market:
+                    logger.info(
+                        "market_created_by_concurrent_process",
+                        market_id=market.id,
+                        slug=market.slug,
+                    )
+                    return self._update_market_fields(db_market, market)
+            db_market = self.get(market.id)
+            if db_market:
+                return self._update_market_fields(db_market, market)
+            # Re-raise if we can't find the conflicting row
+            logger.error(
+                "market_upsert_integrity_error_unknown",
+                market_id=market.id,
+                slug=market.slug,
+            )
+            raise
+
+    def _update_market_fields(self, db_market: MarketModel, market: Market) -> MarketModel:
+        """Update market fields from domain model.
+
+        Args:
+            db_market: Existing database market model.
+            market: Domain market model with updated data.
+
+        Returns:
+            Updated market model.
+        """
+        db_market.question = market.question
+        db_market.description = market.description
+        db_market.category = market.category
+        db_market.status = market.status.value
+        db_market.volume_total = market.volume_total
+        db_market.volume_24h = market.volume_24h
+        db_market.liquidity = market.liquidity
+        # Only update condition_id if we have a new value
+        if market.condition_id:
+            db_market.condition_id = market.condition_id
+        db_market.updated_at = datetime.utcnow()
+        return db_market
+
     def list_open(self, category: Optional[str] = None, limit: int = 100) -> list[MarketModel]:
         """List open markets that haven't passed their end date.
 
@@ -583,6 +661,57 @@ class OrderbookSnapshotRepository:
             query = query.filter(OrderbookSnapshotModel.timestamp >= since)
 
         return query.order_by(desc(OrderbookSnapshotModel.timestamp)).limit(limit).all()
+
+    def get_latest_batch(
+        self, market_ids: list[str]
+    ) -> dict[str, OrderbookSnapshotModel]:
+        """Get latest orderbook snapshot for multiple markets in a single query.
+
+        Uses a subquery to find the max timestamp per market, then fetches those
+        snapshots. This is O(1) queries instead of O(N) for individual lookups.
+
+        Args:
+            market_ids: List of market IDs to fetch.
+
+        Returns:
+            Dictionary mapping market_id to latest snapshot (for primary outcome).
+        """
+        if not market_ids:
+            return {}
+
+        # Subquery: Find max timestamp per market
+        from sqlalchemy import func
+
+        max_ts_subquery = (
+            self.session.query(
+                OrderbookSnapshotModel.market_id,
+                func.max(OrderbookSnapshotModel.timestamp).label("max_ts"),
+            )
+            .filter(OrderbookSnapshotModel.market_id.in_(market_ids))
+            .group_by(OrderbookSnapshotModel.market_id)
+            .subquery()
+        )
+
+        # Main query: Get snapshots at max timestamp per market
+        snapshots = (
+            self.session.query(OrderbookSnapshotModel)
+            .join(
+                max_ts_subquery,
+                and_(
+                    OrderbookSnapshotModel.market_id == max_ts_subquery.c.market_id,
+                    OrderbookSnapshotModel.timestamp == max_ts_subquery.c.max_ts,
+                ),
+            )
+            .all()
+        )
+
+        # Build result dict (first snapshot per market if multiple outcomes)
+        result: dict[str, OrderbookSnapshotModel] = {}
+        for snapshot in snapshots:
+            if snapshot.market_id not in result:
+                result[snapshot.market_id] = snapshot
+
+        return result
 
     def bulk_create(self, snapshots: list[OrderbookSnapshot]) -> list[OrderbookSnapshotModel]:
         """Bulk create orderbook snapshots (optimized for high-frequency writes).
