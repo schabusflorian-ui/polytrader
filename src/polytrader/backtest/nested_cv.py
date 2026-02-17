@@ -7,6 +7,7 @@ overfitting in parameter selection by using separate inner and outer loops.
 
 from __future__ import annotations
 
+import gc
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Callable, Optional
@@ -319,7 +320,11 @@ class NestedCrossValidator:
                 inner_cv_score=best_inner_score,
                 test_score=test_score,
             )
-        
+
+            # Force garbage collection between folds to prevent memory accumulation
+            # in long-running nested CV operations
+            gc.collect()
+
         # Calculate summary statistics
         mean_test = float(np.mean(test_performance_per_fold))
         std_test = float(np.std(test_performance_per_fold))
@@ -402,7 +407,9 @@ class NestedCrossValidator:
                         params=params,
                         error=str(e),
                     )
-        
+            # GC after each inner fold to prevent memory buildup
+            gc.collect()
+
         # Find best parameters
         best_params = None
         best_score = float("-inf") if objective == "maximize" else float("inf")

@@ -538,6 +538,10 @@ class StrategyResearchRunner:
                     error=str(e),
                 )
                 return -999.0
+            finally:
+                # Clean up engine resources to prevent memory accumulation
+                if hasattr(engine, 'data_provider') and engine.data_provider:
+                    engine.data_provider.clear_prefetch()
 
         # Handle empty param space
         if not param_space:

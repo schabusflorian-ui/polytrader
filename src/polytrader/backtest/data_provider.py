@@ -34,19 +34,31 @@ from polytrader.backtest.ohlcv_preprocessor import fill_ohlcv_gaps, should_fill_
 
 logger = get_logger(__name__)
 
+# Memory limits for prefetch data
+DEFAULT_MAX_PREFETCH_MB = 2000  # 2GB max prefetch memory
+BYTES_PER_OHLCV_BAR = 200
+BYTES_PER_ORDERBOOK_SNAPSHOT = 300
+
 
 class DataProvider:
     """Provides historical data for backtesting with strict time boundaries."""
 
-    def __init__(self, database: Optional[Database] = None, enable_caching: bool = True) -> None:
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        enable_caching: bool = True,
+        max_prefetch_mb: int = DEFAULT_MAX_PREFETCH_MB,
+    ) -> None:
         """Initialize data provider.
 
         Args:
             database: Database instance (uses global if None).
             enable_caching: Enable caching of market data for performance.
+            max_prefetch_mb: Maximum memory for prefetch data in MB.
         """
         self.database = database or get_database()
         self.enable_caching = enable_caching
+        self.max_prefetch_mb = max_prefetch_mb
         
         # Cache for market data
         self._market_cache: dict[str, Market] = {}
@@ -257,9 +269,10 @@ class DataProvider:
             for snaps in market_data.values()
         )
 
-        # Rough memory estimate: ~200 bytes per OHLCVBar, ~300 per OrderbookSnapshot
-        est_mb = (total_bars * 200 + total_snapshots * 300) / (1024 * 1024)
-        log_fn = logger.warning if est_mb > 500 else logger.info
+        est_mb = self.get_prefetch_memory_mb()
+        within_limits = est_mb <= self.max_prefetch_mb
+        log_fn = logger.info if within_limits else logger.warning
+
         log_fn(
             "prefetch_complete",
             markets=len(self._prefetch_markets),
@@ -267,6 +280,8 @@ class DataProvider:
             ohlcv_bars=total_bars,
             orderbook_snapshots=total_snapshots,
             estimated_memory_mb=round(est_mb, 1),
+            max_memory_mb=self.max_prefetch_mb,
+            within_limits=within_limits,
         )
 
     def get_prefetched_market_state(
@@ -418,6 +433,40 @@ class DataProvider:
         self._prefetch_outcomes.clear()
         self._prefetch_markets.clear()
         logger.debug("prefetch_cleared")
+
+    def get_prefetch_memory_mb(self) -> float:
+        """Calculate estimated memory usage of prefetched data in MB.
+
+        Returns:
+            Estimated memory usage in MB.
+        """
+        total_bars = sum(
+            len(bars)
+            for market_data in self._prefetch_ohlcv.values()
+            for bars in market_data.values()
+        )
+        total_snapshots = sum(
+            len(snaps)
+            for market_data in self._prefetch_orderbook.values()
+            for snaps in market_data.values()
+        )
+        return (total_bars * BYTES_PER_OHLCV_BAR + total_snapshots * BYTES_PER_ORDERBOOK_SNAPSHOT) / (1024 * 1024)
+
+    def check_prefetch_memory(self) -> bool:
+        """Check if prefetch memory is within limits.
+
+        Returns:
+            True if within limits, False if exceeds max_prefetch_mb.
+        """
+        current_mb = self.get_prefetch_memory_mb()
+        if current_mb > self.max_prefetch_mb:
+            logger.warning(
+                "prefetch_memory_exceeded",
+                current_mb=round(current_mb, 1),
+                max_mb=self.max_prefetch_mb,
+            )
+            return False
+        return True
 
     def _apply_gap_filling_to_bars(
         self,
