@@ -97,10 +97,9 @@ class InMemoryCache(Cache):
         """Get value from cache."""
         try:
             value, _ = self.cache[key]
-            logger.debug("cache_hit", key=key)
+            # NOTE: cache_hit/miss logs removed to reduce log volume (Railway 500/sec limit)
             return value
         except KeyError:
-            logger.debug("cache_miss", key=key)
             return default
 
     def set(self, key: str, value: Any, ttl: Optional[int] = None) -> None:
@@ -108,15 +107,14 @@ class InMemoryCache(Cache):
         ttl_seconds = ttl if ttl is not None else self.default_ttl
         expiry = datetime.utcnow() + timedelta(seconds=ttl_seconds)
         self.cache[key] = (value, expiry)
-        logger.debug("cache_set", key=key, ttl=ttl_seconds)
+        # NOTE: cache_set log removed to reduce log volume
 
     def delete(self, key: str) -> None:
         """Delete key from cache."""
         try:
             del self.cache[key]
-            logger.debug("cache_delete", key=key)
         except KeyError:
-            logger.debug("cache_delete_miss", key=key)
+            pass  # Key didn't exist, that's fine
 
     def clear(self) -> None:
         """Clear all entries from cache."""
@@ -215,11 +213,10 @@ class RedisCache(Cache):
         try:
             value = self.client.get(self._make_key(key))
             if value is None:
-                logger.debug("cache_miss", key=key)
                 return default
             # Deserialize JSON
             decoded = json.loads(value.decode("utf-8"))
-            logger.debug("cache_hit", key=key)
+            # NOTE: cache_hit/miss logs removed to reduce log volume (Railway 500/sec limit)
             self._healthy = True
             return decoded
         except Exception as e:
@@ -234,7 +231,7 @@ class RedisCache(Cache):
             serialized = json.dumps(value, default=str).encode("utf-8")
             ttl_seconds = ttl if ttl is not None else self.default_ttl
             self.client.setex(self._make_key(key), ttl_seconds, serialized)
-            logger.debug("cache_set", key=key, ttl=ttl_seconds)
+            # NOTE: cache_set log removed to reduce log volume
             self._healthy = True
         except Exception as e:
             logger.warning("redis_set_error", key=key, error=str(e))
@@ -245,7 +242,7 @@ class RedisCache(Cache):
         """Delete key from cache."""
         try:
             self.client.delete(self._make_key(key))
-            logger.debug("cache_delete", key=key)
+            # NOTE: cache_delete log removed to reduce log volume
         except Exception as e:
             logger.warning("redis_delete_error", key=key, error=str(e))
 

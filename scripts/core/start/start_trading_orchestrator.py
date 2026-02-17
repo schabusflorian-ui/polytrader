@@ -15,9 +15,11 @@ from pathlib import Path
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, setup_logging
 from polytrader.orchestration.trading_loop import TradingOrchestrator
 
+# Initialize logging with proper level from settings
+setup_logging()
 logger = get_logger(__name__)
 
 # Global flag for graceful shutdown

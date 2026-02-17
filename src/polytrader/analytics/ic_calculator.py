@@ -14,7 +14,7 @@ from typing import Optional
 import numpy as np
 from scipy.stats import spearmanr
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models import Signal
 
 logger = get_logger(__name__)
@@ -701,16 +701,19 @@ class ICCalculator:
             age_seconds = (now - cached_time).total_seconds()
             
             if age_seconds < self.cache_ttl_seconds:
-                logger.debug(
+                # Use sampled logging to reduce volume (1% sample rate)
+                sampled_debug(
+                    logger,
                     "ic_cache_hit",
                     strategy=strategy_name,
                     age_seconds=round(age_seconds, 1),
                 )
                 return cached_data
-        
+
         # Cache miss - query from database
         if not self.database:
-            logger.debug(
+            sampled_debug(
+                logger,
                 "ic_calculator_no_database",
                 strategy=strategy_name,
             )
@@ -727,7 +730,8 @@ class ICCalculator:
                 )
                 
                 if not ic_metrics:
-                    logger.debug(
+                    sampled_debug(
+                        logger,
                         "no_ic_metrics_found",
                         strategy=strategy_name,
                         lookback_days=lookback_days,

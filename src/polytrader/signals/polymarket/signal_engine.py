@@ -483,7 +483,9 @@ class SignalEngine:
 
                     age_minutes = (datetime.utcnow() - factor_score_model.score_date).total_seconds() / 60
 
-                    logger.debug(
+                    # Use sampled logging to reduce volume (1% sample rate)
+                    sampled_debug(
+                        logger,
                         "context_enriched_with_precomputed_factors",
                         market_id=market.id,
                         age_minutes=age_minutes,
@@ -495,7 +497,8 @@ class SignalEngine:
 
             # Fallback: Use FactorService for on-demand calculation (only if pre-computed unavailable)
             if self.factor_service:
-                logger.debug(
+                sampled_debug(
+                    logger,
                     "using_fallback_factor_calculation",
                     market_id=market.id,
                     reason="no_precomputed_factors",
@@ -519,7 +522,8 @@ class SignalEngine:
                     from dataclasses import replace
                     enriched_context = replace(context, factor_scores=factor_scores)
 
-                    logger.debug(
+                    sampled_debug(
+                        logger,
                         "context_enriched_with_calculated_factors",
                         market_id=market.id,
                         smart_money=factor_scores.smart_money_factor,
