@@ -267,6 +267,9 @@ class StrategyResearchRunner:
         self.registry = get_default_registry()
 
         # Initialize backtest config
+        # NOTE: enable_factors=False because we're backtesting historical data
+        # and don't have pre-computed factor scores for all historical dates.
+        # Strategies should work without factors for research validation.
         self.backtest_config = self.config.backtest_config or BacktestConfig(
             timeframe=Timeframe.HOUR_1,
             timestep_minutes=60,
@@ -276,8 +279,9 @@ class StrategyResearchRunner:
             enable_slippage=True,
             enable_fees=True,
             enable_gas_fees=True,
-            enable_factors=True,
-            factor_cache_ttl_minutes=60,
+            enable_factors=False,  # Disabled for historical backtesting
+            enable_intelligence=False,  # Disabled for historical backtesting
+            enable_indicators=False,  # Disabled for speed
         )
 
     def run_strategy_research(
