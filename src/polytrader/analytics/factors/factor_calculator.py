@@ -1402,41 +1402,47 @@ class FactorCalculator:
         outcome_id: str
     ) -> Optional[float]:
         """Calculate asymmetry between buy and sell price impact.
-        
+
         A ratio > 1.0 means buying has more impact than selling.
         This can indicate:
         - Directional pressure
         - Asymmetric liquidity provision
         - Informed buying
-        
+
         Returns:
             Impact ratio (1.0 = symmetric, >1.0 = buy-heavy impact).
         """
+        import asyncio
+
+        def _sync_calculate():
+            """Run sync orderbook analysis in thread pool."""
+            try:
+                from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
+                from polytrader.data.storage import get_database
+
+                db = get_database()
+                analyzer = OrderbookAnalyzer(database=db)
+                snapshot = analyzer._get_latest_snapshot(market_id, outcome_id)
+
+                if not snapshot:
+                    return None
+
+                # Estimate impact for $1000 on each side
+                test_size = Decimal("1000")
+
+                buy_impact = analyzer.estimate_market_impact(snapshot, test_size, "BUY", model="sqrt")
+                sell_impact = analyzer.estimate_market_impact(snapshot, test_size, "SELL", model="sqrt")
+
+                if sell_impact == 0:
+                    return None
+
+                return float(buy_impact / sell_impact)
+            except Exception as e:
+                return None
+
         try:
-            # Use OrderbookAnalyzer to estimate impact for both sides
-            from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
-            from polytrader.data.storage import get_database
-            
-            db = get_database()
-            analyzer = OrderbookAnalyzer(database=db)
-            snapshot = analyzer._get_latest_snapshot(market_id, outcome_id)
-            
-            if not snapshot:
-                return None
-            
-            # Estimate impact for $1000 on each side
-            test_size = Decimal("1000")
-            
-            buy_impact = analyzer.estimate_market_impact(snapshot, test_size, "BUY", model="sqrt")
-            sell_impact = analyzer.estimate_market_impact(snapshot, test_size, "SELL", model="sqrt")
-            
-            if sell_impact == 0:
-                return None
-            
-            asymmetry_ratio = float(buy_impact / sell_impact)
-            
-            return asymmetry_ratio
-            
+            # Run sync operations in thread pool to avoid MissingGreenlet errors
+            return await asyncio.to_thread(_sync_calculate)
         except Exception as e:
             self.logger.error(
                 "price_impact_asymmetry_calculation_failed",
@@ -1451,49 +1457,56 @@ class FactorCalculator:
         outcome_id: str
     ) -> Optional[float]:
         """Calculate overall liquidity quality score (0-1).
-        
+
         Combines:
         - Total depth
-        - Spread tightness  
+        - Spread tightness
         - Balance
-        
+
         Returns:
             Liquidity score (0-1, higher = better).
         """
-        try:
-            from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
-            from polytrader.data.storage import get_database
-            
-            db = get_database()
-            analyzer = OrderbookAnalyzer(database=db)
-            ob_signals = analyzer.analyze_order_book(market_id, outcome_id)
-            
-            if not ob_signals:
+        import asyncio
+
+        def _sync_calculate():
+            """Run sync orderbook analysis in thread pool."""
+            try:
+                from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
+                from polytrader.data.storage import get_database
+
+                db = get_database()
+                analyzer = OrderbookAnalyzer(database=db)
+                ob_signals = analyzer.analyze_order_book(market_id, outcome_id)
+
+                if not ob_signals:
+                    return None
+
+                # Component scores (normalized to 0-1)
+
+                # 1. Depth score
+                depth = float(ob_signals.total_depth or 0)
+                depth_score = min(depth / 10000.0, 1.0)  # $10k depth = perfect
+
+                # 2. Spread score (inverted - lower spread = better)
+                spread_pct = ob_signals.spread_pct
+                spread_score = max(0.0, 1.0 - spread_pct / 5.0)  # 5% spread = 0
+
+                # 3. Balance score (not too imbalanced)
+                imbalance = ob_signals.imbalance_ratio
+                balance_score = 1.0 / (1.0 + abs(np.log(imbalance)))  # Log scale
+
+                # Weighted combination
+                return (
+                    depth_score * 0.45 +
+                    spread_score * 0.35 +
+                    balance_score * 0.20
+                )
+            except Exception as e:
                 return None
-            
-            # Component scores (normalized to 0-1)
-            
-            # 1. Depth score
-            depth = float(ob_signals.total_depth or 0)
-            depth_score = min(depth / 10000.0, 1.0)  # $10k depth = perfect
-            
-            # 2. Spread score (inverted - lower spread = better)
-            spread_pct = ob_signals.spread_pct
-            spread_score = max(0.0, 1.0 - spread_pct / 5.0)  # 5% spread = 0
-            
-            # 3. Balance score (not too imbalanced)
-            imbalance = ob_signals.imbalance_ratio
-            balance_score = 1.0 / (1.0 + abs(np.log(imbalance)))  # Log scale
-            
-            # Weighted combination
-            liquidity_score = (
-                depth_score * 0.45 +
-                spread_score * 0.35 +
-                balance_score * 0.20
-            )
-            
-            return liquidity_score
-            
+
+        try:
+            # Run sync operations in thread pool to avoid MissingGreenlet errors
+            return await asyncio.to_thread(_sync_calculate)
         except Exception as e:
             self.logger.error(
                 "liquidity_score_calculation_failed",
@@ -1508,25 +1521,34 @@ class FactorCalculator:
         outcome_id: str
     ) -> Optional[float]:
         """Calculate flow toxicity score (0-1).
-        
+
         Uses OrderbookAnalyzer's flow toxicity calculation.
-        
+
         Returns:
             Toxicity score (0-1, higher = more toxic/informed).
         """
-        try:
-            from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
-            from polytrader.data.storage import get_database
-            
-            db = get_database()
-            analyzer = OrderbookAnalyzer(database=db)
-            toxicity = analyzer.calculate_flow_toxicity(market_id, outcome_id)
-            
-            if not toxicity:
+        import asyncio
+
+        def _sync_calculate():
+            """Run sync orderbook analysis in thread pool."""
+            try:
+                from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
+                from polytrader.data.storage import get_database
+
+                db = get_database()
+                analyzer = OrderbookAnalyzer(database=db)
+                toxicity = analyzer.calculate_flow_toxicity(market_id, outcome_id)
+
+                if not toxicity:
+                    return None
+
+                return toxicity.toxicity_score
+            except Exception as e:
                 return None
-            
-            return toxicity.toxicity_score
-            
+
+        try:
+            # Run sync operations in thread pool to avoid MissingGreenlet errors
+            return await asyncio.to_thread(_sync_calculate)
         except Exception as e:
             self.logger.error(
                 "toxicity_score_calculation_failed",

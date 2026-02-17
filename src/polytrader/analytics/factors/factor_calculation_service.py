@@ -196,6 +196,7 @@ class FactorCalculationService:
                 
                 # Calculate factors
                 factors_dict = {}
+                failed_count = 0
                 for market, outcome_id in market_pairs:
                     try:
                         factors = await calc.calculate_factors(
@@ -205,12 +206,23 @@ class FactorCalculationService:
                         )
                         factors_dict[market.id] = factors
                     except Exception as e:
-                        await session.rollback()
+                        # Don't rollback for individual market failures - just skip and continue
+                        # Rollback can cause cascading failures if session is in bad state
+                        failed_count += 1
                         logger.warning(
                             "tier1_factor_calculation_failed",
                             market_id=market.id,
-                            error=str(e)
+                            error=str(e),
+                            error_type=type(e).__name__
                         )
+                        # If too many failures, abort early
+                        if failed_count > len(market_pairs) * 0.5:
+                            logger.error(
+                                "tier1_calculation_aborted_too_many_failures",
+                                failed=failed_count,
+                                total=len(market_pairs)
+                            )
+                            break
                 
                 # Calculate percentile rankings
                 factors_dict = calc._calculate_percentile_rankings(factors_dict)
@@ -253,6 +265,7 @@ class FactorCalculationService:
                 
                 # Calculate factors (batch processing)
                 factors_dict = {}
+                failed_count = 0
                 for market, outcome_id in market_pairs:
                     try:
                         factors = await calc.calculate_factors(
@@ -262,12 +275,23 @@ class FactorCalculationService:
                         )
                         factors_dict[market.id] = factors
                     except Exception as e:
-                        await session.rollback()
+                        # Don't rollback for individual market failures - just skip and continue
+                        # Rollback can cause cascading failures if session is in bad state
+                        failed_count += 1
                         logger.warning(
                             "tier2_factor_calculation_failed",
                             market_id=market.id,
-                            error=str(e)
+                            error=str(e),
+                            error_type=type(e).__name__
                         )
+                        # If too many failures, abort early
+                        if failed_count > len(market_pairs) * 0.5:
+                            logger.error(
+                                "tier2_calculation_aborted_too_many_failures",
+                                failed=failed_count,
+                                total=len(market_pairs)
+                            )
+                            break
                 
                 # Calculate percentile rankings
                 factors_dict = calc._calculate_percentile_rankings(factors_dict)
