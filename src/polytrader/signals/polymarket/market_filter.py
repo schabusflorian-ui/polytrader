@@ -601,17 +601,21 @@ class MarketFilter:
         min_score: float = 50.0,
         top_n: Optional[int] = None,
         reference_time: Optional[datetime] = None,
+        use_neutral_for_missing: bool = True,
     ) -> list[tuple["Market", float]]:
         """Filter markets by pre-computed composite factor scores.
 
         Uses pre-computed factors from Factor Calculation Service when available.
-        Falls back to on-demand calculation only if pre-computed data is missing or stale.
+        Markets without factors get a neutral score (50.0) by default to enable
+        graceful degradation when factors are unavailable.
 
         Args:
             markets: Markets to filter
             min_score: Minimum composite score (0-100)
             top_n: Optional limit to top N markets
             reference_time: For backtesting - get factors as of this time
+            use_neutral_for_missing: Assign neutral score (50.0) to markets without
+                factors instead of excluding them (default: True for graceful degradation)
 
         Returns:
             List of (market, score) tuples sorted by score descending
@@ -624,6 +628,7 @@ class MarketFilter:
             min_score=min_score,
             top_n=top_n,
             backtest_mode=reference_time is not None,
+            use_neutral_for_missing=use_neutral_for_missing,
         )
 
         # Factor age thresholds (in hours)
@@ -631,10 +636,12 @@ class MarketFilter:
         # - stale_warning: Age at which we log a warning (factors getting old)
         MAX_FACTOR_AGE_HOURS = 6.0
         STALE_WARNING_HOURS = 2.0
+        NEUTRAL_SCORE = 50.0  # Score assigned to markets without factors
 
         market_scores = []
         precomputed_count = 0
         missing_count = 0
+        neutral_count = 0
         stale_count = 0
 
         # Primary path: Query pre-computed factors
@@ -656,13 +663,23 @@ class MarketFilter:
                             market_scores.append((market, score))
                             precomputed_count += 1
                         else:
-                            # No factors available - exclude from factor-based filtering
-                            logger.debug(
-                                "market_excluded_no_factors",
-                                market_id=market.id,
-                                mode="backtest",
-                            )
+                            # No factors available
                             missing_count += 1
+                            if use_neutral_for_missing:
+                                market_scores.append((market, NEUTRAL_SCORE))
+                                neutral_count += 1
+                                logger.debug(
+                                    "market_assigned_neutral_score",
+                                    market_id=market.id,
+                                    score=NEUTRAL_SCORE,
+                                    reason="no_backtest_factors",
+                                )
+                            else:
+                                logger.debug(
+                                    "market_excluded_no_factors",
+                                    market_id=market.id,
+                                    mode="backtest",
+                                )
                     except Exception as e:
                         logger.warning(
                             "factor_score_retrieval_failed",
@@ -670,6 +687,9 @@ class MarketFilter:
                             error=str(e),
                         )
                         missing_count += 1
+                        if use_neutral_for_missing:
+                            market_scores.append((market, NEUTRAL_SCORE))
+                            neutral_count += 1
             else:
                 # Live mode: Batch lookup for all markets in one query (FAST)
                 market_ids = [m.id for m in markets]
@@ -708,14 +728,25 @@ class MarketFilter:
                         market_scores.append((market, score))
                         precomputed_count += 1
                     else:
-                        # No factors available - exclude from factor-based filtering
-                        # Factor-dependent strategies require real factor data
-                        logger.debug(
-                            "market_excluded_no_factors",
-                            market_id=market.id,
-                            mode="live",
-                        )
+                        # No factors available
                         missing_count += 1
+                        if use_neutral_for_missing:
+                            # Graceful degradation: assign neutral score
+                            market_scores.append((market, NEUTRAL_SCORE))
+                            neutral_count += 1
+                            logger.debug(
+                                "market_assigned_neutral_score",
+                                market_id=market.id,
+                                score=NEUTRAL_SCORE,
+                                reason="no_precomputed_factors",
+                            )
+                        else:
+                            # Strict mode: exclude markets without factors
+                            logger.debug(
+                                "market_excluded_no_factors",
+                                market_id=market.id,
+                                mode="live",
+                            )
 
         # Filter by minimum score
         filtered = [(m, s) for m, s in market_scores if s >= min_score]
@@ -739,11 +770,24 @@ class MarketFilter:
             top_n=top_n,
             with_factors=precomputed_count,
             missing_factors=missing_count,
+            neutral_assigned=neutral_count,
             stale_factors=stale_count,
         )
 
-        # Warn if many markets are missing factors
-        if missing_count > 0 and precomputed_count > 0:
+        # Warn if many markets are missing factors (using neutral scores)
+        if neutral_count > 0:
+            neutral_pct = neutral_count / len(markets) * 100
+            if neutral_pct > 30:
+                logger.warning(
+                    "many_markets_using_neutral_scores",
+                    neutral_count=neutral_count,
+                    total=len(markets),
+                    neutral_pct=f"{neutral_pct:.1f}%",
+                    hint="FactorCalculationService may need to run longer to populate factors",
+                )
+
+        # Warn if many markets are missing factors entirely (strict mode)
+        if missing_count > 0 and precomputed_count > 0 and not use_neutral_for_missing:
             missing_pct = missing_count / len(markets) * 100
             if missing_pct > 50:
                 logger.warning(
