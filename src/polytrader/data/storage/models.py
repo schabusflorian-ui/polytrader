@@ -174,28 +174,47 @@ class OrderbookSnapshotModel(Base):
             return None
 
     @property
+    def bid_depth(self) -> float:
+        """Calculate total bid depth from orderbook levels.
+
+        Returns:
+            Total bid depth as sum of all bid sizes.
+        """
+        try:
+            total = 0.0
+            if self.bids:
+                for level in self.bids:
+                    size = level.get("size") or level.get("s") or 0
+                    total += float(size)
+            return total
+        except (TypeError, ValueError):
+            return 0.0
+
+    @property
+    def ask_depth(self) -> float:
+        """Calculate total ask depth from orderbook levels.
+
+        Returns:
+            Total ask depth as sum of all ask sizes.
+        """
+        try:
+            total = 0.0
+            if self.asks:
+                for level in self.asks:
+                    size = level.get("size") or level.get("s") or 0
+                    total += float(size)
+            return total
+        except (TypeError, ValueError):
+            return 0.0
+
+    @property
     def total_depth(self) -> float:
         """Calculate total orderbook depth (bids + asks).
 
         Returns:
             Total depth as sum of all bid and ask sizes.
         """
-        try:
-            total = 0.0
-
-            if self.bids:
-                for level in self.bids:
-                    size = level.get("size") or level.get("s") or 0
-                    total += float(size)
-
-            if self.asks:
-                for level in self.asks:
-                    size = level.get("size") or level.get("s") or 0
-                    total += float(size)
-
-            return total
-        except (TypeError, ValueError):
-            return 0.0
+        return self.bid_depth + self.ask_depth
 
 
 class OHLCVBarModel(Base):
