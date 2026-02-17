@@ -133,6 +133,9 @@ def main():
     print(f"   Prefetch complete in {prefetch_time:.1f}s")
 
     # Step 4: Configure backtest
+    # NOTE: enable_factors=False because we're backtesting historical data
+    # and don't have pre-computed factor scores for all historical dates.
+    # Strategies should work without factors for historical backtesting.
     config = BacktestConfig(
         timeframe=TIMEFRAME,
         timestep_minutes=60,
@@ -145,8 +148,9 @@ def main():
         enable_market_impact_feedback=True,
         min_liquidity=Decimal("100"),
         min_price_levels=3,
-        enable_factors=True,  # Enable factor calculation
-        factor_cache_ttl_minutes=60,
+        enable_factors=False,  # Disabled for historical backtesting
+        enable_intelligence=False,  # Disabled for historical backtesting
+        enable_indicators=False,  # Disabled for speed
     )
 
     # Step 5: Load strategies

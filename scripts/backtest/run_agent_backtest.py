@@ -109,6 +109,8 @@ def run_backtest(
     db = get_database()
 
     # Configure backtest
+    # NOTE: enable_factors=False because we're backtesting historical data
+    # and don't have pre-computed factor scores for all historical dates.
     config = BacktestConfig(
         timeframe=Timeframe.HOUR_1,
         timestep_minutes=60,
@@ -121,8 +123,9 @@ def run_backtest(
         enable_market_impact_feedback=True,
         min_liquidity=Decimal("100"),
         min_price_levels=3,
-        enable_factors=True,
-        factor_cache_ttl_minutes=60,
+        enable_factors=False,  # Disabled for historical backtesting
+        enable_intelligence=False,  # Disabled for historical backtesting
+        enable_indicators=False,  # Disabled for speed
     )
 
     engine = BacktestEngine(database=db, config=config)
