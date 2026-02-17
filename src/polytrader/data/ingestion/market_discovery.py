@@ -362,65 +362,17 @@ class MarketDiscoveryService:
                                 # Parse market from API response
                                 market = self.gamma_client.parse_market(market_data)
 
-                                # Get or create market in database, updating volume/liquidity if it exists
-                                db_market = None
+                                # Upsert market - handles ID/slug conflicts and always updates data
                                 try:
-                                    existing = market_repo.get(market.id)
-                                    if existing:
-                                        # Market exists - update it to refresh volume/liquidity/status
-                                        db_market = market_repo.update(market)
-                                    else:
-                                        # New market - create it
-                                        db_market = market_repo.create(market)
-                                except Exception as create_error:
-                                    # Handle unique constraint violations (slug conflicts, etc.)
-                                    session.rollback()
-                                    
-                                    # Try to find existing market by slug or ID
-                                    if "UniqueViolation" in str(create_error) or "duplicate key" in str(create_error).lower():
-                                        # Market might exist with different ID but same slug
-                                        # Try to get by slug and update condition_id if found
-                                        if market.slug:
-                                            db_market = market_repo.get_by_slug(market.slug)
-                                            if db_market:
-                                                # Update condition_id if missing
-                                                if not db_market.condition_id and market.condition_id:
-                                                    db_market.condition_id = market.condition_id
-                                                    session.commit()
-                                                batch_skipped += 1
-                                                continue
-                                    
-                                    # If we can't handle it, log and skip
-                                    logger.warning(
-                                        "market_create_failed",
-                                        market_id=market_id,
-                                        error=str(create_error),
-                                    )
-                                    continue
-
-                                # Ensure we have a valid market before proceeding
-                                if not db_market:
-                                    logger.warning("market_not_created", market_id=market_id)
-                                    continue
-
-                                # Commit market first to ensure it exists before creating outcomes
-                                try:
+                                    db_market = market_repo.upsert(market)
                                     session.commit()
-                                except Exception as commit_error:
+                                except Exception as upsert_error:
                                     session.rollback()
-                                    error_str = str(commit_error).lower()
-                                    # UniqueViolation is expected during re-discovery cycles
-                                    if "uniqueviolation" in error_str or "duplicate key" in error_str:
-                                        logger.debug(
-                                            "market_commit_duplicate",
-                                            market_id=market.id,
-                                        )
-                                    else:
-                                        logger.warning(
-                                            "market_commit_failed",
-                                            market_id=market.id,
-                                            error=str(commit_error),
-                                        )
+                                    logger.warning(
+                                        "market_upsert_failed",
+                                        market_id=market_id,
+                                        error=str(upsert_error),
+                                    )
                                     continue
 
                                 # If market already existed, count as skipped (but condition_id was updated if needed)

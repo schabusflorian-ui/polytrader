@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Optional
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.latency_tracker import get_latency_tracker
 from polytrader.core.models_polymarket import Market, Outcome, OrderbookSnapshot
 from polytrader.data.storage import Database, get_database
@@ -295,12 +295,11 @@ class SignalEngine:
             # Use override (backtest) or load from DB (live)
             if market_data_override is not None:
                 market_data = market_data_override
-                logger.debug(
+                # High-frequency log - sample at 1%
+                sampled_debug(
+                    logger,
                     "using_backtest_market_data_override",
                     market_id=market.id,
-                    outcomes_count=len(market_data.all_outcomes) if market_data.all_outcomes else 0,
-                    has_ohlcv=(market_data.ohlcv is not None and len(market_data.ohlcv) > 0),
-                    has_orderbook=market_data.orderbook is not None,
                 )
             else:
                 # Get or load market data from DB (latency tracked by caller)
@@ -315,11 +314,6 @@ class SignalEngine:
             # Handle async strategies (e.g., Agent05Enhanced)
             # TODO: Refactor Agent05Enhanced to be sync like all other strategies
             if inspect.iscoroutine(result):
-                logger.debug(
-                    "running_async_strategy_in_sync_context",
-                    strategy_name=strategy.name,
-                    market_id=market.id,
-                )
                 try:
                     # Try to get existing event loop
                     loop = asyncio.get_running_loop()
@@ -338,16 +332,6 @@ class SignalEngine:
 
             # AGENT ATTRIBUTION: Tag signals with agent_name for performance tracking
             self._add_agent_attribution(result)
-
-            logger.debug(
-                "signal_generated",
-                market_id=market.id,
-                strategy_name=strategy.name,
-                signal_count=len(result.signals),
-                confidence=result.confidence,
-                latency_ms=latency_ms,
-                has_factor_scores=enriched_context.factor_scores is not None,
-            )
 
             return result
             
@@ -620,17 +604,15 @@ class SignalEngine:
             cache_key = f"market_data:{market.id}"
             cached_data = self._cache.get(cache_key)
             if cached_data is not None:
-                logger.debug("market_data_cache_hit", market_id=market.id)
                 return cached_data
-        
+
         # Load data from database
         market_data = self._load_market_data(market)
-        
+
         # Update cache using abstraction layer
         if self.enable_caching and self._cache:
             cache_key = f"market_data:{market.id}"
             self._cache.set(cache_key, market_data, ttl=self.cache_ttl_seconds)
-            logger.debug("market_data_cached", market_id=market.id, ttl=self.cache_ttl_seconds)
         
         return market_data
 

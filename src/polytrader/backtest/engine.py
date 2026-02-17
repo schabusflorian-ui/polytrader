@@ -18,7 +18,7 @@ from typing import List, Optional, TYPE_CHECKING
 import time
 import psutil
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models import Order, Position, Trade
 from polytrader.core.models_polymarket import Market
 from polytrader.core.types import OrderSide, OrderStatus, Timeframe
@@ -588,19 +588,9 @@ class BacktestEngine:
                         )
                         if timing_decision.action == "WAIT":
                             funnel.signals_deferred_timing += 1
-                            logger.debug(
-                                "backtest_signal_deferred",
-                                market_id=market.id,
-                                reason=timing_decision.reason,
-                            )
                             continue
                         if timing_decision.action == "SKIP":
                             funnel.signals_skipped_timing += 1
-                            logger.debug(
-                                "backtest_signal_skipped_timing",
-                                market_id=market.id,
-                                reason=timing_decision.reason,
-                            )
                             continue
 
                     # Get outcome for this signal
@@ -625,12 +615,6 @@ class BacktestEngine:
                     if entry_price == Decimal("0.5") and not outcome.price:
                         _price_defaulted = True
                         funnel.entry_price_defaulted += 1
-                        logger.debug(
-                            "entry_price_defaulted_to_midpoint",
-                            market_id=market.id,
-                            outcome_id=signal.outcome_id,
-                            has_orderbook=orderbook is not None,
-                        )
 
                     # Calculate Kelly fraction if Kelly engine is available
                     kelly_fraction = None
@@ -909,13 +893,6 @@ class BacktestEngine:
                                 break
                             consecutive += 1
                         consecutive_losses_by_market[market.id] = consecutive
-                        logger.info(
-                            "market_resolution_processed",
-                            market_id=market.id,
-                            resolution_date=market.resolution_date.isoformat() if market.resolution_date else None,
-                            resolved_outcome_id=market.resolved_outcome_id,
-                            pnl=str(resolution_pnl_delta),
-                        )
 
         # Force-close all remaining open positions at backtest end
         if self.config.close_positions_at_end:
@@ -1635,15 +1612,6 @@ class BacktestEngine:
             funnel.exits_take_profit += 1
         elif exit_reason == "end_of_backtest":
             funnel.exits_end_of_backtest += 1
-
-        logger.info(
-            "position_closed",
-            market_id=market_id,
-            reason=exit_reason,
-            entry_price=str(entry_price),
-            exit_price=str(exit_price),
-            quantity=str(qty),
-        )
 
         return cash
 

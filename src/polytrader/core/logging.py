@@ -333,3 +333,85 @@ def log_state_change(
         log_data["new_state"] = new_state
 
     logger.info(**log_data)
+
+
+class LogSampler:
+    """Sample high-frequency logs to reduce noise.
+
+    Use this for debug logs that fire per-market or per-signal to avoid
+    overwhelming log aggregators (e.g., Railway's 500 logs/sec limit).
+
+    Example:
+        ```python
+        from polytrader.core.logging import get_logger, LogSampler
+
+        logger = get_logger(__name__)
+        sampler = LogSampler(sample_rate=100)  # Log every 100th call
+
+        for market in markets:
+            # This only logs every 100th call
+            sampler.debug(logger, "processing_market", market_id=market.id)
+        ```
+    """
+
+    def __init__(self, sample_rate: int = 100):
+        """Initialize sampler.
+
+        Args:
+            sample_rate: Log every Nth call. Default 100 means 1% sampling.
+        """
+        self.sample_rate = sample_rate
+        self._counters: dict[str, int] = {}
+
+    def _should_log(self, event: str) -> bool:
+        """Check if this event should be logged based on sampling."""
+        count = self._counters.get(event, 0) + 1
+        self._counters[event] = count
+        return count % self.sample_rate == 1  # Log first, then every Nth
+
+    def debug(
+        self,
+        logger: structlog.stdlib.BoundLogger,
+        event: str,
+        **kwargs: Any,
+    ) -> None:
+        """Sampled debug log."""
+        if self._should_log(event):
+            count = self._counters[event]
+            logger.debug(event, _sample_count=count, **kwargs)
+
+    def info(
+        self,
+        logger: structlog.stdlib.BoundLogger,
+        event: str,
+        **kwargs: Any,
+    ) -> None:
+        """Sampled info log."""
+        if self._should_log(event):
+            count = self._counters[event]
+            logger.info(event, _sample_count=count, **kwargs)
+
+    def get_counts(self) -> dict[str, int]:
+        """Get event counts for diagnostics."""
+        return self._counters.copy()
+
+    def reset(self) -> None:
+        """Reset all counters."""
+        self._counters.clear()
+
+
+# Global sampler for high-frequency logs (1% sampling)
+_global_sampler = LogSampler(sample_rate=100)
+
+
+def sampled_debug(
+    logger: structlog.stdlib.BoundLogger,
+    event: str,
+    **kwargs: Any,
+) -> None:
+    """Log debug message with 1% sampling using global sampler.
+
+    Use for high-frequency debug logs that would otherwise overwhelm
+    log aggregators. Logs the first occurrence and then every 100th.
+    """
+    _global_sampler.debug(logger, event, **kwargs)
