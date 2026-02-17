@@ -19,8 +19,10 @@ import os
 import sys
 from pathlib import Path
 
-# Add project root to path
-sys.path.insert(0, str(Path(__file__).parent.parent))
+# Add project root's src directory to path
+# Script is at scripts/core/start/, need to go up 3 levels to project root, then into src
+project_root = Path(__file__).parent.parent.parent.parent
+sys.path.insert(0, str(project_root / "src"))
 
 from polytrader.analytics.factors.factor_calculation_service import FactorCalculationService
 from polytrader.core.logging import get_logger

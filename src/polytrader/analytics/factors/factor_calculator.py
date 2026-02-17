@@ -25,6 +25,7 @@ import numpy as np
 import yaml
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from polytrader.core.logging import get_logger
 from polytrader.data.storage.models import MarketModel, OHLCVBarModel
@@ -681,13 +682,18 @@ class FactorCalculator:
             reference_date = datetime.utcnow()
         
         # Get all active markets with sufficient liquidity
-        query = select(MarketModel).where(
-            MarketModel.status == "open",
-            MarketModel.liquidity >= min_liquidity,
+        # Use joinedload to eagerly load outcomes to prevent lazy loading issues in async context
+        query = (
+            select(MarketModel)
+            .where(
+                MarketModel.status == "open",
+                MarketModel.liquidity >= min_liquidity,
+            )
+            .options(joinedload(MarketModel.outcomes))
         )
-        
+
         result = await self.session.execute(query)
-        markets = result.scalars().all()
+        markets = result.unique().scalars().all()
         
         self.logger.info(
             "calculating_factors",

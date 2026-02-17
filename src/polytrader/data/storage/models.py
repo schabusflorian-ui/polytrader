@@ -60,7 +60,8 @@ class MarketModel(Base):
         cascade="all, delete-orphan",
         primaryjoin="MarketModel.id == OutcomeModel.market_id",  # Explicit join condition
     )
-    resolved_outcome = relationship("OutcomeModel", foreign_keys=[resolved_outcome_id])
+    # Use lazy="noload" to prevent MissingGreenlet errors in async contexts
+    resolved_outcome = relationship("OutcomeModel", foreign_keys=[resolved_outcome_id], lazy="noload")
 
     # Constraints
     __table_args__ = (
@@ -90,11 +91,13 @@ class OutcomeModel(Base):
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    # Relationships
+    # Relationships - use lazy="noload" to prevent MissingGreenlet errors in async contexts
+    # When loading outcomes via Market.outcomes, we already have the market
     market = relationship(
         "MarketModel",
         back_populates="outcomes",
         primaryjoin="OutcomeModel.market_id == MarketModel.id",  # Explicit join condition
+        lazy="noload",
     )
 
     # Constraints
@@ -751,9 +754,10 @@ class MarketMetricsModel(Base):
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     
-    # Relationships
-    market = relationship("MarketModel", foreign_keys=[market_id])
-    outcome = relationship("OutcomeModel", foreign_keys=[outcome_id])
+    # Relationships - use lazy="noload" to prevent MissingGreenlet errors in async contexts
+    # If these relationships are needed, use joinedload() explicitly in queries
+    market = relationship("MarketModel", foreign_keys=[market_id], lazy="noload")
+    outcome = relationship("OutcomeModel", foreign_keys=[outcome_id], lazy="noload")
     
     # Constraints and Indexes
     __table_args__ = (

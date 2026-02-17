@@ -144,6 +144,7 @@ class Database:
             self.async_engine,
             class_=AsyncSession,
             expire_on_commit=False,
+            autoflush=False,  # Prevent unexpected flushes that could cause MissingGreenlet errors
         )
         
         # Initialize circuit breaker for database operations
