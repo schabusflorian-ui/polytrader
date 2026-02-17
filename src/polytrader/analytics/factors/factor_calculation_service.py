@@ -181,65 +181,69 @@ class FactorCalculationService:
     async def _calculate_tier1_markets(self):
         """Calculate factors for top 100 markets (Tier 1)."""
         start_time = datetime.utcnow()
-        
+
         try:
+            # First, get the list of markets using one session
             async with self.database.async_session() as session:
-                calc = FactorCalculator(session)
-                
-                # Get top markets
                 market_pairs = await self._get_top_markets(session, self.tier1_count)
-                
-                logger.info(
-                    "tier1_calculation_started",
-                    market_count=len(market_pairs)
-                )
-                
-                # Calculate factors
-                factors_dict = {}
-                failed_count = 0
-                for market, outcome_id in market_pairs:
-                    try:
+
+            logger.info(
+                "tier1_calculation_started",
+                market_count=len(market_pairs)
+            )
+
+            # Calculate factors for each market using SEPARATE sessions
+            # This isolates errors - a failure in one market won't poison the session
+            factors_dict = {}
+            failed_count = 0
+            for market, outcome_id in market_pairs:
+                try:
+                    # Use a fresh session for each market to isolate transaction errors
+                    async with self.database.async_session() as market_session:
+                        calc = FactorCalculator(market_session)
                         factors = await calc.calculate_factors(
                             market=market,
                             outcome_id=outcome_id,
                             include_phase2_factors=True
                         )
                         factors_dict[market.id] = factors
-                    except Exception as e:
-                        # Don't rollback for individual market failures - just skip and continue
-                        # Rollback can cause cascading failures if session is in bad state
-                        failed_count += 1
-                        logger.warning(
-                            "tier1_factor_calculation_failed",
-                            market_id=market.id,
-                            error=str(e),
-                            error_type=type(e).__name__
+                except Exception as e:
+                    failed_count += 1
+                    logger.warning(
+                        "tier1_factor_calculation_failed",
+                        market_id=market.id,
+                        error=str(e),
+                        error_type=type(e).__name__
+                    )
+                    # If too many failures, abort early
+                    if failed_count > len(market_pairs) * 0.5:
+                        logger.error(
+                            "tier1_calculation_aborted_too_many_failures",
+                            failed=failed_count,
+                            total=len(market_pairs)
                         )
-                        # If too many failures, abort early
-                        if failed_count > len(market_pairs) * 0.5:
-                            logger.error(
-                                "tier1_calculation_aborted_too_many_failures",
-                                failed=failed_count,
-                                total=len(market_pairs)
-                            )
-                            break
-                
-                # Calculate percentile rankings
-                factors_dict = calc._calculate_percentile_rankings(factors_dict)
-                
-                # Store results
-                if factors_dict:
-                    await calc.store_factors(factors_dict, start_time)
-                
-                duration = (datetime.utcnow() - start_time).total_seconds()
-                
-                logger.info(
-                    "tier1_calculation_completed",
-                    market_count=len(market_pairs),
-                    factors_calculated=len(factors_dict),
-                    duration_seconds=duration
-                )
-                
+                        break
+
+            # Calculate percentile rankings (in memory, no DB needed)
+            calc_for_ranking = FactorCalculator(None)  # No session needed for ranking
+            factors_dict = calc_for_ranking._calculate_percentile_rankings(factors_dict)
+
+            # Store results using a fresh session
+            if factors_dict:
+                async with self.database.async_session() as store_session:
+                    store_calc = FactorCalculator(store_session)
+                    await store_calc.store_factors(factors_dict, start_time)
+
+            duration = (datetime.utcnow() - start_time).total_seconds()
+
+            logger.info(
+                "tier1_calculation_completed",
+                market_count=len(market_pairs),
+                factors_calculated=len(factors_dict),
+                failed_count=failed_count,
+                duration_seconds=duration
+            )
+
         except Exception as e:
             logger.error(
                 "tier1_calculation_error",
@@ -250,55 +254,58 @@ class FactorCalculationService:
     async def _calculate_all_markets(self):
         """Calculate factors for all active markets (Tier 2)."""
         start_time = datetime.utcnow()
-        
+
         try:
+            # First, get the list of markets using one session
             async with self.database.async_session() as session:
-                calc = FactorCalculator(session)
-                
-                # Get all markets above minimum liquidity
                 market_pairs = await self._get_all_active_markets(session, min_liquidity=100.0)
-                
-                logger.info(
-                    "tier2_calculation_started",
-                    market_count=len(market_pairs)
-                )
-                
-                # Calculate factors (batch processing)
-                factors_dict = {}
-                failed_count = 0
-                for market, outcome_id in market_pairs:
-                    try:
+
+            logger.info(
+                "tier2_calculation_started",
+                market_count=len(market_pairs)
+            )
+
+            # Calculate factors for each market using SEPARATE sessions
+            # This isolates errors - a failure in one market won't poison the session
+            factors_dict = {}
+            failed_count = 0
+            for market, outcome_id in market_pairs:
+                try:
+                    # Use a fresh session for each market to isolate transaction errors
+                    async with self.database.async_session() as market_session:
+                        calc = FactorCalculator(market_session)
                         factors = await calc.calculate_factors(
                             market=market,
                             outcome_id=outcome_id,
                             include_phase2_factors=True
                         )
                         factors_dict[market.id] = factors
-                    except Exception as e:
-                        # Don't rollback for individual market failures - just skip and continue
-                        # Rollback can cause cascading failures if session is in bad state
-                        failed_count += 1
-                        logger.warning(
-                            "tier2_factor_calculation_failed",
-                            market_id=market.id,
-                            error=str(e),
-                            error_type=type(e).__name__
+                except Exception as e:
+                    failed_count += 1
+                    logger.warning(
+                        "tier2_factor_calculation_failed",
+                        market_id=market.id,
+                        error=str(e),
+                        error_type=type(e).__name__
+                    )
+                    # If too many failures, abort early
+                    if failed_count > len(market_pairs) * 0.5:
+                        logger.error(
+                            "tier2_calculation_aborted_too_many_failures",
+                            failed=failed_count,
+                            total=len(market_pairs)
                         )
-                        # If too many failures, abort early
-                        if failed_count > len(market_pairs) * 0.5:
-                            logger.error(
-                                "tier2_calculation_aborted_too_many_failures",
-                                failed=failed_count,
-                                total=len(market_pairs)
-                            )
-                            break
-                
-                # Calculate percentile rankings
-                factors_dict = calc._calculate_percentile_rankings(factors_dict)
-                
-                # Store results
-                if factors_dict:
-                    await calc.store_factors(factors_dict, start_time)
+                        break
+
+            # Calculate percentile rankings (in memory, no DB needed)
+            calc_for_ranking = FactorCalculator(None)  # No session needed for ranking
+            factors_dict = calc_for_ranking._calculate_percentile_rankings(factors_dict)
+
+            # Store results using a fresh session
+            if factors_dict:
+                async with self.database.async_session() as store_session:
+                    store_calc = FactorCalculator(store_session)
+                    await store_calc.store_factors(factors_dict, start_time)
                 
                 duration = (datetime.utcnow() - start_time).total_seconds()
                 
