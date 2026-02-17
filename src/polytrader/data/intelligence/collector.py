@@ -179,10 +179,10 @@ class IntelligenceCollector:
         """Collect orderbook snapshot.
 
         Args:
-            market_id: Market ID.
+            market_id: Market ID (DB ID).
         """
         try:
-            # Get market outcomes
+            # Get market outcomes with CLOB token IDs
             with self.database.session() as session:
                 outcome_repo = OutcomeRepository(session)
                 outcomes = outcome_repo.list_by_market(market_id)
@@ -193,38 +193,33 @@ class IntelligenceCollector:
             # Collect orderbook for primary outcome
             primary_outcome = outcomes[0]
 
+            # Need CLOB token ID for API call
+            if not primary_outcome.clob_token_id:
+                logger.debug("orderbook_no_clob_token", market_id=market_id)
+                return
+
             try:
-                orderbook_data = self.clob_client.get_orderbook(primary_outcome.id)
+                # get_orderbook returns OrderbookSnapshot with bids/asks populated
+                snapshot = self.clob_client.get_orderbook(
+                    market_id=market_id,
+                    outcome_id=primary_outcome.clob_token_id,
+                )
 
-                # Store orderbook snapshot
-                with self.database.session() as session:
-                    orderbook_repo = OrderbookSnapshotRepository(session)
+                # Update snapshot with DB outcome ID for storage (FK constraint)
+                snapshot = snapshot.model_copy(update={"outcome_id": primary_outcome.id})
 
-                    # Parse orderbook
-                    bids = [
-                        {"price": float(bid["price"]), "size": float(bid["size"])}
-                        for bid in orderbook_data.get("bids", [])[:10]
-                    ]
-                    asks = [
-                        {"price": float(ask["price"]), "size": float(ask["size"])}
-                        for ask in orderbook_data.get("asks", [])[:10]
-                    ]
-
-                    if bids or asks:
-                        orderbook_repo.create_snapshot(
-                            market_id=market_id,
-                            outcome_id=primary_outcome.id,
-                            bids=bids,
-                            asks=asks,
-                        )
-
+                # Store if we have any orderbook data
+                if snapshot.bids or snapshot.asks:
+                    with self.database.session() as session:
+                        orderbook_repo = OrderbookSnapshotRepository(session)
+                        orderbook_repo.create(snapshot)
                         self._stats["orderbook_snapshots_collected"] += 1
 
             except Exception as e:
-                logger.debug("orderbook_collection_skipped", market_id=market_id)
+                logger.debug("orderbook_collection_skipped", market_id=market_id, error=str(e))
 
         except Exception as e:
-            logger.debug("orderbook_collection_failed", market_id=market_id)
+            logger.debug("orderbook_collection_failed", market_id=market_id, error=str(e))
             raise
 
     async def _collect_ohlcv(self, market_id: str) -> None:
