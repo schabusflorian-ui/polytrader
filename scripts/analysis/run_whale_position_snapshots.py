@@ -86,10 +86,12 @@ async def run_whale_position_snapshots(
     db = get_database()
     async with db.async_session() as session:
         monitor = WhalePositionMonitor(session=session)
-        results = await monitor.monitor_all_whales(alert_threshold=0)
-        stats["whales_processed"] = len(results)
-        # Each whale we monitor saves one snapshot (first time or update)
-        stats["snapshots_saved"] = len(results)
+        # Use save_historical_snapshots() which actually saves positions to DB
+        # monitor_all_whales() only monitors for changes, doesn't save snapshots
+        results = await monitor.save_historical_snapshots(whale_addresses=addresses)
+        stats["whales_processed"] = results.get("whales_processed", 0)
+        stats["snapshots_saved"] = results.get("total_positions_saved", 0)
+        stats["errors"] = results.get("errors", 0)
         logger.info(
             "whale_snapshots_complete",
             whales_processed=stats["whales_processed"],
