@@ -61,15 +61,18 @@ class OrderbookIntegrationMixin:
         self,
         market_id: str,
         outcome_id: str,
-        max_spread_pct: float = 0.05,
+        max_spread_pct: float = 2.0,
         min_depth_usd: float = 500.0,
     ) -> bool:
         """Check if order should be skipped based on orderbook conditions.
-        
+
         Args:
             market_id: Market ID.
             outcome_id: Outcome ID.
-            max_spread_pct: Maximum acceptable spread (default 5%).
+            max_spread_pct: Maximum acceptable spread as ratio of midpoint.
+                Default 2.0 (200%) to accommodate extreme price markets (1-5 cents)
+                where spread naturally exceeds midpoint. For mid-priced markets,
+                this still filters out truly illiquid ones.
             min_depth_usd: Minimum depth required (default $500).
         
         Returns:

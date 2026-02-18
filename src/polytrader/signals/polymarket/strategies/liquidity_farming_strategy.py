@@ -61,7 +61,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
         min_volume_24h: Optional[Decimal] = None,
         use_reward_optimization: bool = True,
         min_spread_pct: float = 0.005,
-        max_spread_pct: float = 0.05,
+        max_spread_pct: float = 1.0,  # 100% spread ratio to allow low-price markets
         min_liquidity: Optional[Decimal] = None,
         max_inventory_per_market: Optional[Decimal] = None,
         orderbook_analyzer: Optional[OrderbookAnalyzer] = None,
@@ -74,7 +74,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
             min_volume_24h: Minimum 24h volume (optional override).
             use_reward_optimization: Enable liquidity reward optimization (default: True).
             min_spread_pct: Minimum spread for entry (default: 0.5%).
-            max_spread_pct: Maximum spread - skip if wider (default: 5%).
+            max_spread_pct: Maximum spread ratio - skip if wider (default: 100%).
             min_liquidity: Minimum orderbook liquidity (default: 25000).
             max_inventory_per_market: Max inventory per market (default: 2000).
             orderbook_analyzer: Optional analyzer for flow toxicity; if set, skip when toxicity > max_toxicity.

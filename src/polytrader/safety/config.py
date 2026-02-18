@@ -85,8 +85,9 @@ class SafetyConfig:
     min_time_to_close_hours: float = 4.0
     """Minimum hours before market close to enter position."""
 
-    max_spread_pct: float = 0.05
-    """Maximum bid/ask spread (5%)."""
+    max_spread_pct: float = 2.0
+    """Maximum bid/ask spread ratio (spread/midpoint). 2.0 = 200% to allow
+    extreme price markets where spread naturally exceeds midpoint."""
 
     # ========================================================================
     # Kill Switch
@@ -209,7 +210,7 @@ class SafetyConfig:
             min_liquidity=1000.0,  # $1k min liquidity
             min_volume_24h=100.0,  # $100 min volume (low - Gamma API limitation)
             min_time_to_close_hours=2.0,  # 2 hours buffer
-            max_spread_pct=0.05,  # 5% max spread
+            max_spread_pct=2.0,  # 200% max spread ratio for extreme price markets
             # Paper trading defaults
             kill_switch_enabled=False,
             require_manual_restart=False,  # Auto-restart for paper trading
