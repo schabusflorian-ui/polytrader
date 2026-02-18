@@ -507,14 +507,14 @@ class ExecutionValidator:
             MarketQuality assessment.
         """
         # Liquidity score (based on total depth)
-        total_depth = Decimal("0")
+        total_depth = 0.0
         if orderbook.bid_depth:
-            total_depth += orderbook.bid_depth
+            total_depth += float(orderbook.bid_depth)
         if orderbook.ask_depth:
-            total_depth += orderbook.ask_depth
+            total_depth += float(orderbook.ask_depth)
 
         # Scale: $0 = 0, $1000+ = 1.0
-        liquidity_score = min(1.0, float(total_depth) / 1000.0)
+        liquidity_score = min(1.0, total_depth / 1000.0)
 
         # Spread score (tighter = better)
         spread_pct = 0.0
