@@ -178,3 +178,37 @@ healthcheckPath = ""
 [services.resources]
 memory = 2048  # 2GB RAM
 cpu = 1        # 1 vCPU
+
+
+# ============================================================================
+# ORDERBOOK COLLECTION SERVICE - Real-time Orderbook Snapshots
+# ============================================================================
+# Collects orderbook snapshots at regular intervals for trading strategies.
+# Uses snapshot mode (polling-based) for reliability.
+#
+# Configure via environment variables:
+#   ORDERBOOK_INTERVAL: Seconds between snapshots (default: 60)
+#   ORDERBOOK_LIMIT: Max markets to track (default: 200)
+#
+# Requires:
+#   - DATABASE_URL: PostgreSQL connection string
+
+[[services]]
+name = "orderbook-collection"
+source = "."
+
+[services.build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
+startCommand = "python scripts/core/start/start_orderbook_collection.py --mode snapshot --interval 60 --limit 200"
+# No healthcheck - this service doesn't expose HTTP endpoints
+healthcheckPath = ""
+
+[services.resources]
+memory = 512   # 512MB RAM (lightweight service)
+cpu = 0.5      # 0.5 vCPU

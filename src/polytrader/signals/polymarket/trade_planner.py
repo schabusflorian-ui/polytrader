@@ -140,11 +140,12 @@ class TradePlanner:
         self.execution_service = PolymarketExecutionService(database)
 
         # Initialize execution validator for orderbook-aware edge validation
+        # Orderbook staleness: 180s threshold matches 60s collection interval + 2x buffer
         self.execution_validator = ExecutionValidator(
             database=self.database,
             min_net_edge_pct=3.0,         # Require 3% net edge after costs
             max_spread_pct=10.0,          # Reject if spread > 10%
-            max_orderbook_age_seconds=30.0,  # Reject if orderbook > 30s old
+            max_orderbook_age_seconds=180.0,  # 3 min - matches 60s collection + buffer
             fee_rate=0.025,               # 2.5% trading fee
             min_execution_price=0.03,     # Skip extreme low prices
             max_execution_price=0.97,     # Skip extreme high prices
@@ -156,7 +157,7 @@ class TradePlanner:
             "execution_validator_initialized",
             min_net_edge_pct=3.0,
             max_spread_pct=10.0,
-            max_orderbook_age_seconds=30.0,
+            max_orderbook_age_seconds=180.0,
             min_liquidity_ratio=1.0,
             max_slippage_pct=5.0,
             min_market_quality=0.3,
