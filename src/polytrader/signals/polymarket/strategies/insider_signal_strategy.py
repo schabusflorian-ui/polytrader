@@ -146,8 +146,12 @@ class InsiderSignalStrategy(BaseStrategy):
         self._global_limits = self._config.get("global_risk_limits", {})
         
         # Paper trading mode (more conservative)
+        # Check both PAPER_TRADING (standard) and PAPER_TRADING_MODE (legacy) for compatibility
         self._paper_trading_config = self._config.get("paper_trading", {})
-        self._paper_trading_mode = os.environ.get("PAPER_TRADING_MODE", "false").lower() == "true"
+        self._paper_trading_mode = (
+            os.environ.get("PAPER_TRADING", "").lower() == "true"
+            or os.environ.get("PAPER_TRADING_MODE", "").lower() == "true"
+        )
         
         # Cache for active signals (refreshed periodically)
         self._signal_cache: dict = {}

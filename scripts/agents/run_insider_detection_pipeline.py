@@ -72,7 +72,11 @@ class InsiderDetectionPipeline:
     async def run(self):
         """Run the complete pipeline."""
         self._running = True
-        paper_trading = os.environ.get("PAPER_TRADING_MODE", "false").lower() == "true"
+        # Check both PAPER_TRADING (standard) and PAPER_TRADING_MODE (legacy)
+        paper_trading = (
+            os.environ.get("PAPER_TRADING", "").lower() == "true"
+            or os.environ.get("PAPER_TRADING_MODE", "").lower() == "true"
+        )
         
         print("\n" + "=" * 60)
         print("INSIDER DETECTION PIPELINE")
