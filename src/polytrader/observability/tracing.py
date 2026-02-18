@@ -6,7 +6,6 @@ import os
 from typing import Optional
 
 from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
@@ -20,28 +19,75 @@ from polytrader.core.logging import get_logger
 logger = get_logger(__name__)
 
 _tracer_provider: Optional[TracerProvider] = None
+_tracing_enabled: bool = False
+
+
+def _is_tracing_enabled() -> bool:
+    """Check if tracing should be enabled.
+
+    Tracing is only enabled when:
+    1. OTEL_SDK_DISABLED is not set to "true"
+    2. OTEL_EXPORTER_OTLP_ENDPOINT is explicitly set (not using localhost default)
+
+    This prevents errors on Railway where no OTEL collector is running.
+    """
+    # Check explicit disable flag
+    if os.getenv("OTEL_SDK_DISABLED", "").lower() == "true":
+        return False
+
+    # Only enable if endpoint is explicitly configured
+    # (not localhost default which won't work on Railway)
+    endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+    if not endpoint:
+        return False
+
+    # localhost endpoints won't work on Railway
+    if "localhost" in endpoint or "127.0.0.1" in endpoint:
+        is_railway = bool(os.getenv("RAILWAY_ENVIRONMENT"))
+        if is_railway:
+            return False
+
+    return True
 
 
 def setup_tracing() -> None:
     """Setup OpenTelemetry tracing.
-    
+
     Configures tracing with OTLP exporter to send traces to OTEL Collector.
     Instruments FastAPI, SQLAlchemy, and HTTPX automatically.
+
+    Tracing is automatically disabled on Railway unless a remote OTEL
+    collector endpoint is explicitly configured.
     """
-    global _tracer_provider
+    global _tracer_provider, _tracing_enabled
 
     if _tracer_provider is not None:
         logger.debug("tracing_already_setup")
         return
 
+    # Check if tracing should be enabled
+    if not _is_tracing_enabled():
+        logger.info(
+            "tracing_disabled",
+            reason="OTEL_EXPORTER_OTLP_ENDPOINT not configured or localhost on Railway",
+        )
+        _tracing_enabled = False
+        return
+
     settings = get_settings()
 
     # Get configuration from environment
-    otel_endpoint = os.getenv(
-        "OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317"
-    )
+    otel_endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
     service_name = os.getenv("OTEL_SERVICE_NAME", "polytrader")
     sampler = os.getenv("OTEL_TRACES_SAMPLER", "always_on")
+
+    # Import exporter only when needed (avoids import errors if not installed)
+    try:
+        from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+    except ImportError:
+        logger.warning("tracing_disabled", reason="opentelemetry-exporter-otlp not installed")
+        _tracing_enabled = False
+        return
 
     # Create resource
     resource = Resource.create(
@@ -82,6 +128,7 @@ def setup_tracing() -> None:
 
     # Set global tracer provider
     trace.set_tracer_provider(_tracer_provider)
+    _tracing_enabled = True
 
     logger.info(
         "tracing_setup",

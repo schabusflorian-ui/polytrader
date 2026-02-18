@@ -103,9 +103,19 @@ def setup_logging(log_level: str | None = None) -> None:
         logger.info("application_started", version="0.1.0")
         ```
     """
+    import os
+
     from polytrader.core.config import get_settings
     settings = get_settings()
     level = log_level or settings.log_level
+
+    # CRITICAL: Force INFO level on Railway to prevent log rate limiting
+    # Railway has a 500 logs/sec limit. DEBUG logs from high-frequency operations
+    # (market discovery, signal generation, factor calculation) easily exceed this.
+    # When rate limited, Railway drops logs which loses critical error visibility.
+    is_railway = bool(os.environ.get("RAILWAY_ENVIRONMENT"))
+    if is_railway and level == "DEBUG":
+        level = "INFO"
 
     # Configure standard logging
     logging.basicConfig(
