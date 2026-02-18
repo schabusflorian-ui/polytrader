@@ -598,6 +598,54 @@ class WhalePositionMonitor:
                         "trader_tier": "whale",
                         "created_at": snapshot.timestamp,
                     })
+            # Update trader_market_activity for factor calculations
+            # Group positions by market_id to aggregate per-market activity
+            market_activity = {}
+            for pos in snapshot.positions:
+                if isinstance(pos, dict):
+                    market_id = pos.get("market_id", pos.get("conditionId", ""))
+                    value = float(pos.get("position_value_usd", pos.get("currentValue", 0)) or 0)
+                    volume = float(pos.get("total_bought", pos.get("initialValue", value)) or 0)
+                else:
+                    market_id = getattr(pos, "market_id", "")
+                    value = float(getattr(pos, "position_value_usd", 0) or 0)
+                    volume = float(getattr(pos, "total_bought", value) or 0)
+
+                if market_id:
+                    if market_id not in market_activity:
+                        market_activity[market_id] = {"count": 0, "volume": 0, "value": 0}
+                    market_activity[market_id]["count"] += 1
+                    market_activity[market_id]["volume"] += volume
+                    market_activity[market_id]["value"] += value
+
+            # Insert/update trader_market_activity records
+            for market_id, activity in market_activity.items():
+                activity_query = text("""
+                    INSERT INTO trader_market_activity
+                    (trader_id, market_id, position_count, total_volume,
+                     avg_position_value, last_activity, created_at, updated_at)
+                    VALUES
+                    (:trader_id, :market_id, :position_count, :total_volume,
+                     :avg_position_value, :last_activity, NOW(), NOW())
+                    ON CONFLICT (trader_id, market_id)
+                    DO UPDATE SET
+                        position_count = EXCLUDED.position_count,
+                        total_volume = EXCLUDED.total_volume,
+                        avg_position_value = EXCLUDED.avg_position_value,
+                        last_activity = EXCLUDED.last_activity,
+                        updated_at = NOW()
+                """)
+
+                avg_value = activity["value"] / activity["count"] if activity["count"] > 0 else 0
+                await self.session.execute(activity_query, {
+                    "trader_id": snapshot.whale_address,
+                    "market_id": market_id,
+                    "position_count": activity["count"],
+                    "total_volume": activity["volume"],
+                    "avg_position_value": avg_value,
+                    "last_activity": snapshot_timestamp,
+                })
+
             await self.session.commit()
             self._snapshot_cache[snapshot.whale_address] = snapshot
             self.logger.debug(
@@ -606,6 +654,7 @@ class WhalePositionMonitor:
                 positions=snapshot.position_count,
                 total_value=float(snapshot.total_value),
                 snapshot_time=snapshot_timestamp.isoformat(),
+                market_activity_records=len(market_activity),
             )
         except Exception as e:
             self.logger.error(
