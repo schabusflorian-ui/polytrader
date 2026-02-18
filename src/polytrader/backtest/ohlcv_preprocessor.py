@@ -104,7 +104,7 @@ def fill_ohlcv_gaps(
     if method == "ffill":
         # Forward-fill: carry last known value
         for col in price_columns:
-            ohlcv_filled[col] = ohlcv_filled[col].fillna(method="ffill", limit=max_gap_hours)
+            ohlcv_filled[col] = ohlcv_filled[col].ffill(limit=max_gap_hours)
     elif method == "interpolate":
         # Linear interpolation
         for col in price_columns:
@@ -116,7 +116,7 @@ def fill_ohlcv_gaps(
             using_default="ffill",
         )
         for col in price_columns:
-            ohlcv_filled[col] = ohlcv_filled[col].fillna(method="ffill", limit=max_gap_hours)
+            ohlcv_filled[col] = ohlcv_filled[col].ffill(limit=max_gap_hours)
 
     # For volume: fill with 0 (no trades = no volume)
     if "volume" in ohlcv_filled.columns:
