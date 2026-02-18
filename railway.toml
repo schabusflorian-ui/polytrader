@@ -212,3 +212,41 @@ healthcheckPath = ""
 [services.resources]
 memory = 512   # 512MB RAM (lightweight service)
 cpu = 0.5      # 0.5 vCPU
+
+
+# ============================================================================
+# INSIDER DETECTION SERVICE - Fresh Wallet & Pattern Detection
+# ============================================================================
+# Runs the insider detection pipeline:
+#   - Monitors trades for fresh wallet patterns (polling mode)
+#   - Converts high-confidence alerts to trading signals
+#   - Refreshes InsiderSignalStrategy cache every 60s
+#
+# Detection includes:
+#   - Fresh wallet detection (new wallets + large bets)
+#   - Volume anomaly detection (unusual market activity)
+#   - Wallet cluster detection (coordinated trading)
+#   - False positive filtering (bots, arbs, MMs, copycats)
+#
+# Requires:
+#   - DATABASE_URL: PostgreSQL connection string
+#   - PAPER_TRADING: Set to "true" for conservative mode
+
+[[services]]
+name = "insider-detection"
+source = "."
+
+[services.build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
+startCommand = "python scripts/agents/run_insider_detection_pipeline.py --mode polling"
+healthcheckPath = ""
+
+[services.resources]
+memory = 1024  # 1GB RAM
+cpu = 0.5      # 0.5 vCPU

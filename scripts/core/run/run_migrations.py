@@ -164,11 +164,13 @@ def main():
     
     database = Database(database_url)
     
-    # Find migration files
-    migrations_dir = Path(__file__).parent.parent / "migrations"
+    # Find migration files (migrations are at project root)
+    # Path: scripts/core/run/run_migrations.py -> need to go up 3 levels to reach root
+    migrations_dir = Path(__file__).resolve().parents[3] / "migrations"
     migration_files = sorted([
         migrations_dir / "007_add_strategy_state.sql",
         migrations_dir / "008_add_alt_data_tables.sql",
+        migrations_dir / "040_insider_detection_v2_no_timescale.sql",
     ])
     
     logger.info(f"Running migrations on: {database.get_safe_url()}")
