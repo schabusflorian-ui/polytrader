@@ -607,9 +607,9 @@ class NewTraderDetector:
     async def _fetch_from_subgraph(self, cutoff_time: datetime) -> List[DetectedTrade]:
         """
         Fetch recent trades from Polymarket subgraph.
-        
-        This is a placeholder - actual implementation depends on
-        subgraph schema and available queries.
+
+        Uses query_order_filled_events to get all recent order fill events,
+        then extracts maker/taker addresses for new trader detection.
         """
         # Import subgraph client lazily to avoid circular imports
         try:
@@ -617,12 +617,96 @@ class NewTraderDetector:
         except ImportError:
             self.logger.warning("subgraph_client_not_available")
             return []
-        
-        # Note: This would need to be implemented based on actual subgraph schema
-        # The subgraph may not expose maker/taker addresses directly
-        # In that case, we rely on database collection from other sources
-        
-        return []
+
+        try:
+            client = PolymarketSubgraphClient()
+
+            # Query recent order filled events (all addresses)
+            events = await client.query_order_filled_events(
+                since=cutoff_time,
+                limit=500,  # Reasonable batch size for polling
+            )
+
+            if not events:
+                self.logger.debug("no_subgraph_events", since=cutoff_time.isoformat())
+                return []
+
+            trades = []
+            for event in events:
+                try:
+                    # Determine trade direction and pricing
+                    # maker_asset_id == "0" means maker is giving USDC (buying)
+                    is_maker_buying = event.maker_asset_id == "0"
+
+                    # Scale amounts from wei (6 decimals for USDC)
+                    maker_amount = event.maker_amount_filled / Decimal(1_000_000)
+                    taker_amount = event.taker_amount_filled / Decimal(1_000_000)
+
+                    if is_maker_buying:
+                        # Maker buys tokens with USDC
+                        size_usd = maker_amount
+                        price = float(maker_amount / taker_amount) if taker_amount > 0 else 0
+                        token_id = event.taker_asset_id
+                    else:
+                        # Maker sells tokens for USDC
+                        size_usd = taker_amount
+                        price = float(taker_amount / maker_amount) if maker_amount > 0 else 0
+                        token_id = event.maker_asset_id
+
+                    # Create trade for maker
+                    maker_trade = DetectedTrade(
+                        tx_hash=event.transaction_hash,
+                        trader_address=event.maker,
+                        market_id=token_id,
+                        outcome_id=token_id,
+                        side="buy" if is_maker_buying else "sell",
+                        size_usd=size_usd,
+                        price=price,
+                        timestamp=event.timestamp,
+                        is_maker=True,
+                        counterparty=event.taker,
+                    )
+                    trades.append(maker_trade)
+
+                    # Create trade for taker (opposite side)
+                    taker_trade = DetectedTrade(
+                        tx_hash=event.transaction_hash,
+                        trader_address=event.taker,
+                        market_id=token_id,
+                        outcome_id=token_id,
+                        side="sell" if is_maker_buying else "buy",
+                        size_usd=size_usd,
+                        price=price,
+                        timestamp=event.timestamp,
+                        is_maker=False,
+                        counterparty=event.maker,
+                    )
+                    trades.append(taker_trade)
+
+                except Exception as e:
+                    self.logger.debug(
+                        "trade_conversion_error",
+                        event_id=event.id,
+                        error=str(e)
+                    )
+                    continue
+
+            self.logger.info(
+                "subgraph_trades_fetched",
+                events=len(events),
+                trades=len(trades),
+                since=cutoff_time.isoformat()
+            )
+
+            return trades
+
+        except Exception as e:
+            self.logger.warning(
+                "subgraph_fetch_failed",
+                error=str(e),
+                since=cutoff_time.isoformat()
+            )
+            return []
     
     async def _save_wallet_trade(
         self,

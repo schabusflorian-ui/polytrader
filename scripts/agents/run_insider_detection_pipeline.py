@@ -132,10 +132,11 @@ class InsiderDetectionPipeline:
     async def _run_detector(self):
         """Run the NewTraderDetector."""
         from polytrader.analytics.new_trader_detector import NewTraderDetector
-        
+
         async with self.database.async_session() as session:
             detector = NewTraderDetector(session)
-            
+            await detector.initialize()  # Load known addresses from DB
+
             if self.mode == "realtime" and self.wss_url:
                 logger.info("starting_realtime_detector", wss_url=self.wss_url[:30] + "...")
                 await detector.run_realtime(wss_url=self.wss_url)
