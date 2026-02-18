@@ -42,11 +42,15 @@ def _make_market(
 
 
 def _make_orderbook(best_bid: float, best_ask: float, timestamp=None):
-    """Orderbook-like object with .best_bid, .best_ask (numeric), .timestamp for scorer."""
+    """Orderbook-like object with .best_bid_price, .best_ask_price for scorer."""
     ts = timestamp or datetime.utcnow()
+    bid_val = Decimal(str(best_bid))
+    ask_val = Decimal(str(best_ask))
     return SimpleNamespace(
-        best_bid=Decimal(str(best_bid)),
-        best_ask=Decimal(str(best_ask)),
+        best_bid=bid_val,
+        best_ask=ask_val,
+        best_bid_price=bid_val,
+        best_ask_price=ask_val,
         timestamp=ts,
     )
 

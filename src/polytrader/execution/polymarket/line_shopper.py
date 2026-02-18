@@ -152,7 +152,7 @@ class LineShopper:
         )
 
         if not target_comparison:
-            logger.warning(
+            logger.debug(
                 "no_price_data_for_target",
                 market_id=target_market.id,
                 outcome_id=order.outcome_id,

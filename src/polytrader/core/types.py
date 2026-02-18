@@ -16,7 +16,7 @@ except ImportError:
     class StrEnum(str, Enum):
         """String Enum for Python < 3.11"""
         pass
-from typing import Literal
+from typing import Literal, Union
 
 # Type aliases for common trading concepts
 Symbol = str  # Trading symbol (e.g., "BTCUSD", "AAPL") - legacy, use MarketID + OutcomeID for Polymarket
@@ -162,6 +162,10 @@ Price = float
 
 # Type alias for quantity
 Quantity = float
+
+# Type alias for JSON-serializable metadata values
+# Supports primitives that can be stored in JSONB and serialized to JSON
+MetadataValue = Union[str, int, float, bool, None]
 
 
 class RiskControlType(StrEnum):

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator, ConfigD
 from polytrader.core.exceptions import ValidationError
 from polytrader.core.types import (
     MarketID,
+    MetadataValue,
     OutcomeID,
     OrderSide,
     OrderStatus,
@@ -354,7 +355,7 @@ class Signal(BaseModel):
     strength: float = Field(..., ge=0.0, le=1.0, description="Signal strength [0.0, 1.0]")
     timestamp: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Signal generation time (UTC)")
     source: Optional[str] = Field(None, description="Signal source/strategy name")
-    metadata: dict[str, str] = Field(default_factory=dict, description="Additional signal metadata")
+    metadata: dict[str, MetadataValue] = Field(default_factory=dict, description="Additional signal metadata (JSON-serializable values)")
 
     def is_actionable(self) -> bool:
         """Check if signal is actionable (not neutral).

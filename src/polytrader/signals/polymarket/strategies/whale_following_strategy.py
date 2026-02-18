@@ -334,10 +334,11 @@ class WhaleFollowingStrategy(BaseStrategy):
         
         return StrategyResult(
             strategy_name=self.name,
-            market_id=market.id,
             signals=[signal],
             confidence=confidence,
+            market_conditions={},
             metadata={
+                "market_id": market.id,
                 "whale_direction": "buying" if direction == SignalDirection.LONG else "selling",
                 "flow_strength": flow_strength,
                 "factors_used": ["smart_money", "whale_activity", "quality", "flow_imbalance"],

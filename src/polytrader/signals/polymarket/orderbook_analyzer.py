@@ -173,7 +173,7 @@ class OrderbookAnalyzer:
             # Get latest snapshot from DB
             snapshot = self._get_latest_snapshot(market_id, outcome_id)
             if not snapshot:
-                logger.warning("no_orderbook_snapshot", market_id=market_id, outcome_id=outcome_id)
+                logger.debug("no_orderbook_snapshot", market_id=market_id, outcome_id=outcome_id)
                 return None
 
         # Calculate spread analysis

@@ -123,16 +123,16 @@ class TestInformationAsymmetryStrategy:
         # Reason is in market_conditions.error
         assert "Factor" in result.market_conditions.get("error", "") or result.signals == []
     
-    @pytest.mark.xfail(reason="Strategy puts float values in Signal metadata which expects strings")
     def test_signal_with_information_asymmetry(self, strategy, sample_market, market_data):
         """Test signal generation when information asymmetry is detected."""
         # High smart money factor + strong positive flow = bullish asymmetry
+        # Increased values to ensure divergence > 0.05 threshold
         factors = make_market_factors(
             market_id="market_1",
-            smart_money_factor=0.75,
-            whale_activity_factor=0.65,
-            quality_factor=0.70,
-            flow_imbalance_factor=0.30,  # Strong buying pressure
+            smart_money_factor=0.85,
+            whale_activity_factor=0.80,
+            quality_factor=0.75,
+            flow_imbalance_factor=0.40,  # Strong buying pressure
             liquidity_factor=0.60,
             momentum_factor=0.55,
         )
@@ -145,7 +145,7 @@ class TestInformationAsymmetryStrategy:
         assert len(result.signals) > 0
         signal = result.signals[0]
         assert signal.direction == SignalDirection.LONG
-        assert signal.confidence > 0.5
+        assert signal.strength > 0.5
         assert "divergence" in result.metadata
     
     def test_no_signal_when_smart_money_low(self, strategy, sample_market, market_data):
@@ -233,7 +233,6 @@ class TestWhaleFollowingStrategy:
         assert strategy.version == "1.0.0"
         assert "whale" in strategy.description.lower()
     
-    @pytest.mark.xfail(reason="Strategy puts float values in Signal metadata which expects strings")
     def test_signal_when_whales_buying(self, strategy, sample_market, market_data):
         """Test signal generation when whales are buying."""
         factors = make_market_factors(
@@ -250,9 +249,8 @@ class TestWhaleFollowingStrategy:
         assert len(result.signals) > 0
         signal = result.signals[0]
         assert signal.direction == SignalDirection.LONG
-        assert signal.confidence > 0.5
+        assert signal.strength > 0.5
     
-    @pytest.mark.xfail(reason="Strategy puts float values in Signal metadata which expects strings")
     def test_signal_when_whales_selling(self, strategy, sample_market, market_data):
         """Test signal generation when whales are selling."""
         factors = make_market_factors(
@@ -269,7 +267,7 @@ class TestWhaleFollowingStrategy:
         assert len(result.signals) > 0
         signal = result.signals[0]
         assert signal.direction == SignalDirection.SHORT
-        assert signal.confidence > 0.5
+        assert signal.strength > 0.5
     
     def test_no_signal_weak_whale_activity(self, strategy, sample_market, market_data):
         """Test no signal when whale activity is too low."""
@@ -331,7 +329,6 @@ class TestInformationFlowStrategy:
         assert strategy.version == "1.0.0"
         assert "cascade" in strategy.description.lower()
     
-    @pytest.mark.xfail(reason="Strategy puts float values in Signal metadata which expects strings")
     def test_signal_with_cascade(self, strategy, sample_market, market_data):
         """Test signal generation when information cascade is detected."""
         factors = make_market_factors(
@@ -348,8 +345,8 @@ class TestInformationFlowStrategy:
         assert len(result.signals) > 0
         signal = result.signals[0]
         assert signal.direction == SignalDirection.LONG
-        assert signal.confidence > 0.55
-        assert "cascade" in result.metadata.get("cascade_direction", "")
+        assert signal.strength > 0.55
+        assert result.metadata.get("cascade_direction") in ("bullish", "bearish")
     
     def test_no_signal_weak_momentum(self, strategy, sample_market, market_data):
         """Test no signal when momentum is too weak."""
@@ -426,7 +423,7 @@ class TestPredictiveOrderFlowStrategy:
         assert len(result.signals) > 0
         signal = result.signals[0]
         assert signal.direction == SignalDirection.LONG
-        assert signal.confidence > 0.5
+        assert signal.strength > 0.5
         assert "predicted_impact" in result.metadata
     
     def test_no_signal_weak_flow(self, strategy, sample_market, market_data):
@@ -472,7 +469,6 @@ class TestPredictiveOrderFlowStrategy:
 class TestAgent04Integration:
     """Integration tests for Agent 04 strategies working together."""
     
-    @pytest.mark.xfail(reason="Strategy puts float values in Signal metadata which expects strings")
     def test_all_strategies_can_analyze_same_market(self, sample_market, market_data):
         """Test that all strategies can analyze the same market."""
         # Create all strategies

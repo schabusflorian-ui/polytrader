@@ -34,9 +34,15 @@ def _make_market(
 
 
 def _make_orderbook(best_bid: float, best_ask: float):
+    """Orderbook mock with best_bid() and best_ask() as callable methods returning (price, size) tuples."""
+    bid_val = Decimal(str(best_bid))
+    ask_val = Decimal(str(best_ask))
+    size = Decimal("100")  # Mock size
     return SimpleNamespace(
-        best_bid=Decimal(str(best_bid)),
-        best_ask=Decimal(str(best_ask)),
+        best_bid=lambda: (bid_val, size),
+        best_ask=lambda: (ask_val, size),
+        best_bid_price=bid_val,
+        best_ask_price=ask_val,
         timestamp=datetime.utcnow(),
     )
 

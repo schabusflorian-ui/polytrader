@@ -319,10 +319,11 @@ class InformationFlowStrategy(BaseStrategy):
         
         return StrategyResult(
             strategy_name=self.name,
-            market_id=market.id,
             signals=[signal],
             confidence=confidence,
+            market_conditions={},
             metadata={
+                "market_id": market.id,
                 "cascade_direction": cascade_direction,
                 "flow_strength": flow_strength,
                 "has_acceleration": has_acceleration,

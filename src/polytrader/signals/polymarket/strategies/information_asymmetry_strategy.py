@@ -311,10 +311,11 @@ class InformationAsymmetryStrategy(BaseStrategy):
         
         return StrategyResult(
             strategy_name=self.name,
-            market_id=market.id,
             signals=[signal],
             confidence=confidence,
+            market_conditions={},
             metadata={
+                "market_id": market.id,
                 "divergence": divergence,
                 "whale_implied_probability": whale_implied_probability,
                 "current_price": current_price,
