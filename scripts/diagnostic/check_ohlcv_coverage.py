@@ -13,7 +13,11 @@ from sqlalchemy import create_engine, text
 def main():
     """Check if the 50 filtered markets have OHLCV data."""
 
-    db_url = os.environ.get("DATABASE_URL", "postgresql://postgres:REDACTED_DB_PASSWORD@turntable.proxy.rlwy.net:55916/railway")
+    db_url = os.environ.get("DATABASE_URL")
+    if not db_url:
+        print("ERROR: DATABASE_URL environment variable is required")
+        print("Usage: DATABASE_URL=postgresql://... python check_ohlcv_coverage.py")
+        sys.exit(1)
 
     print("=" * 80)
     print("OHLCV COVERAGE CHECK FOR FILTERED MARKETS")

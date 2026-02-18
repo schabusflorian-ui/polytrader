@@ -13,7 +13,11 @@ from sqlalchemy import create_engine, text
 def main():
     """Check database for OHLCV and other critical data."""
 
-    db_url = os.environ.get("DATABASE_URL", "postgresql://postgres:REDACTED_DB_PASSWORD@postgres.railway.internal:5432/railway")
+    db_url = os.environ.get("DATABASE_URL")
+    if not db_url:
+        print("ERROR: DATABASE_URL environment variable is required")
+        print("Usage: DATABASE_URL=postgresql://... python check_db_data.py")
+        sys.exit(1)
 
     print("=" * 80)
     print("DATABASE DATA CHECK")
