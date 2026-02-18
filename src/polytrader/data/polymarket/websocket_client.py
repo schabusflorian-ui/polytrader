@@ -451,7 +451,13 @@ class WebSocketClient:
                     await callback(data)
             # Also call generic orderbook handler if set
             if self.orderbook_update_handler:
-                await self.orderbook_update_handler(data)
+                try:
+                    if asyncio.iscoroutinefunction(self.orderbook_update_handler):
+                        await self.orderbook_update_handler(data)
+                    else:
+                        self.orderbook_update_handler(data)
+                except Exception as e:
+                    logger.error("orderbook_handler_error", error=str(e), exc_info=True)
 
         elif channel == "trade" or event_type == "trade":
             # Trade execution events
@@ -463,7 +469,13 @@ class WebSocketClient:
                     await callback(data)
             # Also call generic trade handler if set
             if self.trade_update_handler:
-                await self.trade_update_handler(data)
+                try:
+                    if asyncio.iscoroutinefunction(self.trade_update_handler):
+                        await self.trade_update_handler(data)
+                    else:
+                        self.trade_update_handler(data)
+                except Exception as e:
+                    logger.error("trade_handler_error", error=str(e), exc_info=True)
 
         elif channel == "order" and order_id:
             subscription_id = f"order:{order_id}"
