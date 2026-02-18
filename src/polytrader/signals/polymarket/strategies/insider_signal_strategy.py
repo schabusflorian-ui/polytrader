@@ -234,8 +234,8 @@ class InsiderSignalStrategy(BaseStrategy):
         if not insider_signal:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
                 reason="No active insider signal for this market",
+                metadata={"market_id": market.id},
             )
         
         # Get source-type-specific thresholds
@@ -246,8 +246,8 @@ class InsiderSignalStrategy(BaseStrategy):
         if thresholds.get("disabled"):
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
                 reason=f"Source type {source_type} disabled in current mode",
+                metadata={"market_id": market.id, "source_type": source_type},
             )
         
         # Validate signal parameters against source-specific thresholds
@@ -255,24 +255,24 @@ class InsiderSignalStrategy(BaseStrategy):
         if signal_strength < thresholds["min_signal_strength"]:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
                 reason=f"Signal strength too low for {source_type}: {signal_strength:.2f} < {thresholds['min_signal_strength']:.2f}",
+                metadata={"market_id": market.id, "source_type": source_type},
             )
         
         signal_confidence = insider_signal.get("confidence", 0)
         if signal_confidence < thresholds["min_confidence"]:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
                 reason=f"Signal confidence too low for {source_type}: {signal_confidence:.2f} < {thresholds['min_confidence']:.2f}",
+                metadata={"market_id": market.id, "source_type": source_type},
             )
         
         fp_prob = insider_signal.get("false_positive_probability", 1)
         if fp_prob > thresholds["max_fp_probability"]:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
                 reason=f"FP probability too high for {source_type}: {fp_prob:.2f} > {thresholds['max_fp_probability']:.2f}",
+                metadata={"market_id": market.id, "source_type": source_type},
             )
         
         # Check market liquidity
@@ -280,8 +280,8 @@ class InsiderSignalStrategy(BaseStrategy):
         if market.liquidity and market.liquidity < min_liquidity:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
                 reason=f"Market liquidity too low for {source_type}: {market.liquidity} < {min_liquidity}",
+                metadata={"market_id": market.id, "source_type": source_type},
             )
         
         # Check signal hasn't expired
@@ -289,8 +289,8 @@ class InsiderSignalStrategy(BaseStrategy):
         if expires_at and datetime.utcnow() > expires_at:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
                 reason="Insider signal has expired",
+                metadata={"market_id": market.id},
             )
         
         # Determine direction
@@ -319,8 +319,8 @@ class InsiderSignalStrategy(BaseStrategy):
         if not target_outcome:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                market_id=market.id,
                 reason="No valid outcome found",
+                metadata={"market_id": market.id},
             )
         
         # Calculate confidence based on multiple factors

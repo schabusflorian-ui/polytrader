@@ -199,11 +199,14 @@ class AntiArbitrageFilter:
         deviation_start = None
 
         for i, ob in enumerate(orderbook_history):
-            if not ob.best_bid or not ob.best_ask:
+            # Handle both OrderbookSnapshot (with best_bid_price) and SimpleNamespace (with best_bid)
+            bid = getattr(ob, "best_bid_price", None) or getattr(ob, "best_bid", None)
+            ask = getattr(ob, "best_ask_price", None) or getattr(ob, "best_ask", None)
+            if not bid or not ask:
                 continue
 
             # Calculate arbitrage deviation
-            sum_prices = float(ob.best_bid + ob.best_ask)
+            sum_prices = float(bid + ask)
             deviation = abs(sum_prices - 1.0)
 
             if deviation > self.arbitrage_deviation_threshold:

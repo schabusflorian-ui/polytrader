@@ -161,7 +161,8 @@ class Agent05Enhanced(BaseStrategy):
         results = {}
         
         try:
-            time_decay_result = await self.time_decay.analyze(market, market_data, context)
+            # Note: sub-strategies are synchronous, no await needed
+            time_decay_result = self.time_decay.analyze(market, market_data, context)
             if time_decay_result.signals:
                 results["time_decay_strategy"] = time_decay_result
         except Exception as e:
@@ -170,9 +171,10 @@ class Agent05Enhanced(BaseStrategy):
                 market_id=market_id,
                 error=str(e)
             )
-        
+
         try:
-            temporal_result = await self.temporal_pattern.analyze(market, market_data, context)
+            # Note: sub-strategies are synchronous, no await needed
+            temporal_result = self.temporal_pattern.analyze(market, market_data, context)
             if temporal_result.signals:
                 results["temporal_pattern_strategy"] = temporal_result
         except Exception as e:
@@ -181,9 +183,10 @@ class Agent05Enhanced(BaseStrategy):
                 market_id=market_id,
                 error=str(e)
             )
-        
+
         try:
-            optimal_result = await self.optimal_timing.analyze(market, market_data, context)
+            # Note: sub-strategies are synchronous, no await needed
+            optimal_result = self.optimal_timing.analyze(market, market_data, context)
             if optimal_result.signals:
                 results["optimal_timing_strategy"] = optimal_result
         except Exception as e:

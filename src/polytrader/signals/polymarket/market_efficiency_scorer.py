@@ -280,9 +280,9 @@ class MarketEfficiencyScorer:
         score_from_ohlcv: Optional[float] = None
 
         # Orderbook-based spread
-        if orderbook and orderbook.best_bid and orderbook.best_ask:
-            spread = float(orderbook.best_ask - orderbook.best_bid)
-            mid_price = float((orderbook.best_ask + orderbook.best_bid) / 2)
+        if orderbook and orderbook.best_bid_price and orderbook.best_ask_price:
+            spread = float(orderbook.best_ask_price - orderbook.best_bid_price)
+            mid_price = float((orderbook.best_ask_price + orderbook.best_bid_price) / 2)
             spread_bps = (spread / mid_price) * 10000 if mid_price > 0 else 10000
 
             if spread_bps < self.tight_spread_bps:
@@ -302,9 +302,9 @@ class MarketEfficiencyScorer:
             if orderbook_history and len(orderbook_history) > 5:
                 spreads = []
                 for ob in orderbook_history[-10:]:
-                    if ob.best_bid and ob.best_ask:
-                        s = float(ob.best_ask - ob.best_bid)
-                        m = float((ob.best_ask + ob.best_bid) / 2)
+                    if ob.best_bid_price and ob.best_ask_price:
+                        s = float(ob.best_ask_price - ob.best_bid_price)
+                        m = float((ob.best_ask_price + ob.best_bid_price) / 2)
                         if m > 0:
                             spreads.append((s / m) * 10000)
                 if spreads:
@@ -360,16 +360,16 @@ class MarketEfficiencyScorer:
         Returns:
             Arbitrage tightness score (0.0 = loose, 1.0 = perfectly arbitraged).
         """
-        if not orderbook or not orderbook.best_bid or not orderbook.best_ask:
+        if not orderbook or not orderbook.best_bid_price or not orderbook.best_ask_price:
             return 0.5  # Unknown
 
         # Calculate implied NO price from YES price
         # In a perfect market: YES_bid + NO_ask = 1.00
         # and: YES_ask + NO_bid = 1.00
-        
+
         # For now, check if best_bid + best_ask is close to 1.00
         # (This is a simplification - in reality we'd need both YES and NO orderbooks)
-        sum_prices = float(orderbook.best_bid + orderbook.best_ask)
+        sum_prices = float(orderbook.best_bid_price + orderbook.best_ask_price)
         
         # Calculate deviation from 1.00
         deviation = abs(sum_prices - 1.0)
@@ -453,8 +453,8 @@ class MarketEfficiencyScorer:
         if orderbook_history and len(orderbook_history) >= 10:
             mid_prices = []
             for ob in orderbook_history[-20:]:
-                if ob.best_bid and ob.best_ask:
-                    mid = float((ob.best_bid + ob.best_ask) / 2)
+                if ob.best_bid_price and ob.best_ask_price:
+                    mid = float((ob.best_bid_price + ob.best_ask_price) / 2)
                     mid_prices.append(mid)
             if len(mid_prices) > 2:
                 price_changes = [
