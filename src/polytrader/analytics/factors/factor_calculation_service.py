@@ -21,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from polytrader.analytics.factors.factor_calculator import FactorCalculator, MarketFactors
-from polytrader.analytics.fresh_wallet_signal_converter import FreshWalletSignalConverter
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import Database, get_database
 from polytrader.data.storage.models import MarketModel
@@ -103,15 +102,10 @@ class FactorCalculationService:
             replace_existing=True
         )
 
-        # Fresh wallet signal conversion (every 30 seconds)
-        # Converts fresh_wallet_alerts to insider_trading_signals
-        self.scheduler.add_job(
-            self._convert_fresh_wallet_alerts,
-            'interval',
-            seconds=30,
-            id='fresh_wallet_conversion',
-            replace_existing=True
-        )
+        # NOTE: Fresh wallet signal conversion moved to insider-detection service
+        # which also runs NewTraderDetector (the source of fresh_wallet_alerts).
+        # Running the converter here without the detector is pointless.
+        # See scripts/agents/run_insider_detection_pipeline.py
 
         self.scheduler.start()
         self.is_running = True
@@ -395,30 +389,6 @@ class FactorCalculationService:
         except Exception as e:
             logger.error(
                 "category_aggregation_error",
-                error=str(e),
-                exc_info=True
-            )
-
-    async def _convert_fresh_wallet_alerts(self):
-        """Convert pending fresh wallet alerts to trading signals.
-
-        This bridges the gap between the real-time fresh wallet detection
-        and the trading strategy layer. Runs every 30 seconds.
-        """
-        try:
-            async with self.database.async_session() as session:
-                converter = FreshWalletSignalConverter(session)
-                signals_created = await converter.convert_pending_alerts()
-
-                if signals_created > 0:
-                    logger.info(
-                        "fresh_wallet_alerts_converted",
-                        signals_created=signals_created
-                    )
-
-        except Exception as e:
-            logger.error(
-                "fresh_wallet_conversion_error",
                 error=str(e),
                 exc_info=True
             )
