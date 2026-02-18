@@ -123,15 +123,17 @@ def setup_logging(log_level: str | None = None) -> None:
         structlog.stdlib.add_log_level_number,  # Add numeric log level
         structlog.stdlib.add_logger_name,  # Add logger name
         structlog.processors.StackInfoRenderer(),  # Add stack info for exceptions
-        structlog.processors.format_exc_info,  # Format exceptions
     ]
 
     # Add renderer based on environment
     if settings.is_development():
         # Pretty console output for development
+        # ConsoleRenderer handles exceptions itself, so don't add format_exc_info
         processors.append(structlog.dev.ConsoleRenderer(colors=True))
     else:
         # JSON output for production (better for log aggregation)
+        # format_exc_info needed for JSON renderer to serialize exceptions
+        processors.append(structlog.processors.format_exc_info)
         processors.append(structlog.processors.JSONRenderer())
 
     # Configure structlog

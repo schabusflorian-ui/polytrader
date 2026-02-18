@@ -668,23 +668,71 @@ def _run_schema_repair(engine):
     SCHEMA_REPAIR_SQL is a plain Python list of SQL strings (no parsing needed).
     """
     from sqlalchemy import text
+    import re
 
     repaired = 0
     errors = 0
+    skipped = 0
+
+    # Large tables that need longer timeout for ALTER TABLE
+    LARGE_TABLES = {'ohlcv_bars', 'orderbook_snapshots', 'trades', 'market_flow_metrics'}
 
     with engine.connect() as conn:
-        # Set statement timeout to 5 seconds to prevent hanging on locks
-        try:
-            conn.execute(text("SET statement_timeout = '5s'"))
-            conn.commit()
-            print("  Set statement timeout to 5 seconds")
-        except Exception as e:
-            print(f"  Warning: Could not set statement timeout: {e}")
-
         for stmt in SCHEMA_REPAIR_SQL:
             stmt = stmt.strip()
             if not stmt:
                 continue
+
+            # Parse ALTER TABLE statements to check column existence first (fast check)
+            alter_match = re.match(
+                r'ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)',
+                stmt,
+                re.IGNORECASE
+            )
+            if alter_match:
+                table_name = alter_match.group(1)
+                column_name = alter_match.group(2)
+
+                # Check if column already exists (fast information_schema query)
+                try:
+                    conn.execute(text("SET statement_timeout = '5s'"))
+                    result = conn.execute(text("""
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_name = :table AND column_name = :column
+                    """), {"table": table_name, "column": column_name})
+                    conn.commit()
+
+                    if result.fetchone():
+                        skipped += 1
+                        print(f"  SKIP (exists): {table_name}.{column_name}")
+                        continue
+                except Exception as e:
+                    conn.rollback()
+                    print(f"  Warning: Could not check column existence: {e}")
+
+                # Use longer timeout for large tables
+                if table_name.lower() in LARGE_TABLES:
+                    try:
+                        conn.execute(text("SET statement_timeout = '120s'"))
+                        conn.commit()
+                        print(f"  Set 120s timeout for large table: {table_name}")
+                    except Exception as e:
+                        conn.rollback()
+                        print(f"  Warning: Could not set timeout: {e}")
+                else:
+                    try:
+                        conn.execute(text("SET statement_timeout = '10s'"))
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+            else:
+                # Non-ALTER statements get 10s timeout
+                try:
+                    conn.execute(text("SET statement_timeout = '10s'"))
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+
             try:
                 conn.execute(text(stmt))
                 conn.commit()
@@ -711,7 +759,7 @@ def _run_schema_repair(engine):
                     errors += 1
                     print(f"  FAIL: {stmt[:70]} — {e}")
 
-    print(f"  Schema repair: {repaired} applied, {errors} failed")
+    print(f"  Schema repair: {repaired} applied, {skipped} skipped, {errors} failed")
 
 
 def run_bootstrap():
