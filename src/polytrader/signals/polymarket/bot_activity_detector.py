@@ -109,14 +109,14 @@ class BotActivityDetector:
     
     def _analyze_orderbook(self, orderbook: OrderbookSnapshot) -> float:
         """Analyze orderbook for bot patterns.
-        
+
         Bots typically:
         - Use many small orders rather than few large ones
         - Have uniform order sizes
-        
+
         Args:
             orderbook: Orderbook snapshot.
-        
+
         Returns:
             Score [0, 1] indicating bot likelihood.
         """
@@ -124,9 +124,9 @@ class BotActivityDetector:
             # Combine bids and asks
             all_orders = []
             if hasattr(orderbook, 'bids') and orderbook.bids:
-                all_orders.extend([float(bid.size) for bid in orderbook.bids])
+                all_orders.extend([float(self._get_size(bid)) for bid in orderbook.bids])
             if hasattr(orderbook, 'asks') and orderbook.asks:
-                all_orders.extend([float(ask.size) for ask in orderbook.asks])
+                all_orders.extend([float(self._get_size(ask)) for ask in orderbook.asks])
             
             if not all_orders or len(all_orders) < 3:
                 return 0.3  # Default moderate
@@ -220,12 +220,12 @@ class BotActivityDetector:
     
     def _analyze_price_clustering(self, orderbook: OrderbookSnapshot) -> float:
         """Analyze price clustering for bot patterns.
-        
+
         Bots often use algorithmic pricing (e.g., 0.535 instead of 0.54).
-        
+
         Args:
             orderbook: Orderbook snapshot.
-        
+
         Returns:
             Score [0, 1] indicating bot likelihood.
         """
@@ -233,9 +233,9 @@ class BotActivityDetector:
             # Get all prices
             prices = []
             if hasattr(orderbook, 'bids') and orderbook.bids:
-                prices.extend([float(bid.price) for bid in orderbook.bids])
+                prices.extend([float(self._get_price(bid)) for bid in orderbook.bids])
             if hasattr(orderbook, 'asks') and orderbook.asks:
-                prices.extend([float(ask.price) for ask in orderbook.asks])
+                prices.extend([float(self._get_price(ask)) for ask in orderbook.asks])
             
             if not prices or len(prices) < 5:
                 return 0.3
@@ -272,6 +272,18 @@ class BotActivityDetector:
             )
             return 0.3
     
+    def _get_size(self, order) -> float:
+        """Extract size from order entry (handles dict or object)."""
+        if isinstance(order, dict):
+            return order.get('size', 0)
+        return getattr(order, 'size', 0)
+
+    def _get_price(self, order) -> float:
+        """Extract price from order entry (handles dict or object)."""
+        if isinstance(order, dict):
+            return order.get('price', 0)
+        return getattr(order, 'price', 0)
+
     def clear_cache(self) -> None:
         """Clear activity cache (useful for testing)."""
         self._activity_cache.clear()
