@@ -495,43 +495,15 @@ class SignalEngine:
 
                     return enriched_context
 
-            # Fallback: Use FactorService for on-demand calculation (only if pre-computed unavailable)
-            if self.factor_service:
-                sampled_debug(
-                    logger,
-                    "using_fallback_factor_calculation",
-                    market_id=market.id,
-                    reason="no_precomputed_factors",
-                )
-
-                # Get primary outcome ID
-                outcome_id = None
-                if market_data.all_outcomes and len(market_data.all_outcomes) > 0:
-                    outcome_id = market_data.all_outcomes[0].id
-
-                if not outcome_id:
-                    return context
-
-                # Calculate factors on-demand (slower, but includes Phase 2 factors)
-                factor_scores = self.factor_service.get_factors_sync(
-                    market=market,
-                    outcome_id=outcome_id,
-                )
-
-                if factor_scores:
-                    from dataclasses import replace
-                    enriched_context = replace(context, factor_scores=factor_scores)
-
-                    sampled_debug(
-                        logger,
-                        "context_enriched_with_calculated_factors",
-                        market_id=market.id,
-                        smart_money=factor_scores.smart_money_factor,
-                        whale_activity=factor_scores.whale_activity_factor,
-                        quality=factor_scores.quality_factor,
-                    )
-
-                    return enriched_context
+            # NOTE: On-demand factor calculation disabled for performance.
+            # If precomputed factors aren't available, continue without them.
+            # Strategies that need factors will return no_signal.
+            # This prevents 30-second blocking per market.
+            sampled_debug(
+                logger,
+                "no_precomputed_factors_continuing_without",
+                market_id=market.id,
+            )
 
         except Exception as e:
             logger.warning(
