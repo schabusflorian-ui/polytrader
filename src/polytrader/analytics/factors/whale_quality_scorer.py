@@ -81,22 +81,33 @@ class WhaleQualityScorer:
         self,
         whale_address: str,
         lookback_days: int = 90,
-        market_category: Optional[str] = None
+        market_category: Optional[str] = None,
+        use_extended_recency: bool = False
     ) -> WhaleQualityMetrics:
         """
         Calculate comprehensive quality score for a whale.
-        
+
         Args:
             whale_address: Wallet address of the whale
             lookback_days: How far back to look (default 90 days)
             market_category: Optional category for expertise matching
-            
+            use_extended_recency: Use longer recency windows for seasonal traders
+                                  (45d/120d instead of 30d/90d)
+
         Returns:
             WhaleQualityMetrics with all scores and metadata
         """
         # Get whale trading history
-        trades_90d = self._get_whale_trades(whale_address, days=90)
-        trades_30d = self._get_whale_trades(whale_address, days=30)
+        # Extended recency for known whales who trade seasonally
+        if use_extended_recency:
+            trades_all = self._get_whale_trades(whale_address, days=120)
+            trades_recent = self._get_whale_trades(whale_address, days=45)
+            # Use extended windows for calculations
+            trades_90d = trades_all
+            trades_30d = trades_recent
+        else:
+            trades_90d = self._get_whale_trades(whale_address, days=90)
+            trades_30d = self._get_whale_trades(whale_address, days=30)
         
         if not trades_90d:
             logger.warning(f"No trades found for whale {whale_address[:10]}...")
@@ -183,10 +194,17 @@ class WhaleQualityScorer:
             # Linear interpolation
             score = (blended_win_rate - 0.30) / 0.40
         
-        # Penalty for small sample size
+        # Adaptive bootstrap: reduce penalty for strong performers with limited data
         if len(trades_30d) < 5:
-            score *= 0.7  # -30% penalty if <5 recent trades
-        
+            if len(trades_30d) >= 3 and win_rate_30d >= 0.80:
+                # Strong performer with limited data - reduce penalty
+                score *= 0.85  # Only 15% penalty instead of 30%
+            elif len(trades_30d) >= 2 and win_rate_30d >= 0.90:
+                # Very strong with minimal data - light penalty
+                score *= 0.90  # Only 10% penalty
+            else:
+                score *= 0.7  # Original 30% penalty
+
         return max(0.0, min(1.0, score))
     
     def _calculate_sharpe_score(self, trades: List[Dict]) -> float:
@@ -340,27 +358,71 @@ class WhaleQualityScorer:
     ) -> str:
         """
         Assign tier classification based on metrics.
-        
+
+        Uses disjunctive-weighted logic: if 2 of 3 metrics are close to threshold,
+        allows tier upgrade. This prevents edge cases like 0.84 score + 65% WR
+        + 2.4 Sharpe from being classified as "strong" instead of "elite".
+
         Tiers:
         - god: 0.85+, 65%+ WR, 2.5+ Sharpe (Theo4/GCR level)
-        - elite: 0.70+, 60%+ WR, 2.0+ Sharpe
-        - strong: 0.55+, 55%+ WR, 1.5+ Sharpe
+        - elite: 0.70+, 60%+ WR, 2.0+ Sharpe (or near-miss god)
+        - strong: 0.55+, 55%+ WR, 1.5+ Sharpe (or near-miss elite)
         - average: 0.40+, 50%+ WR, 1.0+ Sharpe
         - cold: 0.25+, <50% WR or <1.0 Sharpe
         - noise: <0.25, losing money
         """
+        # Strict "god" tier - must meet all criteria
         if overall_score >= 0.85 and win_rate >= 0.65 and sharpe >= 2.5:
             return "god"
-        elif overall_score >= 0.70 and win_rate >= 0.60 and sharpe >= 2.0:
+
+        # Near-miss god → elite (2 of 3 metrics meet god threshold)
+        god_metrics_met = sum([
+            overall_score >= 0.85,
+            win_rate >= 0.65,
+            sharpe >= 2.5
+        ])
+        if god_metrics_met >= 2 and overall_score >= 0.80:
             return "elite"
-        elif overall_score >= 0.55 and win_rate >= 0.55 and sharpe >= 1.5:
+
+        # Standard elite
+        if overall_score >= 0.70 and win_rate >= 0.60 and sharpe >= 2.0:
+            return "elite"
+
+        # Near-miss elite → strong (very high score + decent WR)
+        if overall_score >= 0.75 and win_rate >= 0.58:
+            return "elite"
+
+        # Near-miss elite → strong (2 of 3 metrics meet elite threshold)
+        elite_metrics_met = sum([
+            overall_score >= 0.70,
+            win_rate >= 0.60,
+            sharpe >= 2.0
+        ])
+        if elite_metrics_met >= 2 and overall_score >= 0.60:
             return "strong"
-        elif overall_score >= 0.40 and win_rate >= 0.50 and sharpe >= 1.0:
+
+        # Standard strong
+        if overall_score >= 0.55 and win_rate >= 0.55 and sharpe >= 1.5:
+            return "strong"
+
+        # Near-miss strong (high score + decent WR even with lower Sharpe)
+        if overall_score >= 0.60 and win_rate >= 0.55:
+            return "strong"
+
+        # Standard average
+        if overall_score >= 0.40 and win_rate >= 0.50 and sharpe >= 1.0:
             return "average"
-        elif overall_score >= 0.25:
+
+        # Near-miss average (decent score + positive edge)
+        if overall_score >= 0.35 and win_rate >= 0.52:
+            return "average"
+
+        # Cold: below average but not losing
+        if overall_score >= 0.25:
             return "cold"
-        else:
-            return "noise"
+
+        # Noise: losing money or very poor performance
+        return "noise"
     
     def _get_whale_trades(
         self,
@@ -493,6 +555,130 @@ class WhaleQualityScorer:
             calculated_at=datetime.utcnow(),
             lookback_days=lookback_days
         )
+
+    def calculate_cluster_quality_score(
+        self,
+        cluster_id: int,
+        lookback_days: int = 90,
+        market_category: Optional[str] = None
+    ) -> WhaleQualityMetrics:
+        """
+        Calculate aggregated quality score for a multi-wallet cluster.
+
+        Multi-wallet whales often split activity across wallets. This method
+        aggregates trades from all cluster members to get a true picture
+        of the whale's performance.
+
+        Args:
+            cluster_id: The wallet cluster ID
+            lookback_days: How far back to look (default 90 days)
+            market_category: Optional category for expertise matching
+
+        Returns:
+            WhaleQualityMetrics with aggregated scores and metadata
+        """
+        try:
+            cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+            cutoff_30d = datetime.utcnow() - timedelta(days=30)
+
+            with self.db.session() as session:
+                from sqlalchemy import text
+
+                # Get all trades from all wallets in the cluster
+                query = text("""
+                    WITH cluster_wallets AS (
+                        SELECT trader_address
+                        FROM cluster_memberships
+                        WHERE cluster_id = :cluster_id
+                    )
+                    SELECT
+                        wps.snapshot_timestamp,
+                        wps.shares,
+                        wps.unrealized_pnl
+                    FROM whale_position_snapshots wps
+                    JOIN cluster_wallets cw ON wps.whale_address = cw.trader_address
+                    WHERE wps.snapshot_timestamp >= :cutoff_date
+                    ORDER BY wps.snapshot_timestamp
+                """)
+
+                result = session.execute(query, {
+                    "cluster_id": cluster_id,
+                    "cutoff_date": cutoff_date
+                })
+                rows = result.fetchall()
+
+                if not rows:
+                    logger.warning(f"No trades found for cluster {cluster_id}")
+                    return self._create_default_metrics(f"cluster_{cluster_id}", lookback_days)
+
+                # Convert to trade dicts
+                trades_all = [
+                    {
+                        "size": float(row.shares) if row.shares else 0,
+                        "pnl": float(row.unrealized_pnl) if row.unrealized_pnl else 0,
+                        "duration_hours": 24,
+                        "timestamp": row.snapshot_timestamp,
+                    }
+                    for row in rows
+                ]
+
+                trades_30d = [t for t in trades_all if t['timestamp'] >= cutoff_30d]
+
+                # Calculate metrics using existing methods
+                win_rate_score = self._calculate_win_rate_score(trades_30d, trades_all)
+                sharpe_score = self._calculate_sharpe_score(trades_all)
+                expertise_score = self._calculate_expertise_score(
+                    f"cluster_{cluster_id}", market_category
+                )
+                conviction_score = self._calculate_conviction_score(trades_all)
+                timing_score = self._calculate_timing_score(trades_all)
+
+                # Weighted average
+                overall_score = (
+                    0.30 * win_rate_score +
+                    0.25 * sharpe_score +
+                    0.20 * expertise_score +
+                    0.15 * conviction_score +
+                    0.10 * timing_score
+                )
+
+                # Calculate raw metrics
+                win_rate_30d = self._calculate_win_rate(trades_30d)
+                win_rate_90d = self._calculate_win_rate(trades_all)
+                sharpe_ratio = self._calculate_sharpe_ratio(trades_all)
+                total_trades = len(trades_all)
+                profitable_trades = sum(1 for t in trades_all if t['pnl'] > 0)
+                avg_position_size = self._calculate_avg_position_size(trades_all)
+                recent_pnl_30d = sum(t['pnl'] for t in trades_30d)
+                recent_pnl_90d = sum(t['pnl'] for t in trades_all)
+
+                # Assign tier
+                tier = self._assign_tier(overall_score, win_rate_90d, sharpe_ratio)
+
+                return WhaleQualityMetrics(
+                    whale_address=f"cluster_{cluster_id}",
+                    overall_quality_score=overall_score,
+                    recent_win_rate_score=win_rate_score,
+                    sharpe_ratio_score=sharpe_score,
+                    market_expertise_score=expertise_score,
+                    conviction_score=conviction_score,
+                    timing_accuracy_score=timing_score,
+                    win_rate_30d=win_rate_30d,
+                    win_rate_90d=win_rate_90d,
+                    sharpe_ratio=sharpe_ratio,
+                    total_trades=total_trades,
+                    profitable_trades=profitable_trades,
+                    avg_position_size=avg_position_size,
+                    recent_pnl_30d=Decimal(str(recent_pnl_30d)),
+                    recent_pnl_90d=Decimal(str(recent_pnl_90d)),
+                    tier=tier,
+                    calculated_at=datetime.utcnow(),
+                    lookback_days=lookback_days
+                )
+
+        except Exception as e:
+            logger.error(f"Error calculating cluster quality score: {e}")
+            return self._create_default_metrics(f"cluster_{cluster_id}", lookback_days)
 
 
 class WhaleQualityCache:

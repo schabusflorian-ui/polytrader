@@ -58,7 +58,26 @@ class MarketFactorScoreModel(Base):
     
     # Composite scores
     composite_score = Column(Float, nullable=True)
-    
+
+    # Phase 2 Trading Behavior Factors (NEW - enables WhaleFollowingStrategy)
+    smart_money_factor = Column(Float, nullable=True)  # 0-1, quality of whale traders
+    whale_activity_factor = Column(Float, nullable=True)  # 0-1, whale activity level
+    market_profitability_factor = Column(Float, nullable=True)  # Historical edge/Sharpe
+
+    # Phase 2 Quality Factors
+    quality_factor = Column(Float, nullable=True)  # 0-1, resolution quality
+    manipulation_risk_factor = Column(Float, nullable=True)  # 0-1, suspicious patterns
+
+    # Phase 2 Flow Factors
+    flow_imbalance_factor = Column(Float, nullable=True)  # -1 to 1, buy/sell pressure
+    orderbook_pressure_factor = Column(Float, nullable=True)  # -1 to 1, bid/ask imbalance
+
+    # Phase 3 Professional Whale Factors
+    sentiment_divergence_factor = Column(Float, nullable=True)  # -1 to 1, whale vs retail
+    crowding_risk_factor = Column(Float, nullable=True)  # 0-1, position concentration
+    smart_money_momentum_factor = Column(Float, nullable=True)  # -1 to 1, recent whale trend
+    tier_performance_factor = Column(Float, nullable=True)  # 0-1, whale win rate
+
     # Metadata
     universe_size = Column(Integer, nullable=True)
     calculation_version = Column(String(50), default="1.0")

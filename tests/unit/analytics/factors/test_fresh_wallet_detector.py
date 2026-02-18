@@ -56,7 +56,14 @@ class TestSuspicionScoreCalculation:
 
     @pytest.mark.asyncio
     async def test_brand_new_wallet_large_trade_niche_market(self, detector):
-        """Test brand new wallet making large trade in niche market = high score."""
+        """Test brand new wallet making large trade in niche market = high score.
+
+        Updated for migration 067 threshold changes:
+        - Large trade: $5k → $2.5k
+        - Very large: $25k → $15k
+        - Niche market: $100k → $75k
+        - Liquidity dominance: 20% → 15%
+        """
         wallet = WalletProfile(
             address="0xBrandNew",
             first_seen_timestamp=datetime.utcnow(),
@@ -67,11 +74,11 @@ class TestSuspicionScoreCalculation:
         )
 
         market_context = {
-            "volume_24h": Decimal("30000"),  # Niche market (<$50k)
+            "volume_24h": Decimal("30000"),  # Niche market (<$75k)
             "liquidity": Decimal("50000"),
         }
 
-        trade_size = Decimal("15000")  # 30% of liquidity
+        trade_size = Decimal("15000")  # 30% of liquidity, at very_large threshold
 
         score, factors = await detector._calculate_suspicion_score(
             wallet=wallet,
@@ -83,9 +90,10 @@ class TestSuspicionScoreCalculation:
 
         # Should have high scores across multiple factors
         assert factors["fresh_wallet"] == Decimal("1.0")  # Brand new (<24h)
-        assert factors["large_bet"] == Decimal("0.8")  # $15k (>= $10k threshold)
-        assert factors["niche_market"] == Decimal("1.0")  # <$50k volume
-        assert factors["liquidity_dominance"] == Decimal("0.7")  # 30% (>20%)
+        assert factors["large_bet"] == Decimal("1.0")  # $15k = very_large threshold ($15k)
+        assert factors["niche_market"] == Decimal("1.0")  # <$50k volume (very niche)
+        # Liquidity dominance: 30% is >= 20% (mid tier) but not >= 50%, so 0.7
+        assert factors["liquidity_dominance"] == Decimal("0.7")  # 30% in 20-50% range
         assert factors["first_trade_timing"] == Decimal("1.0")  # First trade
         assert factors["high_conviction"] == Decimal("1.0")  # First trade = high conviction
 
@@ -94,7 +102,12 @@ class TestSuspicionScoreCalculation:
 
     @pytest.mark.asyncio
     async def test_moderate_suspicion_scenario(self, detector):
-        """Test moderate suspicion: 2.5-day old wallet, $8k trade, normal market."""
+        """Test moderate suspicion: 2.5-day old wallet, $4k trade, normal market.
+
+        Updated for migration 067: thresholds lowered.
+        - Large: $2.5k, Very large: $15k
+        - $4k is in $2.5k-$5k range (large)
+        """
         wallet = WalletProfile(
             address="0xModerate",
             first_seen_timestamp=datetime.utcnow() - timedelta(hours=60),
@@ -105,11 +118,11 @@ class TestSuspicionScoreCalculation:
         )
 
         market_context = {
-            "volume_24h": Decimal("200000"),  # Normal volume
+            "volume_24h": Decimal("200000"),  # Normal volume (>$75k)
             "liquidity": Decimal("150000"),
         }
 
-        trade_size = Decimal("8000")  # 5.3% of liquidity
+        trade_size = Decimal("4000")  # $4k in $2.5k-$5k range (large)
 
         score, factors = await detector._calculate_suspicion_score(
             wallet=wallet,
@@ -121,7 +134,7 @@ class TestSuspicionScoreCalculation:
 
         # Should have moderate scores
         assert factors["fresh_wallet"] == Decimal("0.8")  # 60h (< 72h)
-        assert factors["large_bet"] == Decimal("0.5")  # $8k is in $5k-$10k range
+        assert factors["large_bet"] == Decimal("0.5")  # $4k is in $2.5k-$5k range
         assert factors["first_trade_timing"] == Decimal("0.7")  # 2 trades (<=3)
 
         # Moderate overall score
@@ -205,37 +218,43 @@ class TestSuspicionScoreCalculation:
 
     @pytest.mark.asyncio
     async def test_trade_size_factor_boundaries(self, detector):
-        """Test trade size factor scoring at threshold boundaries."""
+        """Test trade size factor scoring at threshold boundaries.
+
+        Updated for migration 067:
+        - Large: $2.5k (was $5k)
+        - 2x large: $5k (was $10k)
+        - Very large: $15k (was $25k)
+        """
         wallet = WalletProfile(address="0xTest", wallet_age_hours=Decimal("0"), is_fresh=True)
         market_context = {"volume_24h": Decimal("100000"), "liquidity": Decimal("100000")}
 
-        # >= $25k = 1.0 (very large)
-        score_25k_plus, factors_25k_plus = await detector._calculate_suspicion_score(
-            wallet, Decimal("60000"), market_context, datetime.utcnow(), True
+        # >= $15k = 1.0 (very large threshold)
+        score_15k_plus, factors_15k_plus = await detector._calculate_suspicion_score(
+            wallet, Decimal("20000"), market_context, datetime.utcnow(), True
         )
-        assert factors_25k_plus["large_bet"] == Decimal("1.0")
+        assert factors_15k_plus["large_bet"] == Decimal("1.0")
 
-        # >= $25k = 1.0 (very large threshold)
-        score_25k, factors_25k = await detector._calculate_suspicion_score(
-            wallet, Decimal("30000"), market_context, datetime.utcnow(), True
-        )
-        assert factors_25k["large_bet"] == Decimal("1.0")
-
-        # >= $10k = 0.8 (large * 2)
-        score_10k, factors_10k = await detector._calculate_suspicion_score(
+        # >= $15k = 1.0 (at very large threshold)
+        score_15k, factors_15k = await detector._calculate_suspicion_score(
             wallet, Decimal("15000"), market_context, datetime.utcnow(), True
         )
-        assert factors_10k["large_bet"] == Decimal("0.8")
+        assert factors_15k["large_bet"] == Decimal("1.0")
 
-        # >= $5k = 0.5 (large)
+        # >= $5k = 0.8 (large * 2)
         score_5k, factors_5k = await detector._calculate_suspicion_score(
             wallet, Decimal("7500"), market_context, datetime.utcnow(), True
         )
-        assert factors_5k["large_bet"] == Decimal("0.5")
+        assert factors_5k["large_bet"] == Decimal("0.8")
 
-        # < $5k = 0.0
+        # >= $2.5k = 0.5 (large)
+        score_2_5k, factors_2_5k = await detector._calculate_suspicion_score(
+            wallet, Decimal("4000"), market_context, datetime.utcnow(), True
+        )
+        assert factors_2_5k["large_bet"] == Decimal("0.5")
+
+        # < $2.5k = 0.0
         score_small, factors_small = await detector._calculate_suspicion_score(
-            wallet, Decimal("3000"), market_context, datetime.utcnow(), True
+            wallet, Decimal("2000"), market_context, datetime.utcnow(), True
         )
         assert factors_small["large_bet"] == Decimal("0.0")
 
@@ -272,7 +291,11 @@ class TestSuspicionScoreCalculation:
 
     @pytest.mark.asyncio
     async def test_niche_market_boundaries(self, detector):
-        """Test niche market factor at volume thresholds."""
+        """Test niche market factor at volume thresholds.
+
+        Updated for migration 067:
+        - Niche market threshold: $100k → $75k
+        """
         wallet = WalletProfile(address="0xTest", wallet_age_hours=Decimal("0"), is_fresh=True)
 
         # < $50k = 1.0 (very niche)
@@ -282,15 +305,15 @@ class TestSuspicionScoreCalculation:
         )
         assert factors_niche["niche_market"] == Decimal("1.0")
 
-        # < $100k = 0.7
-        market_small = {"volume_24h": Decimal("75000"), "liquidity": Decimal("100000")}
+        # < $75k = 0.7 (niche threshold lowered from $100k)
+        market_small = {"volume_24h": Decimal("60000"), "liquidity": Decimal("100000")}
         score_small, factors_small = await detector._calculate_suspicion_score(
             wallet, Decimal("10000"), market_small, datetime.utcnow(), True
         )
         assert factors_small["niche_market"] == Decimal("0.7")
 
-        # >= $100k = 0.3 (normal market)
-        market_normal = {"volume_24h": Decimal("500000"), "liquidity": Decimal("300000")}
+        # >= $75k = 0.3 (normal market, threshold lowered from $100k)
+        market_normal = {"volume_24h": Decimal("100000"), "liquidity": Decimal("200000")}
         score_normal, factors_normal = await detector._calculate_suspicion_score(
             wallet, Decimal("10000"), market_normal, datetime.utcnow(), True
         )
@@ -467,31 +490,39 @@ class TestConfidenceCalculation:
 
 
 class TestThresholdValidation:
-    """Test detection thresholds are properly configured."""
+    """Test detection thresholds are properly configured.
+
+    Updated for migration 067 threshold changes:
+    - Large trade: $5k → $2.5k
+    - Very large: $25k → $15k
+    - Niche market: $100k → $75k
+    - Liquidity dominance: 20% → 15%
+    - High conviction: 80% → 75%
+    """
 
     def test_fresh_wallet_age_threshold(self, detector):
         """Test fresh wallet age threshold is 7 days (168 hours)."""
         assert detector.FRESH_WALLET_AGE_HOURS == 168
 
     def test_large_trade_threshold(self, detector):
-        """Test large trade threshold is $5,000."""
-        assert detector.LARGE_TRADE_THRESHOLD_USD == Decimal("5000")
+        """Test large trade threshold is $2,500 (lowered from $5k)."""
+        assert detector.LARGE_TRADE_THRESHOLD_USD == Decimal("2500")
 
     def test_very_large_trade_threshold(self, detector):
-        """Test very large trade threshold is $25,000."""
-        assert detector.VERY_LARGE_TRADE_THRESHOLD_USD == Decimal("25000")
+        """Test very large trade threshold is $15,000 (lowered from $25k)."""
+        assert detector.VERY_LARGE_TRADE_THRESHOLD_USD == Decimal("15000")
 
     def test_niche_market_threshold(self, detector):
-        """Test niche market volume threshold is $100k."""
-        assert detector.NICHE_MARKET_VOLUME_THRESHOLD == Decimal("100000")
+        """Test niche market volume threshold is $75k (lowered from $100k)."""
+        assert detector.NICHE_MARKET_VOLUME_THRESHOLD == Decimal("75000")
 
     def test_liquidity_dominance_threshold(self, detector):
-        """Test liquidity dominance threshold is 20%."""
-        assert detector.LIQUIDITY_DOMINANCE_THRESHOLD == Decimal("0.20")
+        """Test liquidity dominance threshold is 15% (lowered from 20%)."""
+        assert detector.LIQUIDITY_DOMINANCE_THRESHOLD == Decimal("0.15")
 
     def test_high_conviction_threshold(self, detector):
-        """Test high conviction threshold is 80%."""
-        assert detector.HIGH_CONVICTION_THRESHOLD == Decimal("0.80")
+        """Test high conviction threshold is 75% (lowered from 80%)."""
+        assert detector.HIGH_CONVICTION_THRESHOLD == Decimal("0.75")
 
     def test_scoring_weights_sum_to_one(self, detector):
         """Test scoring weights sum to 1.0."""

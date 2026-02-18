@@ -456,6 +456,7 @@ class SignalEngine:
                     # Convert MarketFactorScoreModel to MarketFactors
                     factor_scores = MarketFactors(
                         market_id=market.id,
+                        # Basic factors (Phase 1)
                         liquidity_factor=factor_score_model.liquidity_factor,
                         volume_factor=factor_score_model.volume_factor,
                         momentum_factor=factor_score_model.momentum_factor,
@@ -472,10 +473,21 @@ class SignalEngine:
                         is_sports=factor_score_model.category_sports or 0.0,
                         # Composite score
                         composite_score=factor_score_model.composite_score,
-                        # Note: Phase 2 factors (smart_money, whale_activity, etc.) are NOT
-                        # stored in market_factor_scores table. They're calculated on-demand
-                        # by FactorService when fallback is used. For performance, we use
-                        # pre-computed basic factors from the table.
+                        # Phase 2 Trading Behavior Factors (NEW - enables WhaleFollowingStrategy)
+                        smart_money_factor=factor_score_model.smart_money_factor,
+                        whale_activity_factor=factor_score_model.whale_activity_factor,
+                        market_profitability_factor=factor_score_model.market_profitability_factor,
+                        # Phase 2 Quality Factors
+                        quality_factor=factor_score_model.quality_factor,
+                        manipulation_risk_factor=factor_score_model.manipulation_risk_factor,
+                        # Phase 2 Flow Factors
+                        flow_imbalance_factor=factor_score_model.flow_imbalance_factor,
+                        orderbook_pressure_factor=factor_score_model.orderbook_pressure_factor,
+                        # Phase 3 Professional Whale Factors
+                        sentiment_divergence_factor=factor_score_model.sentiment_divergence_factor,
+                        crowding_risk_factor=factor_score_model.crowding_risk_factor,
+                        smart_money_momentum_factor=factor_score_model.smart_money_momentum_factor,
+                        tier_performance_factor=factor_score_model.tier_performance_factor,
                     )
 
                     from dataclasses import replace

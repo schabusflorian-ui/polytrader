@@ -191,51 +191,53 @@ def create_large_position_trader() -> List[Dict]:
     """
     Create positions for trader taking large positions.
 
-    Characteristics:
-    - 12 positions
-    - 5 positions >$10k (41% large position ratio)
-    - 2 positions >$25k
-    - 75% win rate
+    Characteristics (updated for migration 067 thresholds):
+    - 12 positions total
+    - Large threshold: $3,000 (lowered from $10k)
+    - Very large threshold: $15,000 (lowered from $25k)
+    - 2 positions >$15k (very large)
+    - 5 positions >$3k (large)
+    - 75% win rate (9/12)
     """
     positions = []
 
-    # 2 very large winners ($25k+)
+    # 2 very large winners (>$15k)
     for i in range(2):
         positions.append(create_position(
             condition_id=f"very_large_{i}",
             cash_pnl=10000.0,
-            total_bought=30000.0,
-            current_value=40000.0,
+            total_bought=20000.0,  # >$15k threshold
+            current_value=30000.0,
             category="Politics"
         ))
 
-    # 3 large winners ($10k-$25k)
+    # 3 large winners ($3k-$15k)
     for i in range(3):
         positions.append(create_position(
             condition_id=f"large_{i}",
             cash_pnl=3000.0,
-            total_bought=15000.0,
-            current_value=18000.0,
+            total_bought=8000.0,  # >$3k but <$15k
+            current_value=11000.0,
             category="Politics"
         ))
 
-    # 4 medium winners
+    # 4 medium winners (<$3k, small positions)
     for i in range(4):
         positions.append(create_position(
             condition_id=f"medium_{i}",
-            cash_pnl=1000.0,
-            total_bought=5000.0,
-            current_value=6000.0,
+            cash_pnl=500.0,
+            total_bought=2000.0,  # <$3k threshold
+            current_value=2500.0,
             category="Crypto"
         ))
 
-    # 3 losers
+    # 3 losers (small positions)
     for i in range(3):
         positions.append(create_position(
             condition_id=f"loss_{i}",
-            cash_pnl=-500.0,
-            total_bought=5000.0,
-            current_value=4500.0,
+            cash_pnl=-200.0,
+            total_bought=2000.0,  # <$3k threshold
+            current_value=1800.0,
             category="Sports"
         ))
 
@@ -306,12 +308,13 @@ class TestInsiderDetectionEndToEnd:
         assert result.insider_score < 0.7  # Should NOT be flagged
         assert result.flagged_for_review is False
 
-        # Note: 10 positions with 70% win rate triggers selective_betting signal
-        # This is borderline behavior (threshold is ≤20 positions, ≥70% win rate)
-        # The signal should exist but have low enough score to not flag
-        assert len(result.signals) <= 1  # At most selective_betting signal
-        if len(result.signals) == 1:
-            assert result.signals[0].signal_type == 'selective_betting'
+        # Note: With updated thresholds (migration 067):
+        # - 70% win rate triggers moderate_win_rate (threshold is 0.68)
+        # - 10 positions with 70% WR triggers selective_betting (threshold is ≤20 positions, ≥0.68 WR)
+        # These signals exist but have low enough score to not flag the trader
+        assert len(result.signals) <= 2  # moderate_win_rate and/or selective_betting
+        signal_types = {s.signal_type for s in result.signals}
+        assert signal_types <= {'moderate_win_rate', 'selective_betting'}
 
         # Verify API call
         mock_data_client.get_user_positions.assert_called_once_with(
@@ -389,7 +392,12 @@ class TestInsiderDetectionEndToEnd:
 
     @pytest.mark.asyncio
     async def test_large_position_detection(self, detector, mock_data_client, mock_session):
-        """Test detection of large position sizing pattern."""
+        """Test detection of large position sizing pattern.
+
+        Updated for migration 067 thresholds:
+        - Large: $3,000 (lowered from $10k)
+        - Very large: $15,000 (lowered from $25k)
+        """
         # Setup
         positions = create_large_position_trader()
         mock_data_client.get_user_positions.return_value = positions
@@ -411,7 +419,7 @@ class TestInsiderDetectionEndToEnd:
         large_pos_signals = [s for s in result.signals if s.signal_type == 'large_positions']
         assert len(large_pos_signals) == 1
 
-        # Verify large position ratio
+        # Verify large position ratio (5/12 = 41.7%)
         large_ratio = large_pos_signals[0].value
         assert large_ratio >= 0.41  # 5 out of 12 = 41.7%
 
@@ -419,7 +427,7 @@ class TestInsiderDetectionEndToEnd:
         evidence = large_pos_signals[0].evidence
         assert 'large_position_ratio' in evidence
         assert 'very_large_count' in evidence
-        assert evidence['very_large_count'] == 2  # 2 positions >$25k
+        assert evidence['very_large_count'] == 2  # 2 positions >$15k (new threshold)
 
     @pytest.mark.asyncio
     async def test_selective_betting_detection(self, detector, mock_data_client, mock_session):
@@ -510,11 +518,15 @@ class TestInsiderDetectionEdgeCases:
 
     @pytest.mark.asyncio
     async def test_insufficient_positions(self, detector, mock_data_client, mock_session):
-        """Test that traders with <10 positions are skipped."""
-        # Setup - only 5 positions
+        """Test that traders with <5 positions (MIN_POSITIONS_GRADUATED) are skipped.
+
+        Updated for migration 067: traders with 5-9 positions now get
+        graduated analysis at reduced confidence. Only <5 returns None.
+        """
+        # Setup - only 4 positions (below graduated threshold)
         positions = [
             create_position(f"pos_{i}", 100.0, 500.0, 600.0)
-            for i in range(5)
+            for i in range(4)
         ]
         mock_data_client.get_user_positions.return_value = positions
 
@@ -586,12 +598,16 @@ class TestThresholdValidation:
 
     @pytest.mark.asyncio
     async def test_win_rate_threshold_boundary(self, detector, mock_data_client, mock_session):
-        """Test win rate exactly at threshold (80%) vs just above."""
-        # Setup positions with exactly 80% win rate (8/10)
+        """Test win rate exactly at threshold (72%) vs just above.
+
+        Updated for migration 067: exceptional win rate threshold
+        lowered from 80% to 72% to catch smart insiders.
+        """
+        # Setup positions with exactly 72% win rate (18/25)
         positions_at_threshold = []
-        for i in range(8):
+        for i in range(18):
             positions_at_threshold.append(create_position(f"win_{i}", 500.0, 1000.0, 1500.0))
-        for i in range(2):
+        for i in range(7):
             positions_at_threshold.append(create_position(f"loss_{i}", -300.0, 1000.0, 700.0))
 
         mock_data_client.get_user_positions.return_value = positions_at_threshold
@@ -604,44 +620,56 @@ class TestThresholdValidation:
         mock_session.execute.return_value = mock_result
 
         # Execute
-        result_at = await detector.analyze_trader_for_insider_signals("0xAt80")
+        result_at = await detector.analyze_trader_for_insider_signals("0xAt72")
 
-        # At 80% exactly, should NOT trigger (threshold is >80%)
+        # At 72% exactly, should NOT trigger exceptional (threshold is >72%)
         assert result_at is not None
         win_rate_signals = [s for s in result_at.signals if s.signal_type == 'exceptional_win_rate']
-        assert len(win_rate_signals) == 0  # Should not trigger at exactly 80%
+        assert len(win_rate_signals) == 0  # Should not trigger at exactly 72%
 
-        # Now test just above (81% = 13/16)
+        # Note: 72% will trigger moderate_win_rate (threshold 68%) but not exceptional
+        moderate_signals = [s for s in result_at.signals if s.signal_type == 'moderate_win_rate']
+        assert len(moderate_signals) == 1  # Should trigger moderate at 72%
+
+        # Now test just above (75% = 15/20)
         positions_above = []
-        for i in range(13):
+        for i in range(15):
             positions_above.append(create_position(f"win_{i}", 500.0, 1000.0, 1500.0))
-        for i in range(3):
+        for i in range(5):
             positions_above.append(create_position(f"loss_{i}", -300.0, 1000.0, 700.0))
 
         mock_data_client.get_user_positions.return_value = positions_above
-        result_above = await detector.analyze_trader_for_insider_signals("0xAbove80")
+        result_above = await detector.analyze_trader_for_insider_signals("0xAbove72")
 
-        # Above 80%, should trigger
+        # Above 72%, should trigger exceptional
         assert result_above is not None
         win_rate_signals_above = [s for s in result_above.signals if s.signal_type == 'exceptional_win_rate']
-        assert len(win_rate_signals_above) == 1  # Should trigger above 80%
+        assert len(win_rate_signals_above) == 1  # Should trigger above 72%
 
     def test_threshold_consistency(self, detector):
-        """Verify all thresholds are within reasonable ranges."""
-        # Win rate thresholds
-        assert 0.70 <= detector.EXCEPTIONAL_WIN_RATE_THRESHOLD <= 0.90
-        assert 0.80 <= detector.HIGH_ACCURACY_THRESHOLD <= 0.95
+        """Verify all thresholds are within reasonable ranges.
+
+        Updated for migration 067 threshold changes:
+        - Win rate: 80% → 72% (catch smart insiders at 70-78%)
+        - Position thresholds: $10k → $3k (catch distributed trades)
+        - Pre-news window: 48h → 168h (catch patient accumulators)
+        - Category concentration: 80% → 75%
+        """
+        # Win rate thresholds (lowered to catch more sophisticated insiders)
+        assert 0.70 <= detector.EXCEPTIONAL_WIN_RATE_THRESHOLD <= 0.85
+        assert 0.78 <= detector.HIGH_ACCURACY_THRESHOLD <= 0.95
         assert detector.HIGH_ACCURACY_THRESHOLD > detector.EXCEPTIONAL_WIN_RATE_THRESHOLD
 
-        # Timing windows
+        # Timing windows (extended for patient accumulators)
         assert detector.EARLY_ENTRY_MIN_HOURS >= 1
         assert detector.EARLY_ENTRY_MAX_HOURS <= 168  # 7 days max
         assert detector.EARLY_ENTRY_MAX_HOURS > detector.EARLY_ENTRY_MIN_HOURS
-        assert 24 <= detector.PRENEWS_WINDOW_HOURS <= 72
+        assert 24 <= detector.PRENEWS_WINDOW_HOURS <= 336  # Extended up to 14 days
 
-        # Position requirements
+        # Position requirements (lowered for graduated analysis)
         assert detector.MIN_POSITIONS_FOR_ANALYSIS >= 5
-        assert detector.LARGE_POSITION_THRESHOLD >= 5000
+        assert detector.MIN_POSITIONS_GRADUATED >= 3
+        assert detector.LARGE_POSITION_THRESHOLD >= 1000  # Lowered from $5k
         assert detector.VERY_LARGE_POSITION_THRESHOLD > detector.LARGE_POSITION_THRESHOLD
 
         # Selective betting

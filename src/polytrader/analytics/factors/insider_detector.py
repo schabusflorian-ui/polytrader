@@ -64,19 +64,26 @@ class InsiderDetector:
     """
     
     # Thresholds for detection
-    EXCEPTIONAL_WIN_RATE_THRESHOLD = 0.80  # >80% win rate is exceptional
-    HIGH_ACCURACY_THRESHOLD = 0.85  # >85% in category is suspicious
+    # UPDATED: Lowered from 0.80 to catch smart insiders who maintain 70-78% WR
+    EXCEPTIONAL_WIN_RATE_THRESHOLD = 0.72  # >72% win rate is exceptional
+    MODERATE_WIN_RATE_THRESHOLD = 0.68  # >68% combined with other signals
+    HIGH_ACCURACY_THRESHOLD = 0.80  # >80% in category is suspicious (lowered from 85%)
     EARLY_ENTRY_MIN_HOURS = 1  # Minimum hours before move to count as early
     EARLY_ENTRY_MAX_HOURS = 72  # Maximum hours before move to count as early
-    PRENEWS_WINDOW_HOURS = 48  # Hours before resolution to check for positioning
-    MIN_POSITIONS_FOR_ANALYSIS = 10  # Minimum positions to analyze
-    
-    # NEW: Additional thresholds from historical analysis
-    LARGE_POSITION_THRESHOLD = 10000  # $10k+ is a large position
-    VERY_LARGE_POSITION_THRESHOLD = 25000  # $25k+ is very large
+    # UPDATED: Extended from 48h to 168h (7 days) for patient accumulators
+    PRENEWS_WINDOW_HOURS = 168  # Hours before resolution to check for positioning
+    PRENEWS_WINDOW_HOURS_SHORT = 48  # Short window for high-confidence signals
+    # UPDATED: Lowered for graduated analysis (5-9 positions at reduced confidence)
+    MIN_POSITIONS_FOR_ANALYSIS = 10  # Full analysis
+    MIN_POSITIONS_GRADUATED = 5  # Graduated analysis at reduced confidence
+
+    # UPDATED: Position thresholds lowered for micro-position detection
+    LARGE_POSITION_THRESHOLD = 3000  # $3k+ is large (was $10k)
+    MICRO_POSITION_THRESHOLD = 1000  # $1k+ for pattern detection
+    VERY_LARGE_POSITION_THRESHOLD = 15000  # $15k+ is very large (was $25k)
     SELECTIVE_BETTING_MAX_POSITIONS = 20  # Few positions
-    SELECTIVE_BETTING_MIN_WIN_RATE = 0.70  # But high win rate
-    HIGH_CATEGORY_CONCENTRATION = 0.80  # 80%+ in one category
+    SELECTIVE_BETTING_MIN_WIN_RATE = 0.68  # But high win rate (lowered from 0.70)
+    HIGH_CATEGORY_CONCENTRATION = 0.75  # 75%+ in one category (lowered from 80%)
     
     def __init__(
         self,
@@ -116,13 +123,18 @@ class InsiderDetector:
                 sort_direction="DESC"
             )
             
-            if not positions or len(positions) < self.MIN_POSITIONS_FOR_ANALYSIS:
+            # Graduated analysis: full analysis for 10+, reduced confidence for 5-9
+            position_count = len(positions) if positions else 0
+            if position_count < self.MIN_POSITIONS_GRADUATED:
                 self.logger.debug(
                     "insufficient_positions_for_analysis",
                     address=trader_address[:10],
-                    positions=len(positions) if positions else 0
+                    positions=position_count
                 )
                 return None
+
+            # Confidence modifier for graduated analysis
+            confidence_modifier = 1.0 if position_count >= self.MIN_POSITIONS_FOR_ANALYSIS else 0.7
             
             # Calculate win rate
             win_rate = self._calculate_win_rate(positions)
@@ -130,13 +142,26 @@ class InsiderDetector:
             # Collect all signals
             signals: List[InsiderSignal] = []
             
-            # Signal 1: Exceptional win rate
+            # Signal 1: Exceptional win rate (72%+ now catches more smart insiders)
             if win_rate > self.EXCEPTIONAL_WIN_RATE_THRESHOLD:
                 signals.append(InsiderSignal(
                     signal_type='exceptional_win_rate',
                     value=win_rate,
-                    confidence=0.7,
+                    confidence=0.7 * confidence_modifier,
                     description=f"Win rate of {win_rate:.1%} is exceptionally high",
+                    evidence={
+                        'win_rate': win_rate,
+                        'profitable_positions': len([p for p in positions if p.get('cashPnl', 0) > 0]),
+                        'total_positions': len(positions)
+                    }
+                ))
+            # Signal 1b: Moderate win rate (68%+) combined with other signals
+            elif win_rate > self.MODERATE_WIN_RATE_THRESHOLD:
+                signals.append(InsiderSignal(
+                    signal_type='moderate_win_rate',
+                    value=win_rate,
+                    confidence=0.5 * confidence_modifier,  # Lower confidence, needs other signals
+                    description=f"Win rate of {win_rate:.1%} is above average",
                     evidence={
                         'win_rate': win_rate,
                         'profitable_positions': len([p for p in positions if p.get('cashPnl', 0) > 0]),
@@ -150,22 +175,25 @@ class InsiderDetector:
                 signals.append(InsiderSignal(
                     signal_type='early_entry',
                     value=early_entry_score,
-                    confidence=0.8,
+                    confidence=0.8 * confidence_modifier,
                     description=f"Consistently enters {early_entry_score:.1%} of the time before major moves",
                     evidence={
                         'early_entry_rate': early_entry_score,
                         'positions_analyzed': len(positions)
                     }
                 ))
-            
-            # Signal 3: Category specialization
+
+            # Signal 3: Category specialization (threshold lowered to 80%)
             category_accuracy = await self._analyze_category_accuracy(positions)
             for category, accuracy in category_accuracy.items():
                 if accuracy > self.HIGH_ACCURACY_THRESHOLD:
+                    # Skip 'Unknown' category - API often returns this
+                    if category.lower() in ('unknown', 'other', ''):
+                        continue
                     signals.append(InsiderSignal(
                         signal_type='category_specialist',
                         value=accuracy,
-                        confidence=0.6,
+                        confidence=0.65 * confidence_modifier,
                         description=f"Unusually accurate in {category}: {accuracy:.1%}",
                         evidence={
                             'category': category,
@@ -173,27 +201,27 @@ class InsiderDetector:
                             'category_positions': self._count_category_positions(positions, category)
                         }
                     ))
-            
-            # Signal 4: Pre-news positioning
+
+            # Signal 4: Pre-news positioning (extended window to 7 days)
             prenews_score = await self._analyze_prenews_positioning(trader_address, positions)
-            if prenews_score > 0.6:
+            if prenews_score > 0.5:  # Lowered from 0.6 to catch more
                 signals.append(InsiderSignal(
                     signal_type='prenews_positioning',
                     value=prenews_score,
-                    confidence=0.9,
+                    confidence=0.85 * confidence_modifier,
                     description=f"Frequently takes large positions before resolutions: {prenews_score:.1%}",
                     evidence={
                         'prenews_positioning_rate': prenews_score
                     }
                 ))
-            
-            # Signal 5: Large position sizes (NEW - from historical analysis)
+
+            # Signal 5: Large position sizes (threshold lowered to $3k)
             position_size_analysis = self._analyze_position_sizes(positions)
-            if position_size_analysis['large_position_ratio'] > 0.3:  # >30% large positions
+            if position_size_analysis['large_position_ratio'] > 0.25:  # Lowered from 0.3
                 signals.append(InsiderSignal(
                     signal_type='large_positions',
                     value=position_size_analysis['large_position_ratio'],
-                    confidence=0.6,
+                    confidence=0.6 * confidence_modifier,
                     description=f"High proportion of large positions: {position_size_analysis['large_position_ratio']:.1%}",
                     evidence={
                         'large_position_ratio': position_size_analysis['large_position_ratio'],
@@ -202,17 +230,17 @@ class InsiderDetector:
                         'very_large_count': position_size_analysis['very_large_count']
                     }
                 ))
-            
-            # Signal 6: Selective betting pattern (NEW - from historical analysis)
+
+            # Signal 6: Selective betting pattern
             # Few positions but high win rate = selective with information
             total_positions = len(positions)
-            if (total_positions <= self.SELECTIVE_BETTING_MAX_POSITIONS 
+            if (total_positions <= self.SELECTIVE_BETTING_MAX_POSITIONS
                     and win_rate >= self.SELECTIVE_BETTING_MIN_WIN_RATE):
                 selectivity_score = win_rate * (1 - (total_positions / 50))  # Score increases with fewer positions
                 signals.append(InsiderSignal(
                     signal_type='selective_betting',
                     value=selectivity_score,
-                    confidence=0.7,
+                    confidence=0.7 * confidence_modifier,
                     description=f"Highly selective: {total_positions} positions with {win_rate:.1%} win rate",
                     evidence={
                         'total_positions': total_positions,
@@ -228,7 +256,7 @@ class InsiderDetector:
                 signals.append(InsiderSignal(
                     signal_type='category_concentration',
                     value=category_concentration['concentration'],
-                    confidence=0.65,
+                    confidence=0.65 * confidence_modifier,
                     description=f"Highly concentrated in {category_concentration['primary_category']}: "
                                f"{category_concentration['concentration']:.1%}",
                     evidence={
@@ -237,7 +265,41 @@ class InsiderDetector:
                         'category_counts': category_concentration['category_counts']
                     }
                 ))
-            
+
+            # Signal 8: Multi-wallet cluster membership (NEW - catches coordinated wallets)
+            cluster_info = await self._check_wallet_cluster_membership(trader_address)
+            if cluster_info and cluster_info.get('is_member'):
+                # Wallet is part of a coordinated cluster
+                cluster_score = cluster_info.get('insider_score', 0.5)
+                signals.append(InsiderSignal(
+                    signal_type='wallet_cluster',
+                    value=cluster_score,
+                    confidence=0.75 * confidence_modifier,
+                    description=f"Part of coordinated wallet cluster (ID: {cluster_info.get('cluster_id')})",
+                    evidence={
+                        'cluster_id': cluster_info.get('cluster_id'),
+                        'cluster_size': cluster_info.get('cluster_size'),
+                        'is_insider_cluster': cluster_info.get('is_insider_cluster'),
+                        'combined_win_rate': cluster_info.get('combined_win_rate'),
+                    }
+                ))
+
+            # Signal 9: Micro-position accumulation pattern (NEW - catches distributed trades)
+            micro_pattern = self._analyze_micro_position_pattern(positions)
+            if micro_pattern['is_suspicious']:
+                signals.append(InsiderSignal(
+                    signal_type='micro_position_pattern',
+                    value=micro_pattern['score'],
+                    confidence=0.6 * confidence_modifier,
+                    description=f"Accumulated {micro_pattern['micro_count']} micro-positions totaling ${micro_pattern['total_value']:,.0f}",
+                    evidence={
+                        'micro_count': micro_pattern['micro_count'],
+                        'total_value': micro_pattern['total_value'],
+                        'avg_position': micro_pattern['avg_position'],
+                        'win_rate_micro': micro_pattern['win_rate'],
+                    }
+                ))
+
             # Calculate overall insider score
             insider_score = self._calculate_insider_score(signals)
             confidence = self._calculate_confidence(signals)
@@ -1017,3 +1079,145 @@ class InsiderDetector:
         
         # Final fallback: assume moderate age
         return datetime.utcnow() - timedelta(days=7)
+
+    async def _check_wallet_cluster_membership(
+        self,
+        trader_address: str
+    ) -> Optional[Dict]:
+        """
+        Check if trader is part of a coordinated wallet cluster.
+
+        Multi-wallet insiders often split activity across multiple wallets.
+        This method cross-references with the wallet_clusters table to detect
+        if this trader is part of a known coordinated group.
+
+        Args:
+            trader_address: Wallet address to check
+
+        Returns:
+            Dict with cluster info if member, None otherwise
+        """
+        try:
+            query = text("""
+                SELECT
+                    wc.id AS cluster_id,
+                    wc.cluster_type,
+                    wc.is_insider_cluster,
+                    wc.insider_score,
+                    wc.combined_win_rate,
+                    wc.combined_pnl,
+                    (
+                        SELECT COUNT(*)
+                        FROM cluster_memberships cm2
+                        WHERE cm2.cluster_id = wc.id
+                    ) AS cluster_size,
+                    cm.confidence AS membership_confidence
+                FROM cluster_memberships cm
+                JOIN wallet_clusters wc ON cm.cluster_id = wc.id
+                WHERE cm.trader_address = :trader_address
+                  AND wc.is_active = TRUE
+                ORDER BY wc.insider_score DESC
+                LIMIT 1
+            """)
+
+            result = await self.session.execute(query, {"trader_address": trader_address})
+            row = result.fetchone()
+
+            if not row:
+                return None
+
+            return {
+                'is_member': True,
+                'cluster_id': row.cluster_id,
+                'cluster_type': row.cluster_type,
+                'is_insider_cluster': row.is_insider_cluster,
+                'insider_score': float(row.insider_score) if row.insider_score else 0.5,
+                'combined_win_rate': float(row.combined_win_rate) if row.combined_win_rate else None,
+                'combined_pnl': float(row.combined_pnl) if row.combined_pnl else None,
+                'cluster_size': row.cluster_size,
+                'membership_confidence': float(row.membership_confidence) if row.membership_confidence else 0.5,
+            }
+
+        except Exception as e:
+            self.logger.debug("cluster_membership_check_failed", error=str(e))
+            return None
+
+    def _analyze_micro_position_pattern(
+        self,
+        positions: List[dict]
+    ) -> Dict:
+        """
+        Analyze for micro-position accumulation pattern.
+
+        Sophisticated insiders often make many small trades ($1k-$3k each)
+        that sum to large exposure, avoiding single large-trade detection.
+
+        Args:
+            positions: List of position dictionaries
+
+        Returns:
+            Dict with pattern analysis results
+        """
+        if not positions:
+            return {
+                'is_suspicious': False,
+                'score': 0.0,
+                'micro_count': 0,
+                'total_value': 0.0,
+                'avg_position': 0.0,
+                'win_rate': 0.0,
+            }
+
+        # Identify micro-positions ($1k to $3k)
+        micro_positions = []
+        for pos in positions:
+            size = float(pos.get('currentValue', 0) or pos.get('totalBought', 0) or 0)
+            if self.MICRO_POSITION_THRESHOLD <= size < self.LARGE_POSITION_THRESHOLD:
+                micro_positions.append({
+                    'size': size,
+                    'profitable': pos.get('cashPnl', 0) > 0
+                })
+
+        if not micro_positions:
+            return {
+                'is_suspicious': False,
+                'score': 0.0,
+                'micro_count': 0,
+                'total_value': 0.0,
+                'avg_position': 0.0,
+                'win_rate': 0.0,
+            }
+
+        micro_count = len(micro_positions)
+        total_value = sum(p['size'] for p in micro_positions)
+        avg_position = total_value / micro_count if micro_count > 0 else 0
+        micro_wins = sum(1 for p in micro_positions if p['profitable'])
+        win_rate = micro_wins / micro_count if micro_count > 0 else 0
+
+        # Pattern is suspicious if:
+        # - Many micro-positions (10+)
+        # - Total value exceeds $20k
+        # - Win rate is high (>65%)
+        is_suspicious = (
+            micro_count >= 10 and
+            total_value >= 20000 and
+            win_rate >= 0.65
+        )
+
+        # Score based on how much the pattern matches insider behavior
+        score = 0.0
+        if micro_count >= 10:
+            score += 0.3 * min(micro_count / 30, 1.0)  # More micro-positions = higher score
+        if total_value >= 20000:
+            score += 0.3 * min(total_value / 100000, 1.0)  # Higher total = higher score
+        if win_rate >= 0.65:
+            score += 0.4 * min((win_rate - 0.5) / 0.3, 1.0)  # Higher WR = higher score
+
+        return {
+            'is_suspicious': is_suspicious,
+            'score': score,
+            'micro_count': micro_count,
+            'total_value': total_value,
+            'avg_position': avg_position,
+            'win_rate': win_rate,
+        }

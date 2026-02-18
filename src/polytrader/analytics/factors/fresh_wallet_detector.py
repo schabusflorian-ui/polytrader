@@ -105,20 +105,26 @@ class FreshWalletDetector:
     
     # Configurable thresholds
     FRESH_WALLET_AGE_HOURS = 168  # 7 days
-    LARGE_TRADE_THRESHOLD_USD = Decimal("5000")
-    VERY_LARGE_TRADE_THRESHOLD_USD = Decimal("25000")
-    NICHE_MARKET_VOLUME_THRESHOLD = Decimal("100000")  # $100k daily volume = niche
-    LIQUIDITY_DOMINANCE_THRESHOLD = Decimal("0.20")  # >20% of liquidity
-    HIGH_CONVICTION_THRESHOLD = Decimal("0.80")  # >80% in single market
-    
-    # Scoring weights
+    # UPDATED: Lowered from $5000 to catch distributed trades
+    LARGE_TRADE_THRESHOLD_USD = Decimal("2500")
+    MODERATE_TRADE_THRESHOLD_USD = Decimal("1000")  # NEW: For cumulative tracking
+    VERY_LARGE_TRADE_THRESHOLD_USD = Decimal("15000")  # Lowered from $25k
+    NICHE_MARKET_VOLUME_THRESHOLD = Decimal("75000")  # $75k daily volume = niche (lowered)
+    LIQUIDITY_DOMINANCE_THRESHOLD = Decimal("0.15")  # >15% of liquidity (lowered from 20%)
+    HIGH_CONVICTION_THRESHOLD = Decimal("0.75")  # >75% in single market (lowered from 80%)
+    # NEW: Cumulative tracking thresholds
+    CUMULATIVE_VOLUME_THRESHOLD_USD = Decimal("10000")  # Flag if total > $10k
+    CUMULATIVE_TRADE_COUNT = 5  # Flag if 5+ trades from fresh wallet
+
+    # Scoring weights - adjusted for better detection
     WEIGHTS = {
         "fresh_wallet": 0.25,
-        "large_bet": 0.25,
+        "large_bet": 0.20,  # Slightly reduced
         "niche_market": 0.15,
         "liquidity_dominance": 0.15,
         "first_trade_timing": 0.10,
         "high_conviction": 0.10,
+        "cumulative_activity": 0.05,  # NEW: For distributed trade patterns
     }
     
     def __init__(

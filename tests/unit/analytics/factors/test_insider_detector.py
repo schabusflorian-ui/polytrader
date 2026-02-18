@@ -39,17 +39,24 @@ def detector(mock_session, mock_data_client):
 
 
 class TestInsiderDetectorThresholds:
-    """Test that detection thresholds are reasonable."""
+    """Test that detection thresholds are reasonable.
+
+    Note: Thresholds were updated in migration 067 to improve detection rates:
+    - Win rate: 80% → 72% (catch smart insiders who stay at 70-78%)
+    - Category accuracy: 85% → 80%
+    - Position thresholds: $10k → $3k (catch distributed trades)
+    - Pre-news window: 48h → 168h (catch patient accumulators)
+    """
 
     def test_exceptional_win_rate_threshold(self, detector):
-        """Test exceptional win rate threshold (>80%)."""
-        assert detector.EXCEPTIONAL_WIN_RATE_THRESHOLD == 0.80
-        # Threshold should be high enough to avoid false positives
-        assert 0.70 <= detector.EXCEPTIONAL_WIN_RATE_THRESHOLD <= 0.90
+        """Test exceptional win rate threshold (>72%)."""
+        assert detector.EXCEPTIONAL_WIN_RATE_THRESHOLD == 0.72
+        # Lowered to catch smart insiders who maintain 70-78% WR
+        assert 0.70 <= detector.EXCEPTIONAL_WIN_RATE_THRESHOLD <= 0.85
 
     def test_high_accuracy_threshold(self, detector):
-        """Test category specialization threshold (>85%)."""
-        assert detector.HIGH_ACCURACY_THRESHOLD == 0.85
+        """Test category specialization threshold (>80%)."""
+        assert detector.HIGH_ACCURACY_THRESHOLD == 0.80
         # Should be higher than win rate threshold
         assert detector.HIGH_ACCURACY_THRESHOLD > detector.EXCEPTIONAL_WIN_RATE_THRESHOLD
 
@@ -61,34 +68,36 @@ class TestInsiderDetectorThresholds:
         assert detector.EARLY_ENTRY_MAX_HOURS > detector.EARLY_ENTRY_MIN_HOURS
 
     def test_prenews_window(self, detector):
-        """Test pre-news positioning window (48 hours)."""
-        assert detector.PRENEWS_WINDOW_HOURS == 48
-        # Should be reasonable window before resolution
-        assert 24 <= detector.PRENEWS_WINDOW_HOURS <= 72
+        """Test pre-news positioning window (168 hours / 7 days)."""
+        assert detector.PRENEWS_WINDOW_HOURS == 168  # Extended to 7 days
+        # Extended to catch patient accumulators
+        assert 24 <= detector.PRENEWS_WINDOW_HOURS <= 336  # Up to 14 days
 
     def test_min_positions_for_analysis(self, detector):
         """Test minimum positions required for analysis."""
         assert detector.MIN_POSITIONS_FOR_ANALYSIS == 10
+        assert detector.MIN_POSITIONS_GRADUATED == 5  # Graduated analysis
         # Should have enough data points for statistical significance
         assert detector.MIN_POSITIONS_FOR_ANALYSIS >= 5
 
     def test_large_position_thresholds(self, detector):
         """Test large position thresholds."""
-        assert detector.LARGE_POSITION_THRESHOLD == 10000  # $10k
-        assert detector.VERY_LARGE_POSITION_THRESHOLD == 25000  # $25k
+        assert detector.LARGE_POSITION_THRESHOLD == 3000  # $3k (lowered)
+        assert detector.MICRO_POSITION_THRESHOLD == 1000  # $1k (new)
+        assert detector.VERY_LARGE_POSITION_THRESHOLD == 15000  # $15k (lowered)
         # Very large should be greater than large
         assert detector.VERY_LARGE_POSITION_THRESHOLD > detector.LARGE_POSITION_THRESHOLD
 
     def test_selective_betting_thresholds(self, detector):
         """Test selective betting pattern thresholds."""
         assert detector.SELECTIVE_BETTING_MAX_POSITIONS == 20
-        assert detector.SELECTIVE_BETTING_MIN_WIN_RATE == 0.70
+        assert detector.SELECTIVE_BETTING_MIN_WIN_RATE == 0.68  # Lowered from 0.70
         # Few positions but high win rate (max should be reasonable multiple of min)
         assert detector.SELECTIVE_BETTING_MAX_POSITIONS <= detector.MIN_POSITIONS_FOR_ANALYSIS * 2
 
     def test_category_concentration_threshold(self, detector):
-        """Test category concentration threshold (>80%)."""
-        assert detector.HIGH_CATEGORY_CONCENTRATION == 0.80
+        """Test category concentration threshold (>75%)."""
+        assert detector.HIGH_CATEGORY_CONCENTRATION == 0.75  # Lowered from 0.80
         # Should be high to indicate specialization
         assert 0.70 <= detector.HIGH_CATEGORY_CONCENTRATION <= 0.95
 

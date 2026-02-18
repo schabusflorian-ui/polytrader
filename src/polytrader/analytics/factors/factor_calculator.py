@@ -1678,6 +1678,7 @@ class FactorCalculator:
             records.append({
                 "market_id": market_id,
                 "score_date": score_date,
+                # Basic factors (Phase 1)
                 "liquidity_factor": factors.liquidity_factor,
                 "volume_factor": factors.volume_factor,
                 "time_to_close_factor": factors.time_to_close_factor,
@@ -1692,7 +1693,22 @@ class FactorCalculator:
                 "volatility_percentile": factors.volatility_percentile,
                 "composite_score": factors.composite_score,
                 "universe_size": len(factors_dict),
-                "calculation_version": "1.0",
+                "calculation_version": "2.0",  # Updated for Phase 2 factors
+                # Phase 2 Trading Behavior Factors
+                "smart_money_factor": factors.smart_money_factor,
+                "whale_activity_factor": factors.whale_activity_factor,
+                "market_profitability_factor": factors.market_profitability_factor,
+                # Phase 2 Quality Factors
+                "quality_factor": factors.quality_factor,
+                "manipulation_risk_factor": factors.manipulation_risk_factor,
+                # Phase 2 Flow Factors
+                "flow_imbalance_factor": factors.flow_imbalance_factor,
+                "orderbook_pressure_factor": factors.orderbook_pressure_factor,
+                # Phase 3 Professional Whale Factors
+                "sentiment_divergence_factor": factors.sentiment_divergence_factor,
+                "crowding_risk_factor": factors.crowding_risk_factor,
+                "smart_money_momentum_factor": factors.smart_money_momentum_factor,
+                "tier_performance_factor": factors.tier_performance_factor,
             })
         
         # Insert using raw SQL for efficiency
@@ -1702,13 +1718,33 @@ class FactorCalculator:
                 time_to_close_factor, category_politics, category_crypto, category_sports,
                 momentum_factor, volatility_factor,
                 liquidity_percentile, volume_percentile, momentum_percentile, volatility_percentile,
-                composite_score, universe_size, calculation_version, created_at
+                composite_score, universe_size, calculation_version,
+                -- Phase 2 Trading Behavior Factors
+                smart_money_factor, whale_activity_factor, market_profitability_factor,
+                -- Phase 2 Quality Factors
+                quality_factor, manipulation_risk_factor,
+                -- Phase 2 Flow Factors
+                flow_imbalance_factor, orderbook_pressure_factor,
+                -- Phase 3 Professional Whale Factors
+                sentiment_divergence_factor, crowding_risk_factor,
+                smart_money_momentum_factor, tier_performance_factor,
+                created_at
             ) VALUES (
                 :market_id, :score_date, :liquidity_factor, :volume_factor,
                 :time_to_close_factor, :category_politics, :category_crypto, :category_sports,
                 :momentum_factor, :volatility_factor,
                 :liquidity_percentile, :volume_percentile, :momentum_percentile, :volatility_percentile,
-                :composite_score, :universe_size, :calculation_version, NOW()
+                :composite_score, :universe_size, :calculation_version,
+                -- Phase 2 Trading Behavior Factors
+                :smart_money_factor, :whale_activity_factor, :market_profitability_factor,
+                -- Phase 2 Quality Factors
+                :quality_factor, :manipulation_risk_factor,
+                -- Phase 2 Flow Factors
+                :flow_imbalance_factor, :orderbook_pressure_factor,
+                -- Phase 3 Professional Whale Factors
+                :sentiment_divergence_factor, :crowding_risk_factor,
+                :smart_money_momentum_factor, :tier_performance_factor,
+                NOW()
             )
             ON CONFLICT (market_id, score_date)
             DO UPDATE SET
@@ -1726,6 +1762,21 @@ class FactorCalculator:
                 volatility_percentile = EXCLUDED.volatility_percentile,
                 composite_score = EXCLUDED.composite_score,
                 universe_size = EXCLUDED.universe_size,
+                -- Phase 2 Trading Behavior Factors
+                smart_money_factor = EXCLUDED.smart_money_factor,
+                whale_activity_factor = EXCLUDED.whale_activity_factor,
+                market_profitability_factor = EXCLUDED.market_profitability_factor,
+                -- Phase 2 Quality Factors
+                quality_factor = EXCLUDED.quality_factor,
+                manipulation_risk_factor = EXCLUDED.manipulation_risk_factor,
+                -- Phase 2 Flow Factors
+                flow_imbalance_factor = EXCLUDED.flow_imbalance_factor,
+                orderbook_pressure_factor = EXCLUDED.orderbook_pressure_factor,
+                -- Phase 3 Professional Whale Factors
+                sentiment_divergence_factor = EXCLUDED.sentiment_divergence_factor,
+                crowding_risk_factor = EXCLUDED.crowding_risk_factor,
+                smart_money_momentum_factor = EXCLUDED.smart_money_momentum_factor,
+                tier_performance_factor = EXCLUDED.tier_performance_factor,
                 updated_at = NOW()
         """)
         
