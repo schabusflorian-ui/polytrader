@@ -21,7 +21,7 @@ import warnings
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models import Order, Signal
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot
 from polytrader.core.types import OrderSide, OrderType
@@ -769,7 +769,8 @@ class TradePlanner:
             # Market passed all filters
             filtered.append(market)
         
-        logger.debug(
+        sampled_debug(
+            logger,
             "markets_filtered_for_strategy",
             strategy_name=strategy_metadata.name,
             input_count=len(markets),

@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models_polymarket import Market
 from polytrader.signals.polymarket.market_conditions import (
     MarketConditionAnalyzer,
@@ -293,7 +293,8 @@ class StrategySelector:
                 if ic_metrics is None:
                     # No IC history - allow through (cold start)
                     filtered.append(strategy_name)
-                    logger.debug(
+                    sampled_debug(
+                        logger,
                         "strategy_passed_ic_filter_cold_start",
                         strategy=strategy_name,
                         reason="no_ic_history",
@@ -301,7 +302,8 @@ class StrategySelector:
                 elif ic_metrics.get("ic_score", 0.0) >= self.min_ic_threshold:
                     # Proven positive IC - allow through
                     filtered.append(strategy_name)
-                    logger.debug(
+                    sampled_debug(
+                        logger,
                         "strategy_passed_ic_filter",
                         strategy=strategy_name,
                         ic=ic_metrics.get("ic_score", 0.0),

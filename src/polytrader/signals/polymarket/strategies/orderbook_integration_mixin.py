@@ -9,7 +9,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Optional
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
 from polytrader.data.storage import get_database
 
@@ -48,7 +48,7 @@ class OrderbookIntegrationMixin:
         try:
             self.orderbook_analyzer = OrderbookAnalyzer(database=get_database())
             self._orderbook_enabled = True
-            logger.debug("orderbook_analyzer_initialized")
+            sampled_debug(logger, "orderbook_analyzer_initialized")
         except Exception as e:
             logger.warning(
                 "failed_to_initialize_orderbook_analyzer",

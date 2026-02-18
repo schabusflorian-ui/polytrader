@@ -10,7 +10,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any, Optional, Type
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models_polymarket import MarketType
 from polytrader.signals.polymarket.market_conditions import MarketConditions
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
@@ -302,7 +302,8 @@ class StrategyRegistry:
             else:
                 instance = metadata.strategy_class()
 
-            logger.debug(
+            sampled_debug(
+                logger,
                 "strategy_instance_created",
                 strategy_name=name,
                 config=merged_config,
