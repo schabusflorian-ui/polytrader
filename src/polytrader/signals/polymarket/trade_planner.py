@@ -145,7 +145,6 @@ class TradePlanner:
             min_net_edge_pct=3.0,         # Require 3% net edge after costs
             max_spread_pct=10.0,          # Reject if spread > 10%
             max_orderbook_age_seconds=30.0,  # Reject if orderbook > 30s old
-            skip_staleness_check=paper_trading,  # Skip staleness in paper trading
             fee_rate=0.025,               # 2.5% trading fee
             min_execution_price=0.03,     # Skip extreme low prices
             max_execution_price=0.97,     # Skip extreme high prices
@@ -158,7 +157,6 @@ class TradePlanner:
             min_net_edge_pct=3.0,
             max_spread_pct=10.0,
             max_orderbook_age_seconds=30.0,
-            skip_staleness_check=paper_trading,
             min_liquidity_ratio=1.0,
             max_slippage_pct=5.0,
             min_market_quality=0.3,
