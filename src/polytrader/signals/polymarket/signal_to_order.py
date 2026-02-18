@@ -706,7 +706,7 @@ class SignalToOrderPipeline:
             bet_id = f"{signal.market_id}_{signal.outcome_id}"
             result = portfolio_results.get(bet_id)
 
-            if not result or result.recommended_size <= 0:
+            if not result or result.recommended_size is None or result.recommended_size <= 0:
                 continue
 
             market = markets.get(signal.market_id)
@@ -849,6 +849,10 @@ class SignalToOrderPipeline:
                 outcome_id=signal.outcome_id,
                 entry_price=Decimal(str(entry_price)),
             )
+
+            if position_size is None:
+                logger.warning("risk_manager_returned_none_position_size", market_id=market.id if hasattr(market, 'id') else 'unknown')
+                return None
 
             return float(position_size)
         except Exception as e:

@@ -271,6 +271,9 @@ class SentimentMeanReversionStrategy(BaseStrategy):
                 # For SHORT, want negative divergence (whales selling)
                 sentiment_aligns = sentiment_divergence <= -self.min_sentiment_divergence
         
+        # Calculate base confidence early so it's available for all branches
+        base_confidence = 0.6
+
         # If alignment required but not met, skip
         # BUT: If sentiment data unavailable, allow technical-only signal with lower confidence
         if self.require_sentiment_alignment:
@@ -298,7 +301,7 @@ class SentimentMeanReversionStrategy(BaseStrategy):
         strength = min(1.0, deviation / self.std_multiplier)
         
         # Calculate confidence (base + sentiment boost)
-        base_confidence = 0.6
+        # base_confidence already defined above
         confidence = base_confidence
         
         # Boost if sentiment aligns

@@ -219,7 +219,10 @@ class LiquidityFarmingStrategy(BaseStrategy):
                     )
 
             # Check current inventory for this market
-            current_inventory = context.get_total_exposure(market.id)
+            position = context.get_position(market.id)
+            current_inventory = Decimal("0")
+            if position and hasattr(position, 'quantity') and position.quantity:
+                current_inventory = abs(Decimal(str(position.quantity)))
             if current_inventory >= self.MAX_INVENTORY_PER_MARKET:
                 logger.debug(
                     "max_inventory_per_market_reached",
@@ -236,7 +239,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                 )
 
             # Check total number of markets we're providing liquidity to
-            active_markets = len(context.get_all_positions())
+            active_markets = len(context.current_positions)
             if active_markets >= self.target_markets:
                 # Only enter if this market is better than existing ones
                 # For now, skip if at capacity
