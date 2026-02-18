@@ -171,6 +171,7 @@ def main():
         migrations_dir / "007_add_strategy_state.sql",
         migrations_dir / "008_add_alt_data_tables.sql",
         migrations_dir / "040_insider_detection_v2_no_timescale.sql",
+        migrations_dir / "067_add_phase2_factor_columns.sql",
     ])
     
     logger.info(f"Running migrations on: {database.get_safe_url()}")
