@@ -332,7 +332,11 @@ def get_database(verify: bool = True, retry: bool = True, jitter: bool = True) -
                     attempt=attempt,
                     max_attempts=MAX_CONNECTION_RETRIES,
                 )
-                db = Database(settings.database_url, echo=settings.is_development())
+                # IMPORTANT: Never echo SQL on Railway - log rate limits (500/sec) get exceeded
+                # Only echo in local development AND when not on Railway
+                is_railway = bool(os.environ.get("RAILWAY_ENVIRONMENT"))
+                enable_echo = settings.is_development() and not is_railway
+                db = Database(settings.database_url, echo=enable_echo)
 
                 if verify:
                     if not db.verify_connection():
