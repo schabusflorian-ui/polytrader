@@ -206,13 +206,14 @@ class MarketQualityTracker:
             # More recent signals weighted higher
             age_hours = (datetime.utcnow() - signal.timestamp).total_seconds() / 3600
             recency_weight = max(0.5, 1.0 - (age_hours / (lookback_days * 24)))
-            
-            signal_score = signal.confidence * recency_weight
+
+            # Ensure float type to avoid Decimal/float mismatch
+            signal_score = float(signal.confidence) * recency_weight
             total_score += signal_score
-        
+
         # Normalize to [0, 1]
         # Cap at 1.0 if we have 3+ high-confidence signals
-        manipulation_score = min(total_score / 3.0, 1.0)
+        manipulation_score = min(float(total_score) / 3.0, 1.0)
         
         return Decimal(str(manipulation_score))
     
@@ -251,7 +252,8 @@ class MarketQualityTracker:
         price_changes = []
         for row in rows:
             if row.prev_price and row.prev_price > 0:
-                pct_change = (row.price - row.prev_price) / row.prev_price
+                # Convert Decimal to float to avoid type mismatch with numpy operations
+                pct_change = float(row.price - row.prev_price) / float(row.prev_price)
                 price_changes.append((row.timestamp, pct_change))
         
         if not price_changes:
