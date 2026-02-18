@@ -214,15 +214,15 @@ class PolymarketRiskManager:
         Raises:
             RiskLimitExceededError: If position exceeds limits.
         """
-        # Check maximum position size
-        if new_position_size > self.settings.max_position_size:
+        # Check maximum position size (skip if not configured)
+        if self.settings.max_position_size is not None and new_position_size > self.settings.max_position_size:
             raise RiskLimitExceededError(
                 f"Position size ({new_position_size}) exceeds maximum ({self.settings.max_position_size})"
             )
 
-        # Check total exposure per market
+        # Check total exposure per market (skip if max_position_size not configured)
         total_exposure = self._calculate_market_exposure(market_id)
-        if total_exposure + new_position_size > self.settings.max_position_size * Decimal("2"):
+        if self.settings.max_position_size is not None and total_exposure + new_position_size > self.settings.max_position_size * Decimal("2"):
             raise RiskLimitExceededError(
                 f"Total market exposure ({total_exposure + new_position_size}) exceeds limit"
             )
@@ -247,6 +247,11 @@ class PolymarketRiskManager:
             RiskLimitExceededError: If category exposure exceeds limits.
         """
         category_exposure = self._calculate_category_exposure(category)
+
+        # Skip category exposure check if max_position_size not configured
+        if self.settings.max_position_size is None:
+            return True
+
         max_category_exposure = self.settings.max_position_size * Decimal("5")  # 5x max position per category
 
         if category_exposure + new_position_size > max_category_exposure:
