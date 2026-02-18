@@ -171,7 +171,7 @@ dockerfilePath = "Dockerfile"
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 5
-startCommand = "python scripts/core/start/start_factor_calculation_service.py"
+startCommand = "python deployment/railway/run-migrations.py && python scripts/core/start/start_factor_calculation_service.py"
 # No healthcheck - this service doesn't expose HTTP endpoints
 healthcheckPath = ""
 
@@ -244,7 +244,7 @@ dockerfilePath = "Dockerfile"
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 5
-startCommand = "python scripts/agents/run_insider_detection_pipeline.py --mode polling"
+startCommand = "python deployment/railway/run-migrations.py && python scripts/agents/run_insider_detection_pipeline.py --mode polling"
 healthcheckPath = ""
 
 [services.resources]
