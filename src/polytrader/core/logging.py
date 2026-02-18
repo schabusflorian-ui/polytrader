@@ -109,13 +109,19 @@ def setup_logging(log_level: str | None = None) -> None:
     settings = get_settings()
     level = log_level or settings.log_level
 
-    # CRITICAL: Force INFO level on Railway to prevent log rate limiting
-    # Railway has a 500 logs/sec limit. DEBUG logs from high-frequency operations
+    # CRITICAL: Force WARNING level on Railway to prevent log rate limiting
+    # Railway has a 500 logs/sec limit. Even INFO logs from high-frequency operations
     # (market discovery, signal generation, factor calculation) easily exceed this.
     # When rate limited, Railway drops logs which loses critical error visibility.
+    # Use WARNING as baseline - important events still logged, routine operations silent.
+    # Set RAILWAY_LOG_LEVEL=INFO to override for debugging (but expect rate limiting).
     is_railway = bool(os.environ.get("RAILWAY_ENVIRONMENT"))
-    if is_railway and level == "DEBUG":
-        level = "INFO"
+    railway_override = os.environ.get("RAILWAY_LOG_LEVEL")
+    if is_railway:
+        if railway_override:
+            level = railway_override.upper()
+        elif level in ("DEBUG", "INFO"):
+            level = "WARNING"
 
     # Configure standard logging
     logging.basicConfig(

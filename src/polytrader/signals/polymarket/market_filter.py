@@ -94,7 +94,7 @@ class MarketFilter:
         Returns:
             List of filtered markets.
         """
-        logger.info(
+        logger.debug(
             "market_filter_started",
             status=status.value,
             category=category,
@@ -118,7 +118,7 @@ class MarketFilter:
             repo = MarketRepository(session)
             db_markets = repo.list_open(category=category, limit=limit * 2)  # Fetch more for filtering
 
-            logger.info(
+            logger.debug(
                 "markets_from_database",
                 count=len(db_markets),
                 category=category,
@@ -147,7 +147,7 @@ class MarketFilter:
                 if not passes:
                     # Detailed logging to diagnose which filter rejected the market
                     time_to_close_hours = market.time_until_close() / 3600 if market.time_until_close() else None
-                    logger.warning(
+                    logger.debug(
                         "market_filtered_out_detailed",
                         market_id=market.id[:16],
                         liquidity=float(market.liquidity) if market.liquidity else 0,
@@ -245,7 +245,7 @@ class MarketFilter:
                 avg_priority = sum(s.priority for s in efficiency_scores.values()) / len(
                     efficiency_scores
                 )
-                logger.info(
+                logger.debug(
                     "efficiency_filtering_stats",
                     markets_scored=len(efficiency_scores),
                     markets_passed=len(filtered_markets),
@@ -253,7 +253,7 @@ class MarketFilter:
                     avg_priority=round(avg_priority, 2),
                 )
 
-            logger.info("market_filter_completed", filtered_count=len(filtered_markets))
+            logger.debug("market_filter_completed", filtered_count=len(filtered_markets))
             return filtered_markets
 
     def _passes_filters(
@@ -410,7 +410,7 @@ class MarketFilter:
         Returns:
             List of (market, spread) tuples sorted by spread (highest first).
         """
-        logger.info("arbitrage_scan_started", min_spread=str(min_spread))
+        logger.debug("arbitrage_scan_started", min_spread=str(min_spread))
 
         opportunities = []
 
@@ -443,7 +443,7 @@ class MarketFilter:
         # Sort by spread (highest first)
         opportunities.sort(key=lambda x: x[1], reverse=True)
 
-        logger.info("arbitrage_scan_completed", opportunities_found=len(opportunities))
+        logger.debug("arbitrage_scan_completed", opportunities_found=len(opportunities))
         return opportunities[:limit]
     
     async def filter_by_factors(

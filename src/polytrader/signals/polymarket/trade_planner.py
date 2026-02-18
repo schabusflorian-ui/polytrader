@@ -827,20 +827,20 @@ class TradePlanner:
             limit=50,
         )
 
-        logger.info("markets_filtered_basic", count=len(markets))
+        logger.debug("markets_filtered_basic", count=len(markets))
 
         # DIAGNOSTIC: Track specific markets through the filtering pipeline
         target_market_ids = {"635516", "1303355", "1349991", "1360259"}
         selected_market_ids = {m.id for m in markets}
         found_targets_basic = target_market_ids & selected_market_ids
         if found_targets_basic:
-            logger.info(
+            logger.debug(
                 "DIAGNOSTIC_target_markets_after_basic_filter",
                 found_targets=list(found_targets_basic),
                 total_selected=len(markets),
             )
         else:
-            logger.info(
+            logger.debug(
                 "DIAGNOSTIC_target_markets_not_in_basic_filter",
                 selected_market_ids=list(selected_market_ids)[:20],  # First 20 for debugging
             )
@@ -858,7 +858,7 @@ class TradePlanner:
                 new_arb_markets = [m for m, dev in arb_markets if m.id not in existing_ids]
                 if new_arb_markets:
                     markets.extend(new_arb_markets)
-                    logger.info(
+                    logger.debug(
                         "statistical_arbitrage_markets_added",
                         added_count=len(new_arb_markets),
                         total_arb_found=len(arb_markets),
@@ -882,7 +882,7 @@ class TradePlanner:
                     avg_score = sum(score for _, score in market_scores) / len(market_scores)
                     markets = [m for m, s in market_scores]
 
-                    logger.info(
+                    logger.debug(
                         "markets_filtered_by_factors",
                         count=len(markets),
                         avg_score=f"{avg_score:.2f}",
@@ -901,19 +901,19 @@ class TradePlanner:
                 logger.error("factor_filtering_failed", error=str(e), exc_info=True)
                 # Continue with unfiltered markets on error
 
-        logger.info("markets_after_all_filters", count=len(markets))
+        logger.debug("markets_after_all_filters", count=len(markets))
 
         # DIAGNOSTIC: Check which target markets made it through all filters
         final_market_ids = {m.id for m in markets}
         found_targets_final = target_market_ids & final_market_ids
         if found_targets_final:
-            logger.info(
+            logger.debug(
                 "DIAGNOSTIC_target_markets_after_all_filters",
                 found_targets=list(found_targets_final),
                 total_selected=len(markets),
             )
         else:
-            logger.info(
+            logger.debug(
                 "DIAGNOSTIC_target_markets_excluded",
                 final_market_ids=list(final_market_ids)[:10],  # First 10 for debugging
             )
@@ -1674,7 +1674,7 @@ class TradePlanner:
                     if arb_signal and arb_signal.is_actionable():
                         signals.append((market, outcome, arb_signal))
 
-        logger.info("signals_generated", count=len(signals))
+        logger.debug("signals_generated", count=len(signals))
 
         # Step 3: Validate risk and create orders
         planned_orders = []
@@ -1710,7 +1710,7 @@ class TradePlanner:
 
                 planned_orders.append(order)
 
-                logger.info(
+                logger.debug(
                     "trade_planned",
                     market_id=market.id,
                     outcome_id=outcome.id,
@@ -1727,7 +1727,7 @@ class TradePlanner:
                 )
                 continue
 
-        logger.info("trade_planning_completed", planned_count=len(planned_orders))
+        logger.debug("trade_planning_completed", planned_count=len(planned_orders))
         return planned_orders
 
     def execute_planned_trades(self, orders: list[Order], markets: dict[str, Market]) -> list[Order]:

@@ -1253,7 +1253,7 @@ class TradingOrchestrator:
 
     async def _discover_markets(self) -> None:
         """Discover new markets."""
-        logger.info("market_discovery_started")
+        logger.debug("market_discovery_started")
         try:
             # Run in thread since it's sync
             count = await asyncio.to_thread(
@@ -1275,7 +1275,7 @@ class TradingOrchestrator:
                 source="orchestrator",
             )
 
-            logger.info("market_discovery_completed", count=count)
+            logger.debug("market_discovery_completed", count=count)
 
         except Exception as e:
             logger.error("market_discovery_failed", error=str(e), exc_info=True)
@@ -1325,7 +1325,7 @@ class TradingOrchestrator:
 
     async def _generate_signals_and_execute(self) -> None:
         """Generate signals and execute trades."""
-        logger.info("signal_generation_started")
+        logger.debug("signal_generation_started")
 
         try:
             # Get account equity from account service
@@ -1413,7 +1413,7 @@ class TradingOrchestrator:
                 source="orchestrator",
             )
 
-            logger.info("signal_generation_completed", orders_planned=len(orders))
+            logger.debug("signal_generation_completed", orders_planned=len(orders))
 
         except Exception as e:
             logger.error("signal_generation_failed", error=str(e), exc_info=True)
@@ -1520,7 +1520,7 @@ class TradingOrchestrator:
 
     async def _monitor_resolutions(self) -> None:
         """Monitor market resolutions."""
-        logger.info("resolution_monitoring_started")
+        logger.debug("resolution_monitoring_started")
 
         try:
             # Initialize resolution monitor if not already initialized
@@ -1567,7 +1567,7 @@ class TradingOrchestrator:
                         source="orchestrator",
                     )
 
-            logger.info("resolution_monitoring_completed", checked=len(market_ids))
+            logger.debug("resolution_monitoring_completed", checked=len(market_ids))
 
         except Exception as e:
             logger.error("resolution_monitoring_failed", error=str(e), exc_info=True)
@@ -2019,7 +2019,7 @@ class TradingOrchestrator:
             from decimal import Decimal
             from polytrader.analytics.factors.whale_position_monitor import WhalePositionMonitor
             
-            logger.info("whale_monitoring_starting")
+            logger.debug("whale_monitoring_starting")
             
             async with self.database.async_session() as session:
                 monitor = WhalePositionMonitor(session)
@@ -2045,7 +2045,7 @@ class TradingOrchestrator:
                                     source="whale_monitor",
                                 )
                 
-                logger.info(
+                logger.debug(
                     "whale_monitoring_completed",
                     whales_with_changes=len(changes),
                     total_changes=sum(len(c) for c in changes.values())
@@ -2059,13 +2059,13 @@ class TradingOrchestrator:
         try:
             from polytrader.analytics.factors.trader_profiler import TraderProfiler
             
-            logger.info("trader_profile_update_starting")
+            logger.debug("trader_profile_update_starting")
             
             async with self.database.async_session() as session:
                 profiler = TraderProfiler(session)
                 updated_count = await profiler.update_all_trader_profiles(lookback_days=90)
                 
-                logger.info(
+                logger.debug(
                     "trader_profile_update_completed",
                     profiles_updated=updated_count
                 )
@@ -2079,7 +2079,7 @@ class TradingOrchestrator:
             from polytrader.analytics.factors.whale_position_monitor import WhalePositionMonitor
             from polytrader.data.polymarket.data_client import DataClient
             
-            logger.info("whale_snapshot_collection_starting")
+            logger.debug("whale_snapshot_collection_starting")
             
             async with self.database.async_session() as session:
                 data_client = DataClient()
@@ -2091,7 +2091,7 @@ class TradingOrchestrator:
                     limit_per_whale=100
                 )
                 
-                logger.info(
+                logger.debug(
                     "whale_snapshot_collection_completed",
                     whales_processed=stats.get("whales_processed", 0),
                     positions_saved=stats.get("total_positions_saved", 0),
@@ -2106,7 +2106,7 @@ class TradingOrchestrator:
         try:
             from polytrader.analytics.factors.performance_ranker import PerformanceRanker
             
-            logger.info("trader_performance_history_starting")
+            logger.debug("trader_performance_history_starting")
             
             async with self.database.async_session() as session:
                 ranker = PerformanceRanker(session)
@@ -2114,7 +2114,7 @@ class TradingOrchestrator:
                 # Calculate rankings and save history
                 rankings = await ranker.calculate_all_rankings(save_history=True)
                 
-                logger.info(
+                logger.debug(
                     "trader_performance_history_completed",
                     rankings_calculated=rankings,
                     history_saved=rankings.get("history_saved", 0)
@@ -2135,7 +2135,7 @@ class TradingOrchestrator:
             return
         
         try:
-            logger.info("tail_position_check_starting")
+            logger.debug("tail_position_check_starting")
             
             # Get account equity for bleed calculations
             try:
@@ -2171,7 +2171,7 @@ class TradingOrchestrator:
                     positions_affected=status.total_tail_positions,
                 )
             
-            logger.info(
+            logger.debug(
                 "tail_position_check_completed",
                 total_positions=status.total_tail_positions,
                 positions_to_exit=status.positions_to_exit,
@@ -2195,14 +2195,14 @@ class TradingOrchestrator:
             return
 
         try:
-            logger.info("ic_computation_daily_starting")
+            logger.debug("ic_computation_daily_starting")
 
             results = await self.ic_service.compute_all_strategy_ic(
                 lookback_days=90,
                 min_samples=80,
             )
 
-            logger.info(
+            logger.debug(
                 "ic_computation_daily_completed",
                 strategies_computed=results.get("strategies_computed", 0),
                 strategies_skipped=results.get("strategies_skipped", 0),
@@ -2226,7 +2226,7 @@ class TradingOrchestrator:
             return
         
         try:
-            logger.info("recalibration_ic_check_starting")
+            logger.debug("recalibration_ic_check_starting")
             
             event = await self.recalibration_orchestrator.run_hourly_ic_check()
             
@@ -2248,7 +2248,7 @@ class TradingOrchestrator:
                     source="recalibration_orchestrator",
                 )
             
-            logger.info(
+            logger.debug(
                 "recalibration_ic_check_completed",
                 success=event.success,
             )
@@ -2265,7 +2265,7 @@ class TradingOrchestrator:
             return
         
         try:
-            logger.info("recalibration_daily_starting")
+            logger.debug("recalibration_daily_starting")
             
             event = await self.recalibration_orchestrator.run_daily_recalibration()
             
@@ -2286,7 +2286,7 @@ class TradingOrchestrator:
                     source="recalibration_orchestrator",
                 )
             
-            logger.info(
+            logger.debug(
                 "recalibration_daily_completed",
                 success=event.success,
             )
@@ -2303,7 +2303,7 @@ class TradingOrchestrator:
             return
         
         try:
-            logger.info("recalibration_retirement_check_starting")
+            logger.debug("recalibration_retirement_check_starting")
             
             event = await self.recalibration_orchestrator.run_weekly_retirement_check()
             
@@ -2324,7 +2324,7 @@ class TradingOrchestrator:
                     source="recalibration_orchestrator",
                 )
             
-            logger.info(
+            logger.debug(
                 "recalibration_retirement_check_completed",
                 success=event.success,
             )
@@ -2342,7 +2342,7 @@ class TradingOrchestrator:
             return
         
         try:
-            logger.info("recalibration_category_starting")
+            logger.debug("recalibration_category_starting")
             
             results = await self.recalibration_orchestrator.run_all_category_recalibration()
             
@@ -2351,7 +2351,7 @@ class TradingOrchestrator:
             for category, event in results.items():
                 if event.changes_made:
                     categories_updated.append(category)
-                    logger.info(
+                    logger.debug(
                         "category_weights_updated",
                         category=category,
                         changes=event.changes_made,
@@ -2369,7 +2369,7 @@ class TradingOrchestrator:
                     source="recalibration_orchestrator",
                 )
             
-            logger.info(
+            logger.debug(
                 "recalibration_category_completed",
                 total_categories=len(results),
                 categories_updated=len(categories_updated),
@@ -2399,7 +2399,7 @@ class TradingOrchestrator:
             
             count = await self.market_context_service.calculate_tier1_markets()
             
-            logger.info(
+            logger.debug(
                 "market_context_tier1_calculation_completed",
                 markets_processed=count,
             )
@@ -2424,7 +2424,7 @@ class TradingOrchestrator:
             
             count = await self.market_context_service.calculate_tier2_markets()
             
-            logger.info(
+            logger.debug(
                 "market_context_tier2_calculation_completed",
                 markets_processed=count,
             )
@@ -2448,7 +2448,7 @@ class TradingOrchestrator:
             
             count = await self.market_context_service.cleanup_old_records(retention_days)
             
-            logger.info(
+            logger.debug(
                 "market_context_cleanup_completed",
                 records_deleted=count,
                 retention_days=retention_days,
