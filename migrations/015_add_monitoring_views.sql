@@ -63,8 +63,8 @@ COMMENT ON VIEW table_sizes IS
 CREATE OR REPLACE VIEW index_usage AS
 SELECT
     schemaname,
-    tablename,
-    indexname,
+    relname AS tablename,
+    indexrelname AS indexname,
     idx_scan AS index_scans,
     idx_tup_read AS tuples_read,
     idx_tup_fetch AS tuples_fetched,
@@ -90,10 +90,10 @@ COMMENT ON VIEW index_usage IS
 CREATE OR REPLACE VIEW table_bloat_estimate AS
 SELECT
     schemaname,
-    tablename,
+    relname AS tablename,
     n_live_tup AS live_tuples,
     n_dead_tup AS dead_tuples,
-    CASE 
+    CASE
         WHEN n_live_tup = 0 THEN 0
         ELSE round(100.0 * n_dead_tup / n_live_tup, 2)
     END AS bloat_ratio_percent,
