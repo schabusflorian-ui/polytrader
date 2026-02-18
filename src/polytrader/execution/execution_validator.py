@@ -344,6 +344,7 @@ class ExecutionValidator:
         min_liquidity_ratio: float = 1.0,
         max_slippage_pct: float = 5.0,
         min_market_quality: float = 0.3,
+        skip_staleness_check: bool = False,
     ):
         """Initialize execution validator.
 
@@ -358,6 +359,7 @@ class ExecutionValidator:
             min_liquidity_ratio: Min ratio of available liquidity to order size (default 1.0).
             max_slippage_pct: Maximum acceptable slippage (default 5%).
             min_market_quality: Minimum market quality score (default 0.3).
+            skip_staleness_check: Skip orderbook staleness check (for paper trading).
         """
         self.database = database or get_database()
         self.min_net_edge_pct = min_net_edge_pct
@@ -369,6 +371,7 @@ class ExecutionValidator:
         self.min_liquidity_ratio = min_liquidity_ratio
         self.max_slippage_pct = max_slippage_pct
         self.min_market_quality = min_market_quality
+        self.skip_staleness_check = skip_staleness_check
 
         # Analytics tracking
         self.analytics = ExecutionAnalytics()
@@ -696,8 +699,8 @@ class ExecutionValidator:
             )
             return ValidationResult.reject("no_liquidity")
 
-        # Check orderbook staleness
-        if estimate.is_stale:
+        # Check orderbook staleness (skip in paper trading mode)
+        if estimate.is_stale and not self.skip_staleness_check:
             logger.debug(
                 "orderbook_stale",
                 market_id=signal.market_id,
