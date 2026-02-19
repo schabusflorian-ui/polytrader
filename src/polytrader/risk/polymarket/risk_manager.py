@@ -324,7 +324,7 @@ class PolymarketRiskManager:
             )
             return True
 
-        min_liquidity_ratio = Decimal("0.1")  # Position should be < 10% of liquidity
+        min_liquidity_ratio = Decimal("0.5")  # Position should be < 50% of liquidity
         min_liquidity = position_size / min_liquidity_ratio
 
         if market.liquidity < min_liquidity:
