@@ -92,6 +92,15 @@ def fill_ohlcv_gaps(
 
     complete_range = pd.date_range(start=start, end=end, freq=freq)
 
+    # Handle duplicate timestamps (keep last value for each timestamp)
+    if ohlcv.index.duplicated().any():
+        duplicate_count = ohlcv.index.duplicated().sum()
+        logger.debug(
+            "removing_duplicate_timestamps",
+            duplicate_count=duplicate_count,
+        )
+        ohlcv = ohlcv[~ohlcv.index.duplicated(keep="last")]
+
     # Reindex to complete range
     ohlcv_filled = ohlcv.reindex(complete_range)
 

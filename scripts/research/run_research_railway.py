@@ -137,6 +137,71 @@ def check_memory(config: RailwayConfig) -> bool:
 
 
 # =============================================================================
+# Database Schema Verification
+# =============================================================================
+
+
+def ensure_affinity_table_exists(db) -> None:
+    """Ensure strategy_market_affinity table exists.
+
+    This is a safety check because the migration tracking can get out of sync
+    with the actual schema state. We use CREATE TABLE IF NOT EXISTS to make
+    this idempotent.
+    """
+    from sqlalchemy import text
+
+    create_sql = """
+    CREATE TABLE IF NOT EXISTS strategy_market_affinity (
+        id SERIAL PRIMARY KEY,
+        strategy_name VARCHAR(255) NOT NULL,
+        category VARCHAR(255) NOT NULL,
+        regime VARCHAR(100) NOT NULL,
+        sharpe_ratio FLOAT DEFAULT 0.0,
+        win_rate FLOAT DEFAULT 0.0,
+        avg_pnl FLOAT DEFAULT 0.0,
+        total_trades INTEGER DEFAULT 0,
+        profit_factor FLOAT DEFAULT 0.0,
+        max_drawdown_pct FLOAT DEFAULT 0.0,
+        avg_edge FLOAT DEFAULT 0.0,
+        sample_size INTEGER DEFAULT 0,
+        confidence_score FLOAT DEFAULT 0.0,
+        recent_sharpe FLOAT DEFAULT 0.0,
+        baseline_sharpe FLOAT DEFAULT 0.0,
+        edge_decay_rate FLOAT DEFAULT 0.0,
+        last_updated TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        CONSTRAINT uq_strategy_category_regime UNIQUE (strategy_name, category, regime)
+    )
+    """
+
+    indexes_sql = [
+        "CREATE INDEX IF NOT EXISTS idx_affinity_strategy ON strategy_market_affinity (strategy_name)",
+        "CREATE INDEX IF NOT EXISTS idx_affinity_category ON strategy_market_affinity (category)",
+        "CREATE INDEX IF NOT EXISTS idx_affinity_sharpe ON strategy_market_affinity (sharpe_ratio)",
+        "CREATE INDEX IF NOT EXISTS idx_affinity_decay ON strategy_market_affinity (edge_decay_rate)",
+        "CREATE INDEX IF NOT EXISTS idx_affinity_strategy_sharpe ON strategy_market_affinity (strategy_name, sharpe_ratio DESC)",
+    ]
+
+    try:
+        with db.session() as session:
+            # Create table
+            session.execute(text(create_sql))
+            session.commit()
+
+            # Create indexes
+            for idx_sql in indexes_sql:
+                try:
+                    session.execute(text(idx_sql))
+                    session.commit()
+                except Exception:
+                    session.rollback()  # Index might exist
+
+            logger.info("affinity_table_ensured", status="ok")
+    except Exception as e:
+        logger.warning("affinity_table_create_failed", error=str(e))
+
+
+# =============================================================================
 # Checkpointing
 # =============================================================================
 
@@ -242,6 +307,9 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
     # Initialize
     db = get_database()
     config.output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Ensure affinity table exists (migrations tracking can get out of sync)
+    ensure_affinity_table_exists(db)
 
     # Resolve strategies
     strategy_names = resolve_strategies(config.strategies_spec)
