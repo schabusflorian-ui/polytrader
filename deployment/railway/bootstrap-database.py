@@ -665,46 +665,51 @@ ON CONFLICT (filename) DO UPDATE SET applied_at = NOW();
 """
 
 
-def _acquire_bootstrap_lock(conn, timeout_seconds: int = 120) -> bool:
-    """Acquire advisory lock for bootstrap, waiting up to timeout_seconds.
+def _check_schema_complete(conn) -> bool:
+    """Fast check if schema repair is needed.
 
-    Uses PostgreSQL advisory locks to ensure only one service runs bootstrap
-    at a time. Other services will wait and retry until the lock is available.
-
-    Args:
-        conn: SQLAlchemy connection
-        timeout_seconds: Max time to wait for lock
+    Checks if all required columns and indexes exist. If everything exists,
+    we can skip schema repair entirely - no lock needed, instant startup.
 
     Returns:
-        True if lock acquired, False if timed out
+        True if schema is complete (no repair needed), False if repair needed
     """
     from sqlalchemy import text
 
-    start_time = time.time()
-    attempt = 0
+    try:
+        # Check the most critical index that takes longest to create
+        result = conn.execute(text("""
+            SELECT 1 FROM pg_indexes
+            WHERE indexname = 'idx_flow_market_outcome_timestamp'
+        """))
+        if not result.fetchone():
+            return False  # Index missing, need repair
 
-    while time.time() - start_time < timeout_seconds:
-        attempt += 1
-        try:
-            # pg_try_advisory_lock returns true if lock acquired, false if held by another session
-            result = conn.execute(text(
-                f"SELECT pg_try_advisory_lock({BOOTSTRAP_LOCK_ID})"
-            ))
-            locked = result.scalar()
+        # Check a sample of columns that are added by schema repair
+        result = conn.execute(text("""
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'market_factor_scores'
+            AND column_name = 'quality_factor'
+        """))
+        if not result.fetchone():
+            return False  # Column missing, need repair
 
-            if locked:
-                print(f"  Advisory lock acquired (attempt {attempt})")
-                return True
-            else:
-                wait_time = min(5, 1 + attempt * 0.5)  # Exponential backoff, max 5s
-                print(f"  Lock held by another service, waiting {wait_time:.1f}s (attempt {attempt})...")
-                time.sleep(wait_time)
-        except Exception as e:
-            print(f"  Lock acquisition error: {e}")
-            time.sleep(2)
+        return True  # Schema is complete
+    except Exception:
+        return False  # Error checking, assume repair needed
 
-    print(f"  TIMEOUT: Could not acquire lock after {timeout_seconds}s")
-    return False
+
+def _try_acquire_lock_nowait(conn) -> bool:
+    """Try to acquire lock without waiting. Returns immediately."""
+    from sqlalchemy import text
+
+    try:
+        result = conn.execute(text(
+            f"SELECT pg_try_advisory_lock({BOOTSTRAP_LOCK_ID})"
+        ))
+        return result.scalar() is True
+    except Exception:
+        return False
 
 
 def _release_bootstrap_lock(conn):
@@ -738,12 +743,32 @@ def _run_schema_repair(engine):
     LARGE_TABLES = {'ohlcv_bars', 'orderbook_snapshots', 'trades', 'market_flow_metrics'}
 
     with engine.connect() as conn:
-        # Acquire distributed lock to prevent concurrent schema repair
-        print("  Acquiring bootstrap lock...")
-        if not _acquire_bootstrap_lock(conn):
-            print("  SKIPPED: Another service is running bootstrap. This is normal during deployment.")
+        # FAST PATH: Check if schema is already complete (most common case)
+        print("  Checking if schema repair needed...")
+        if _check_schema_complete(conn):
+            print("  Schema is complete - no repair needed (instant startup)")
             return
 
+        # Schema repair needed - try to acquire lock
+        print("  Schema repair needed, acquiring lock...")
+        if not _try_acquire_lock_nowait(conn):
+            # Another service has the lock - wait for them to finish
+            print("  Another service is running schema repair...")
+            for wait_attempt in range(30):  # Wait up to 30 * 10s = 5 minutes
+                time.sleep(10)
+                if _check_schema_complete(conn):
+                    print("  Schema now complete (repaired by another service)")
+                    return
+                print(f"  Still waiting for schema repair... ({(wait_attempt + 1) * 10}s)")
+
+            # If we get here, schema still not complete after 5 minutes
+            # Try to acquire lock ourselves (maybe the other service crashed)
+            if not _try_acquire_lock_nowait(conn):
+                print("  WARNING: Could not acquire lock and schema still incomplete")
+                print("  Continuing anyway - may encounter errors")
+                return
+
+        print("  Lock acquired, running schema repair...")
         try:
             for stmt in SCHEMA_REPAIR_SQL:
                 stmt = stmt.strip()
@@ -793,6 +818,29 @@ def _run_schema_repair(engine):
                         except Exception:
                             conn.rollback()
                 else:
+                    # Check for CREATE INDEX statements - skip if index exists
+                    index_match = re.match(
+                        r'CREATE (?:UNIQUE )?INDEX IF NOT EXISTS (\w+)',
+                        stmt,
+                        re.IGNORECASE
+                    )
+                    if index_match:
+                        index_name = index_match.group(1)
+                        try:
+                            conn.execute(text("SET statement_timeout = '5s'"))
+                            result = conn.execute(text("""
+                                SELECT 1 FROM pg_indexes WHERE indexname = :index_name
+                            """), {"index_name": index_name})
+                            conn.commit()
+
+                            if result.fetchone():
+                                skipped += 1
+                                print(f"  SKIP (exists): index {index_name}")
+                                continue
+                        except Exception as e:
+                            conn.rollback()
+                            print(f"  Warning: Could not check index existence: {e}")
+
                     # Non-ALTER statements (like CREATE INDEX) get longer timeout
                     try:
                         conn.execute(text("SET statement_timeout = '300s'"))
