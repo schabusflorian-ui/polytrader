@@ -472,14 +472,30 @@ class PolygonEventSubscriber:
         """Run a single WebSocket subscription session."""
         import websockets
         
-        async with websockets.connect(self.wss_url) as ws:
+        # Connection parameters for Alchemy reliability:
+        # - ping_interval: Send ping every 30s to keep connection alive
+        # - ping_timeout: Wait 10s for pong response
+        # - close_timeout: Wait 5s for clean close
+        async with websockets.connect(
+            self.wss_url,
+            ping_interval=30,
+            ping_timeout=10,
+            close_timeout=5,
+        ) as ws:
             self._websocket = ws
             self._reconnect_count = 0  # Reset on successful connect
             
-            logger.info("websocket_connected")
-            
+            logger.info(
+                "websocket_connected",
+                url=self.wss_url[:50] + "..." if len(self.wss_url) > 50 else self.wss_url,
+            )
+
             # Subscribe to events using eth_subscribe
             # Subscribe to logs for both exchange contracts
+            # CRITICAL: Filter by OrderFilled topic to reduce Alchemy CU consumption
+            # Without topic filter, we receive ALL events (OrderFilled, OrderCancelled, etc.)
+            # Each event costs ~40 CU, so filtering at subscription level is essential
+            order_filled_topic = self._compute_event_topic()
             subscribe_msg = {
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -491,8 +507,9 @@ class PolygonEventSubscriber:
                             self.CTF_EXCHANGE_CURRENT,
                             self.CTF_EXCHANGE_LEGACY,
                         ],
-                        # Topics can be used to filter specific events
-                        # For now, we'll filter in Python
+                        "topics": [
+                            order_filled_topic,  # Only OrderFilled events
+                        ],
                     }
                 ]
             }
@@ -505,7 +522,13 @@ class PolygonEventSubscriber:
             
             if "result" in response_data:
                 subscription_id = response_data["result"]
-                logger.info("subscription_confirmed", subscription_id=subscription_id)
+                logger.info(
+                    "subscription_confirmed",
+                    subscription_id=subscription_id,
+                    contracts=2,
+                    topic_filter="OrderFilled",
+                    cu_optimized=True,
+                )
             else:
                 logger.warning("subscription_response_unexpected", response=response_data)
             
