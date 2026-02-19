@@ -521,11 +521,10 @@ class WhalePositionMonitor:
             snapshot: Snapshot to save
         """
         try:
-            # Round timestamp to nearest 6-hour interval for consistent snapshots
-            rounded_hour = (snapshot.timestamp.hour // 6) * 6
+            # Round timestamp to nearest 15-minute interval for trade derivation
+            # This gives sufficient granularity to detect trade entries/exits
             snapshot_timestamp = snapshot.timestamp.replace(
-                hour=rounded_hour,
-                minute=0,
+                minute=(snapshot.timestamp.minute // 15) * 15,
                 second=0,
                 microsecond=0
             )

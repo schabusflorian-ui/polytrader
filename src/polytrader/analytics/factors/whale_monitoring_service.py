@@ -420,8 +420,9 @@ class WhaleMonitoringService:
             async with self.database.async_session() as session:
                 deriver = WhaleTradeDeriver(session)
 
-                # Process snapshots from the last hour (with overlap for safety)
-                since = datetime.utcnow() - timedelta(hours=1)
+                # Process snapshots from the last 2 hours (with overlap for safety)
+                # Snapshots are bucketed at 15-minute intervals, so 2h gives ~8 timestamps
+                since = datetime.utcnow() - timedelta(hours=2)
                 stats = await deriver.derive_all_trades(since_timestamp=since)
 
                 if stats["events_detected"] > 0:
