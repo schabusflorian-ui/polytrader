@@ -18,10 +18,15 @@ import json
 
 from sqlalchemy import text
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, setup_logging
 from polytrader.data.storage import get_database
 from polytrader.data.alternative.kalshi_client import KalshiClient
 from polytrader.data.alternative.price_aggregator import PriceAggregator
+
+# CRITICAL: Initialize logging when run as __main__
+# This enables Railway log filtering (drops INFO/DEBUG to prevent rate limiting)
+# Safe to call multiple times; structlog just reconfigures
+setup_logging()
 
 logger = get_logger(__name__)
 

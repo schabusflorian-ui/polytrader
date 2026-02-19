@@ -35,6 +35,23 @@ class MarketRepository:
         """
         self.session = session
 
+    @staticmethod
+    def _validate_market_id(market_id: str) -> None:
+        """Validate that market ID is in correct format (numeric, not condition_id).
+
+        Args:
+            market_id: Market ID to validate.
+
+        Raises:
+            ValueError: If market ID is in condition_id format (0x...).
+        """
+        if str(market_id).startswith("0x"):
+            raise ValueError(
+                f"Invalid market ID format: {market_id}. "
+                f"Condition IDs (0x...) cannot be used as primary keys. "
+                f"Use numeric Polymarket ID instead."
+            )
+
     def create(self, market: Market) -> MarketModel:
         """Create a new market.
 
@@ -43,7 +60,13 @@ class MarketRepository:
 
         Returns:
             Created market model.
+
+        Raises:
+            ValueError: If market ID is in condition_id format.
         """
+        # Validate ID format - reject condition IDs as primary keys
+        self._validate_market_id(market.id)
+
         start_date = market.start_date
         end_date = market.end_date
         if start_date is not None and end_date is not None and start_date > end_date:
@@ -103,7 +126,13 @@ class MarketRepository:
 
         Returns:
             Market model (existing or newly created).
+
+        Raises:
+            ValueError: If market ID is in condition_id format.
         """
+        # Validate ID format - reject condition IDs as primary keys
+        self._validate_market_id(market.id)
+
         # Check by ID first
         db_market = self.get(market.id)
         if db_market:
@@ -170,7 +199,13 @@ class MarketRepository:
 
         Returns:
             Market model (existing updated or newly created).
+
+        Raises:
+            ValueError: If market ID is in condition_id format.
         """
+        # Validate ID format - reject condition IDs as primary keys
+        self._validate_market_id(market.id)
+
         # Check by ID first
         db_market = self.get(market.id)
         if db_market:

@@ -17,8 +17,12 @@ import yaml
 
 from polytrader.core.account_service import AccountService
 from polytrader.core.config import get_settings
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, setup_logging
 from polytrader.data.ingestion.market_discovery import MarketDiscoveryService
+
+# CRITICAL: Initialize logging first, before any loggers are created
+# This enables Railway log filtering (drops INFO/DEBUG to prevent rate limiting)
+setup_logging()
 from polytrader.data.ingestion.orderbook_streaming import OrderbookStreamingService
 from polytrader.data.storage import Database, MarketRepository, get_database
 from polytrader.data.storage.repositories import OrderbookSnapshotRepository

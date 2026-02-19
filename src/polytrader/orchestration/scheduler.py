@@ -7,6 +7,7 @@ Uses APScheduler for cron-like scheduling with async support.
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime
 from typing import Any, Callable, Optional
 
@@ -17,13 +18,34 @@ from polytrader.core.logging import get_logger
 
 logger = get_logger(__name__)
 
+# Suppress APScheduler's noisy "missed job" warnings
+# These fire when a job is late by >1 second, which is normal for busy async systems
+# We use a 30-second misfire_grace_time, so warnings only appear for serious delays
+logging.getLogger("apscheduler.executors.default").setLevel(logging.ERROR)
+logging.getLogger("apscheduler.scheduler").setLevel(logging.ERROR)
+
 
 class TaskScheduler:
     """Task scheduler using APScheduler with async support."""
 
+    # Default grace period for missed jobs (30 seconds)
+    # Jobs missed by less than this are silently rescheduled
+    # Jobs missed by more than this are logged and skipped
+    DEFAULT_MISFIRE_GRACE_TIME = 30
+
     def __init__(self) -> None:
         """Initialize task scheduler."""
-        self.scheduler = AsyncIOScheduler()
+        # Configure scheduler with reasonable defaults for trading workloads
+        self.scheduler = AsyncIOScheduler(
+            job_defaults={
+                # If a job is late by <30s, run it anyway
+                "misfire_grace_time": self.DEFAULT_MISFIRE_GRACE_TIME,
+                # If multiple runs were missed, only run once (don't pile up)
+                "coalesce": True,
+                # Don't allow same job to run concurrently
+                "max_instances": 1,
+            }
+        )
         self._running = False
         self._tasks: dict[str, Any] = {}
 

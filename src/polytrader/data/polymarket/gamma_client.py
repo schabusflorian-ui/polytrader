@@ -389,6 +389,83 @@ class GammaClient:
             logger.error("api_request_failed", endpoint=f"/markets/{market_id}", error=str(e))
             raise BrokerConnectionError(f"Failed to connect to Gamma API: {e}") from e
 
+    def get_market_by_slug(
+        self, slug: str, use_cache: bool = True
+    ) -> Optional[dict[str, Any]]:
+        """Fetch market by slug.
+
+        Uses the slug to look up the market and retrieve its data including
+        the numeric ID. This is used for migrating markets that were stored
+        with condition_id as their primary key.
+
+        Args:
+            slug: The market slug (URL identifier).
+            use_cache: Whether to use cache (default: True).
+
+        Returns:
+            Market dictionary if found, None otherwise.
+
+        Raises:
+            DataError: If API request fails.
+        """
+        if not slug:
+            return None
+
+        # Check cache first
+        if use_cache:
+            cache_key = f"gamma:market:slug:{slug}"
+            cached = self.cache.get(cache_key)
+            if cached:
+                logger.debug("cache_hit", cache_key=cache_key)
+                return cached
+
+        # Rate limit before API call
+        if not self.rate_limiter.acquire(blocking=True):
+            logger.warning("rate_limiter_blocked", endpoint="get_market_by_slug")
+
+        # Fetch from API
+        result = self._get_market_by_slug_impl(slug)
+
+        # Cache the result if found
+        if result and use_cache:
+            cache_key = f"gamma:market:slug:{slug}"
+            self.cache.set(cache_key, result, ttl=300)  # 5 minute TTL
+
+        return result
+
+    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    def _get_market_by_slug_impl(self, slug: str) -> Optional[dict[str, Any]]:
+        """Internal implementation of get_market_by_slug."""
+        try:
+            params = {"slug": slug, "limit": 1}
+            response = self.client.get(f"{self.base_url}/markets", params=params)
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}/markets",
+                status_code=response.status_code,
+                slug=slug,
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                markets = data if isinstance(data, list) else data.get("data", [])
+                if markets:
+                    return markets[0]
+
+            # Not found
+            logger.debug("market_not_found_by_slug", slug=slug)
+            return None
+
+        except httpx.RequestError as e:
+            logger.error(
+                "api_request_failed",
+                endpoint="/markets",
+                slug=slug,
+                error=str(e),
+            )
+            raise BrokerConnectionError(f"Failed to connect to Gamma API: {e}") from e
+
     def get_categories(self) -> list[dict[str, Any]]:
         """Fetch list of market categories.
 

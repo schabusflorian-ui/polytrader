@@ -42,8 +42,12 @@ from polytrader.api.routes import (
     unified_signals,
 )
 from polytrader.core.config import get_settings
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, setup_logging
 from polytrader.observability.middleware import ObservabilityMiddleware
+
+# CRITICAL: Initialize logging first, before any loggers are created
+# This enables Railway log filtering (drops INFO/DEBUG to prevent rate limiting)
+setup_logging()
 from polytrader.observability.tracing import (
     instrument_fastapi,
     instrument_httpx,

@@ -31,7 +31,12 @@ project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
 from polytrader.core.config import get_settings
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, setup_logging
+
+# CRITICAL: Initialize logging first, before any loggers are created
+# This enables Railway log filtering (drops INFO/DEBUG to prevent rate limiting)
+setup_logging()
+
 from polytrader.execution.reconciliation_service import reconciliation_monitor_loop
 from polytrader.monitoring.data_staleness_monitor import staleness_monitor_loop
 from polytrader.orchestration.kill_switch import get_kill_switch

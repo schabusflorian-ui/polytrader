@@ -12,6 +12,7 @@ Architecture: Independent microservice that can scale separately from trading lo
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime
 from typing import List, Optional
 
@@ -26,6 +27,11 @@ from polytrader.data.storage import Database, get_database
 from polytrader.data.storage.models import MarketModel
 
 logger = get_logger(__name__)
+
+# Suppress APScheduler's noisy "missed job" warnings
+# These fire when a job is late by >1 second, which is normal for busy async systems
+logging.getLogger("apscheduler.executors.default").setLevel(logging.ERROR)
+logging.getLogger("apscheduler.scheduler").setLevel(logging.ERROR)
 
 
 class FactorCalculationService:
@@ -54,7 +60,17 @@ class FactorCalculationService:
             tier1_market_count: Number of markets in tier 1 (default: 100)
         """
         self.database = database or get_database()
-        self.scheduler = AsyncIOScheduler()
+        # Configure scheduler with reasonable defaults for factor calculations
+        self.scheduler = AsyncIOScheduler(
+            job_defaults={
+                # If a job is late by <60s, run it anyway (factor calc can be slow)
+                "misfire_grace_time": 60,
+                # If multiple runs were missed, only run once
+                "coalesce": True,
+                # Don't allow same job to run concurrently
+                "max_instances": 1,
+            }
+        )
         self.tier1_interval = tier1_interval_minutes
         self.tier2_interval = tier2_interval_minutes
         self.aggregate_interval = aggregate_interval_minutes

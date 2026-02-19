@@ -25,7 +25,11 @@ project_root = Path(__file__).parent.parent.parent.parent
 sys.path.insert(0, str(project_root / "src"))
 
 from polytrader.analytics.factors.factor_calculation_service import FactorCalculationService
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, setup_logging
+
+# CRITICAL: Initialize logging first, before any loggers are created
+# This enables Railway log filtering (drops INFO/DEBUG to prevent rate limiting)
+setup_logging()
 
 logger = get_logger(__name__)
 
