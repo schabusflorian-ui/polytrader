@@ -4,10 +4,32 @@ Run Test 4: Q4 2024 backtest to test strategies in low-volatility period.
 
 This tests the full portfolio on Oct-Dec 2024 markets to see if strategies
 have sustainable edge without the resolution artifacts from Jan 2026.
+
+Set BACKTEST_RUN_MODE=research to run the research pipeline instead.
 """
 
 import sys
+import os
 from pathlib import Path
+
+# Check for research mode FIRST before any other imports
+_run_mode = os.environ.get("BACKTEST_RUN_MODE", "").lower()
+if _run_mode == "research":
+    print("=" * 80)
+    print("BACKTEST_RUN_MODE=research detected")
+    print("Delegating to research pipeline...")
+    print("=" * 80)
+
+    # Execute the research script
+    _research_script = Path(__file__).parent.parent / "research" / "run_research_railway.py"
+    if _research_script.exists():
+        sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
+        exec(open(_research_script).read())
+        sys.exit(0)  # Exit after research completes
+    else:
+        print(f"ERROR: Research script not found at {_research_script}")
+        sys.exit(1)
+
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 from datetime import datetime, timedelta
