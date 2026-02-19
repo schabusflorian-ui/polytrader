@@ -150,6 +150,22 @@ def setup_logging(log_level: str | None = None) -> None:
         level=getattr(logging, level),
     )
 
+    # Suppress noisy third-party library loggers
+    # These libraries log at DEBUG/INFO level and can overwhelm log aggregators
+    noisy_loggers = [
+        "httpx",
+        "httpcore",
+        "websockets",
+        "urllib3",
+        "aiohttp",
+        "asyncio",
+        "hpack",
+        "h2",
+        "charset_normalizer",
+    ]
+    for logger_name in noisy_loggers:
+        logging.getLogger(logger_name).setLevel(logging.WARNING)
+
     # Configure structlog processors
     processors: list[Processor] = [
         structlog.contextvars.merge_contextvars,  # Merge context variables
