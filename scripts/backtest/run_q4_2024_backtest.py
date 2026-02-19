@@ -23,7 +23,12 @@ if _run_mode == "research":
     print("\nRunning database migrations...")
     _migrations_script = Path(__file__).parent.parent.parent / "deployment" / "railway" / "run-migrations.py"
     if _migrations_script.exists():
-        exec(open(_migrations_script).read())
+        # Import and call the run_migrations function directly (exec would sys.exit)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("run_migrations", _migrations_script)
+        migrations_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migrations_module)
+        migrations_module.run_migrations()
     else:
         print(f"WARNING: Migrations script not found at {_migrations_script}")
 
