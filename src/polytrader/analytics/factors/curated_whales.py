@@ -32,7 +32,7 @@ class WhaleInfo:
 
 # Curated list of known whales
 # Sources: Official Polymarket Leaderboard, Polywhaler.com, Twitter, Reddit
-# Updated: January 20, 2026
+# Updated: February 19, 2026
 KNOWN_WHALES: Dict[str, WhaleInfo] = {
     # ============================================================
     # OFFICIAL POLYMARKET LEADERBOARD (All-Time Top Performers)
@@ -266,7 +266,131 @@ KNOWN_WHALES: Dict[str, WhaleInfo] = {
         estimated_volume=35000000,
         notes="Professional trader with consistent activity. Rounds out the elite 15 whale tracking list."
     ),
-    
+
+    # ============================================================
+    # NEW WHALES - Added February 19, 2026 (from leaderboard analysis)
+    # Source: Polymarket 30-day and 7-day leaderboards
+    # ============================================================
+
+    # HIGH PRIORITY - 30d RANK #1 - Anonymous Hot Streak
+    "0x492442eab586f242b53bda933fd5de859c8a3782": WhaleInfo(
+        address="0x492442eab586f242b53bda933fd5de859c8a3782",
+        name="Anonymous (30d Rank #1)",
+        source="polymarket.com/leaderboard",
+        notable_bets=[
+            "30-day Rank #1",
+            "+$2.98M profit in 30 days",
+            "$37.9M volume",
+            "8% ROI"
+        ],
+        estimated_volume=37909102,
+        notes="30d RANK #1. P&L: +$2,982,742 (30d). Volume: $37.9M. Anonymous top monthly performer."
+    ),
+
+    # HIGH PRIORITY - 7d RANK #1 / 30d RANK #2 - blackwall (VERY HOT)
+    "0xac44cb78be973ec7d91b69678c4bdfa7009afbd7": WhaleInfo(
+        address="0xac44cb78be973ec7d91b69678c4bdfa7009afbd7",
+        name="blackwall (7d #1, 30d #2)",
+        source="polymarket.com/leaderboard",
+        notable_bets=[
+            "7-day Rank #1: +$3.97M",
+            "30-day Rank #2: +$2.31M",
+            "29% ROI - strong alpha",
+            "Consistent top performer"
+        ],
+        estimated_volume=13673878,
+        notes="7d RANK #1, 30d RANK #2. P&L: +$3.97M (7d), +$2.31M (30d). Volume: $13.7M. 29% ROI - VERY HOT performer."
+    ),
+
+    # HIGH PRIORITY - 7d RANK #2 / 30d RANK #5 - KeyTransporter
+    "0x94f199fb7789f1aef7fff6b758d6b375100f4c7a": WhaleInfo(
+        address="0x94f199fb7789f1aef7fff6b758d6b375100f4c7a",
+        name="KeyTransporter (7d #2, 30d #5)",
+        source="polymarket.com/leaderboard",
+        notable_bets=[
+            "7-day Rank #2: +$2.02M",
+            "30-day Rank #5: +$1.79M",
+            "28% ROI - strong alpha",
+            "Consistent across timeframes"
+        ],
+        estimated_volume=6337237,
+        notes="7d RANK #2, 30d RANK #5. P&L: +$2.02M (7d), +$1.79M (30d). Volume: $6.3M. 28% ROI - consistent performer."
+    ),
+
+    # HIGH PRIORITY - SMART MONEY FLAG - FeatherLeather (50% ROI!)
+    "0xd25c72ac0928385610611c8148803dc717334d20": WhaleInfo(
+        address="0xd25c72ac0928385610611c8148803dc717334d20",
+        name="FeatherLeather (30d #6) ⚠️ SMART MONEY",
+        source="polymarket.com/leaderboard",
+        notable_bets=[
+            "30-day Rank #6: +$1.76M",
+            "50% ROI - EXCEPTIONAL",
+            "Only $3.5M volume for $1.76M profit",
+            "⚠️ Potential insider or exceptional skill"
+        ],
+        estimated_volume=3542324,
+        notes="30d RANK #6. P&L: +$1,756,584. Volume: $3.5M. 50% ROI - EXTREMELY HIGH. Flag for insider monitoring. Either exceptional skill or inside information."
+    ),
+
+    # MEDIUM PRIORITY - 30d RANK #10 - everton4life
+    "0x23796015f5159c76921dc869b7f95a7c57e2bf16": WhaleInfo(
+        address="0x23796015f5159c76921dc869b7f95a7c57e2bf16",
+        name="everton4life (30d #10)",
+        source="polymarket.com/leaderboard",
+        notable_bets=[
+            "30-day Rank #10: +$880K",
+            "7-day Rank #4: +$373K",
+            "23% ROI",
+            "Consistent recent performer"
+        ],
+        estimated_volume=3813358,
+        notes="30d RANK #10. P&L: +$880,354 (30d), +$373,441 (7d). Volume: $3.8M. 23% ROI - solid performer."
+    ),
+
+    # MEDIUM PRIORITY - 30d RANK #8 - weflyhigh
+    "0x03e8a544e97eeff5753bc1e90d46e5ef22af1697": WhaleInfo(
+        address="0x03e8a544e97eeff5753bc1e90d46e5ef22af1697",
+        name="weflyhigh (30d #8)",
+        source="polymarket.com/leaderboard",
+        notable_bets=[
+            "30-day Rank #8: +$1.45M",
+            "12% ROI",
+            "Moderate volume, consistent profit"
+        ],
+        estimated_volume=11625214,
+        notes="30d RANK #8. P&L: +$1,447,405. Volume: $11.6M. 12% ROI - consistent performer."
+    ),
+
+    # MEDIUM PRIORITY - 30d RANK #9 / All-time #19 - gmpm
+    "0x14964aefa2cd7caff7878b3820a690a03c5aa429": WhaleInfo(
+        address="0x14964aefa2cd7caff7878b3820a690a03c5aa429",
+        name="gmpm (30d #9, All-time #19)",
+        source="polymarket.com/leaderboard",
+        notable_bets=[
+            "30-day Rank #9: +$1.21M",
+            "All-time Rank #19: +$3.58M",
+            "High volume: $82M",
+            "Long-term profitable"
+        ],
+        estimated_volume=82104414,
+        notes="30d RANK #9, All-time RANK #19. P&L: +$1.21M (30d), +$3.58M (all-time). Volume: $82M. 4% ROI - long-term profitable."
+    ),
+
+    # BOT/MARKET MAKER - 0x8dxd (Flow tracking only)
+    "0x63ce342161250d705dc0b16df89036c8e5f9ba9a": WhaleInfo(
+        address="0x63ce342161250d705dc0b16df89036c8e5f9ba9a",
+        name="0x8dxd (BOT/MM) - Flow Only",
+        source="polymarket.com/leaderboard",
+        notable_bets=[
+            "30-day Rank #14: +$746K",
+            "HIGH VOLUME: $52.7M",
+            "LOW ROI: 1.4%",
+            "Likely bot or market maker"
+        ],
+        estimated_volume=52688260,
+        notes="30d RANK #14. P&L: +$745,552. Volume: $52.7M. 1.4% ROI - high volume, thin margin. Likely bot/market maker. Useful for flow tracking only, not alpha signals."
+    ),
+
     # ============================================================
     # INSTRUCTIONS TO GET REAL ADDRESSES:
     # ============================================================

@@ -1,7 +1,7 @@
 # Curated Whale Addresses for Tracking
 # Source: Polymarket Leaderboard + Polywhaler.com
-# Updated: January 21, 2026
-# Total: 17 Elite Whales ($1.1B+ Volume, $92M+ Profit)
+# Updated: February 19, 2026
+# Total: 25 Elite Whales + Bots
 
 # RANK #1 - Theo4 (GCR) - $22M profit, $43M volume
 0x56687bf447db6ffa42ffe2204a05edaa20f55839
@@ -53,3 +53,37 @@
 
 # RANK #25 - Jmiller
 0x16b29c50f2439faf627209b2ac0c7bbddaa8a881
+
+# ============================================================
+# NEW WHALES - Added Feb 19, 2026 (from leaderboard analysis)
+# ============================================================
+
+# HIGH PRIORITY - Hot performers with strong ROI
+
+# 30d RANK #1 - Anonymous - +$2.98M profit, $37.9M volume, 8% ROI
+0x492442eab586f242b53bda933fd5de859c8a3782
+
+# 30d RANK #2 / 7d RANK #1 - blackwall - +$2.31M (30d), +$3.97M (7d), 29% ROI
+0xac44cb78be973ec7d91b69678c4bdfa7009afbd7
+
+# 30d RANK #5 / 7d RANK #2 - KeyTransporter - +$1.79M profit, $6.3M volume, 28% ROI
+0x94f199fb7789f1aef7fff6b758d6b375100f4c7a
+
+# 30d RANK #6 - FeatherLeather - +$1.76M profit, $3.5M volume, 50% ROI (SMART MONEY FLAG)
+0xd25c72ac0928385610611c8148803dc717334d20
+
+# MEDIUM PRIORITY - Consistent performers
+
+# 30d RANK #10 - everton4life - +$880K profit, $3.8M volume, 23% ROI
+0x23796015f5159c76921dc869b7f95a7c57e2bf16
+
+# 30d RANK #8 - weflyhigh - +$1.45M profit, $11.6M volume, 12% ROI
+0x03e8a544e97eeff5753bc1e90d46e5ef22af1697
+
+# 30d RANK #9 / All-time #19 - gmpm - +$1.21M (30d), +$3.58M (all-time), $82M volume
+0x14964aefa2cd7caff7878b3820a690a03c5aa429
+
+# BOT/MARKET MAKER - Flow tracking only (high volume, low margin)
+
+# 30d RANK #14 - 0x8dxd - +$746K profit, $52.7M volume, 1.4% ROI
+0x63ce342161250d705dc0b16df89036c8e5f9ba9a
