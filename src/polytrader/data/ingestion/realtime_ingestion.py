@@ -153,7 +153,7 @@ class RealtimeIngestionService:
 
             latency_ms = (time.monotonic() - t0) * 1000
             self.monitor.record_latency("price", latency_ms)
-            logger.debug("price_updated", market_id=market_id, outcome_id=outcome_id, price=price, latency_ms=round(latency_ms, 1))
+            # Removed: price_updated debug log (too verbose, causes Railway rate limiting)
 
             # Call external callback if set
             if self._external_price_callback:

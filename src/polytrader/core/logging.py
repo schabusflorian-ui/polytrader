@@ -60,6 +60,41 @@ def add_log_level(logger: logging.Logger, method_name: str, event_dict: EventDic
 # Keys to include in one-line message for log UIs that only show message (e.g. Railway)
 _MESSAGE_CONTEXT_KEYS = ("market_id", "error", "outcome_id", "reason", "count")
 
+def filter_by_level(logger: logging.Logger, method_name: str, event_dict: EventDict) -> EventDict:
+    """Filter log events by level on Railway.
+
+    Drops DEBUG and INFO logs when on Railway to prevent rate limiting.
+    Railway has a 500 logs/sec limit. High-frequency operations (market discovery,
+    signal generation, factor calculation) easily exceed this with INFO logs.
+
+    Set RAILWAY_LOG_LEVEL=INFO or DEBUG to override for debugging.
+
+    Raises DropEvent for logs below the threshold.
+    """
+    import os
+
+    # Check if we're on Railway (cached after first check)
+    if not hasattr(filter_by_level, "_is_railway"):
+        filter_by_level._is_railway = bool(
+            os.environ.get("RAILWAY_SERVICE_NAME")
+            or os.environ.get("RAILWAY_ENVIRONMENT_NAME")
+            or os.environ.get("RAILWAY_PROJECT_NAME")
+        )
+        override = os.environ.get("RAILWAY_LOG_LEVEL", "").upper()
+        # Default to WARNING on Railway, meaning drop DEBUG and INFO
+        filter_by_level._min_level = override if override in ("DEBUG", "INFO", "WARNING") else "WARNING"
+
+    if filter_by_level._is_railway:
+        # Drop DEBUG logs unless RAILWAY_LOG_LEVEL=DEBUG
+        if method_name == "debug" and filter_by_level._min_level != "DEBUG":
+            raise structlog.DropEvent
+        # Drop INFO logs unless RAILWAY_LOG_LEVEL=DEBUG or INFO
+        if method_name == "info" and filter_by_level._min_level not in ("DEBUG", "INFO"):
+            raise structlog.DropEvent
+
+    return event_dict
+
+
 def add_message_from_event(logger: logging.Logger, method_name: str, event_dict: EventDict) -> EventDict:
     """Ensure 'message' key exists for log aggregators that display it.
 
@@ -170,6 +205,7 @@ def setup_logging(log_level: str | None = None) -> None:
 
     # Configure structlog processors
     processors: list[Processor] = [
+        filter_by_level,  # Drop DEBUG logs early on Railway (before other processors)
         structlog.contextvars.merge_contextvars,  # Merge context variables
         add_timestamp,  # Add timestamp
         add_log_level,  # Add log level

@@ -151,11 +151,7 @@ class FeatureExtractor:
         if market_data and market_data.ohlcv is not None:
             self._extract_momentum_features(features, market_data.ohlcv)
         
-        logger.debug(
-            "extracted_features",
-            market_id=market.id,
-            num_features=len([v for v in features.to_dict().values() if v is not None]),
-        )
+        # Removed: extracted_features debug log (too verbose, causes Railway rate limiting)
         
         return features
     
