@@ -162,6 +162,8 @@ def setup_logging(log_level: str | None = None) -> None:
         "hpack",
         "h2",
         "charset_normalizer",
+        "apscheduler",  # Logs every job execution
+        "sqlalchemy",   # Can be very verbose with queries
     ]
     for logger_name in noisy_loggers:
         logging.getLogger(logger_name).setLevel(logging.WARNING)
