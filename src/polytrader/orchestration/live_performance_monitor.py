@@ -212,20 +212,18 @@ class LivePerformanceMonitor:
         rolling_windows: Optional[list[int]] = None,
         alert_thresholds: Optional[AlertThresholds] = None,
         alert_callback: Optional[Callable] = None,
-        enable_ic_tracking: bool = True,
-        ic_lookback_days: int = 90,
-        ic_min_samples: int = 50,
     ):
         """Initialize live performance monitor.
-        
+
         Args:
             database: Database instance for persistence.
             rolling_windows: List of window sizes in seconds (default: [3600, 86400, 604800, 2592000]).
             alert_thresholds: Alert thresholds (uses defaults if None).
             alert_callback: Optional callback function(strategy_name, alert_type, details).
-            enable_ic_tracking: Enable IC (Information Coefficient) tracking (default: True).
-            ic_lookback_days: IC calculation lookback period in days (default: 90).
-            ic_min_samples: Minimum trades for IC calculation (default: 50).
+
+        Note:
+            IC tracking has been removed. Use ICComputationService for IC calculations,
+            which queries signals directly from the database.
         """
         self.database = database
         self.rolling_windows = rolling_windows or [
@@ -236,10 +234,7 @@ class LivePerformanceMonitor:
         ]
         self.alert_thresholds = alert_thresholds or AlertThresholds()
         self.alert_callback = alert_callback
-        self.enable_ic_tracking = enable_ic_tracking
-        self.ic_lookback_days = ic_lookback_days
-        self.ic_min_samples = ic_min_samples
-        
+
         # Strategy metrics: strategy_name -> {window_seconds -> RollingMetrics}
         self.metrics: dict[str, dict[int, RollingMetrics]] = defaultdict(
             lambda: {
@@ -253,31 +248,13 @@ class LivePerformanceMonitor:
         
         # Starting equity per strategy
         self.starting_equity: dict[str, Decimal] = {}
-        
-        # IC tracking: strategy_name -> {signals: [], outcomes: []}
-        self.ic_data: dict[str, dict[str, list]] = defaultdict(
-            lambda: {"signals": [], "outcomes": []}
-        )
-        
-        # IC calculator
-        self.ic_calculator = None
-        if enable_ic_tracking:
-            try:
-                from polytrader.analytics.ic_calculator import ICCalculator
-                self.ic_calculator = ICCalculator(
-                    min_samples=ic_min_samples,
-                    strong_ic_threshold=0.10,
-                    weak_ic_threshold=0.05,
-                )
-                logger.info("ic_tracking_enabled", lookback_days=ic_lookback_days, min_samples=ic_min_samples)
-            except Exception as e:
-                logger.warning("ic_calculator_init_failed", error=str(e), continuing_without_ic=True)
-        
+
+        # NOTE: IC tracking removed - use ICComputationService instead which queries DB directly
+
         logger.info(
             "live_monitor_initialized",
             windows=self.rolling_windows,
             alert_thresholds=alert_thresholds,
-            ic_tracking=enable_ic_tracking,
         )
     
     def on_trade_completed(
@@ -608,96 +585,12 @@ class LivePerformanceMonitor:
             del self.loss_streaks[strategy_name]
         if strategy_name in self.starting_equity:
             del self.starting_equity[strategy_name]
-        if strategy_name in self.ic_data:
-            del self.ic_data[strategy_name]
-        
+
         logger.info("strategy_metrics_reset", strategy=strategy_name)
-    
-    def on_signal_generated(
-        self,
-        strategy_name: str,
-        signal: "Signal",
-    ) -> None:
-        """Track signal generation for IC calculation.
-        
-        Args:
-            strategy_name: Name of strategy.
-            signal: Signal generated.
-        """
-        if not self.enable_ic_tracking or not self.ic_calculator:
-            return
-        
-        # Store signal for later IC calculation
-        self.ic_data[strategy_name]["signals"].append(signal)
-        
-        logger.debug(
-            "signal_tracked_for_ic",
-            strategy=strategy_name,
-            signal_strength=signal.strength,
-            total_signals=len(self.ic_data[strategy_name]["signals"]),
-        )
-    
-    def calculate_ic(
-        self,
-        strategy_name: str,
-    ) -> Optional["ICAnalysis"]:
-        """Calculate Information Coefficient for a strategy.
-        
-        Args:
-            strategy_name: Name of strategy.
-        
-        Returns:
-            ICAnalysis or None if insufficient data.
-        """
-        if not self.enable_ic_tracking or not self.ic_calculator:
-            logger.warning("ic_calculation_skipped", reason="ic_tracking_disabled")
-            return None
-        
-        # Get signals and outcomes
-        signals = self.ic_data[strategy_name]["signals"]
-        outcomes = self.ic_data[strategy_name]["outcomes"]
-        
-        if len(signals) < self.ic_min_samples:
-            logger.debug(
-                "ic_calculation_skipped",
-                strategy=strategy_name,
-                signals=len(signals),
-                min_required=self.ic_min_samples,
-            )
-            return None
-        
-        try:
-            # Calculate IC
-            ic_analysis = self.ic_calculator.calculate_ic(
-                strategy_name=strategy_name,
-                signals=signals,
-                outcomes=outcomes,
-                lookback_days=self.ic_lookback_days,
-            )
-            
-            logger.info(
-                "ic_calculated",
-                strategy=strategy_name,
-                ic=f"{ic_analysis.ic:.4f}",
-                status=ic_analysis.status,
-                pvalue=f"{ic_analysis.ic_pvalue:.4f}",
-                num_signals=ic_analysis.num_signals,
-            )
-            
-            # Persist to database if available
-            if self.database:
-                self._persist_ic_metrics(ic_analysis)
-            
-            return ic_analysis
-        
-        except Exception as e:
-            logger.error(
-                "ic_calculation_failed",
-                strategy=strategy_name,
-                error=str(e),
-            )
-            return None
-    
+
+    # NOTE: IC tracking methods (on_signal_generated, calculate_ic) removed.
+    # Use ICComputationService for IC calculations - it queries signals directly from DB.
+
     def _persist_ic_metrics(self, ic_analysis: "ICAnalysis") -> None:
         """Persist IC metrics to database.
         
@@ -776,14 +669,4 @@ class LivePerformanceMonitor:
                 error=str(e),
             )
     
-    def get_ic_metrics(self, strategy_name: str) -> Optional["ICAnalysis"]:
-        """Get latest IC metrics for a strategy.
-        
-        Args:
-            strategy_name: Name of strategy.
-        
-        Returns:
-            ICAnalysis or None.
-        """
-        # Calculate fresh IC
-        return self.calculate_ic(strategy_name)
+    # NOTE: get_ic_metrics() removed - use ICComputationService.compute_all_strategy_ic() instead

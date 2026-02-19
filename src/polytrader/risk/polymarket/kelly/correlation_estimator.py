@@ -29,7 +29,7 @@ try:
 except ImportError:
     HAS_SKLEARN = False
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models_polymarket import Market
 from polytrader.risk.polymarket.kelly.config import KellyConfig
 from polytrader.risk.polymarket.kelly.models import ActiveBet, CorrelationMatrix
@@ -459,7 +459,8 @@ class CorrelationEstimator:
                     len(prices1) < self.config.correlation_min_observations
                     or len(prices2) < self.config.correlation_min_observations
                 ):
-                    logger.debug(
+                    sampled_debug(
+                        logger,
                         "insufficient_price_data_for_correlation",
                         market1_id=market1_id,
                         market2_id=market2_id,
@@ -489,14 +490,15 @@ class CorrelationEstimator:
                     if np.isnan(corr):
                         return None
                     
-                    logger.debug(
+                    sampled_debug(
+                        logger,
                         "price_correlation_computed",
                         market1_id=market1_id,
                         market2_id=market2_id,
                         correlation=corr,
                         observations=min_len,
                     )
-                    
+
                     return corr
                 
                 return None

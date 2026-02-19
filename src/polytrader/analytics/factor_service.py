@@ -51,10 +51,12 @@ class FactorService:
         self.enable_caching = enable_caching
         self.cache_ttl = timedelta(minutes=cache_ttl_minutes)
         self.include_phase2_factors = include_phase2_factors
-        
-        # In-memory cache
+
+        # In-memory cache with max size limit to prevent memory leak
         self._cache: dict[str, tuple[MarketFactors, datetime]] = {}
-        
+        self._cache_max_size = 5000  # Max entries before cleanup
+        self._cache_cleanup_threshold = 4000  # Cleanup when exceeding max, keep this many
+
         logger.info(
             "factor_service_initialized",
             caching=enable_caching,
@@ -110,6 +112,8 @@ class FactorService:
                 if self.enable_caching:
                     cache_key = f"{market.id}:{outcome_id}"
                     self._cache[cache_key] = (factors, datetime.utcnow())
+                    # Cleanup cache if too large
+                    self._maybe_cleanup_cache()
                 
                 logger.debug(
                     "factors_calculated",
@@ -220,7 +224,40 @@ class FactorService:
         """Clear factor score cache."""
         self._cache.clear()
         logger.debug("factor_cache_cleared")
-    
+
+    def _maybe_cleanup_cache(self) -> None:
+        """Cleanup cache if it exceeds max size.
+
+        Removes expired entries first, then oldest entries if still over limit.
+        """
+        if len(self._cache) <= self._cache_max_size:
+            return
+
+        now = datetime.utcnow()
+
+        # First, remove expired entries
+        expired_keys = [
+            key for key, (_, cached_time) in self._cache.items()
+            if now - cached_time >= self.cache_ttl
+        ]
+        for key in expired_keys:
+            del self._cache[key]
+
+        # If still over threshold, remove oldest entries
+        if len(self._cache) > self._cache_cleanup_threshold:
+            # Sort by timestamp and keep only the newest entries
+            sorted_entries = sorted(
+                self._cache.items(),
+                key=lambda x: x[1][1],  # Sort by cached_time
+                reverse=True  # Newest first
+            )
+            self._cache = dict(sorted_entries[:self._cache_cleanup_threshold])
+            logger.info(
+                "factor_cache_cleaned",
+                expired_removed=len(expired_keys),
+                final_size=len(self._cache),
+            )
+
     def get_cache_stats(self) -> dict:
         """Get cache statistics.
         

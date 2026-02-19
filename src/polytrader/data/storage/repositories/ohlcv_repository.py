@@ -11,7 +11,7 @@ from typing import Optional, Iterator, Generator
 from sqlalchemy import and_, desc
 from sqlalchemy.orm import Session
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models import OHLCVBar
 from polytrader.data.storage.models import OHLCVBarModel
 
@@ -313,14 +313,15 @@ class OHLCVBarRepository:
                     (bar.timestamp, bar.close)
                 )
         
-        logger.debug(
+        sampled_debug(
+            logger,
             "prices_fetched_for_correlation",
             num_markets=len(market_ids),
             num_bars=len(bars),
             hours=hours,
             timeframe=timeframe,
         )
-        
+
         return prices_by_market
 
     def stream_prices_for_markets(

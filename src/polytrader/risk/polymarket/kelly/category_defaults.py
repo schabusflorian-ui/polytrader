@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models_polymarket import Market
 
 logger = get_logger(__name__)
@@ -112,7 +112,8 @@ class CategoryCorrelationDefaults:
             keywords1, keywords2
         )
         if max_keyword_corr is not None:
-            logger.debug(
+            sampled_debug(
+                logger,
                 "keyword_correlation_match",
                 market1_id=market1.id,
                 market2_id=market2.id,
@@ -127,7 +128,8 @@ class CategoryCorrelationDefaults:
         if cat1 and cat2:
             cat_key = tuple(sorted([cat1, cat2]))
             if cat_key in self.CATEGORY_DEFAULTS:
-                logger.debug(
+                sampled_debug(
+                    logger,
                     "category_correlation_match",
                     market1_id=market1.id,
                     market2_id=market2.id,
@@ -138,7 +140,8 @@ class CategoryCorrelationDefaults:
             
             # Same category but no explicit default
             if cat1 == cat2:
-                logger.debug(
+                sampled_debug(
+                    logger,
                     "same_category_default",
                     market1_id=market1.id,
                     market2_id=market2.id,
@@ -148,7 +151,8 @@ class CategoryCorrelationDefaults:
                 return self.SAME_CATEGORY_DEFAULT
         
         # Fallback to global default
-        logger.debug(
+        sampled_debug(
+            logger,
             "default_correlation",
             market1_id=market1.id,
             market2_id=market2.id,

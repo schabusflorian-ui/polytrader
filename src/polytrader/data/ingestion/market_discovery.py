@@ -24,10 +24,12 @@ class MarketDiscoveryService:
     """Service for discovering and syncing markets from Gamma API."""
 
     # Class-level cache shared across instances (persists across runs in same process)
+    # NOTE: Limited to 100K entries to prevent unbounded memory growth
     _market_id_cache: set[str] = set()
     _market_slug_cache: set[str] = set()
     _cache_initialized: bool = False
     _cache_lock: threading.Lock = threading.Lock()
+    _cache_max_size: int = 100000  # Max entries to prevent memory issues
 
     def __init__(self, database: Optional[Database] = None, gamma_client: Optional[GammaClient] = None) -> None:
         """Initialize market discovery service.
@@ -142,6 +144,9 @@ class MarketDiscoveryService:
             slug: Market slug to add (optional).
         """
         with MarketDiscoveryService._cache_lock:
+            # Skip if cache is at max size to prevent unbounded memory growth
+            if len(MarketDiscoveryService._market_id_cache) >= MarketDiscoveryService._cache_max_size:
+                return
             MarketDiscoveryService._market_id_cache.add(market_id)
             if slug:
                 MarketDiscoveryService._market_slug_cache.add(slug)
