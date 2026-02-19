@@ -285,3 +285,44 @@ healthcheckPath = ""
 [services.resources]
 memory = 1024  # 1GB RAM
 cpu = 0.5      # 0.5 vCPU
+
+
+# ============================================================================
+# WHALE MONITORING SERVICE - Tiered Position Monitoring & Trade Derivation
+# ============================================================================
+# Standalone async service for whale monitoring (extracted from trading loop):
+#   - Tier 1 (HOT): Every 2 min - active whales with open positions
+#   - Tier 2 (WARM): Every 5 min - recently active whales (7 days)
+#   - Tier 3 (COLD): Every 15 min - all other curated whales
+#   - Trade derivation: Every 5 min - derive trades from snapshots
+#   - Snapshot collection: Every 15 min - collect position snapshots
+#   - Leaderboard discovery: Every 6 hours - find new whales
+#   - Lifecycle check: Daily - validate/remove low-quality whales
+#
+# Configure via environment variables:
+#   WHALE_TIER1_INTERVAL: Minutes for HOT tier (default: 2)
+#   WHALE_TIER2_INTERVAL: Minutes for WARM tier (default: 5)
+#   WHALE_TIER3_INTERVAL: Minutes for COLD tier (default: 15)
+#   WHALE_ALERT_THRESHOLD_USD: Min position change for alerts (default: 10000)
+#
+# Requires:
+#   - DATABASE_URL: PostgreSQL connection string
+
+[[services]]
+name = "whale-monitoring"
+source = "."
+
+[services.build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
+startCommand = "bash deployment/railway/start-whale-monitoring.sh"
+healthcheckPath = ""
+
+[services.resources]
+memory = 1024  # 1GB RAM
+cpu = 0.5      # 0.5 vCPU
