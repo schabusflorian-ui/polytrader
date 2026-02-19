@@ -295,24 +295,40 @@ class PolygonEventSubscriber:
         self,
         wss_url: Optional[str] = None,
         min_trade_size_usd: Decimal = Decimal("500"),
-        reconnect_delay_seconds: int = 5,
+        initial_reconnect_delay: float = 1.0,
+        max_reconnect_delay: float = 64.0,
+        backoff_multiplier: float = 2.0,
+        jitter_max_ms: float = 250.0,
         max_reconnect_attempts: int = 10,
         enable_market_mapping: bool = True,
+        on_fallback: Optional[Callable[[], Any]] = None,
     ):
         """Initialize subscriber.
 
         Args:
             wss_url: Alchemy WebSocket URL. If None, uses settings.
             min_trade_size_usd: Minimum trade size to report (default: $500).
-            reconnect_delay_seconds: Delay between reconnection attempts.
+            initial_reconnect_delay: Initial delay in seconds (Alchemy default: 1.0).
+            max_reconnect_delay: Maximum delay cap in seconds (Alchemy: 32-64).
+            backoff_multiplier: Exponential multiplier (Alchemy: 2.0 for 2^n).
+            jitter_max_ms: Random jitter range in ms (Alchemy default: 250).
             max_reconnect_attempts: Max reconnection attempts before giving up.
             enable_market_mapping: Enable token_id to market_id mapping via DB.
+            on_fallback: Optional callback when max attempts reached.
+
+        Note:
+            Backoff follows Alchemy recommended formula: min((2^n + random_ms), max_backoff)
+            Source: https://www.alchemy.com/docs/reference/throughput
         """
         self._wss_url = wss_url
         self.min_trade_size_usd = min_trade_size_usd
-        self.reconnect_delay = reconnect_delay_seconds
+        self.initial_reconnect_delay = initial_reconnect_delay
+        self.max_reconnect_delay = max_reconnect_delay
+        self.backoff_multiplier = backoff_multiplier
+        self.jitter_max_ms = jitter_max_ms
         self.max_reconnect_attempts = max_reconnect_attempts
         self.enable_market_mapping = enable_market_mapping
+        self._on_fallback = on_fallback
 
         self._running = False
         self._websocket = None
@@ -346,6 +362,29 @@ class PolygonEventSubscriber:
                 logger.warning("identifier_mapper_init_failed", error=str(e))
                 self.enable_market_mapping = False
         return self._identifier_mapper
+
+    def _calculate_backoff(self, attempt: int) -> float:
+        """Calculate delay with exponential backoff and jitter.
+
+        Follows Alchemy recommended formula: min((2^n + random_ms), max_backoff)
+        Source: https://www.alchemy.com/docs/reference/throughput
+
+        Args:
+            attempt: Current reconnection attempt number (1-based).
+
+        Returns:
+            Delay in seconds with exponential backoff and jitter.
+        """
+        import random
+
+        # Calculate base delay: initial_delay * (multiplier ^ attempt)
+        base_delay = min(
+            self.initial_reconnect_delay * (self.backoff_multiplier ** attempt),
+            self.max_reconnect_delay,
+        )
+        # Add jitter: random 0-250ms (Alchemy default)
+        jitter_seconds = random.uniform(0, self.jitter_max_ms / 1000.0)
+        return base_delay + jitter_seconds
     
     @property
     def wss_url(self) -> str:
@@ -403,21 +442,31 @@ class PolygonEventSubscriber:
             except Exception as e:
                 self.errors += 1
                 self._reconnect_count += 1
-                
+
+                # Calculate exponential backoff delay
+                delay = self._calculate_backoff(self._reconnect_count)
+
                 logger.warning(
                     "websocket_disconnected",
                     error=str(e),
                     reconnect_attempt=self._reconnect_count,
+                    next_retry_seconds=round(delay, 2),
                 )
-                
+
                 if self._on_error:
                     await self._safe_callback(self._on_error, e)
-                
+
                 if self._running and self._reconnect_count < self.max_reconnect_attempts:
-                    await asyncio.sleep(self.reconnect_delay)
-        
+                    await asyncio.sleep(delay)
+
         if self._reconnect_count >= self.max_reconnect_attempts:
-            logger.error("max_reconnect_attempts_reached")
+            logger.error(
+                "max_reconnect_attempts_reached",
+                total_attempts=self._reconnect_count,
+            )
+            # Call fallback if provided (e.g., switch to polling mode)
+            if self._on_fallback:
+                await self._safe_callback(self._on_fallback)
     
     async def _run_subscription(self) -> None:
         """Run a single WebSocket subscription session."""
