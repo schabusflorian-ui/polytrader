@@ -178,37 +178,36 @@ class CorrelationEstimator:
         # Apply regime-dependent adjustments
         corr_matrix = self._apply_regime_adjustments(corr_matrix)
         
-        # NEW: Store calculated correlations in expert metrics database
+        # Store calculated correlations in expert metrics database using bulk insert
+        # (Previously used O(n²) individual INSERTs which caused ~122K writes/hour)
         if self.database:
             try:
                 from polytrader.data.storage.repositories.expert_repositories import (
                     PortfolioCorrelationRepository
                 )
-                
+
                 with self.database.session() as session:
                     corr_repo = PortfolioCorrelationRepository(session)
-                    
-                    # Store each pairwise correlation
-                    stored_count = 0
+
+                    # Build list of all correlations for bulk insert
+                    calc_timestamp = datetime.utcnow()
+                    lookback_hours = getattr(self.config, 'correlation_lookback_hours', 168)
+
+                    correlations_to_store = []
                     for i, bet1_id in enumerate(bet_ids):
                         for j, bet2_id in enumerate(bet_ids):
                             if i < j:  # Only store upper triangle
-                                try:
-                                    corr_repo.create_correlation({
-                                        'position_id_1': bet1_id,
-                                        'position_id_2': bet2_id,
-                                        'correlation': float(corr_matrix[i, j]),
-                                        'calculation_timestamp': datetime.utcnow(),
-                                        'lookback_hours': getattr(self.config, 'correlation_lookback_hours', 168),
-                                        'n_observations': 100,  # Default estimate
-                                    })
-                                    stored_count += 1
-                                except Exception as e:
-                                    logger.warning("correlation_storage_failed", 
-                                                 bet1=bet1_id[:16], 
-                                                 bet2=bet2_id[:16], 
-                                                 error=str(e))
-                    
+                                correlations_to_store.append({
+                                    'position_id_1': bet1_id,
+                                    'position_id_2': bet2_id,
+                                    'correlation': float(corr_matrix[i, j]),
+                                    'calculation_timestamp': calc_timestamp,
+                                    'lookback_hours': lookback_hours,
+                                    'n_observations': 100,  # Default estimate
+                                })
+
+                    # Single bulk insert instead of N² individual inserts
+                    stored_count = corr_repo.create_correlations_bulk(correlations_to_store)
                     session.commit()
                     logger.info("correlations_stored_to_db", pairs=stored_count)
             except Exception as e:

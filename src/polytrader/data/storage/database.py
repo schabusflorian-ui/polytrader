@@ -23,13 +23,14 @@ logger = get_logger(__name__)
 
 # Default pool sizes - tuned for Railway PostgreSQL performance
 # Railway Pro: ~50 max connections shared across ALL services
-# With 5+ services, each service can use ~10 connections (50/5 = 10)
-# Increased from 3+5=8 to 8+7=15 for better concurrency
-# Override via DB_SYNC_POOL_SIZE / DB_ASYNC_POOL_SIZE env vars if needed
+# With 11 services, each service can use ~5 connections (50/11 ≈ 4-5)
+# Pool: 8 base + 5 overflow = 13 max connections per service
+# Reduced overflow from 7→5 to lower total potential connections (143 vs 165)
+# Override via DB_SYNC_POOL_SIZE / DB_SYNC_MAX_OVERFLOW env vars if needed
 DEFAULT_SYNC_POOL_SIZE = 8
-DEFAULT_SYNC_MAX_OVERFLOW = 7
+DEFAULT_SYNC_MAX_OVERFLOW = 5
 DEFAULT_ASYNC_POOL_SIZE = 8
-DEFAULT_ASYNC_MAX_OVERFLOW = 7
+DEFAULT_ASYNC_MAX_OVERFLOW = 5
 
 # Startup retry configuration
 # Increased for Railway's variable startup times (services may start before PostgreSQL is ready)
