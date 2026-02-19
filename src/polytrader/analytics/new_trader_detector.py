@@ -780,18 +780,20 @@ class NewTraderDetector:
     async def process_profiling_queue(self) -> int:
         """
         Process pending candidates and profile them.
-        
+
         Profiles candidates that meet the threshold:
         - At least min_trades_for_profiling trades, OR
         - Total volume >= high_value_threshold
-        
+
         Returns:
             Number of profiles completed
         """
         profiles_completed = 0
         to_remove = []
-        
-        for address, candidate in self.pending_candidates.items():
+
+        # Iterate over a copy to avoid "dictionary changed size during iteration"
+        # when concurrent WebSocket events add new candidates
+        for address, candidate in list(self.pending_candidates.items()):
             # Skip already profiled
             if candidate.profiled:
                 to_remove.append(address)
@@ -905,73 +907,87 @@ class NewTraderDetector:
         candidate: NewTraderCandidate,
         positions: List[dict]
     ) -> None:
-        """Save trader profile to database."""
-        try:
-            total_volume = sum(p.get('currentValue', 0) for p in positions)
-            total_pnl = sum(p.get('cashPnl', 0) for p in positions)
-            win_rate = candidate.win_rate or 0
-            
-            # Determine tier
-            if total_volume > 100000:
-                tier = "whale"
-            elif win_rate > 0.55 and total_pnl > 0:
-                tier = "profitable"
-            elif win_rate > 0.50:
-                tier = "active"
-            else:
-                tier = "casual"
-            
-            query = text("""
-                INSERT INTO trader_profiles (
-                    trader_id,
-                    total_trades,
-                    total_volume_traded,
-                    total_pnl,
-                    win_rate,
-                    avg_position_size,
-                    trader_tier,
-                    first_seen_timestamp,
-                    api_last_updated,
-                    updated_at
-                ) VALUES (
-                    :trader_id,
-                    :total_trades,
-                    :total_volume,
-                    :total_pnl,
-                    :win_rate,
-                    :avg_position_size,
-                    :trader_tier,
-                    :first_seen,
-                    NOW(),
-                    NOW()
-                )
-                ON CONFLICT (trader_id) DO UPDATE SET
-                    total_trades = EXCLUDED.total_trades,
-                    total_volume_traded = EXCLUDED.total_volume_traded,
-                    total_pnl = EXCLUDED.total_pnl,
-                    win_rate = EXCLUDED.win_rate,
-                    avg_position_size = EXCLUDED.avg_position_size,
-                    trader_tier = EXCLUDED.trader_tier,
-                    api_last_updated = NOW(),
-                    updated_at = NOW()
-            """)
-            
-            await self.session.execute(query, {
-                "trader_id": candidate.address,
-                "total_trades": len(positions),
-                "total_volume": total_volume,
-                "total_pnl": total_pnl,
-                "win_rate": win_rate,
-                "avg_position_size": total_volume / max(len(positions), 1),
-                "trader_tier": tier,
-                "first_seen": candidate.discovered_at,
-            })
-            
-            await self.session.commit()
-            
-        except Exception as e:
-            self.logger.error("save_trader_profile_failed", error=str(e))
-            await self.session.rollback()
+        """Save trader profile to database.
+
+        Uses session-per-operation to avoid concurrency issues when
+        multiple WebSocket events are processed in parallel.
+        """
+        total_volume = sum(p.get('currentValue', 0) for p in positions)
+        total_pnl = sum(p.get('cashPnl', 0) for p in positions)
+        win_rate = candidate.win_rate or 0
+
+        # Determine tier
+        if total_volume > 100000:
+            tier = "whale"
+        elif win_rate > 0.55 and total_pnl > 0:
+            tier = "profitable"
+        elif win_rate > 0.50:
+            tier = "active"
+        else:
+            tier = "casual"
+
+        query = text("""
+            INSERT INTO trader_profiles (
+                trader_id,
+                total_trades,
+                total_volume_traded,
+                total_pnl,
+                win_rate,
+                avg_position_size,
+                trader_tier,
+                first_seen_timestamp,
+                api_last_updated,
+                updated_at
+            ) VALUES (
+                :trader_id,
+                :total_trades,
+                :total_volume,
+                :total_pnl,
+                :win_rate,
+                :avg_position_size,
+                :trader_tier,
+                :first_seen,
+                NOW(),
+                NOW()
+            )
+            ON CONFLICT (trader_id) DO UPDATE SET
+                total_trades = EXCLUDED.total_trades,
+                total_volume_traded = EXCLUDED.total_volume_traded,
+                total_pnl = EXCLUDED.total_pnl,
+                win_rate = EXCLUDED.win_rate,
+                avg_position_size = EXCLUDED.avg_position_size,
+                trader_tier = EXCLUDED.trader_tier,
+                api_last_updated = NOW(),
+                updated_at = NOW()
+        """)
+
+        params = {
+            "trader_id": candidate.address,
+            "total_trades": len(positions),
+            "total_volume": total_volume,
+            "total_pnl": total_pnl,
+            "win_rate": win_rate,
+            "avg_position_size": total_volume / max(len(positions), 1),
+            "trader_tier": tier,
+            "first_seen": candidate.discovered_at,
+        }
+
+        # Use session-per-operation if database is available (prevents concurrency issues)
+        if self._database is not None:
+            try:
+                async with self._database.async_session() as session:
+                    await session.execute(query, params)
+                    # Commit happens automatically on context exit
+            except Exception as e:
+                self.logger.error("save_trader_profile_failed", error=str(e))
+        else:
+            # Fallback to shared session (legacy mode, not safe for concurrent WebSocket)
+            try:
+                await self.session.execute(query, params)
+                await self.session.commit()
+            except Exception as e:
+                self.logger.error("save_trader_profile_failed", error=str(e))
+                await self.session.rollback()
     
     async def _add_to_whale_tracking(self, candidate: NewTraderCandidate) -> None:
         """Add a worth-tracking trader to whale curated list."""
