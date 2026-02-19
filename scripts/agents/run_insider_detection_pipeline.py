@@ -147,7 +147,8 @@ class InsiderDetectionPipeline:
         from polytrader.analytics.new_trader_detector import NewTraderDetector
 
         async with self.database.async_session() as session:
-            detector = NewTraderDetector(session)
+            # Pass database for session-per-operation writes (prevents concurrency issues)
+            detector = NewTraderDetector(session, database=self.database)
             await detector.initialize()  # Load known addresses from DB
 
             if self.mode == "realtime" and self.wss_url:

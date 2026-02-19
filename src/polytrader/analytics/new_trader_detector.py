@@ -109,19 +109,22 @@ class NewTraderDetector:
         high_value_threshold_usd: Decimal = Decimal("1000"),  # Immediate profiling for $1k+
         min_trades_for_profiling: int = 2,
         lookback_minutes: int = 5,
+        database: Optional[Any] = None,  # Database object for session-per-operation
     ):
         """
         Initialize the new trader detector.
-        
+
         Args:
-            session: Database session
+            session: Database session (for reads)
             poll_interval_seconds: Polling interval
             min_trade_size_usd: Minimum trade size to consider
             high_value_threshold_usd: Threshold for immediate profiling
             min_trades_for_profiling: Min trades before profiling
             lookback_minutes: How far back to look on each poll
+            database: Database object for creating isolated write sessions
         """
         self.session = session
+        self._database = database
         self.poll_interval = poll_interval_seconds
         self.min_trade_size = min_trade_size_usd
         self.high_value_threshold = high_value_threshold_usd
@@ -713,52 +716,66 @@ class NewTraderDetector:
         trade: DetectedTrade,
         is_first_trade: bool = False
     ) -> None:
-        """Save a trade to the wallet_trades table."""
-        try:
-            query = text("""
-                INSERT INTO wallet_trades (
-                    trader_address,
-                    market_id,
-                    outcome_id,
-                    side,
-                    size_usd,
-                    price,
-                    timestamp,
-                    is_first_trade,
-                    is_first_market_trade,
-                    source
-                ) VALUES (
-                    :trader_address,
-                    :market_id,
-                    :outcome_id,
-                    :side,
-                    :size_usd,
-                    :price,
-                    :timestamp,
-                    :is_first_trade,
-                    :is_first_market_trade,
-                    'detector'
-                )
-                ON CONFLICT DO NOTHING
-            """)
-            
-            await self.session.execute(query, {
-                "trader_address": trade.trader_address.lower(),
-                "market_id": trade.market_id,
-                "outcome_id": trade.outcome_id,
-                "side": trade.side,
-                "size_usd": float(trade.size_usd),
-                "price": trade.price,
-                "timestamp": trade.timestamp,
-                "is_first_trade": is_first_trade,
-                "is_first_market_trade": is_first_trade,  # Simplified
-            })
-            
-            await self.session.commit()
-            
-        except Exception as e:
-            self.logger.debug("save_wallet_trade_failed", error=str(e))
-            await self.session.rollback()
+        """Save a trade to the wallet_trades table.
+
+        Uses session-per-operation to avoid concurrency issues when
+        multiple WebSocket events are processed in parallel.
+        """
+        query = text("""
+            INSERT INTO wallet_trades (
+                trader_address,
+                market_id,
+                outcome_id,
+                side,
+                size_usd,
+                price,
+                timestamp,
+                is_first_trade,
+                is_first_market_trade,
+                source
+            ) VALUES (
+                :trader_address,
+                :market_id,
+                :outcome_id,
+                :side,
+                :size_usd,
+                :price,
+                :timestamp,
+                :is_first_trade,
+                :is_first_market_trade,
+                'detector'
+            )
+            ON CONFLICT DO NOTHING
+        """)
+
+        params = {
+            "trader_address": trade.trader_address.lower(),
+            "market_id": trade.market_id,
+            "outcome_id": trade.outcome_id,
+            "side": trade.side,
+            "size_usd": float(trade.size_usd),
+            "price": trade.price,
+            "timestamp": trade.timestamp,
+            "is_first_trade": is_first_trade,
+            "is_first_market_trade": is_first_trade,  # Simplified
+        }
+
+        # Use session-per-operation if database is available (prevents concurrency issues)
+        if self._database is not None:
+            try:
+                async with self._database.async_session() as session:
+                    await session.execute(query, params)
+                    # Commit happens automatically on context exit
+            except Exception as e:
+                self.logger.debug("save_wallet_trade_failed", error=str(e))
+        else:
+            # Fallback to shared session (legacy mode, not safe for concurrent WebSocket)
+            try:
+                await self.session.execute(query, params)
+                await self.session.commit()
+            except Exception as e:
+                self.logger.debug("save_wallet_trade_failed", error=str(e))
+                await self.session.rollback()
     
     async def process_profiling_queue(self) -> int:
         """
@@ -1000,7 +1017,11 @@ class NewTraderDetector:
         if self._alerter is None:
             try:
                 from polytrader.analytics.fresh_wallet_alerter import FreshWalletAlerter
-                self._alerter = FreshWalletAlerter(self.session, broadcast_alerts=True)
+                self._alerter = FreshWalletAlerter(
+                    self.session,
+                    broadcast_alerts=True,
+                    database=self._database,  # Pass database for session-per-operation
+                )
             except Exception as e:
                 self.logger.debug("alerter_init_failed", error=str(e))
         return self._alerter

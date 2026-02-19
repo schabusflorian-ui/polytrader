@@ -23,7 +23,10 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from polytrader.data.storage.database import Database
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -100,24 +103,27 @@ class FreshWalletAlerter:
         self,
         session: AsyncSession,
         broadcast_alerts: bool = True,
+        database: Any = None,  # Database object for session-per-operation
     ):
         """
         Initialize the alerter.
-        
+
         Args:
-            session: Database session
+            session: Database session (for reads)
             broadcast_alerts: If True, broadcast alerts via WebSocket
+            database: Database object for creating isolated write sessions
         """
         self.session = session
         self.broadcast_alerts = broadcast_alerts
-        
+        self._database = database
+
         # Stats
         self.stats = {
             "traders_evaluated": 0,
             "alerts_generated": 0,
             "high_priority_alerts": 0,
         }
-        
+
         self.logger = logger
     
     async def evaluate_new_trader(
@@ -374,71 +380,85 @@ class FreshWalletAlerter:
             return None
     
     async def _save_alert(self, alert: FreshWalletAlert) -> None:
-        """Save alert to database."""
-        try:
-            query = text("""
-                INSERT INTO fresh_wallet_alerts (
-                    trader_address,
-                    market_id,
-                    outcome_id,
-                    alert_type,
-                    trade_size_usd,
-                    trade_price,
-                    wallet_age_hours,
-                    market_question,
-                    market_category,
-                    market_volume_24h,
-                    position_pct_of_liquidity,
-                    suspicion_score,
-                    confidence,
-                    contributing_factors,
-                    trade_timestamp,
-                    created_at
-                ) VALUES (
-                    :trader_address,
-                    :market_id,
-                    :outcome_id,
-                    :alert_type,
-                    :trade_size_usd,
-                    :trade_price,
-                    :wallet_age_hours,
-                    :market_question,
-                    :market_category,
-                    :market_volume_24h,
-                    :position_pct_of_liquidity,
-                    :suspicion_score,
-                    :confidence,
-                    CAST(:contributing_factors AS jsonb),
-                    :trade_timestamp,
-                    :created_at
-                )
-            """)
-            
-            import json
-            await self.session.execute(query, {
-                "trader_address": alert.trader_address,
-                "market_id": alert.market_id,
-                "outcome_id": alert.outcome_id,
-                "alert_type": alert.alert_type,
-                "trade_size_usd": float(alert.trade_size_usd),
-                "trade_price": alert.trade_price,
-                "wallet_age_hours": alert.wallet_age_hours,
-                "market_question": alert.market_question,
-                "market_category": alert.market_category,
-                "market_volume_24h": float(alert.market_volume_24h) if alert.market_volume_24h else None,
-                "position_pct_of_liquidity": alert.position_pct_of_liquidity,
-                "suspicion_score": alert.suspicion_score,
-                "confidence": alert.confidence,
-                "contributing_factors": json.dumps(alert.contributing_factors),
-                "trade_timestamp": alert.trade_timestamp,
-                "created_at": alert.created_at,
-            })
-            
-            await self.session.commit()
-            
-        except Exception as e:
-            self.logger.error("save_alert_failed", error=str(e))
-            await self.session.rollback()
+        """Save alert to database.
+
+        Uses session-per-operation to avoid concurrency issues when
+        multiple WebSocket events are processed in parallel.
+        """
+        query = text("""
+            INSERT INTO fresh_wallet_alerts (
+                trader_address,
+                market_id,
+                outcome_id,
+                alert_type,
+                trade_size_usd,
+                trade_price,
+                wallet_age_hours,
+                market_question,
+                market_category,
+                market_volume_24h,
+                position_pct_of_liquidity,
+                suspicion_score,
+                confidence,
+                contributing_factors,
+                trade_timestamp,
+                created_at
+            ) VALUES (
+                :trader_address,
+                :market_id,
+                :outcome_id,
+                :alert_type,
+                :trade_size_usd,
+                :trade_price,
+                :wallet_age_hours,
+                :market_question,
+                :market_category,
+                :market_volume_24h,
+                :position_pct_of_liquidity,
+                :suspicion_score,
+                :confidence,
+                CAST(:contributing_factors AS jsonb),
+                :trade_timestamp,
+                :created_at
+            )
+        """)
+
+        import json
+        params = {
+            "trader_address": alert.trader_address,
+            "market_id": alert.market_id,
+            "outcome_id": alert.outcome_id,
+            "alert_type": alert.alert_type,
+            "trade_size_usd": float(alert.trade_size_usd),
+            "trade_price": alert.trade_price,
+            "wallet_age_hours": alert.wallet_age_hours,
+            "market_question": alert.market_question,
+            "market_category": alert.market_category,
+            "market_volume_24h": float(alert.market_volume_24h) if alert.market_volume_24h else None,
+            "position_pct_of_liquidity": alert.position_pct_of_liquidity,
+            "suspicion_score": alert.suspicion_score,
+            "confidence": alert.confidence,
+            "contributing_factors": json.dumps(alert.contributing_factors),
+            "trade_timestamp": alert.trade_timestamp,
+            "created_at": alert.created_at,
+        }
+
+        # Use session-per-operation if database is available (prevents concurrency issues)
+        if self._database is not None:
+            try:
+                async with self._database.async_session() as session:
+                    await session.execute(query, params)
+                    # Commit happens automatically on context exit
+            except Exception as e:
+                self.logger.error("save_alert_failed", error=str(e))
+        else:
+            # Fallback to shared session (legacy mode, not safe for concurrent WebSocket)
+            try:
+                await self.session.execute(query, params)
+                await self.session.commit()
+            except Exception as e:
+                self.logger.error("save_alert_failed", error=str(e))
+                await self.session.rollback()
     
     async def _broadcast_alert(self, alert: FreshWalletAlert) -> None:
         """Broadcast alert via WebSocket."""
