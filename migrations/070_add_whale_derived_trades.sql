@@ -1,4 +1,4 @@
--- Migration: 050_add_whale_derived_trades.sql
+-- Migration: 070_add_whale_derived_trades.sql
 -- Purpose: Store derived trade history from position snapshots
 -- Date: 2026-02-19
 --

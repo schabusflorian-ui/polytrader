@@ -1,4 +1,4 @@
--- Migration: 051_add_whale_activity_tiers.sql
+-- Migration: 069_add_whale_activity_tiers.sql
 -- Purpose: Track whale activity levels for tiered monitoring
 -- Date: 2026-02-19
 --
