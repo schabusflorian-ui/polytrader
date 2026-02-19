@@ -55,7 +55,7 @@ builder = "dockerfile"
 dockerfilePath = "Dockerfile"
 
 [services.deploy]
-numReplicas = 1
+numReplicas = 0  # Off by default - scale up via Railway dashboard when needed
 restartPolicyType = "NEVER"  # Research should complete, not restart
 startCommand = "python scripts/research/run_research_railway.py"
 
