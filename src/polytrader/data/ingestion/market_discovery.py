@@ -6,8 +6,10 @@ Discovers and syncs markets from Gamma API to database.
 
 from __future__ import annotations
 
+import json
+import threading
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import text
 
@@ -21,6 +23,12 @@ logger = get_logger(__name__)
 class MarketDiscoveryService:
     """Service for discovering and syncing markets from Gamma API."""
 
+    # Class-level cache shared across instances (persists across runs in same process)
+    _market_id_cache: set[str] = set()
+    _market_slug_cache: set[str] = set()
+    _cache_initialized: bool = False
+    _cache_lock: threading.Lock = threading.Lock()
+
     def __init__(self, database: Optional[Database] = None, gamma_client: Optional[GammaClient] = None) -> None:
         """Initialize market discovery service.
 
@@ -30,6 +38,171 @@ class MarketDiscoveryService:
         """
         self.database = database or get_database()
         self.gamma_client = gamma_client or GammaClient()
+
+    def _load_market_cache_keyset(self, status: str) -> tuple[set[str], set[str]]:
+        """Load existing market IDs using efficient keyset pagination.
+
+        Uses cursor-based pagination (WHERE id > last_id) instead of OFFSET
+        for O(n) performance instead of O(n²).
+
+        Args:
+            status: Market status filter.
+
+        Returns:
+            Tuple of (market_ids set, market_slugs set).
+        """
+        market_ids: set[str] = set()
+        market_slugs: set[str] = set()
+
+        with self.database.session() as session:
+            batch_size = 5000
+            last_id = ""
+            total_fetched = 0
+            batch_count = 0
+
+            logger.info("keyset_pagination_starting", batch_size=batch_size, status=status)
+
+            while True:
+                # Keyset pagination: much faster than OFFSET
+                result = session.execute(
+                    text("""
+                        SELECT id, slug FROM markets
+                        WHERE status = :status AND id > :last_id
+                        ORDER BY id
+                        LIMIT :limit
+                    """),
+                    {"status": status, "limit": batch_size, "last_id": last_id}
+                )
+
+                rows = result.fetchall()
+                if not rows:
+                    break
+
+                for row in rows:
+                    market_ids.add(row[0])
+                    if row[1]:  # slug might be None
+                        market_slugs.add(row[1])
+
+                last_id = rows[-1][0]  # Use last ID as cursor for next batch
+                total_fetched += len(rows)
+                batch_count += 1
+
+                logger.debug(
+                    "keyset_pagination_batch",
+                    batch=batch_count,
+                    rows=len(rows),
+                    total=total_fetched,
+                    last_id=last_id[:20] if last_id else None,
+                )
+
+                if len(rows) < batch_size:
+                    break  # Last batch
+
+            logger.info(
+                "keyset_pagination_complete",
+                total_markets=len(market_ids),
+                batches=batch_count,
+            )
+
+        return market_ids, market_slugs
+
+    def _get_cached_market_ids(self, status: str) -> tuple[set[str], set[str]]:
+        """Get existing market IDs from cache, initializing if needed.
+
+        Thread-safe cache access with lazy initialization.
+
+        Args:
+            status: Market status filter.
+
+        Returns:
+            Tuple of (market_ids set, market_slugs set).
+        """
+        with MarketDiscoveryService._cache_lock:
+            if not MarketDiscoveryService._cache_initialized:
+                logger.info("market_cache_cold_start", status=status)
+                ids, slugs = self._load_market_cache_keyset(status)
+                MarketDiscoveryService._market_id_cache = ids
+                MarketDiscoveryService._market_slug_cache = slugs
+                MarketDiscoveryService._cache_initialized = True
+                logger.info(
+                    "market_cache_initialized",
+                    market_count=len(ids),
+                    slug_count=len(slugs),
+                )
+            return (
+                MarketDiscoveryService._market_id_cache.copy(),
+                MarketDiscoveryService._market_slug_cache.copy(),
+            )
+
+    def _add_to_cache(self, market_id: str, slug: Optional[str] = None) -> None:
+        """Add a market to the cache after successful insert.
+
+        Args:
+            market_id: Market ID to add.
+            slug: Market slug to add (optional).
+        """
+        with MarketDiscoveryService._cache_lock:
+            MarketDiscoveryService._market_id_cache.add(market_id)
+            if slug:
+                MarketDiscoveryService._market_slug_cache.add(slug)
+
+    def _extract_outcomes_from_market_data(self, market_data: dict[str, Any]) -> list[dict[str, Any]]:
+        """Extract outcomes from market API response (already embedded).
+
+        The Gamma API returns outcomes embedded in market data, so we don't
+        need to make separate API calls for each market.
+
+        Args:
+            market_data: Market data from API response.
+
+        Returns:
+            List of outcome dictionaries.
+        """
+        outcomes_raw = market_data.get("outcomes", [])
+        clob_token_ids_raw = market_data.get("clobTokenIds", [])
+        outcome_prices_raw = market_data.get("outcomePrices", [])
+
+        # Parse JSON strings if needed (API sometimes returns strings)
+        if isinstance(outcomes_raw, str):
+            try:
+                outcomes = json.loads(outcomes_raw)
+            except json.JSONDecodeError:
+                logger.debug("failed_to_parse_outcomes_json", market_id=market_data.get("id"))
+                outcomes = []
+        elif isinstance(outcomes_raw, list):
+            outcomes = outcomes_raw
+        else:
+            outcomes = []
+
+        if isinstance(clob_token_ids_raw, str):
+            try:
+                clob_token_ids = json.loads(clob_token_ids_raw)
+            except json.JSONDecodeError:
+                clob_token_ids = []
+        elif isinstance(clob_token_ids_raw, list):
+            clob_token_ids = clob_token_ids_raw
+        else:
+            clob_token_ids = []
+
+        if isinstance(outcome_prices_raw, str):
+            try:
+                outcome_prices = json.loads(outcome_prices_raw)
+            except json.JSONDecodeError:
+                outcome_prices = []
+        elif isinstance(outcome_prices_raw, list):
+            outcome_prices = outcome_prices_raw
+        else:
+            outcome_prices = []
+
+        # Build outcome dicts
+        result = []
+        for i, outcome_name in enumerate(outcomes):
+            result.append({
+                "name": outcome_name,
+                "clobTokenId": clob_token_ids[i] if i < len(clob_token_ids) else None,
+                "price": outcome_prices[i] if i < len(outcome_prices) else None,
+            })
+        return result
 
     def _identify_date_range_gaps(self, status: str) -> list[tuple[datetime, datetime]]:
         """Identify date ranges with low market coverage or high missing condition_id percentage.
@@ -245,48 +418,13 @@ class MarketDiscoveryService:
                 )
             logger.info("discovery_step_2_complete", step="get_markets_missing_condition_id")
 
-            # Optimize incremental check: use paginated query to avoid timeout
+            # STEP 3: Get existing market IDs from cache (fast path)
+            # Uses in-memory cache with keyset pagination for initialization
             logger.info("discovery_step_3_starting", step="query_existing_markets")
             existing_market_ids: set[str] = set()
             existing_market_slugs: set[str] = set()
             if incremental:
-                with self.database.session() as session:
-                    from sqlalchemy import text
-
-                    # Paginate query to avoid loading entire result set at once
-                    batch_size = 5000
-                    batch_offset = 0
-                    total_fetched = 0
-
-                    logger.info("paginated_query_starting", batch_size=batch_size)
-
-                    while True:
-                        # Fetch one batch with LIMIT/OFFSET
-                        result = session.execute(
-                            text("SELECT id, slug FROM markets WHERE status = :status LIMIT :limit OFFSET :offset"),
-                            {"status": status, "limit": batch_size, "offset": batch_offset}
-                        )
-
-                        batch_rows = result.fetchall()
-                        if not batch_rows:
-                            break  # No more rows
-
-                        # Add to sets
-                        for row in batch_rows:
-                            existing_market_ids.add(row[0])
-                            if row[1]:  # slug might be None
-                                existing_market_slugs.add(row[1])
-
-                        total_fetched += len(batch_rows)
-                        batch_offset += batch_size
-
-                        logger.debug("paginated_query_batch", batch=batch_offset//batch_size, rows=len(batch_rows), total=total_fetched)
-
-                        # If we got fewer rows than batch_size, we're done
-                        if len(batch_rows) < batch_size:
-                            break
-
-                    logger.info("paginated_query_complete", total_markets=len(existing_market_ids), batches=(batch_offset//batch_size))
+                existing_market_ids, existing_market_slugs = self._get_cached_market_ids(status)
 
             logger.info("discovery_step_3_complete", step="query_existing_markets", count=len(existing_market_ids))
 
@@ -380,9 +518,10 @@ class MarketDiscoveryService:
                                     batch_skipped += 1
                                     continue
 
-                                # Fetch and sync outcomes (only for newly synced markets)
+                                # Extract and sync outcomes from the bulk API response
+                                # (No separate API call needed - outcomes are embedded in market data)
                                 try:
-                                    outcomes_data = self.gamma_client.get_market_outcomes(market.id)
+                                    outcomes_data = self._extract_outcomes_from_market_data(market_data)
 
                                     for outcome_data in outcomes_data:
                                         try:
@@ -393,11 +532,11 @@ class MarketDiscoveryService:
                                             logger.warning(
                                                 "outcome_create_failed",
                                                 market_id=market.id,
-                                                outcome_data=outcome_data.get("id", "unknown"),
+                                                outcome_data=outcome_data.get("name", "unknown"),
                                                 error=str(outcome_create_error),
                                             )
                                             continue
-                                    
+
                                     # Commit outcomes after all are created
                                     session.commit()
                                 except Exception as outcome_error:
@@ -419,10 +558,11 @@ class MarketDiscoveryService:
                                         )
 
                                 batch_synced += 1
-                                
-                                # Add to existing set to avoid re-processing in same run
+
+                                # Add to cache and local set to avoid re-processing
                                 if incremental:
                                     existing_market_ids.add(market_id)
+                                    self._add_to_cache(market_id, market_data.get("slug"))
                                 
                                 logger.debug("market_synced", market_id=market.id, question=market.question)
 

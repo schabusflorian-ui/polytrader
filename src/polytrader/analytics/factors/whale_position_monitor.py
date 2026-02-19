@@ -652,8 +652,25 @@ class WhalePositionMonitor:
                         market_activity[market_id]["value"] += value
 
                 # Insert/update trader_market_activity records
+                # First, check which markets exist in our DB to prevent FK violations
+                market_ids_to_check = list(market_activity.keys())
+                existing_market_ids = set()
+                if market_ids_to_check:
+                    existing_markets_query = text(
+                        "SELECT id FROM markets WHERE id = ANY(:market_ids)"
+                    )
+                    existing_result = await self.session.execute(
+                        existing_markets_query,
+                        {"market_ids": market_ids_to_check}
+                    )
+                    existing_market_ids = {row[0] for row in existing_result.fetchall()}
+
                 # Use actual table schema columns: total_trades, last_trade_timestamp
                 for market_id, activity in market_activity.items():
+                    if market_id not in existing_market_ids:
+                        # Skip markets not in our DB - prevents FK constraint violations
+                        continue
+
                     activity_query = text("""
                         INSERT INTO trader_market_activity
                         (trader_id, market_id, total_trades, total_volume,
@@ -680,6 +697,8 @@ class WhalePositionMonitor:
                 await self.session.commit()
             except Exception as activity_err:
                 # trader_market_activity update is best-effort, don't fail the snapshot
+                # Rollback to reset transaction state and prevent cascading savepoint errors
+                await self.session.rollback()
                 self.logger.debug(
                     "trader_market_activity_update_skipped",
                     address=snapshot.whale_address[:10],
