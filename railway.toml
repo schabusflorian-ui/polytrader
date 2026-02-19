@@ -247,7 +247,7 @@ numReplicas = 1
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 5
 # Mode auto-detected from config: websocket if ALCHEMY_API_KEY set, else polling
-startCommand = "python deployment/railway/run-migrations.py && python scripts/agents/run_insider_detection_pipeline.py"
+startCommand = "bash deployment/railway/start-insider-detection.sh"
 healthcheckPath = ""
 
 [services.resources]
