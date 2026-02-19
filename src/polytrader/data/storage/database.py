@@ -42,6 +42,18 @@ STARTUP_JITTER_MAX_SECONDS = 10.0
 _database: Database | None = None
 
 
+def _is_railway() -> bool:
+    """Check if running on Railway platform.
+
+    Railway auto-sets these env vars - no manual config needed.
+    """
+    return bool(
+        os.environ.get("RAILWAY_SERVICE_NAME")
+        or os.environ.get("RAILWAY_ENVIRONMENT_NAME")
+        or os.environ.get("RAILWAY_PROJECT_NAME")
+    )
+
+
 class Database:
     """Database connection manager."""
 
@@ -320,7 +332,7 @@ def get_database(verify: bool = True, retry: bool = True, jitter: bool = True) -
         last_error = None
 
         # Add random jitter to stagger service startups
-        if jitter and os.environ.get("RAILWAY_ENVIRONMENT"):
+        if jitter and _is_railway():
             jitter_delay = random.uniform(0, STARTUP_JITTER_MAX_SECONDS)
             logger.info("database_startup_jitter", delay_seconds=jitter_delay)
             time.sleep(jitter_delay)
@@ -334,8 +346,7 @@ def get_database(verify: bool = True, retry: bool = True, jitter: bool = True) -
                 )
                 # IMPORTANT: Never echo SQL on Railway - log rate limits (500/sec) get exceeded
                 # Only echo in local development AND when not on Railway
-                is_railway = bool(os.environ.get("RAILWAY_ENVIRONMENT"))
-                enable_echo = settings.is_development() and not is_railway
+                enable_echo = settings.is_development() and not _is_railway()
                 db = Database(settings.database_url, echo=enable_echo)
 
                 if verify:
@@ -368,7 +379,7 @@ def get_database(verify: bool = True, retry: bool = True, jitter: bool = True) -
                         max_attempts=MAX_CONNECTION_RETRIES,
                         error=str(e),
                         database_host=db_host,
-                        railway_env=os.environ.get("RAILWAY_ENVIRONMENT", "not_set"),
+                        is_railway=_is_railway(),
                     )
                     raise
 

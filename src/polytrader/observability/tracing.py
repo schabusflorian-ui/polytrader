@@ -43,7 +43,12 @@ def _is_tracing_enabled() -> bool:
 
     # localhost endpoints won't work on Railway
     if "localhost" in endpoint or "127.0.0.1" in endpoint:
-        is_railway = bool(os.getenv("RAILWAY_ENVIRONMENT"))
+        # Railway auto-sets these env vars - no manual config needed
+        is_railway = bool(
+            os.getenv("RAILWAY_SERVICE_NAME")
+            or os.getenv("RAILWAY_ENVIRONMENT_NAME")
+            or os.getenv("RAILWAY_PROJECT_NAME")
+        )
         if is_railway:
             return False
 

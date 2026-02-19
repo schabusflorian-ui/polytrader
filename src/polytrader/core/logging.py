@@ -115,7 +115,16 @@ def setup_logging(log_level: str | None = None) -> None:
     # When rate limited, Railway drops logs which loses critical error visibility.
     # Use WARNING as baseline - important events still logged, routine operations silent.
     # Set RAILWAY_LOG_LEVEL=INFO to override for debugging (but expect rate limiting).
-    is_railway = bool(os.environ.get("RAILWAY_ENVIRONMENT"))
+    #
+    # Detection: Railway automatically sets these env vars (no manual config needed):
+    #   - RAILWAY_SERVICE_NAME: e.g., "paper-trading", "insider-detection"
+    #   - RAILWAY_ENVIRONMENT_NAME: e.g., "production"
+    #   - RAILWAY_PROJECT_NAME: project name
+    is_railway = bool(
+        os.environ.get("RAILWAY_SERVICE_NAME")
+        or os.environ.get("RAILWAY_ENVIRONMENT_NAME")
+        or os.environ.get("RAILWAY_PROJECT_NAME")
+    )
     railway_override = os.environ.get("RAILWAY_LOG_LEVEL")
     if is_railway:
         if railway_override:
