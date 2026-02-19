@@ -81,9 +81,9 @@ class FreshWalletAlerter:
         Very fresh wallet: < 24 hours
     """
     
-    # Thresholds
-    LARGE_TRADE_USD = Decimal("5000")
-    VERY_LARGE_TRADE_USD = Decimal("25000")
+    # Thresholds - lowered to match market reality (few trades >$1k)
+    LARGE_TRADE_USD = Decimal("500")  # Was $5000, lowered to catch fresh wallets
+    VERY_LARGE_TRADE_USD = Decimal("2500")  # Was $25000, lowered for high-conviction detection
     FRESH_WALLET_HOURS = 168  # 7 days
     VERY_FRESH_WALLET_HOURS = 24
     
