@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# FIRST LINE: Absolute earliest possible output
+print(">>>INSIDER SCRIPT LOADED<<<", flush=True)
+
 """
 Run the complete Insider Detection Pipeline.
 
