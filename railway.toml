@@ -246,8 +246,8 @@ dockerfilePath = "Dockerfile"
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 5
-# Mode auto-detected from config: websocket if ALCHEMY_API_KEY set, else polling
-startCommand = "bash deployment/railway/start-insider-detection.sh"
+# Single Python entry point - avoids command chaining issues
+startCommand = "python deployment/railway/run-insider-detection.py"
 healthcheckPath = ""
 
 [services.resources]
