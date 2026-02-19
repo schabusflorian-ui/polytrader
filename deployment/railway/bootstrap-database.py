@@ -11,9 +11,14 @@ Usage:
 
 import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / 'src'))
+
+# Advisory lock ID for bootstrap (arbitrary but unique to this operation)
+# Using a fixed ID ensures all services compete for the same lock
+BOOTSTRAP_LOCK_ID = 8675309  # Unique ID for polytrader bootstrap lock
 
 
 
@@ -660,12 +665,67 @@ ON CONFLICT (filename) DO UPDATE SET applied_at = NOW();
 """
 
 
+def _acquire_bootstrap_lock(conn, timeout_seconds: int = 120) -> bool:
+    """Acquire advisory lock for bootstrap, waiting up to timeout_seconds.
+
+    Uses PostgreSQL advisory locks to ensure only one service runs bootstrap
+    at a time. Other services will wait and retry until the lock is available.
+
+    Args:
+        conn: SQLAlchemy connection
+        timeout_seconds: Max time to wait for lock
+
+    Returns:
+        True if lock acquired, False if timed out
+    """
+    from sqlalchemy import text
+
+    start_time = time.time()
+    attempt = 0
+
+    while time.time() - start_time < timeout_seconds:
+        attempt += 1
+        try:
+            # pg_try_advisory_lock returns true if lock acquired, false if held by another session
+            result = conn.execute(text(
+                f"SELECT pg_try_advisory_lock({BOOTSTRAP_LOCK_ID})"
+            ))
+            locked = result.scalar()
+
+            if locked:
+                print(f"  Advisory lock acquired (attempt {attempt})")
+                return True
+            else:
+                wait_time = min(5, 1 + attempt * 0.5)  # Exponential backoff, max 5s
+                print(f"  Lock held by another service, waiting {wait_time:.1f}s (attempt {attempt})...")
+                time.sleep(wait_time)
+        except Exception as e:
+            print(f"  Lock acquisition error: {e}")
+            time.sleep(2)
+
+    print(f"  TIMEOUT: Could not acquire lock after {timeout_seconds}s")
+    return False
+
+
+def _release_bootstrap_lock(conn):
+    """Release the advisory lock."""
+    from sqlalchemy import text
+
+    try:
+        conn.execute(text(f"SELECT pg_advisory_unlock({BOOTSTRAP_LOCK_ID})"))
+        print("  Advisory lock released")
+    except Exception as e:
+        print(f"  Warning: Could not release lock: {e}")
+
+
 def _run_schema_repair(engine):
     """Run idempotent schema repair statements.
 
     Adds missing columns that the ORM expects but the DB may lack.
     Safe to call on every startup — all statements use IF NOT EXISTS.
     SCHEMA_REPAIR_SQL is a plain Python list of SQL strings (no parsing needed).
+
+    Uses advisory lock to prevent multiple services from running simultaneously.
     """
     from sqlalchemy import text
     import re
@@ -678,88 +738,98 @@ def _run_schema_repair(engine):
     LARGE_TABLES = {'ohlcv_bars', 'orderbook_snapshots', 'trades', 'market_flow_metrics'}
 
     with engine.connect() as conn:
-        for stmt in SCHEMA_REPAIR_SQL:
-            stmt = stmt.strip()
-            if not stmt:
-                continue
+        # Acquire distributed lock to prevent concurrent schema repair
+        print("  Acquiring bootstrap lock...")
+        if not _acquire_bootstrap_lock(conn):
+            print("  SKIPPED: Another service is running bootstrap. This is normal during deployment.")
+            return
 
-            # Parse ALTER TABLE statements to check column existence first (fast check)
-            alter_match = re.match(
-                r'ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)',
-                stmt,
-                re.IGNORECASE
-            )
-            if alter_match:
-                table_name = alter_match.group(1)
-                column_name = alter_match.group(2)
+        try:
+            for stmt in SCHEMA_REPAIR_SQL:
+                stmt = stmt.strip()
+                if not stmt:
+                    continue
 
-                # Check if column already exists (fast information_schema query)
-                try:
-                    conn.execute(text("SET statement_timeout = '5s'"))
-                    result = conn.execute(text("""
-                        SELECT 1 FROM information_schema.columns
-                        WHERE table_name = :table AND column_name = :column
-                    """), {"table": table_name, "column": column_name})
-                    conn.commit()
+                # Parse ALTER TABLE statements to check column existence first (fast check)
+                alter_match = re.match(
+                    r'ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)',
+                    stmt,
+                    re.IGNORECASE
+                )
+                if alter_match:
+                    table_name = alter_match.group(1)
+                    column_name = alter_match.group(2)
 
-                    if result.fetchone():
-                        skipped += 1
-                        print(f"  SKIP (exists): {table_name}.{column_name}")
-                        continue
-                except Exception as e:
-                    conn.rollback()
-                    print(f"  Warning: Could not check column existence: {e}")
-
-                # Use longer timeout for large tables
-                if table_name.lower() in LARGE_TABLES:
+                    # Check if column already exists (fast information_schema query)
                     try:
-                        conn.execute(text("SET statement_timeout = '120s'"))
+                        conn.execute(text("SET statement_timeout = '5s'"))
+                        result = conn.execute(text("""
+                            SELECT 1 FROM information_schema.columns
+                            WHERE table_name = :table AND column_name = :column
+                        """), {"table": table_name, "column": column_name})
                         conn.commit()
-                        print(f"  Set 120s timeout for large table: {table_name}")
+
+                        if result.fetchone():
+                            skipped += 1
+                            print(f"  SKIP (exists): {table_name}.{column_name}")
+                            continue
                     except Exception as e:
                         conn.rollback()
-                        print(f"  Warning: Could not set timeout: {e}")
+                        print(f"  Warning: Could not check column existence: {e}")
+
+                    # Use longer timeout for large tables
+                    if table_name.lower() in LARGE_TABLES:
+                        try:
+                            conn.execute(text("SET statement_timeout = '120s'"))
+                            conn.commit()
+                            print(f"  Set 120s timeout for large table: {table_name}")
+                        except Exception as e:
+                            conn.rollback()
+                            print(f"  Warning: Could not set timeout: {e}")
+                    else:
+                        try:
+                            conn.execute(text("SET statement_timeout = '10s'"))
+                            conn.commit()
+                        except Exception:
+                            conn.rollback()
                 else:
+                    # Non-ALTER statements (like CREATE INDEX) get longer timeout
                     try:
-                        conn.execute(text("SET statement_timeout = '10s'"))
+                        conn.execute(text("SET statement_timeout = '300s'"))
                         conn.commit()
                     except Exception:
                         conn.rollback()
-            else:
-                # Non-ALTER statements get 10s timeout
+
                 try:
-                    conn.execute(text("SET statement_timeout = '10s'"))
+                    conn.execute(text(stmt))
                     conn.commit()
-                except Exception:
-                    conn.rollback()
-
-            try:
-                conn.execute(text(stmt))
-                conn.commit()
-                repaired += 1
-                print(f"  OK: {stmt[:70]}")
-            except Exception as e:
-                conn.rollback()
-                error_msg = str(e).lower()
-                if 'already exists' in error_msg or 'duplicate' in error_msg:
                     repaired += 1
-                    print(f"  OK (exists): {stmt[:70]}")
-                elif 'timeout' in error_msg or 'lock' in error_msg:
-                    # CRITICAL: Don't skip on timeout - fail the entire bootstrap
-                    # Skipping could result in missing tables/indexes and silent corruption
-                    print(f"  FATAL TIMEOUT/LOCK: {stmt[:100]}")
-                    print(f"  Error: {e}")
-                    print("  Bootstrap CANNOT skip statements - this would cause silent schema corruption")
-                    raise RuntimeError(
-                        f"Bootstrap failed due to timeout/lock on: {stmt[:100]}. "
-                        "This likely indicates database contention. "
-                        "Retry bootstrap when database is less busy or increase statement_timeout."
-                    ) from e
-                else:
-                    errors += 1
-                    print(f"  FAIL: {stmt[:70]} — {e}")
+                    print(f"  OK: {stmt[:70]}")
+                except Exception as e:
+                    conn.rollback()
+                    error_msg = str(e).lower()
+                    if 'already exists' in error_msg or 'duplicate' in error_msg:
+                        repaired += 1
+                        print(f"  OK (exists): {stmt[:70]}")
+                    elif 'timeout' in error_msg or 'lock' in error_msg:
+                        # CRITICAL: Don't skip on timeout - fail the entire bootstrap
+                        # Skipping could result in missing tables/indexes and silent corruption
+                        print(f"  FATAL TIMEOUT/LOCK: {stmt[:100]}")
+                        print(f"  Error: {e}")
+                        print("  Bootstrap CANNOT skip statements - this would cause silent schema corruption")
+                        raise RuntimeError(
+                            f"Bootstrap failed due to timeout/lock on: {stmt[:100]}. "
+                            "This likely indicates database contention. "
+                            "Retry bootstrap when database is less busy or increase statement_timeout."
+                        ) from e
+                    else:
+                        errors += 1
+                        print(f"  FAIL: {stmt[:70]} — {e}")
 
-    print(f"  Schema repair: {repaired} applied, {skipped} skipped, {errors} failed")
+            print(f"  Schema repair: {repaired} applied, {skipped} skipped, {errors} failed")
+        finally:
+            # Always release the lock
+            _release_bootstrap_lock(conn)
 
 
 def run_bootstrap():
