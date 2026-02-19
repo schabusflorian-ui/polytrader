@@ -265,7 +265,7 @@ cpu = 0.5      # 0.5 vCPU
 #   - DATABASE_URL: PostgreSQL connection string
 
 [[services]]
-name = "whale-tracking"
+name = "polytrader-whales"
 source = "."
 
 [services.build]
