@@ -363,29 +363,41 @@ async def seed_agents():
         engine = create_engine(database_url)
 
         # Agent configurations: (name, strategies, regime_map)
+        # Strategy names must match registry exactly (43 total strategies available)
         agents = [
-            ('agent_01', ['value_based_market_selection', 'clear_win_detection'],
-             '{"QUIET": ["value_based_market_selection", "clear_win_detection"], "HIGH_VOLATILITY": ["clear_win_detection"], "MEAN_REVERTING": ["value_based_market_selection"]}'),
-            ('agent_02', ['sentiment_mean_reversion_enhanced', 'contrarian_enhanced', 'whale_following_enhanced'],
-             '{"QUIET": ["sentiment_mean_reversion_enhanced"], "HIGH_VOLATILITY": ["contrarian_enhanced"], "TRENDING": ["whale_following_enhanced"]}'),
-            ('agent_03', ['statistical_arbitrage_strategy', 'correlation_arbitrage_strategy'],
-             '{"QUIET": ["statistical_arbitrage_strategy", "correlation_arbitrage_strategy"], "HIGH_VOLATILITY": ["statistical_arbitrage_strategy"], "TRENDING": ["correlation_arbitrage_strategy"], "MEAN_REVERTING": ["statistical_arbitrage_strategy"]}'),
-            ('agent_04', ['information_asymmetry_strategy', 'whale_following_strategy', 'information_flow_strategy'],
-             '{"QUIET": ["information_flow_strategy"], "HIGH_VOLATILITY": ["information_asymmetry_strategy"], "TRENDING": ["whale_following_strategy"], "MEAN_REVERTING": ["information_flow_strategy"]}'),
-            ('agent_05', ['temporal_pattern_strategy', 'optimal_timing_strategy'],
-             '{"QUIET": ["temporal_pattern_strategy"], "HIGH_VOLATILITY": ["optimal_timing_strategy"], "TRENDING": ["optimal_timing_strategy"], "MEAN_REVERTING": ["temporal_pattern_strategy"]}'),
-            ('agent_06', ['orderflow_strategy', 'spread_capture_strategy', 'liquidity_farming_strategy'],
-             '{"HIGH_VOLATILITY": ["orderflow_strategy"], "QUIET": ["spread_capture_strategy", "liquidity_farming_strategy"], "TRENDING": ["orderflow_strategy"], "MEAN_REVERTING": ["spread_capture_strategy"]}'),
+            # Agent 01: Value Hunter (5 strategies)
+            ('agent_01', ['value_based_market_selection', 'clear_win_detection', 'mean_reversion_value_strategy', 'momentum_value_strategy', 'time_decay_value_strategy'],
+             '{"QUIET": ["value_based_market_selection", "mean_reversion_value_strategy"], "HIGH_VOLATILITY": ["clear_win_detection", "momentum_value_strategy"], "MEAN_REVERTING": ["mean_reversion_value_strategy"], "TRENDING": ["momentum_value_strategy"]}'),
+            # Agent 02: Sentiment Trader (6 strategies)
+            ('agent_02', ['sentiment_mean_reversion_enhanced', 'contrarian_enhanced', 'whale_following_enhanced', 'sentiment_divergence', 'contrarian_reversal', 'volatility_sentiment'],
+             '{"QUIET": ["sentiment_mean_reversion_enhanced", "sentiment_divergence"], "HIGH_VOLATILITY": ["contrarian_enhanced", "contrarian_reversal"], "TRENDING": ["whale_following_enhanced"], "MEAN_REVERTING": ["sentiment_mean_reversion_enhanced", "volatility_sentiment"]}'),
+            # Agent 03: Arbitrage Specialist (4 strategies)
+            ('agent_03', ['statistical_arbitrage', 'correlation_arbitrage', 'cross_platform_arbitrage', 'triangular_arbitrage'],
+             '{"QUIET": ["statistical_arbitrage", "correlation_arbitrage"], "HIGH_VOLATILITY": ["statistical_arbitrage", "triangular_arbitrage"], "TRENDING": ["correlation_arbitrage", "cross_platform_arbitrage"], "MEAN_REVERTING": ["statistical_arbitrage"]}'),
+            # Agent 04: Information Edge (6 strategies)
+            ('agent_04', ['information_asymmetry', 'whale_following', 'information_flow', 'predictive_orderflow', 'whale_following_enhanced', 'insider_signal'],
+             '{"QUIET": ["information_flow", "predictive_orderflow"], "HIGH_VOLATILITY": ["information_asymmetry", "insider_signal"], "TRENDING": ["whale_following", "whale_following_enhanced"], "MEAN_REVERTING": ["information_flow"]}'),
+            # Agent 05: Timing Master (4 strategies)
+            ('agent_05', ['temporal_pattern_strategy', 'optimal_timing_strategy', 'time_decay_strategy', 'agent_05_enhanced'],
+             '{"QUIET": ["temporal_pattern_strategy", "time_decay_strategy"], "HIGH_VOLATILITY": ["optimal_timing_strategy", "agent_05_enhanced"], "TRENDING": ["optimal_timing_strategy"], "MEAN_REVERTING": ["temporal_pattern_strategy"]}'),
+            # Agent 06: Market Maker (4 strategies)
+            ('agent_06', ['orderflow_strategy', 'spread_capture_strategy', 'liquidity_farming_strategy', 'bonding_strategy'],
+             '{"HIGH_VOLATILITY": ["orderflow_strategy"], "QUIET": ["spread_capture_strategy", "liquidity_farming_strategy", "bonding_strategy"], "TRENDING": ["orderflow_strategy"], "MEAN_REVERTING": ["spread_capture_strategy"]}'),
+            # Agent 07: Market Efficiency (1 strategy)
             ('agent_07', ['market_efficiency_strategy'],
              '{"QUIET": ["market_efficiency_strategy"], "HIGH_VOLATILITY": ["market_efficiency_strategy"], "TRENDING": ["market_efficiency_strategy"], "MEAN_REVERTING": ["market_efficiency_strategy"]}'),
-            ('agent_08', ['time_decay_value_strategy', 'tail_risk_strategy'],
-             '{"QUIET": ["time_decay_value_strategy"], "HIGH_VOLATILITY": ["tail_risk_strategy"], "TRENDING": ["time_decay_value_strategy"], "MEAN_REVERTING": ["time_decay_value_strategy"]}'),
-            ('agent_09', ['systematic_risk_parity_strategy', 'regime_adaptive_systematic_strategy'],
-             '{"QUIET": ["systematic_risk_parity_strategy"], "HIGH_VOLATILITY": ["regime_adaptive_systematic_strategy"], "TRENDING": ["systematic_risk_parity_strategy"], "MEAN_REVERTING": ["systematic_risk_parity_strategy"]}'),
-            ('agent_10', ['technical_pattern_strategy'],
-             '{"QUIET": ["technical_pattern_strategy"], "HIGH_VOLATILITY": ["technical_pattern_strategy"], "TRENDING": ["technical_pattern_strategy"], "MEAN_REVERTING": ["technical_pattern_strategy"]}'),
-            ('agent_15', ['imbalance_reversion_strategy', 'informed_flow_strategy'],
-             '{"HIGH_VOLATILITY": ["informed_flow_strategy"], "QUIET": ["imbalance_reversion_strategy"], "TRENDING": ["informed_flow_strategy"], "MEAN_REVERTING": ["imbalance_reversion_strategy"]}'),
+            # Agent 08: Tail Risk / Time Decay (5 strategies)
+            ('agent_08', ['tail_risk_optionality', 'tail_risk_taleb_style', 'tail_risk_vol_scaled', 'tail_risk_financed', 'favorite_overpricing'],
+             '{"QUIET": ["tail_risk_optionality", "favorite_overpricing"], "HIGH_VOLATILITY": ["tail_risk_taleb_style", "tail_risk_vol_scaled"], "TRENDING": ["tail_risk_financed"], "MEAN_REVERTING": ["tail_risk_optionality"]}'),
+            # Agent 09: Systematic Portfolio (3 strategies)
+            ('agent_09', ['systematic_risk_parity', 'regime_adaptive_systematic', 'thorp_quantitative'],
+             '{"QUIET": ["systematic_risk_parity", "thorp_quantitative"], "HIGH_VOLATILITY": ["regime_adaptive_systematic"], "TRENDING": ["systematic_risk_parity"], "MEAN_REVERTING": ["systematic_risk_parity"]}'),
+            # Agent 10: Technical Execution (1 strategy)
+            ('agent_10', ['technical_pattern_recognition'],
+             '{"QUIET": ["technical_pattern_recognition"], "HIGH_VOLATILITY": ["technical_pattern_recognition"], "TRENDING": ["technical_pattern_recognition"], "MEAN_REVERTING": ["technical_pattern_recognition"]}'),
+            # Agent 15: Microstructure (2 strategies)
+            ('agent_15', ['imbalance_reversion', 'informed_flow_following'],
+             '{"HIGH_VOLATILITY": ["informed_flow_following"], "QUIET": ["imbalance_reversion"], "TRENDING": ["informed_flow_following"], "MEAN_REVERTING": ["imbalance_reversion"]}'),
         ]
 
         deployed = 0
