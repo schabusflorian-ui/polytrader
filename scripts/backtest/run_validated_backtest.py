@@ -13,6 +13,7 @@ Usage:
 """
 
 import json
+import os
 import sys
 from datetime import datetime
 from decimal import Decimal
@@ -134,6 +135,7 @@ def main():
 
     # Save quality report
     report_path = f"reports/data_quality_{START_DATE.date()}_to_{END_DATE.date()}.json"
+    os.makedirs("reports", exist_ok=True)  # Ensure directory exists
     with open(report_path, "w") as f:
         json.dump(
             {
@@ -282,6 +284,7 @@ def main():
 
     # Save results
     results_path = f"reports/backtest_results_{START_DATE.date()}_to_{END_DATE.date()}.json"
+    os.makedirs("reports", exist_ok=True)  # Ensure directory exists
     with open(results_path, "w") as f:
         json.dump(
             {

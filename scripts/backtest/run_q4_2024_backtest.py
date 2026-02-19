@@ -281,6 +281,9 @@ def main():
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_file = f"reports/backtest_q4_2024_{timestamp}.json"
 
+    # Ensure reports directory exists
+    os.makedirs("reports", exist_ok=True)
+
     # Serialize trades
     trades_data = []
     for trade in result.trades:

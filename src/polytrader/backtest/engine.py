@@ -601,18 +601,33 @@ class BacktestEngine:
                         funnel.signals_no_outcome += 1
                         continue
 
-                    # Get entry price from orderbook or outcome
-                    entry_price = Decimal("0.5")
+                    # Get entry price from orderbook, outcome, or OHLCV bars (in priority order)
+                    entry_price = Decimal("0.5")  # Final fallback
                     _price_defaulted = False
+
+                    # Try orderbook first (most accurate)
                     if orderbook:
                         if signal.direction.value > 0:  # LONG
-                            entry_price = orderbook.best_ask_price if orderbook.best_ask_price else (outcome.price if outcome.price else Decimal("0.5"))
+                            if orderbook.best_ask_price:
+                                entry_price = orderbook.best_ask_price
+                            elif outcome.price:
+                                entry_price = outcome.price
                         else:  # SHORT
-                            entry_price = orderbook.best_bid_price if orderbook.best_bid_price else (outcome.price if outcome.price else Decimal("0.5"))
-                    else:
-                        entry_price = outcome.price if outcome.price else Decimal("0.5")
+                            if orderbook.best_bid_price:
+                                entry_price = orderbook.best_bid_price
+                            elif outcome.price:
+                                entry_price = outcome.price
+                    elif outcome.price:
+                        entry_price = outcome.price
 
-                    if entry_price == Decimal("0.5") and not outcome.price:
+                    # Fallback to OHLCV close price if still at default
+                    if entry_price == Decimal("0.5") and ohlcv_bars:
+                        latest_bar = ohlcv_bars[-1]
+                        bar_close = getattr(latest_bar, "close", None)
+                        if bar_close is not None and float(bar_close) > 0:
+                            entry_price = Decimal(str(bar_close))
+
+                    if entry_price == Decimal("0.5"):
                         _price_defaulted = True
                         funnel.entry_price_defaulted += 1
 
@@ -733,15 +748,30 @@ class BacktestEngine:
 
                 # Simulate order fills
                 for order_idx, order in enumerate(orders):
-                    # Get entry price for this order
-                    order_entry_price = Decimal("0.5")
+                    # Get entry price for this order (same logic as signal entry price)
+                    order_entry_price = Decimal("0.5")  # Final fallback
+
+                    # Try orderbook first (most accurate)
                     if orderbook:
                         if order.side == OrderSide.BUY:
-                            order_entry_price = orderbook.best_ask_price if orderbook.best_ask_price else (outcome.price if outcome.price else Decimal("0.5"))
+                            if orderbook.best_ask_price:
+                                order_entry_price = orderbook.best_ask_price
+                            elif outcome.price:
+                                order_entry_price = outcome.price
                         else:  # SELL
-                            order_entry_price = orderbook.best_bid_price if orderbook.best_bid_price else (outcome.price if outcome.price else Decimal("0.5"))
-                    else:
-                        order_entry_price = outcome.price if outcome.price else Decimal("0.5")
+                            if orderbook.best_bid_price:
+                                order_entry_price = orderbook.best_bid_price
+                            elif outcome.price:
+                                order_entry_price = outcome.price
+                    elif outcome.price:
+                        order_entry_price = outcome.price
+
+                    # Fallback to OHLCV close price if still at default
+                    if order_entry_price == Decimal("0.5") and ohlcv_bars:
+                        latest_bar = ohlcv_bars[-1]
+                        bar_close = getattr(latest_bar, "close", None)
+                        if bar_close is not None and float(bar_close) > 0:
+                            order_entry_price = Decimal(str(bar_close))
 
                     fill_result = self.simulator.simulate_fill(
                         order, orderbook, order_entry_price

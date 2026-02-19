@@ -138,21 +138,28 @@ class PolymarketRiskManager:
                 position_size = Decimal("0")
 
         # Apply maximum position size limit (as percentage of equity)
-        max_size_pct = self.settings.max_position_size_pct * account_equity
-        max_size = max_size_pct
+        # Note: position_size is in SHARES, so we must convert max_size_dollars to shares
+        max_size_dollars = self.settings.max_position_size_pct * account_equity
 
         # Apply absolute cap if configured (e.g., for regulatory limits)
         if self.settings.max_position_size:
-            max_size = min(max_size, self.settings.max_position_size)
+            max_size_dollars = min(max_size_dollars, self.settings.max_position_size)
 
-        position_size = min(position_size, max_size)
+        # Convert dollar cap to shares (same units as position_size)
+        max_size_shares = max_size_dollars / entry_price if entry_price > 0 else Decimal("0")
+
+        # Apply the cap (both now in shares)
+        capped = position_size > max_size_shares
+        position_size = min(position_size, max_size_shares)
 
         logger.debug(
             "position_size_capped",
             market_id=market.id,
-            calculated_size=str(position_size) if position_size < max_size else "N/A",
-            max_size_pct=str(max_size_pct),
-            max_size_absolute=str(self.settings.max_position_size) if self.settings.max_position_size else "None",
+            calculated_shares=str(position_size),
+            max_size_dollars=str(max_size_dollars),
+            max_size_shares=str(max_size_shares),
+            entry_price=str(entry_price),
+            was_capped=capped,
             final_size=str(position_size),
         )
 

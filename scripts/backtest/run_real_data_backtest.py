@@ -22,6 +22,7 @@ import argparse
 from datetime import datetime, timedelta
 from decimal import Decimal
 import json
+import os
 
 from polytrader.core.logging import setup_logging, get_logger
 from polytrader.backtest import BacktestEngine, BacktestConfig
@@ -372,6 +373,9 @@ def main():
     # Step 11: Save results
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     output_file = f"reports/backtest_real_data_{timestamp}.json"
+
+    # Ensure reports directory exists
+    os.makedirs("reports", exist_ok=True)
 
     result_data = {
         "config": {
