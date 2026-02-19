@@ -269,8 +269,13 @@ class WhaleMonitoringService:
             tracker = await self._get_whale_activity_tracker()
             hot_whales = await tracker.get_whales_by_tier(WhaleTier.HOT)
 
+            logger.info(
+                "whale_tier1_monitoring",
+                whale_count=len(hot_whales) if hot_whales else 0,
+                tier="hot",
+            )
+
             if not hot_whales:
-                logger.debug("whale_tier1_no_whales")
                 return
 
             await self._monitor_whale_batch(
@@ -292,8 +297,13 @@ class WhaleMonitoringService:
             tracker = await self._get_whale_activity_tracker()
             warm_whales = await tracker.get_whales_by_tier(WhaleTier.WARM)
 
+            logger.info(
+                "whale_tier2_monitoring",
+                whale_count=len(warm_whales) if warm_whales else 0,
+                tier="warm",
+            )
+
             if not warm_whales:
-                logger.debug("whale_tier2_no_whales")
                 return
 
             await self._monitor_whale_batch(
@@ -315,8 +325,13 @@ class WhaleMonitoringService:
             tracker = await self._get_whale_activity_tracker()
             cold_whales = await tracker.get_whales_by_tier(WhaleTier.COLD)
 
+            logger.info(
+                "whale_tier3_monitoring",
+                whale_count=len(cold_whales) if cold_whales else 0,
+                tier="cold",
+            )
+
             if not cold_whales:
-                logger.debug("whale_tier3_no_whales")
                 return
 
             await self._monitor_whale_batch(
@@ -345,7 +360,7 @@ class WhaleMonitoringService:
             WhalePositionMonitor,
         )
 
-        logger.debug(
+        logger.info(
             f"whale_{tier}_batch_starting",
             whale_count=len(whale_addresses),
         )
@@ -383,7 +398,7 @@ class WhaleMonitoringService:
                 # Brief pause between whales to respect rate limits
                 await asyncio.sleep(0.1)
 
-        logger.debug(
+        logger.info(
             f"whale_{tier}_batch_completed",
             whale_count=len(whale_addresses),
             changes_detected=changes_detected,
@@ -400,7 +415,7 @@ class WhaleMonitoringService:
                 WhaleTradeDeriver,
             )
 
-            logger.debug("whale_trade_derivation_starting")
+            logger.info("whale_trade_derivation_starting")
 
             async with self.database.async_session() as session:
                 deriver = WhaleTradeDeriver(session)
@@ -421,7 +436,7 @@ class WhaleMonitoringService:
                         trades_closed=stats["trades_closed"],
                     )
                 else:
-                    logger.debug("whale_trade_derivation_no_events")
+                    logger.info("whale_trade_derivation_no_events")
 
             self._stats["derivation_runs"] += 1
 
@@ -436,14 +451,14 @@ class WhaleMonitoringService:
     async def _check_tier_demotions(self):
         """Check and process whale tier demotions."""
         try:
+            logger.info("whale_tier_demotion_check_starting")
             tracker = await self._get_whale_activity_tracker()
             demotions = await tracker.check_demotions()
 
-            if demotions:
-                logger.info(
-                    "whale_tier_demotions_processed",
-                    demotion_count=len(demotions),
-                )
+            logger.info(
+                "whale_tier_demotion_check_completed",
+                demotion_count=len(demotions) if demotions else 0,
+            )
 
         except Exception as e:
             logger.error("whale_demotion_check_failed", error=str(e), exc_info=True)
@@ -461,7 +476,7 @@ class WhaleMonitoringService:
             )
             from polytrader.data.polymarket.data_client import DataClient
 
-            logger.debug("whale_snapshot_collection_starting")
+            logger.info("whale_snapshot_collection_starting")
 
             async with self.database.async_session() as session:
                 data_client = DataClient()
@@ -473,7 +488,7 @@ class WhaleMonitoringService:
                     limit_per_whale=100,
                 )
 
-                logger.debug(
+                logger.info(
                     "whale_snapshot_collection_completed",
                     whales_processed=stats.get("whales_processed", 0),
                     positions_saved=stats.get("total_positions_saved", 0),
@@ -566,7 +581,7 @@ class WhaleMonitoringService:
         try:
             from polytrader.analytics.factors.trader_profiler import TraderProfiler
 
-            logger.debug("trader_profile_update_starting")
+            logger.info("trader_profile_update_starting")
 
             async with self.database.async_session() as session:
                 profiler = TraderProfiler(session)
@@ -574,7 +589,7 @@ class WhaleMonitoringService:
                     lookback_days=90
                 )
 
-                logger.debug(
+                logger.info(
                     "trader_profile_update_completed",
                     profiles_updated=updated_count,
                 )
@@ -588,7 +603,7 @@ class WhaleMonitoringService:
         try:
             from polytrader.analytics.factors.performance_ranker import PerformanceRanker
 
-            logger.debug("trader_performance_history_starting")
+            logger.info("trader_performance_history_starting")
 
             async with self.database.async_session() as session:
                 ranker = PerformanceRanker(session)
@@ -596,7 +611,7 @@ class WhaleMonitoringService:
                 # Calculate rankings and save history
                 rankings = await ranker.calculate_all_rankings(save_history=True)
 
-                logger.debug(
+                logger.info(
                     "trader_performance_history_completed",
                     rankings_calculated=rankings,
                     history_saved=rankings.get("history_saved", 0),

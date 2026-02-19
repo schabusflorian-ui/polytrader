@@ -108,7 +108,7 @@ async def main():
 
             # Log status every minute
             status = service.get_status()
-            logger.debug(
+            logger.info(
                 "whale_monitoring_heartbeat",
                 uptime_seconds=status.get("uptime_seconds"),
                 stats=status.get("stats"),
