@@ -37,10 +37,10 @@ logger = get_logger(__name__)
 class ConversionConfig:
     """Configuration for signal conversion."""
     
-    # Minimum thresholds to convert - lowered to match market reality
-    min_suspicion_score: float = 0.55  # Lowered from 0.60 to catch more signals
-    min_confidence: float = 0.45  # Lowered from 0.50
-    min_trade_size_usd: Decimal = Decimal("500")  # Lowered from $5000 - few large trades
+    # Minimum thresholds to convert
+    min_suspicion_score: float = 0.60
+    min_confidence: float = 0.50
+    min_trade_size_usd: Decimal = Decimal("5000")
     
     # Position sizing (conservative)
     base_position_pct: float = 0.01  # 1% base

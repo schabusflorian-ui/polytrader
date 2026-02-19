@@ -105,8 +105,8 @@ class NewTraderDetector:
         self,
         session: AsyncSession,
         poll_interval_seconds: int = 60,
-        min_trade_size_usd: Decimal = Decimal("100"),  # Lowered from $1000 - market has few large trades
-        high_value_threshold_usd: Decimal = Decimal("2500"),  # Lowered from $10000 for immediate profiling
+        min_trade_size_usd: Decimal = Decimal("1000"),
+        high_value_threshold_usd: Decimal = Decimal("10000"),
         min_trades_for_profiling: int = 2,
         lookback_minutes: int = 5,
     ):
