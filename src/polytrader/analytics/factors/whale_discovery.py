@@ -71,16 +71,16 @@ class WhaleDiscovery:
     
     async def discover_whales_from_orderbook(
         self,
-        size_threshold: Decimal = Decimal("10000"),
+        size_threshold: Decimal = Decimal("5000"),  # Lowered from $10K to $5K
         lookback_hours: int = 24
     ) -> List[WhaleAddress]:
         """
         Discover whale addresses from large orders in orderbook.
-        
+
         This is our PRIMARY discovery method since we collect orderbook data.
-        
+
         Args:
-            size_threshold: Minimum order size to qualify as whale (default: $10k)
+            size_threshold: Minimum order size to qualify as whale (default: $5k, lowered from $10k)
             lookback_hours: Hours of history to analyze
             
         Returns:
@@ -463,13 +463,13 @@ class WhaleDiscovery:
     
     async def get_all_known_whales(self) -> List[str]:
         """Get all known whale addresses from all sources.
-        
+
         Returns:
             List of wallet addresses.
         """
         # Combine curated whales with discovered whales from database
         all_whales = set(self.known_whales)
-        
+
         try:
             # Get whales from database
             query = text("""
@@ -478,12 +478,209 @@ class WhaleDiscovery:
                 WHERE trader_tier IN ('whale', 'profitable')
                   AND api_last_updated > NOW() - INTERVAL '30 days'
             """)
-            
+
             result = await self.session.execute(query)
             for row in result.fetchall():
                 all_whales.add(row.trader_id)
-        
+
         except Exception as e:
             self.logger.error("get_known_whales_failed", error=str(e))
-        
+
         return list(all_whales)
+
+    async def discover_from_leaderboard(
+        self,
+        period: str = "30d",
+        min_profit: float = 50000,  # Lowered from $100K to $50K
+        min_roi: float = 0.05,  # Lowered from 10% to 5%
+        top_n: int = 50,
+        auto_add: bool = True,
+    ) -> List[WhaleAddress]:
+        """
+        Proactively discover new whales from Polymarket leaderboard.
+
+        This is the CORE proactive discovery feature. It periodically fetches
+        the leaderboard and auto-adds top performers that meet our criteria.
+
+        Selection Criteria (Polywhaler-informed):
+        - Minimum profit threshold (default: $50K, lowered from $100K)
+        - Minimum ROI threshold (default: 5%, lowered from 10%)
+        - Must not already be in our curated list
+
+        Args:
+            period: Leaderboard period - "7d", "30d", "all" (default: "30d")
+            min_profit: Minimum profit in USD to qualify (default: $50K)
+            min_roi: Minimum ROI to qualify (default: 5%)
+            top_n: Maximum number of new whales to add per run (default: 50)
+            auto_add: Whether to auto-add to curated_whales (default: True)
+
+        Returns:
+            List of newly discovered whale addresses
+        """
+        discovered = []
+
+        try:
+            # Fetch leaderboard data
+            leaderboard = self.data_client.get_leaderboard(
+                period=period,
+                sort_by="profit",
+                limit=100,
+            )
+
+            if not leaderboard:
+                self.logger.warning(
+                    "leaderboard_fetch_empty",
+                    period=period,
+                    message="Leaderboard returned empty - API may not be available"
+                )
+                return []
+
+            # Track existing whales to avoid duplicates
+            existing = set(get_all_whale_addresses())
+
+            # Process leaderboard entries
+            new_whales_added = 0
+            for entry in leaderboard:
+                address = entry.get("address")
+                if not address or not self._is_valid_address(address):
+                    continue
+
+                # Skip if already tracked
+                address_lower = address.lower()
+                if address_lower in existing:
+                    continue
+
+                profit = entry.get("profit", 0)
+                volume = entry.get("volume", 0)
+                roi = entry.get("roi", 0)
+                username = entry.get("username", "Unknown")
+                rank = entry.get("rank", 0)
+
+                # Check qualification criteria
+                if profit < min_profit:
+                    continue
+
+                if roi < min_roi and profit < min_profit * 2:
+                    # Allow lower ROI only if profit is very high
+                    continue
+
+                # This trader qualifies!
+                whale = WhaleAddress(
+                    address=address,
+                    discovery_method="leaderboard",
+                    first_seen=datetime.utcnow(),
+                    estimated_size=Decimal(str(volume)),
+                    confidence=0.95,  # High confidence from official leaderboard
+                )
+                discovered.append(whale)
+
+                # Auto-add to curated whales if enabled
+                if auto_add and new_whales_added < top_n:
+                    # Determine smart money flag
+                    is_smart_money = roi >= 0.25 or (profit > 500000 and roi >= 0.15)
+                    smart_money_suffix = " ⚠️ SMART MONEY" if is_smart_money else ""
+
+                    add_discovered_whale(
+                        address=address,
+                        name=f"{username} ({period} #{rank}){smart_money_suffix}",
+                        source="leaderboard_discovery",
+                        notable_bets=[
+                            f"Profit: ${profit:,.0f}",
+                            f"Volume: ${volume:,.0f}",
+                            f"ROI: {roi:.1%}",
+                        ],
+                        estimated_volume=float(volume),
+                    )
+
+                    self.logger.info(
+                        "whale_auto_added_from_leaderboard",
+                        address=address[:10] + "...",
+                        username=username,
+                        rank=rank,
+                        profit=profit,
+                        roi=roi,
+                        is_smart_money=is_smart_money,
+                    )
+
+                    new_whales_added += 1
+                    existing.add(address_lower)  # Prevent re-adding
+
+            self.logger.info(
+                "leaderboard_discovery_complete",
+                period=period,
+                checked=len(leaderboard),
+                qualified=len(discovered),
+                auto_added=new_whales_added,
+            )
+
+            return discovered
+
+        except Exception as e:
+            self.logger.error(
+                "leaderboard_discovery_failed",
+                period=period,
+                error=str(e),
+            )
+            return []
+
+    async def run_scheduled_discovery(self) -> dict:
+        """
+        Run a full scheduled whale discovery cycle.
+
+        This is the entry point for scheduled tasks. It:
+        1. Fetches 7d, 30d, and all-time leaderboards
+        2. Discovers new whales from each
+        3. Profiles newly discovered whales via API
+        4. Returns summary of discovery
+
+        Returns:
+            Dict with discovery statistics
+        """
+        stats = {
+            "run_at": datetime.utcnow().isoformat(),
+            "7d_discovered": 0,
+            "30d_discovered": 0,
+            "all_time_discovered": 0,
+            "profiles_updated": 0,
+            "errors": [],
+        }
+
+        try:
+            # Discover from each period (thresholds lowered for better coverage)
+            for period, key in [("7d", "7d_discovered"), ("30d", "30d_discovered"), ("all", "all_time_discovered")]:
+                try:
+                    discovered = await self.discover_from_leaderboard(
+                        period=period,
+                        min_profit=25000 if period == "7d" else 50000,  # Lowered: 7d=$25K, 30d/all=$50K
+                        min_roi=0.04 if period == "7d" else 0.05,  # Lowered: 7d=4%, 30d/all=5%
+                        top_n=20,
+                    )
+                    stats[key] = len(discovered)
+                except Exception as e:
+                    stats["errors"].append(f"{period}: {str(e)}")
+                    self.logger.error(
+                        "scheduled_discovery_period_failed",
+                        period=period,
+                        error=str(e),
+                    )
+
+            # Update profiles for all known whales
+            try:
+                all_whales = await self.get_all_known_whales()
+                stats["profiles_updated"] = await self.update_whale_profiles(all_whales)
+            except Exception as e:
+                stats["errors"].append(f"profile_update: {str(e)}")
+
+            self.logger.info(
+                "scheduled_discovery_complete",
+                **stats,
+            )
+
+        except Exception as e:
+            stats["errors"].append(f"fatal: {str(e)}")
+            self.logger.error(
+                "scheduled_discovery_fatal_error",
+                error=str(e),
+            )
+
+        return stats

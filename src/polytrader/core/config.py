@@ -440,7 +440,53 @@ class Settings(BaseSettings):
         default=10000.0,
         description="Minimum position change to generate whale alert ($)",
     )
-    
+
+    # Tiered Whale Monitoring Configuration
+    whale_tier1_interval_minutes: int = Field(
+        default=2,
+        ge=1,
+        le=15,
+        description="Hot whale monitoring interval (2 min) - active in last 24h OR has open positions",
+    )
+    whale_tier2_interval_minutes: int = Field(
+        default=5,
+        ge=2,
+        le=30,
+        description="Warm whale monitoring interval (5 min) - active in last 7 days",
+    )
+    whale_tier3_interval_minutes: int = Field(
+        default=15,
+        ge=5,
+        le=60,
+        description="Cold whale monitoring interval (15 min) - all other curated whales",
+    )
+    whale_tier1_max_count: int = Field(
+        default=20,
+        ge=5,
+        le=50,
+        description="Maximum whales in Tier 1 (hot) - prevents API overload",
+    )
+    whale_activity_hot_window_hours: int = Field(
+        default=24,
+        ge=1,
+        le=72,
+        description="Hours of inactivity before demotion from Tier 1 to Tier 2",
+    )
+    whale_activity_warm_window_days: int = Field(
+        default=7,
+        ge=1,
+        le=30,
+        description="Days of inactivity before demotion from Tier 2 to Tier 3",
+    )
+    whale_min_position_size_usd: float = Field(
+        default=5000.0,
+        description="Minimum position size for whale detection ($) - lowered from $10K",
+    )
+    whale_min_position_size_known_usd: float = Field(
+        default=3000.0,
+        description="Minimum position size for known profitable whales ($)",
+    )
+
     # Insider Detection Configuration
     insider_detection_enabled: bool = Field(
         default=True,
@@ -604,8 +650,8 @@ class Settings(BaseSettings):
         description="Enable real-time new trader detection via Polygon WebSocket",
     )
     trader_detection_mode: str = Field(
-        default="polling",
-        description="Detection mode: 'polling' (MVP) or 'websocket' (real-time)",
+        default="websocket",
+        description="Detection mode: 'polling' (subgraph, ~5min delay) or 'websocket' (Polygon RPC, <500ms)",
     )
     polygon_wss_url: str = Field(
         default="",
@@ -622,14 +668,14 @@ class Settings(BaseSettings):
         description="Poll interval for MVP mode (seconds)",
     )
     trader_detection_min_trade_usd: Decimal = Field(
-        default=Decimal("1000"),
+        default=Decimal("500"),
         ge=Decimal("100"),
-        description="Minimum trade size (USD) to detect",
+        description="Minimum trade size (USD) to detect - calibrated to top ~0.5% of trades",
     )
     trader_detection_high_value_usd: Decimal = Field(
-        default=Decimal("10000"),
-        ge=Decimal("1000"),
-        description="High-value threshold for immediate profiling (USD)",
+        default=Decimal("1000"),
+        ge=Decimal("500"),
+        description="High-value threshold for immediate profiling/alerting (USD)",
     )
     trader_detection_min_win_rate: float = Field(
         default=0.55,

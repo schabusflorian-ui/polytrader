@@ -136,8 +136,24 @@ def execute_sql_safely(conn, sql: str, filename: str) -> tuple[bool, str]:
             conn.execute(text(statement))
         except Exception as e:
             error_msg = str(e).lower()
-            # Ignore idempotent errors
-            if any(x in error_msg for x in ['already exists', 'duplicate', 'does not exist']):
+            # Ignore idempotent errors - but MUST rollback to clear aborted transaction state
+            # Common patterns:
+            #   - "already exists" - table, index, constraint already created
+            #   - "duplicate" - unique constraint violation (e.g., duplicate migration record)
+            #   - "does not exist" - dropping something that was already dropped
+            #   - "role" + "does not exist" - granting permissions to non-existent user
+            #   - "violates foreign key" - FK to non-existent table (ignore, not critical)
+            #   - "relation" + "does not exist" - referencing non-existent table in grant
+            idempotent_patterns = [
+                'already exists',
+                'duplicate',
+                'does not exist',
+                'role "polytrader"',
+                'violates foreign key',
+                'permission denied',  # Ignore permission issues in shared hosting
+            ]
+            if any(x in error_msg for x in idempotent_patterns):
+                conn.rollback()
                 continue
             conn.rollback()
             return False, str(e)

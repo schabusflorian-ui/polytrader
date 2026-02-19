@@ -156,7 +156,7 @@ class InsiderSignalStrategy(BaseStrategy):
         # Cache for active signals (refreshed periodically)
         self._signal_cache: dict = {}
         self._cache_timestamp: Optional[datetime] = None
-        self._cache_ttl_seconds = 60  # Refresh every minute
+        self._cache_ttl_seconds = 30  # Reduced from 60s for faster signal pickup
         
         logger.info(
             "insider_signal_strategy_initialized",
@@ -348,6 +348,17 @@ class InsiderSignalStrategy(BaseStrategy):
         # Get current price
         current_price = float(target_outcome.price) if target_outcome.price else 0.5
         
+        # Determine urgency based on signal quality
+        # HIGH: High-confidence + high-strength (fast-path aggressive execution)
+        # MEDIUM: Moderate confidence (balanced execution)
+        # LOW: Lower confidence (patient execution, minimize slippage)
+        if signal_confidence >= 0.7 and signal_strength >= 0.6:
+            urgency = "HIGH"
+        elif signal_confidence >= 0.5 and signal_strength >= 0.4:
+            urgency = "MEDIUM"
+        else:
+            urgency = "LOW"
+
         # Create signal
         signal = Signal(
             market_id=market.id,
@@ -365,6 +376,7 @@ class InsiderSignalStrategy(BaseStrategy):
             metadata={
                 "source_type": source_type,
                 "signal_id": insider_signal.get("id"),
+                "urgency": urgency,  # For fast-path execution
                 "fresh_wallet_score": insider_signal.get("fresh_wallet_score"),
                 "cluster_score": insider_signal.get("cluster_score"),
                 "volume_anomaly_score": insider_signal.get("volume_anomaly_score"),

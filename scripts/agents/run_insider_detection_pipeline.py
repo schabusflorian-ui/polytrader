@@ -138,10 +138,18 @@ class InsiderDetectionPipeline:
             await detector.initialize()  # Load known addresses from DB
 
             if self.mode == "realtime" and self.wss_url:
-                logger.info("starting_realtime_detector", wss_url=self.wss_url[:30] + "...")
+                logger.info(
+                    "starting_realtime_detector",
+                    wss_url=self.wss_url[:50] + "..." if len(self.wss_url) > 50 else self.wss_url,
+                    expected_latency="<500ms"
+                )
                 await detector.run_realtime(wss_url=self.wss_url)
             else:
-                logger.info("starting_polling_detector")
+                logger.info(
+                    "starting_polling_detector",
+                    mode="polling",
+                    note="5+ minute latency due to subgraph indexing delay"
+                )
                 await detector.run()
     
     async def _run_signal_converter(self):
@@ -156,8 +164,8 @@ class InsiderDetectionPipeline:
     async def _run_cache_refresher(self):
         """Periodically refresh InsiderSignalStrategy cache."""
         from polytrader.signals.polymarket.strategies.insider_signal_strategy import InsiderSignalStrategy
-        
-        refresh_interval = 60  # seconds
+
+        refresh_interval = 30  # seconds - match cache TTL for minimal signal latency
         
         async with self.database.async_session() as session:
             strategy = InsiderSignalStrategy(session=session)
@@ -178,10 +186,32 @@ class InsiderDetectionPipeline:
 
 
 def main():
+    # Import settings to get defaults
+    from polytrader.core.config import get_settings
+    settings = get_settings()
+
+    # Determine default mode from config
+    default_mode = settings.trader_detection_mode
+
+    # Determine WebSocket URL - priority:
+    # 1. Explicit POLYGON_WSS_URL env var
+    # 2. Alchemy-constructed URL from ALCHEMY_API_KEY
+    # 3. Config settings
+    default_wss = os.environ.get("POLYGON_WSS_URL")
+    if not default_wss:
+        # Try to construct from Alchemy API key
+        alchemy_key = settings.alchemy_api_key.get_secret_value() if settings.alchemy_api_key else ""
+        if alchemy_key:
+            default_wss = f"wss://polygon-mainnet.g.alchemy.com/v2/{alchemy_key}"
+        elif settings.alchemy_polygon_wss_url:
+            default_wss = settings.alchemy_polygon_wss_url
+        elif settings.polygon_wss_url:
+            default_wss = settings.polygon_wss_url
+
     parser = argparse.ArgumentParser(description="Insider Detection Pipeline")
-    parser.add_argument("--mode", choices=["polling", "realtime"], default="polling",
-                        help="Detection mode")
-    parser.add_argument("--wss-url", type=str, default=os.environ.get("POLYGON_WSS_URL"),
+    parser.add_argument("--mode", choices=["polling", "realtime", "websocket"], default=default_mode,
+                        help=f"Detection mode (default: {default_mode} from config)")
+    parser.add_argument("--wss-url", type=str, default=default_wss,
                         help="Polygon WebSocket URL for realtime mode")
     parser.add_argument("--no-conversion", action="store_true",
                         help="Disable signal conversion")
@@ -189,14 +219,22 @@ def main():
                         help="Disable cache refresh")
     args = parser.parse_args()
     
+    # Normalize mode name (websocket == realtime)
+    effective_mode = "realtime" if args.mode == "websocket" else args.mode
+
     # Validate realtime mode requires WSS URL
-    if args.mode == "realtime" and not args.wss_url:
-        print("ERROR: Realtime mode requires --wss-url or POLYGON_WSS_URL env var")
+    if effective_mode == "realtime" and not args.wss_url:
+        print("ERROR: WebSocket/realtime mode requires:")
+        print("  - ALCHEMY_API_KEY environment variable, or")
+        print("  - POLYGON_WSS_URL environment variable, or")
+        print("  - --wss-url command line argument")
+        print("")
+        print("Get a free Alchemy API key at: https://alchemy.com")
         sys.exit(1)
-    
+
     # Create pipeline
     pipeline = InsiderDetectionPipeline(
-        mode=args.mode,
+        mode=effective_mode,
         wss_url=args.wss_url,
         enable_signal_conversion=not args.no_conversion,
         enable_cache_refresh=not args.no_cache,

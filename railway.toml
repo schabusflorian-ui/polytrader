@@ -218,9 +218,10 @@ cpu = 0.5      # 0.5 vCPU
 # INSIDER DETECTION SERVICE - Fresh Wallet & Pattern Detection
 # ============================================================================
 # Runs the insider detection pipeline:
-#   - Monitors trades for fresh wallet patterns (polling mode)
+#   - Monitors trades via Polygon WebSocket (real-time, <500ms latency)
+#   - Fallback to polling if ALCHEMY_API_KEY not set (~5 min latency)
 #   - Converts high-confidence alerts to trading signals
-#   - Refreshes InsiderSignalStrategy cache every 60s
+#   - Refreshes InsiderSignalStrategy cache every 30s
 #
 # Detection includes:
 #   - Fresh wallet detection (new wallets + large bets)
@@ -230,6 +231,7 @@ cpu = 0.5      # 0.5 vCPU
 #
 # Requires:
 #   - DATABASE_URL: PostgreSQL connection string
+#   - ALCHEMY_API_KEY: For WebSocket mode (recommended)
 #   - PAPER_TRADING: Set to "true" for conservative mode
 
 [[services]]
@@ -244,7 +246,8 @@ dockerfilePath = "Dockerfile"
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 5
-startCommand = "python deployment/railway/run-migrations.py && python scripts/agents/run_insider_detection_pipeline.py --mode polling"
+# Mode auto-detected from config: websocket if ALCHEMY_API_KEY set, else polling
+startCommand = "python deployment/railway/run-migrations.py && python scripts/agents/run_insider_detection_pipeline.py"
 healthcheckPath = ""
 
 [services.resources]

@@ -8,7 +8,7 @@ This is Phase 1 of the Agent 4 enhancement roadmap.
 Expected impact: +30% alpha by filtering noise and focusing on high-quality signals.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 from decimal import Decimal
 from dataclasses import dataclass
@@ -429,20 +429,84 @@ class WhaleQualityScorer:
         whale_address: str,
         days: int
     ) -> List[Dict]:
-        """Get whale's trades from database for lookback period."""
+        """Get whale's DERIVED trades from database for lookback period.
+
+        Uses whale_derived_trades table (populated by WhaleTradeDeriver) instead of
+        raw position snapshots. This provides accurate:
+        - Win rate from resolved trades (not unrealized P&L)
+        - Actual hold duration (not hardcoded 24h)
+        - Realized P&L (not unrealized)
+
+        Falls back to snapshot-based approximation if no derived trades exist.
+        """
         try:
-            cutoff_date = datetime.utcnow() - timedelta(days=days)
-            
-            # Query whale_position_snapshots (normalized: whale_address, snapshot_timestamp, shares, unrealized_pnl)
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
+
             with self.db.session() as session:
                 from sqlalchemy import text
-                query = text("""
+
+                # First, try to get derived trades (preferred)
+                derived_query = text("""
+                    SELECT
+                        entry_timestamp,
+                        exit_timestamp,
+                        trade_status,
+                        entry_shares,
+                        entry_value_usd,
+                        exit_value_usd,
+                        realized_pnl,
+                        duration_hours
+                    FROM whale_derived_trades
+                    WHERE whale_address = :whale_address
+                      AND entry_timestamp >= :cutoff_date
+                    ORDER BY entry_timestamp DESC
+                """)
+
+                result = session.execute(derived_query, {
+                    "whale_address": whale_address,
+                    "cutoff_date": cutoff_date
+                })
+                rows = result.fetchall()
+
+                if rows:
+                    # Use derived trades
+                    trades = []
+                    for row in rows:
+                        # Use realized P&L for closed trades, estimate for open
+                        if row.trade_status == 'closed' and row.realized_pnl is not None:
+                            pnl = float(row.realized_pnl)
+                            duration = float(row.duration_hours) if row.duration_hours else 24
+                        else:
+                            # Open trade - use entry value as size, no P&L yet
+                            pnl = 0
+                            # Calculate current duration for open trades
+                            duration = (datetime.now(timezone.utc) - row.entry_timestamp).total_seconds() / 3600
+
+                        trades.append({
+                            "size": float(row.entry_value_usd) if row.entry_value_usd else 0,
+                            "pnl": pnl,
+                            "duration_hours": duration,
+                            "timestamp": row.entry_timestamp,
+                            "is_closed": row.trade_status == 'closed',
+                        })
+
+                    logger.debug(
+                        f"Using {len(trades)} derived trades for {whale_address[:10]}..."
+                    )
+                    return trades
+
+                # Fallback: Use position snapshots (legacy behavior)
+                logger.debug(
+                    f"No derived trades for {whale_address[:10]}..., falling back to snapshots"
+                )
+
+                snapshot_query = text("""
                     SELECT snapshot_timestamp, shares, unrealized_pnl
                     FROM whale_position_snapshots
                     WHERE whale_address = :whale_address
                       AND snapshot_timestamp >= :cutoff_date
                 """)
-                result = session.execute(query, {
+                result = session.execute(snapshot_query, {
                     "whale_address": whale_address,
                     "cutoff_date": cutoff_date
                 })
@@ -451,13 +515,14 @@ class WhaleQualityScorer:
                     {
                         "size": float(row.shares) if row.shares else 0,
                         "pnl": float(row.unrealized_pnl) if row.unrealized_pnl else 0,
-                        "duration_hours": 24,
+                        "duration_hours": 24,  # Hardcoded fallback
                         "timestamp": row.snapshot_timestamp,
+                        "is_closed": False,  # Unknown from snapshots
                     }
                     for row in rows
                 ]
                 return trades
-                
+
         except Exception as e:
             logger.error(f"Error fetching whale trades: {e}")
             return []
@@ -578,8 +643,8 @@ class WhaleQualityScorer:
             WhaleQualityMetrics with aggregated scores and metadata
         """
         try:
-            cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
-            cutoff_30d = datetime.utcnow() - timedelta(days=30)
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
+            cutoff_30d = datetime.now(timezone.utc) - timedelta(days=30)
 
             with self.db.session() as session:
                 from sqlalchemy import text

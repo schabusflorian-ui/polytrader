@@ -716,21 +716,53 @@ class TradingOrchestrator:
             interval_seconds=30,
         )
         
-        # Whale monitoring (every 15 minutes, if enabled)
+        # Whale monitoring (tiered intervals, if enabled)
         if self.settings.whale_tracking_enabled:
+            # Initialize whale activity tracker (lazy - created on first use)
+            self._whale_activity_tracker = None
+
+            # Tier 1: Hot whales (2 min interval) - active in last 24h OR has open positions
             self.scheduler.add_periodic_task(
-                task_id="whale_position_monitoring",
-                func=self._monitor_whale_positions,
-                interval_seconds=self.settings.whale_monitoring_interval_minutes * 60,
+                task_id="whale_monitoring_tier1_hot",
+                func=self._monitor_whale_positions_tier1,
+                interval_seconds=self.settings.whale_tier1_interval_minutes * 60,
             )
-            
+
+            # Tier 2: Warm whales (5 min interval) - active in last 7 days
+            self.scheduler.add_periodic_task(
+                task_id="whale_monitoring_tier2_warm",
+                func=self._monitor_whale_positions_tier2,
+                interval_seconds=self.settings.whale_tier2_interval_minutes * 60,
+            )
+
+            # Tier 3: Cold whales (15 min interval) - all other curated whales
+            self.scheduler.add_periodic_task(
+                task_id="whale_monitoring_tier3_cold",
+                func=self._monitor_whale_positions_tier3,
+                interval_seconds=self.settings.whale_tier3_interval_minutes * 60,
+            )
+
+            # Tier demotion check (every 15 minutes)
+            self.scheduler.add_periodic_task(
+                task_id="whale_tier_demotion_check",
+                func=self._check_whale_tier_demotions,
+                interval_seconds=900,  # 15 minutes
+            )
+
+            # Trade derivation from snapshots (every 5 minutes)
+            self.scheduler.add_periodic_task(
+                task_id="whale_trade_derivation",
+                func=self._derive_whale_trades,
+                interval_seconds=300,  # 5 minutes
+            )
+
             # Daily: Update trader profiles and rankings
             self.scheduler.add_periodic_task(
                 task_id="trader_profile_updates",
                 func=self._update_trader_profiles,
                 interval_seconds=86400,  # 24 hours
             )
-            
+
             # Whale snapshot collection for real-time tracking (every 15 minutes)
             # Increased frequency from 6h to 15min for better whale signal freshness
             self.scheduler.add_periodic_task(
@@ -738,7 +770,7 @@ class TradingOrchestrator:
                 func=self._collect_whale_snapshots,
                 interval_seconds=900,  # 15 minutes (was 6 hours)
             )
-            
+
             # NEW: Trader performance history (daily at 2 AM UTC)
             # Note: This uses daily interval, actual time alignment happens in the task
             self.scheduler.add_periodic_task(
@@ -746,9 +778,23 @@ class TradingOrchestrator:
                 func=self._save_trader_performance_history,
                 interval_seconds=86400,  # 24 hours
             )
-            
-            logger.info("whale_monitoring_tasks_scheduled", 
-                       includes_historical_tracking=True)
+
+            # NEW: Proactive whale discovery from leaderboard (every 6 hours)
+            # Fetches Polymarket leaderboard and auto-adds top performers
+            self.scheduler.add_periodic_task(
+                task_id="whale_leaderboard_discovery",
+                func=self._discover_whales_from_leaderboard,
+                interval_seconds=21600,  # 6 hours
+            )
+
+            logger.info(
+                "tiered_whale_monitoring_scheduled",
+                tier1_interval_min=self.settings.whale_tier1_interval_minutes,
+                tier2_interval_min=self.settings.whale_tier2_interval_minutes,
+                tier3_interval_min=self.settings.whale_tier3_interval_minutes,
+                includes_historical_tracking=True,
+                includes_leaderboard_discovery=True,
+            )
         
         # OHLCV health monitoring (every 30 minutes)
         # NOTE: Real-time OHLCV collection should run as separate process via start_realtime_collection.py
@@ -2050,10 +2096,209 @@ class TradingOrchestrator:
                     whales_with_changes=len(changes),
                     total_changes=sum(len(c) for c in changes.values())
                 )
-                
+
         except Exception as e:
             logger.error("whale_monitoring_failed", error=str(e), exc_info=True)
-    
+
+    async def _get_whale_activity_tracker(self):
+        """Get or create whale activity tracker (lazy initialization)."""
+        if self._whale_activity_tracker is None:
+            from polytrader.analytics.factors.whale_activity_tracker import WhaleActivityTracker
+
+            async with self.database.async_session() as session:
+                self._whale_activity_tracker = WhaleActivityTracker(session)
+                await self._whale_activity_tracker.initialize_from_database()
+
+        return self._whale_activity_tracker
+
+    async def _monitor_whale_positions_tier1(self) -> None:
+        """Monitor Tier 1 (hot) whale positions - 2 min interval."""
+        try:
+            from decimal import Decimal
+            from polytrader.analytics.factors.whale_activity_tracker import WhaleTier
+
+            tracker = await self._get_whale_activity_tracker()
+            hot_whales = await tracker.get_whales_by_tier(WhaleTier.HOT)
+
+            if not hot_whales:
+                logger.debug("whale_tier1_no_whales")
+                return
+
+            await self._monitor_whale_batch(
+                whale_addresses=hot_whales,
+                tier="hot",
+                alert_threshold=Decimal(str(self.settings.whale_alert_threshold_usd)),
+            )
+
+        except Exception as e:
+            logger.error("whale_tier1_monitoring_failed", error=str(e), exc_info=True)
+
+    async def _monitor_whale_positions_tier2(self) -> None:
+        """Monitor Tier 2 (warm) whale positions - 5 min interval."""
+        try:
+            from decimal import Decimal
+            from polytrader.analytics.factors.whale_activity_tracker import WhaleTier
+
+            tracker = await self._get_whale_activity_tracker()
+            warm_whales = await tracker.get_whales_by_tier(WhaleTier.WARM)
+
+            if not warm_whales:
+                logger.debug("whale_tier2_no_whales")
+                return
+
+            await self._monitor_whale_batch(
+                whale_addresses=warm_whales,
+                tier="warm",
+                alert_threshold=Decimal(str(self.settings.whale_alert_threshold_usd)),
+            )
+
+        except Exception as e:
+            logger.error("whale_tier2_monitoring_failed", error=str(e), exc_info=True)
+
+    async def _monitor_whale_positions_tier3(self) -> None:
+        """Monitor Tier 3 (cold) whale positions - 15 min interval."""
+        try:
+            from decimal import Decimal
+            from polytrader.analytics.factors.whale_activity_tracker import WhaleTier
+
+            tracker = await self._get_whale_activity_tracker()
+            cold_whales = await tracker.get_whales_by_tier(WhaleTier.COLD)
+
+            if not cold_whales:
+                logger.debug("whale_tier3_no_whales")
+                return
+
+            await self._monitor_whale_batch(
+                whale_addresses=cold_whales,
+                tier="cold",
+                alert_threshold=Decimal(str(self.settings.whale_alert_threshold_usd)),
+            )
+
+        except Exception as e:
+            logger.error("whale_tier3_monitoring_failed", error=str(e), exc_info=True)
+
+    async def _monitor_whale_batch(
+        self,
+        whale_addresses: list,
+        tier: str,
+        alert_threshold,
+    ) -> None:
+        """Monitor a batch of whales with activity tracking.
+
+        Args:
+            whale_addresses: List of whale addresses to monitor.
+            tier: Tier name for logging.
+            alert_threshold: Minimum value change for alerts.
+        """
+        import asyncio
+        from polytrader.analytics.factors.whale_position_monitor import WhalePositionMonitor
+
+        logger.debug(
+            f"whale_{tier}_batch_starting",
+            whale_count=len(whale_addresses),
+        )
+
+        changes_detected = 0
+
+        async with self.database.async_session() as session:
+            monitor = WhalePositionMonitor(session)
+            tracker = await self._get_whale_activity_tracker()
+
+            for address in whale_addresses:
+                try:
+                    changes = await monitor.monitor_whale(
+                        whale_address=address,
+                        alert_threshold=alert_threshold,
+                    )
+
+                    if changes:
+                        changes_detected += len(changes)
+
+                        # Record activity for tier promotion
+                        for change in changes:
+                            await tracker.record_activity(
+                                address=address,
+                                activity_type="position_change",
+                            )
+
+                            # Publish high-significance changes
+                            if change.significance in ["high", "critical"]:
+                                if self.event_bus:
+                                    await self.event_bus.publish(
+                                        EventType.ANOMALY_DETECTED,
+                                        data={
+                                            "type": "whale_position_change",
+                                            "tier": tier,
+                                            "latency_seconds": self.settings.whale_tier1_interval_minutes * 60 if tier == "hot" else 900,
+                                            "market_id": change.market_id,
+                                            "whale": address[:10],
+                                            "change": change.change_type,
+                                            "value": float(change.value_delta),
+                                            "significance": change.significance,
+                                        },
+                                        source="whale_monitor_tiered",
+                                    )
+
+                except Exception as whale_err:
+                    logger.warning(
+                        f"whale_{tier}_individual_failed",
+                        address=address[:10],
+                        error=str(whale_err)[:100],
+                    )
+
+                # Brief pause between whales to respect rate limits
+                await asyncio.sleep(0.1)
+
+        logger.debug(
+            f"whale_{tier}_batch_completed",
+            whale_count=len(whale_addresses),
+            changes_detected=changes_detected,
+        )
+
+    async def _check_whale_tier_demotions(self) -> None:
+        """Check and process whale tier demotions (scheduled task - every 15 min)."""
+        try:
+            tracker = await self._get_whale_activity_tracker()
+            demotions = await tracker.check_demotions()
+
+            if demotions:
+                logger.info(
+                    "whale_tier_demotions_processed",
+                    demotion_count=len(demotions),
+                )
+
+        except Exception as e:
+            logger.error("whale_demotion_check_failed", error=str(e), exc_info=True)
+
+    async def _derive_whale_trades(self) -> None:
+        """Derive trades from whale position snapshots (scheduled task - every 5 min)."""
+        try:
+            from polytrader.analytics.factors.whale_trade_deriver import WhaleTradeDeriver
+            from datetime import datetime, timedelta
+
+            logger.debug("whale_trade_derivation_starting")
+
+            async with self.database.async_session() as session:
+                deriver = WhaleTradeDeriver(session)
+
+                # Process snapshots from the last hour (with overlap for safety)
+                since = datetime.utcnow() - timedelta(hours=1)
+                stats = await deriver.derive_all_trades(since_timestamp=since)
+
+                if stats["events_detected"] > 0:
+                    logger.info(
+                        "whale_trade_derivation_completed",
+                        whales_processed=stats["whales_processed"],
+                        events_detected=stats["events_detected"],
+                        trades_opened=stats["trades_opened"],
+                        trades_closed=stats["trades_closed"],
+                    )
+                else:
+                    logger.debug("whale_trade_derivation_no_events")
+
+        except Exception as e:
+            logger.error("whale_trade_derivation_failed", error=str(e), exc_info=True)
+
     async def _update_trader_profiles(self) -> None:
         """Update trader profiles and rankings (scheduled task)."""
         try:
@@ -2122,6 +2367,44 @@ class TradingOrchestrator:
                 
         except Exception as e:
             logger.error("trader_performance_history_failed", error=str(e), exc_info=True)
+
+    async def _discover_whales_from_leaderboard(self) -> None:
+        """Proactively discover new whales from Polymarket leaderboard (scheduled task - every 6 hours).
+
+        This is the CORE proactive detection feature:
+        - Fetches 7d, 30d, and all-time leaderboards
+        - Auto-adds top performers that meet our criteria
+        - Updates whale profiles via API
+
+        Selection Criteria (Polywhaler-informed):
+        - Minimum profit threshold: $50K (7d), $100K (30d/all)
+        - Minimum ROI: 8% (7d), 10% (30d/all)
+        - Must not already be in our curated list
+        """
+        try:
+            from polytrader.analytics.factors.whale_discovery import WhaleDiscovery
+            from polytrader.data.polymarket.data_client import DataClient
+
+            logger.info("whale_leaderboard_discovery_starting")
+
+            async with self.database.async_session() as session:
+                data_client = DataClient()
+                discovery = WhaleDiscovery(session, data_client=data_client)
+
+                # Run full scheduled discovery cycle
+                stats = await discovery.run_scheduled_discovery()
+
+                logger.info(
+                    "whale_leaderboard_discovery_completed",
+                    discovered_7d=stats.get("7d_discovered", 0),
+                    discovered_30d=stats.get("30d_discovered", 0),
+                    discovered_all_time=stats.get("all_time_discovered", 0),
+                    profiles_updated=stats.get("profiles_updated", 0),
+                    errors=len(stats.get("errors", [])),
+                )
+
+        except Exception as e:
+            logger.error("whale_leaderboard_discovery_failed", error=str(e), exc_info=True)
 
     async def _check_tail_positions_task(self) -> None:
         """Scheduled task for tail position monitoring (Taleb-style optionality exits).

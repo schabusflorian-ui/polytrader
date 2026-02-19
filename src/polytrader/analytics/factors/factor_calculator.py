@@ -882,16 +882,17 @@ class FactorCalculator:
             # 3. Average P&L weighted by volume (25% weight)
             # 4. Historical accuracy from snapshots (20% weight) - NEW!
             
-            avg_win_rate = sum(t.win_rate for t in traders) / len(traders)
-            
+            # Convert Decimals to floats for arithmetic
+            avg_win_rate = float(sum(float(t.win_rate or 0) for t in traders) / len(traders))
+
             # Normalize trader count (5+ whales = 1.0)
             trader_count_score = min(len(traders) / 5.0, 1.0)
-            
+
             # Weight P&L by trading volume (more volume = more conviction)
-            total_volume = sum(t.total_volume for t in traders)
+            total_volume = float(sum(float(t.total_volume or 0) for t in traders))
             if total_volume > 0:
                 weighted_pnl = sum(
-                    t.total_pnl * (t.total_volume / total_volume)
+                    float(t.total_pnl or 0) * (float(t.total_volume or 0) / total_volume)
                     for t in traders
                 )
                 # Normalize P&L score (positive = good, cap at 1.0)
@@ -1060,13 +1061,14 @@ class FactorCalculator:
             
             # Component 1: Whale count (5+ whales = 1.0)
             whale_count_score = min(len(whales) / 5.0, 1.0)
-            
+
             # Component 2: Total volume (normalize by $100k)
-            total_whale_volume = sum(w.market_volume for w in whales)
+            # Convert Decimals to floats for arithmetic
+            total_whale_volume = float(sum(float(w.market_volume or 0) for w in whales))
             volume_score = min(total_whale_volume / 100000, 1.0)
-            
+
             # Component 3: Average position size (normalize by $10k)
-            avg_whale_position = sum(w.avg_position_value for w in whales) / len(whales)
+            avg_whale_position = float(sum(float(w.avg_position_value or 0) for w in whales) / len(whales))
             position_score = min(avg_whale_position / 10000, 1.0)
             
             # Composite whale activity factor

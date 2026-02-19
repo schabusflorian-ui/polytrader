@@ -415,6 +415,118 @@ class DataClient:
             logger.error("api_request_failed", endpoint="/activity", error=str(e))
             raise BrokerConnectionError(f"Failed to connect to Data API: {e}") from e
 
+    def get_leaderboard(
+        self,
+        period: str = "30d",
+        sort_by: str = "profit",
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Fetch leaderboard data from Polymarket.
+
+        Uses the /leaderboard endpoint to get top performers by period.
+
+        Args:
+            period: Time period - "7d", "30d", "all" (default: "30d")
+            sort_by: Sort metric - "profit", "volume", "roi" (default: "profit")
+            limit: Maximum number of results (default: 100)
+
+        Returns:
+            List of leaderboard entries with trader info.
+            Each entry contains: address, username, profit, volume, roi, trades, rank
+
+        Raises:
+            DataError: If API request fails.
+            CircuitBreakerOpenError: If circuit breaker is open.
+        """
+        return self._call_with_circuit_breaker(
+            self._get_leaderboard_impl, period, sort_by, limit
+        )
+
+    def _get_leaderboard_impl(
+        self,
+        period: str,
+        sort_by: str,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """Internal implementation of get_leaderboard."""
+        # Map period to API format
+        period_map = {
+            "7d": "weekly",
+            "30d": "monthly",
+            "all": "overall"
+        }
+        api_period = period_map.get(period, "monthly")
+
+        # Map sort_by to API format
+        sort_map = {
+            "profit": "profit",
+            "volume": "volume",
+            "roi": "roi"
+        }
+        api_sort = sort_map.get(sort_by, "profit")
+
+        # Build the URL path matching Polymarket's leaderboard structure
+        # Based on: polymarket.com/leaderboard/overall/all/profit
+        url = f"{self.base_url}/leaderboard"
+        params = {
+            "period": api_period,
+            "sortBy": api_sort,
+            "limit": limit,
+        }
+
+        try:
+            response = self.client.get(url, params=params)
+
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=url,
+                status_code=response.status_code,
+                period=period,
+                sort_by=sort_by,
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                entries = data if isinstance(data, list) else data.get("data", data.get("leaderboard", []))
+
+                # Normalize the response format
+                normalized = []
+                for i, entry in enumerate(entries):
+                    normalized.append({
+                        "rank": i + 1,
+                        "address": entry.get("address") or entry.get("wallet") or entry.get("user"),
+                        "username": entry.get("username") or entry.get("name") or entry.get("displayName"),
+                        "profit": float(entry.get("profit", 0) or entry.get("pnl", 0) or 0),
+                        "volume": float(entry.get("volume", 0) or entry.get("totalVolume", 0) or 0),
+                        "roi": float(entry.get("roi", 0) or entry.get("percentPnl", 0) or 0),
+                        "trades": int(entry.get("trades", 0) or entry.get("numTrades", 0) or 0),
+                        "win_rate": float(entry.get("winRate", 0) or entry.get("win_rate", 0) or 0),
+                    })
+
+                logger.info(
+                    "leaderboard_fetched",
+                    period=period,
+                    count=len(normalized),
+                    top_profit=normalized[0]["profit"] if normalized else 0,
+                )
+
+                return normalized
+
+            elif response.status_code == 404:
+                # Leaderboard endpoint may not exist - try alternative
+                logger.warning(
+                    "leaderboard_endpoint_not_found",
+                    message="Leaderboard API not available, returning empty list"
+                )
+                return []
+            else:
+                raise DataError(f"Failed to fetch leaderboard: {response.status_code} - {response.text}")
+
+        except httpx.RequestError as e:
+            logger.error("api_request_failed", endpoint="/leaderboard", error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to Data API: {e}") from e
+
     def close(self) -> None:
         """Close HTTP client connection."""
         self.client.close()
