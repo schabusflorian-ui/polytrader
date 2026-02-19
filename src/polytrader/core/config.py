@@ -364,6 +364,14 @@ class Settings(BaseSettings):
         default=0.1,
         description="Minimum confidence for aggregated signals (0.1 for paper trading - lowered from 0.3 to allow statistical arbitrage signals through)",
     )
+    signal_dedup_bucket_minutes: int = Field(
+        default=5,
+        description="Time bucket size for signal deduplication in minutes. Signals are deduplicated within each bucket.",
+    )
+    signal_dedup_strength_threshold: float = Field(
+        default=0.05,
+        description="Minimum strength change (0.0-1.0) to trigger signal update. 0.05 means 5% change required.",
+    )
     resolution_monitoring_interval_minutes: int = Field(
         default=10,
         description="Resolution monitoring task interval in minutes",

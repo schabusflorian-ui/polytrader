@@ -364,6 +364,8 @@ class SignalModel(Base):
     timestamp = Column(DateTime(timezone=True), default=datetime.utcnow)
     source = Column(String(255), nullable=True)
     signal_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
+    # Time bucket for deduplication (configurable via signal_dedup_bucket_minutes)
+    signal_bucket = Column(DateTime(timezone=True), nullable=False)
 
     # Constraints
     __table_args__ = (
@@ -372,8 +374,15 @@ class SignalModel(Base):
             "(symbol IS NULL AND market_id IS NOT NULL AND outcome_id IS NOT NULL)",
             name="check_signal_identifier",
         ),
+        # Unique constraint for deduplication: one signal per market/outcome/source per bucket
+        UniqueConstraint(
+            "market_id", "outcome_id", "source", "signal_bucket",
+            name="uq_signals_market_outcome_source_bucket",
+        ),
         Index("idx_signals_market_outcome_timestamp", "market_id", "outcome_id", "timestamp"),
         Index("idx_signals_outcome_id", "outcome_id"),  # Standalone FK index
+        Index("idx_signals_bucket", "signal_bucket"),
+        Index("idx_signals_market_source_bucket", "market_id", "source", "signal_bucket"),
     )
 
 

@@ -938,44 +938,56 @@ class SignalEngine:
             )
     
     def _persist_signals(self, results: list[StrategyResult]) -> None:
-        """Persist individual Signal objects to database.
-        
-        CRITICAL FIX: Signals were not being persisted, making monitoring impossible.
-        
+        """Persist individual Signal objects to database with deduplication.
+
+        Uses create_or_update() to deduplicate signals:
+        - Signals are grouped into time buckets (configurable, default 5 min)
+        - Only persists if direction changed or strength changed by >threshold
+        - Dramatically reduces signal volume while preserving meaningful changes
+
         Args:
             results: List of strategy results containing signals.
         """
         if not results:
             return
-        
+
         try:
             signals_to_persist = []
             for result in results:
                 if result.signals:
                     signals_to_persist.extend(result.signals)
-            
+
             if not signals_to_persist:
                 return
-            
-            # Persist signals in batch
+
+            # Persist signals with deduplication
             with self.database.session() as session:
                 from polytrader.data.storage.repositories.signal_repository import SignalRepository
-                
+
                 signal_repo = SignalRepository(session)
+                created = 0
+                skipped = 0
+
                 for signal in signals_to_persist:
                     try:
-                        signal_repo.create(signal)
+                        result = signal_repo.create_or_update(signal)
+                        if result is not None:
+                            created += 1
+                        else:
+                            skipped += 1
                     except Exception as e:
                         logger.warning(
                             "signal_persistence_failed",
                             signal_id=signal.market_id,
                             error=str(e),
                         )
-                
+
                 session.commit()
-                logger.debug(
+                logger.info(
                     "signals_persisted",
-                    count=len(signals_to_persist),
+                    total=len(signals_to_persist),
+                    created=created,
+                    skipped=skipped,
                 )
         except Exception as e:
             logger.error(
