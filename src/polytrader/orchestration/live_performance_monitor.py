@@ -12,16 +12,15 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Callable, Optional, TYPE_CHECKING
+from typing import Callable, Optional
 
 import numpy as np
 
 from polytrader.core.logging import get_logger
 from polytrader.signals.polymarket.strategies.base_strategy import TradeOutcome
 
-if TYPE_CHECKING:
-    from polytrader.analytics.ic_calculator import ICCalculator, ICAnalysis
-    from polytrader.core.models import Signal
+# NOTE: IC tracking was removed from this module.
+# Use ICComputationService for IC calculations - it queries signals directly from DB.
 
 logger = get_logger(__name__)
 
@@ -588,85 +587,5 @@ class LivePerformanceMonitor:
 
         logger.info("strategy_metrics_reset", strategy=strategy_name)
 
-    # NOTE: IC tracking methods (on_signal_generated, calculate_ic) removed.
-    # Use ICComputationService for IC calculations - it queries signals directly from DB.
-
-    def _persist_ic_metrics(self, ic_analysis: "ICAnalysis") -> None:
-        """Persist IC metrics to database.
-        
-        Args:
-            ic_analysis: IC analysis results.
-        """
-        if not self.database:
-            return
-        
-        try:
-            with self.database.session() as session:
-                from sqlalchemy import text
-                
-                query = text("""
-                    INSERT INTO strategy_ic_metrics (
-                        strategy_name, analysis_timestamp, lookback_days,
-                        ic, ic_pvalue, ic_pvalue_adjusted, is_significant, is_significant_adjusted,
-                        mutual_info, combined_score, ic_std, icir,
-                        num_signals, mean_return, win_rate, sharpe_ratio, status
-                    ) VALUES (
-                        :strategy_name, :analysis_timestamp, :lookback_days,
-                        :ic, :ic_pvalue, :ic_pvalue_adjusted, :is_significant, :is_significant_adjusted,
-                        :mutual_info, :combined_score, :ic_std, :icir,
-                        :num_signals, :mean_return, :win_rate, :sharpe_ratio, :status
-                    )
-                    ON CONFLICT (strategy_name, analysis_timestamp, lookback_days)
-                    DO UPDATE SET
-                        ic = EXCLUDED.ic,
-                        ic_pvalue = EXCLUDED.ic_pvalue,
-                        ic_pvalue_adjusted = EXCLUDED.ic_pvalue_adjusted,
-                        is_significant = EXCLUDED.is_significant,
-                        is_significant_adjusted = EXCLUDED.is_significant_adjusted,
-                        mutual_info = EXCLUDED.mutual_info,
-                        combined_score = EXCLUDED.combined_score,
-                        ic_std = EXCLUDED.ic_std,
-                        icir = EXCLUDED.icir,
-                        num_signals = EXCLUDED.num_signals,
-                        mean_return = EXCLUDED.mean_return,
-                        win_rate = EXCLUDED.win_rate,
-                        sharpe_ratio = EXCLUDED.sharpe_ratio,
-                        status = EXCLUDED.status
-                """)
-                
-                session.execute(query, {
-                    "strategy_name": ic_analysis.strategy_name,
-                    "analysis_timestamp": ic_analysis.timestamp,
-                    "lookback_days": ic_analysis.time_period_days,
-                    "ic": ic_analysis.ic,
-                    "ic_pvalue": ic_analysis.ic_pvalue,
-                    "ic_pvalue_adjusted": ic_analysis.ic_pvalue_adjusted,
-                    "is_significant": ic_analysis.is_significant(),
-                    "is_significant_adjusted": ic_analysis.is_significant_adjusted,
-                    "mutual_info": ic_analysis.mutual_info,
-                    "combined_score": ic_analysis.combined_score,
-                    "ic_std": ic_analysis.ic_std,
-                    "icir": ic_analysis.icir,
-                    "num_signals": ic_analysis.num_signals,
-                    "mean_return": ic_analysis.mean_return,
-                    "win_rate": ic_analysis.win_rate,
-                    "sharpe_ratio": ic_analysis.sharpe_ratio,
-                    "status": ic_analysis.status,
-                })
-                
-                session.commit()
-                
-                logger.debug(
-                    "ic_metrics_persisted",
-                    strategy=ic_analysis.strategy_name,
-                    ic=ic_analysis.ic,
-                )
-        
-        except Exception as e:
-            logger.error(
-                "ic_persistence_failed",
-                strategy=ic_analysis.strategy_name,
-                error=str(e),
-            )
-    
-    # NOTE: get_ic_metrics() removed - use ICComputationService.compute_all_strategy_ic() instead
+    # NOTE: IC tracking methods (on_signal_generated, calculate_ic, get_ic_metrics, _persist_ic_metrics)
+    # have been removed. Use ICComputationService for IC calculations - it queries signals directly from DB.
