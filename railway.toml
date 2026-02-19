@@ -250,3 +250,35 @@ healthcheckPath = ""
 [services.resources]
 memory = 1024  # 1GB RAM
 cpu = 0.5      # 0.5 vCPU
+
+
+# ============================================================================
+# WHALE TRACKING SERVICE - Position Monitoring & Flow Analysis
+# ============================================================================
+# Runs whale position tracking in the background:
+#   - Collects whale positions (every 15 minutes)
+#   - Calculates flow metrics from OHLCV (every 5 minutes)
+#   - Calculates trader performance (daily)
+#   - Calculates market success metrics (hourly)
+#
+# Requires:
+#   - DATABASE_URL: PostgreSQL connection string
+
+[[services]]
+name = "whale-tracking"
+source = "."
+
+[services.build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5
+startCommand = "python deployment/railway/run-migrations.py && bash deployment/railway/start-whales.sh"
+healthcheckPath = ""
+
+[services.resources]
+memory = 1024  # 1GB RAM
+cpu = 0.5      # 0.5 vCPU
