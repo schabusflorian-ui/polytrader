@@ -71,6 +71,12 @@ class CLOBClient:
             timeout=timeout,
             limits=limits
         )
+
+        # Async client for high-performance async operations
+        # Use async methods (place_order_async, get_orderbook_async) for better latency
+        self._async_client: Optional[httpx.AsyncClient] = None
+        self._async_limits = limits
+
         self.cache = get_cache()
         self.rate_limiter = TokenBucketRateLimiter(
             rate=15.0,  # 15 requests per second (more permissive than Gamma)
@@ -963,9 +969,219 @@ class CLOBClient:
             logger.error("api_request_failed", endpoint=path, error=str(e))
             raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
 
+    # =========================================================================
+    # ASYNC METHODS - High-performance async versions for latency-critical ops
+    # =========================================================================
+    # Use these methods in async contexts for better performance:
+    #   - place_order_async() instead of place_order()
+    #   - get_orderbook_async() instead of get_orderbook()
+    #   - cancel_order_async() instead of cancel_order()
+    # =========================================================================
+
+    async def _get_async_client(self) -> httpx.AsyncClient:
+        """Get or create the async HTTP client (lazy initialization)."""
+        if self._async_client is None:
+            self._async_client = httpx.AsyncClient(
+                timeout=self.timeout,
+                limits=self._async_limits,
+            )
+        return self._async_client
+
+    async def place_order_async(
+        self,
+        market_id: str,
+        outcome_id: str,
+        side: OrderSide,
+        size: float,
+        price: Optional[float] = None,
+        order_type: OrderType = OrderType.LIMIT,
+    ) -> dict[str, Any]:
+        """Async version of place_order - use for better latency.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome/asset ID.
+            side: BUY or SELL.
+            size: Order size in shares.
+            price: Limit price (required for limit orders).
+            order_type: Order type (LIMIT or MARKET).
+
+        Returns:
+            Order response dictionary.
+
+        Raises:
+            OrderRejectedError: If order is rejected.
+            ExecutionError: If order placement fails.
+        """
+        if order_type == OrderType.LIMIT and price is None:
+            raise ExecutionError("Price is required for limit orders")
+
+        path = "/order"
+        body = {
+            "market": market_id,
+            "asset": outcome_id,
+            "side": "BUY" if side == OrderSide.BUY else "SELL",
+            "size": str(size),
+        }
+
+        if order_type == OrderType.LIMIT:
+            body["price"] = str(price)
+
+        import json as json_lib
+        body_str = json_lib.dumps(body)
+
+        # Rate limit
+        self.rate_limiter.acquire()
+
+        try:
+            client = await self._get_async_client()
+            headers = self._get_auth_headers("POST", path, body_str)
+            timeout = self.TIMEOUTS.get("order_placement", self.timeout)
+
+            response = await client.post(
+                f"{self.base_url}{path}",
+                json=body,
+                headers=headers,
+                timeout=timeout,
+            )
+
+            log_external_api_call(
+                logger,
+                method="POST",
+                url=f"{self.base_url}{path}",
+                status_code=response.status_code,
+                market_id=market_id,
+                outcome_id=outcome_id,
+            )
+
+            if response.status_code in (200, 201):
+                return response.json()
+            elif response.status_code == 400:
+                error_msg = response.json().get("message", "Order rejected")
+                raise OrderRejectedError(f"Order rejected: {error_msg}")
+            elif response.status_code in (401, 403):
+                from polytrader.core.exceptions import AuthenticationError
+                raise AuthenticationError(f"Authentication failed: {response.status_code}")
+            else:
+                raise ExecutionError(f"Failed to place order: {response.status_code}")
+
+        except httpx.TimeoutException as e:
+            logger.error("async_order_placement_timeout", endpoint=path, error=str(e))
+            raise BrokerTimeoutError(f"Async order placement timed out: {e}") from e
+        except httpx.RequestError as e:
+            logger.error("async_api_request_failed", endpoint=path, error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    async def get_orderbook_async(
+        self,
+        market_id: str,
+        outcome_id: str,
+    ) -> OrderbookSnapshot:
+        """Async version of get_orderbook - use for better latency.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+
+        Returns:
+            OrderbookSnapshot with bids and asks.
+        """
+        path = f"/book"
+        params = {"token_id": outcome_id}
+
+        # Rate limit
+        self.rate_limiter.acquire()
+
+        try:
+            client = await self._get_async_client()
+            headers = self._get_version_headers()
+            timeout = self.TIMEOUTS.get("orderbook", self.timeout)
+
+            response = await client.get(
+                f"{self.base_url}{path}",
+                params=params,
+                headers=headers,
+                timeout=timeout,
+            )
+
+            log_external_api_call(
+                logger,
+                method="GET",
+                url=f"{self.base_url}{path}",
+                status_code=response.status_code,
+                market_id=market_id,
+            )
+
+            if response.status_code != 200:
+                raise DataError(f"Failed to get orderbook: {response.status_code}")
+
+            data = response.json()
+            return self._parse_orderbook(data, market_id, outcome_id)
+
+        except httpx.TimeoutException as e:
+            logger.error("async_orderbook_timeout", endpoint=path, error=str(e))
+            raise BrokerTimeoutError(f"Async orderbook request timed out: {e}") from e
+        except httpx.RequestError as e:
+            logger.error("async_api_request_failed", endpoint=path, error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    async def cancel_order_async(self, order_id: str) -> dict[str, Any]:
+        """Async version of cancel_order - use for better latency.
+
+        Args:
+            order_id: Order ID to cancel.
+
+        Returns:
+            Cancel response dictionary.
+        """
+        path = f"/order/{order_id}"
+
+        # Rate limit
+        self.rate_limiter.acquire()
+
+        try:
+            client = await self._get_async_client()
+            headers = self._get_auth_headers("DELETE", path)
+            timeout = self.TIMEOUTS.get("order_cancel", self.timeout)
+
+            response = await client.delete(
+                f"{self.base_url}{path}",
+                headers=headers,
+                timeout=timeout,
+            )
+
+            log_external_api_call(
+                logger,
+                method="DELETE",
+                url=f"{self.base_url}{path}",
+                status_code=response.status_code,
+                order_id=order_id,
+            )
+
+            if response.status_code in (200, 204):
+                return {"status": "cancelled", "order_id": order_id}
+            elif response.status_code == 404:
+                raise DataNotFoundError(f"Order not found: {order_id}")
+            else:
+                raise ExecutionError(f"Failed to cancel order: {response.status_code}")
+
+        except httpx.TimeoutException as e:
+            logger.error("async_cancel_timeout", endpoint=path, error=str(e))
+            raise BrokerTimeoutError(f"Async cancel timed out: {e}") from e
+        except httpx.RequestError as e:
+            logger.error("async_api_request_failed", endpoint=path, error=str(e))
+            raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    async def close_async(self) -> None:
+        """Close async HTTP client connection."""
+        if self._async_client is not None:
+            await self._async_client.aclose()
+            self._async_client = None
+
     def close(self) -> None:
         """Close HTTP client connection."""
         self.client.close()
+        # Note: async client should be closed with close_async() in async context
 
     def __enter__(self) -> "CLOBClient":
         """Context manager entry."""
@@ -974,3 +1190,12 @@ class CLOBClient:
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         """Context manager exit."""
         self.close()
+
+    async def __aenter__(self) -> "CLOBClient":
+        """Async context manager entry."""
+        await self._get_async_client()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Async context manager exit."""
+        await self.close_async()

@@ -169,6 +169,11 @@ class WhaleTradeDeriver:
                     stats["trades_closed"] += sum(1 for e in events if e.event_type == "closed")
 
                 except Exception as e:
+                    # Rollback to clear aborted transaction state
+                    try:
+                        await self.session.rollback()
+                    except Exception:
+                        pass
                     stats["errors"] += 1
                     self.logger.error(
                         "trade_derivation_whale_failed",
@@ -249,6 +254,11 @@ class WhaleTradeDeriver:
                 )
 
             except Exception as e:
+                # Rollback to clear aborted transaction state
+                try:
+                    await self.session.rollback()
+                except Exception:
+                    pass
                 self.logger.error(
                     "trade_derivation_position_failed",
                     address=whale_address[:10],
@@ -728,6 +738,11 @@ class WhaleTradeDeriver:
                     )
 
             except Exception as e:
+                # Rollback to clear aborted transaction state
+                try:
+                    await self.session.rollback()
+                except Exception:
+                    pass
                 stats["errors"] += 1
                 self.logger.error(
                     "trade_backfill_whale_failed",
@@ -832,6 +847,11 @@ class WhaleTradeDeriver:
             )
 
         except Exception as e:
+            # Rollback to clear aborted transaction state
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
             stats["errors"] += 1
             self.logger.error(
                 "trader_profiles_sync_failed",

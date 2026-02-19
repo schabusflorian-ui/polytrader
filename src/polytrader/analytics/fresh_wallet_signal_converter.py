@@ -481,6 +481,13 @@ class FreshWalletSignalConverter:
                     )
                 
             except Exception as e:
+                # CRITICAL: Rollback the session to clear aborted transaction state
+                # Without this, the session is poisoned and all subsequent queries fail
+                # with "current transaction is aborted, commands ignored"
+                try:
+                    await self.session.rollback()
+                except Exception:
+                    pass  # Session may already be closed or invalid
                 self.logger.error("conversion_cycle_failed", error=str(e))
                 self.stats["errors"] += 1
             

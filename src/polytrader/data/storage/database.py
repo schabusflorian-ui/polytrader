@@ -21,13 +21,15 @@ from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerC
 
 logger = get_logger(__name__)
 
-# Default pool sizes - conservative to work within Railway PostgreSQL limits
+# Default pool sizes - tuned for Railway PostgreSQL performance
 # Railway Pro: ~50 max connections shared across ALL services
-# With 5+ services, each service should use no more than ~8-10 connections max
-DEFAULT_SYNC_POOL_SIZE = 3
-DEFAULT_SYNC_MAX_OVERFLOW = 5
-DEFAULT_ASYNC_POOL_SIZE = 3
-DEFAULT_ASYNC_MAX_OVERFLOW = 5
+# With 5+ services, each service can use ~10 connections (50/5 = 10)
+# Increased from 3+5=8 to 8+7=15 for better concurrency
+# Override via DB_SYNC_POOL_SIZE / DB_ASYNC_POOL_SIZE env vars if needed
+DEFAULT_SYNC_POOL_SIZE = 8
+DEFAULT_SYNC_MAX_OVERFLOW = 7
+DEFAULT_ASYNC_POOL_SIZE = 8
+DEFAULT_ASYNC_MAX_OVERFLOW = 7
 
 # Startup retry configuration
 # Increased for Railway's variable startup times (services may start before PostgreSQL is ready)

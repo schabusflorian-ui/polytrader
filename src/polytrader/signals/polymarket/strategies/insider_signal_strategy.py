@@ -599,6 +599,13 @@ class InsiderSignalStrategy(BaseStrategy):
             )
             
         except Exception as e:
+            # CRITICAL: Rollback the session to clear aborted transaction state
+            # Without this, the session is poisoned and all subsequent queries fail
+            # with "current transaction is aborted, commands ignored"
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass  # Session may already be closed or invalid
             logger.error("refresh_signal_cache_failed", error=str(e))
     
     def set_signal_cache(self, signals: dict) -> None:

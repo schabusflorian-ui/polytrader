@@ -63,3 +63,47 @@ node_modules/
 .progress/
 reports/
 notebooks/
+
+# Tests (not needed in production container)
+tests/
+test_*.py
+*_test.py
+conftest.py
+pytest.ini
+
+# Documentation (not needed in container)
+*.md
+!README.md
+docs/
+CLAUDE.md
+ARCHITECTURE.md
+
+# CI/CD
+.github/
+.gitlab-ci.yml
+.travis.yml
+Makefile
+
+# Local development
+.claude/
+.cursor/
+*.local
+docker-compose*.yml
+monitoring/
+
+# Backfill data (large files)
+backfill_data/
+*.dump
+*.sql.gz
+*.csv
+
+# Secrets and credentials (NEVER include)
+.env*
+!.env.example
+*.pem
+*.key
+credentials*.json
+secrets/
+
+# Frontend (separate deployment)
+frontend/

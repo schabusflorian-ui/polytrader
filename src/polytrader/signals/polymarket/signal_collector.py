@@ -37,7 +37,7 @@ class SignalCollector:
     DESIGN PRINCIPLES:
     - Reuses existing analyzers (no duplication)
     - Handles missing data gracefully
-    - Circuit breakers for slow sources (200ms timeout per source)
+    - Circuit breakers for slow sources (500ms timeout per source)
     - Caches results (5-minute TTL via existing cache system)
     - Parallel collection for performance
     """
@@ -64,7 +64,8 @@ class SignalCollector:
         self.logger = get_logger(__name__)
         
         # Circuit breaker: timeout for each individual source
-        self.source_timeout_ms = 200
+        # Increased from 200ms to 500ms to reduce missed signals on slower DB queries
+        self.source_timeout_ms = 500
     
     async def collect_signals(
         self,
