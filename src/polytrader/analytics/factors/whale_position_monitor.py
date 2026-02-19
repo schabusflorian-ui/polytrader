@@ -531,42 +531,44 @@ class WhalePositionMonitor:
             )
 
             # Insert per-position rows (skip if no structured positions available)
+            # Use savepoints to handle individual position failures gracefully
+            insert_query = text("""
+                INSERT INTO whale_position_snapshots (
+                    snapshot_timestamp,
+                    whale_address,
+                    market_id,
+                    outcome_id,
+                    shares,
+                    entry_price,
+                    current_price,
+                    position_value_usd,
+                    unrealized_pnl,
+                    trader_tier,
+                    created_at
+                ) VALUES (
+                    :snapshot_timestamp,
+                    :whale_address,
+                    :market_id,
+                    :outcome_id,
+                    :shares,
+                    :entry_price,
+                    :current_price,
+                    :position_value_usd,
+                    :unrealized_pnl,
+                    :trader_tier,
+                    :created_at
+                )
+                ON CONFLICT (snapshot_timestamp, whale_address, market_id, outcome_id)
+                DO UPDATE SET
+                    shares = EXCLUDED.shares,
+                    current_price = EXCLUDED.current_price,
+                    position_value_usd = EXCLUDED.position_value_usd,
+                    unrealized_pnl = EXCLUDED.unrealized_pnl
+            """)
+
+            positions_saved = 0
             if snapshot.positions:
                 for pos in snapshot.positions:
-                    insert_query = text("""
-                        INSERT INTO whale_position_snapshots (
-                            snapshot_timestamp,
-                            whale_address,
-                            market_id,
-                            outcome_id,
-                            shares,
-                            entry_price,
-                            current_price,
-                            position_value_usd,
-                            unrealized_pnl,
-                            trader_tier,
-                            created_at
-                        ) VALUES (
-                            :snapshot_timestamp,
-                            :whale_address,
-                            :market_id,
-                            :outcome_id,
-                            :shares,
-                            :entry_price,
-                            :current_price,
-                            :position_value_usd,
-                            :unrealized_pnl,
-                            :trader_tier,
-                            :created_at
-                        )
-                        ON CONFLICT (snapshot_timestamp, whale_address, market_id, outcome_id)
-                        DO UPDATE SET
-                            shares = EXCLUDED.shares,
-                            current_price = EXCLUDED.current_price,
-                            position_value_usd = EXCLUDED.position_value_usd,
-                            unrealized_pnl = EXCLUDED.unrealized_pnl
-                    """)
-
                     # Handle both dict and object positions
                     if isinstance(pos, dict):
                         market_id = pos.get("market_id", pos.get("conditionId", ""))
@@ -585,68 +587,89 @@ class WhalePositionMonitor:
                         value = getattr(pos, "position_value_usd", 0)
                         pnl = getattr(pos, "unrealized_pnl", 0)
 
-                    await self.session.execute(insert_query, {
-                        "snapshot_timestamp": snapshot_timestamp,
-                        "whale_address": snapshot.whale_address,
-                        "market_id": str(market_id),
-                        "outcome_id": str(outcome_id),
-                        "shares": float(shares) if shares else 0,
-                        "entry_price": float(entry_price) if entry_price else None,
-                        "current_price": float(current_price) if current_price else 0,
-                        "position_value_usd": float(value) if value else 0,
-                        "unrealized_pnl": float(pnl) if pnl else None,
-                        "trader_tier": "whale",
-                        "created_at": snapshot.timestamp,
-                    })
-            # Update trader_market_activity for factor calculations
-            # Group positions by market_id to aggregate per-market activity
-            market_activity = {}
-            for pos in snapshot.positions:
-                if isinstance(pos, dict):
-                    market_id = pos.get("market_id", pos.get("conditionId", ""))
-                    value = float(pos.get("position_value_usd", pos.get("currentValue", 0)) or 0)
-                    volume = float(pos.get("total_bought", pos.get("initialValue", value)) or 0)
-                else:
-                    market_id = getattr(pos, "market_id", "")
-                    value = float(getattr(pos, "position_value_usd", 0) or 0)
-                    volume = float(getattr(pos, "total_bought", value) or 0)
-
-                if market_id:
-                    if market_id not in market_activity:
-                        market_activity[market_id] = {"count": 0, "volume": 0, "value": 0}
-                    market_activity[market_id]["count"] += 1
-                    market_activity[market_id]["volume"] += volume
-                    market_activity[market_id]["value"] += value
-
-            # Insert/update trader_market_activity records
-            for market_id, activity in market_activity.items():
-                activity_query = text("""
-                    INSERT INTO trader_market_activity
-                    (trader_id, market_id, position_count, total_volume,
-                     avg_position_value, last_activity, created_at, updated_at)
-                    VALUES
-                    (:trader_id, :market_id, :position_count, :total_volume,
-                     :avg_position_value, :last_activity, NOW(), NOW())
-                    ON CONFLICT (trader_id, market_id)
-                    DO UPDATE SET
-                        position_count = EXCLUDED.position_count,
-                        total_volume = EXCLUDED.total_volume,
-                        avg_position_value = EXCLUDED.avg_position_value,
-                        last_activity = EXCLUDED.last_activity,
-                        updated_at = NOW()
-                """)
-
-                avg_value = activity["value"] / activity["count"] if activity["count"] > 0 else 0
-                await self.session.execute(activity_query, {
-                    "trader_id": snapshot.whale_address,
-                    "market_id": market_id,
-                    "position_count": activity["count"],
-                    "total_volume": activity["volume"],
-                    "avg_position_value": avg_value,
-                    "last_activity": snapshot_timestamp,
-                })
-
+                    # Use savepoint for each position to handle failures gracefully
+                    try:
+                        async with self.session.begin_nested():
+                            await self.session.execute(insert_query, {
+                                "snapshot_timestamp": snapshot_timestamp,
+                                "whale_address": snapshot.whale_address,
+                                "market_id": str(market_id),
+                                "outcome_id": str(outcome_id),
+                                "shares": float(shares) if shares else 0,
+                                "entry_price": float(entry_price) if entry_price else None,
+                                "current_price": float(current_price) if current_price else 0,
+                                "position_value_usd": float(value) if value else 0,
+                                "unrealized_pnl": float(pnl) if pnl else None,
+                                "trader_tier": "whale",
+                                "created_at": snapshot.timestamp,
+                            })
+                        positions_saved += 1
+                    except Exception as pos_err:
+                        # Log and continue - individual position failures shouldn't break batch
+                        self.logger.debug(
+                            "position_insert_skipped",
+                            address=snapshot.whale_address[:10],
+                            market_id=str(market_id)[:20],
+                            error=str(pos_err)[:50],
+                        )
+            # Commit whale_position_snapshots first (critical data)
             await self.session.commit()
+
+            # Update trader_market_activity for factor calculations (best-effort)
+            # Group positions by market_id to aggregate per-market activity
+            try:
+                market_activity = {}
+                for pos in snapshot.positions:
+                    if isinstance(pos, dict):
+                        market_id = pos.get("market_id", pos.get("conditionId", ""))
+                        value = float(pos.get("position_value_usd", pos.get("currentValue", 0)) or 0)
+                        volume = float(pos.get("total_bought", pos.get("initialValue", value)) or 0)
+                    else:
+                        market_id = getattr(pos, "market_id", "")
+                        value = float(getattr(pos, "position_value_usd", 0) or 0)
+                        volume = float(getattr(pos, "total_bought", value) or 0)
+
+                    if market_id:
+                        if market_id not in market_activity:
+                            market_activity[market_id] = {"count": 0, "volume": 0, "value": 0}
+                        market_activity[market_id]["count"] += 1
+                        market_activity[market_id]["volume"] += volume
+                        market_activity[market_id]["value"] += value
+
+                # Insert/update trader_market_activity records
+                # Use actual table schema columns: total_trades, last_trade_timestamp
+                for market_id, activity in market_activity.items():
+                    activity_query = text("""
+                        INSERT INTO trader_market_activity
+                        (trader_id, market_id, total_trades, total_volume,
+                         last_trade_timestamp, updated_at)
+                        VALUES
+                        (:trader_id, :market_id, :total_trades, :total_volume,
+                         :last_trade_timestamp, NOW())
+                        ON CONFLICT (trader_id, market_id)
+                        DO UPDATE SET
+                            total_trades = GREATEST(trader_market_activity.total_trades, EXCLUDED.total_trades),
+                            total_volume = GREATEST(trader_market_activity.total_volume, EXCLUDED.total_volume),
+                            last_trade_timestamp = GREATEST(trader_market_activity.last_trade_timestamp, EXCLUDED.last_trade_timestamp),
+                            updated_at = NOW()
+                    """)
+
+                    await self.session.execute(activity_query, {
+                        "trader_id": snapshot.whale_address,
+                        "market_id": market_id,
+                        "total_trades": activity["count"],
+                        "total_volume": activity["volume"],
+                        "last_trade_timestamp": snapshot_timestamp,
+                    })
+
+                await self.session.commit()
+            except Exception as activity_err:
+                # trader_market_activity update is best-effort, don't fail the snapshot
+                self.logger.debug(
+                    "trader_market_activity_update_skipped",
+                    address=snapshot.whale_address[:10],
+                    reason=str(activity_err)[:100],
+                )
             self._snapshot_cache[snapshot.whale_address] = snapshot
             self.logger.debug(
                 "snapshot_saved",
