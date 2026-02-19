@@ -8,4 +8,4 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_markets_status_id
 ON markets(status, id);
 
 COMMENT ON INDEX idx_markets_status_id IS
-'Supports keyset pagination for market discovery - replaces slow OFFSET queries. Query pattern: WHERE status = :status AND id > :last_id ORDER BY id LIMIT :batch_size';
+'Supports keyset pagination for market discovery - replaces slow OFFSET queries. Query pattern: WHERE status = ? AND id > ? ORDER BY id LIMIT ?';

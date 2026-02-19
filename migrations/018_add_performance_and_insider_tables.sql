@@ -360,10 +360,15 @@ COMMENT ON VIEW active_copy_signals IS 'Active copy-trading signals ready for ex
 -- GRANT PERMISSIONS
 -- ============================================================================
 
--- Grant permissions to polytrader user
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO polytrader;
-GRANT SELECT ON ALL VIEWS IN SCHEMA public TO polytrader;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO polytrader;
+-- Grant permissions to polytrader user (if exists)
+-- Note: Views are included in ALL TABLES grant, no separate VIEWS grant needed
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'polytrader') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO polytrader;
+        GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO polytrader;
+    END IF;
+END $$;
 
 -- ============================================================================
 -- MIGRATION COMPLETE
