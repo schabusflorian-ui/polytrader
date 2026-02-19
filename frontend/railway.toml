@@ -27,3 +27,9 @@ restartPolicyMaxRetries = 5
 # Health check for the static server
 healthcheckPath = "/"
 healthcheckTimeout = 120
+
+# CRITICAL: Resource limits for static site
+# A static React site should use minimal resources
+[deploy.resources]
+memory = 256   # 256MB is plenty for serve + static files
+cpu = 0.25     # Minimal CPU for static content

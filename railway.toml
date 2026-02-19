@@ -355,8 +355,8 @@ startCommand = "python deployment/railway/run-migrations.py && bash deployment/r
 healthcheckPath = ""
 
 [services.resources]
-memory = 1024  # 1GB RAM
-cpu = 0.5      # 0.5 vCPU
+memory = 512   # 512MB RAM (reduced from 1GB)
+cpu = 0.25     # 0.25 vCPU
 
 
 # ============================================================================
@@ -406,5 +406,103 @@ startCommand = "bash deployment/railway/start-whale-monitoring.sh"
 healthcheckPath = ""
 
 [services.resources]
-memory = 1024  # 1GB RAM
+memory = 512   # 512MB RAM (reduced - actual usage ~100MB)
+cpu = 0.25     # 0.25 vCPU
+
+
+# ============================================================================
+# API SERVICE - FastAPI Backend
+# ============================================================================
+# Main API server for frontend and external integrations.
+# Should be lightweight - most heavy lifting is in background services.
+
+[[services]]
+name = "api"
+source = "."
+watchPatterns = [
+  "src/polytrader/api/**",
+  "src/polytrader/core/**",
+  "Dockerfile",
+  "requirements.txt",
+  "pyproject.toml"
+]
+
+[services.build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3
+startCommand = "python -m uvicorn polytrader.api.main:app --host 0.0.0.0 --port 8080"
+healthcheckPath = "/health/live"
+healthcheckTimeout = 120
+
+[services.resources]
+memory = 1024  # 1GB RAM (was using 12GB - enforce limit)
 cpu = 0.5      # 0.5 vCPU
+
+
+# ============================================================================
+# DATA COLLECTION SERVICE - Market Data Ingestion
+# ============================================================================
+# Collects market data from Polymarket APIs.
+
+[[services]]
+name = "data-collection"
+source = "."
+watchPatterns = [
+  "src/polytrader/data/**",
+  "scripts/core/start/start_data_collection.py",
+  "Dockerfile",
+  "requirements.txt",
+  "pyproject.toml"
+]
+
+[services.build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3
+startCommand = "python scripts/core/start/start_data_collection.py"
+healthcheckPath = ""
+
+[services.resources]
+memory = 1024  # 1GB RAM (was using 4GB - enforce limit)
+cpu = 0.5      # 0.5 vCPU
+
+
+# ============================================================================
+# INTELLIGENCE SERVICE - Analytics & Reporting
+# ============================================================================
+# Background analytics and intelligence gathering.
+
+[[services]]
+name = "polytrader-intelligence"
+source = "."
+watchPatterns = [
+  "src/polytrader/analytics/**",
+  "src/polytrader/intelligence/**",
+  "Dockerfile",
+  "requirements.txt",
+  "pyproject.toml"
+]
+
+[services.build]
+builder = "dockerfile"
+dockerfilePath = "Dockerfile"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3
+startCommand = "python scripts/core/start/start_intelligence_service.py"
+healthcheckPath = ""
+
+[services.resources]
+memory = 512   # 512MB RAM (was using 4GB - significantly reduce)
+cpu = 0.25     # 0.25 vCPU
