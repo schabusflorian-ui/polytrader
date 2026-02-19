@@ -440,7 +440,7 @@ healthcheckPath = "/health/live"
 healthcheckTimeout = 120
 
 [services.resources]
-memory = 1024  # 1GB RAM (was using 12GB - enforce limit)
+memory = 512   # 512MB RAM (low CPU usage: 357 vCPU-min)
 cpu = 0.5      # 0.5 vCPU
 
 
@@ -472,8 +472,8 @@ startCommand = "python scripts/core/start/start_data_collection.py"
 healthcheckPath = ""
 
 [services.resources]
-memory = 1024  # 1GB RAM (was using 4GB - enforce limit)
-cpu = 0.5      # 0.5 vCPU
+memory = 1024  # 1GB RAM (actual ~2-4GB, enforce limit)
+cpu = 1        # 1 vCPU (highest CPU usage: 2293 vCPU-min)
 
 
 # ============================================================================
