@@ -134,10 +134,11 @@ class FreshWalletAlerter:
         outcome_id: Optional[str] = None,
         trade_price: Optional[float] = None,
         trade_timestamp: Optional[datetime] = None,
+        cached_wallet_age_hours: Optional[float] = None,
     ) -> Optional[FreshWalletAlert]:
         """
         Evaluate a newly discovered trader for suspicious activity.
-        
+
         Args:
             address: Trader wallet address
             first_trade_size: Size of first trade in USD
@@ -145,21 +146,22 @@ class FreshWalletAlerter:
             outcome_id: Outcome ID
             trade_price: Trade price
             trade_timestamp: When the trade occurred
-            
+            cached_wallet_age_hours: Pre-cached wallet age (avoids API call)
+
         Returns:
             FreshWalletAlert if suspicious, None otherwise
         """
         self.stats["traders_evaluated"] += 1
         trade_timestamp = trade_timestamp or datetime.utcnow()
-        
+
         # Skip if trade is too small
         if first_trade_size < self.LARGE_TRADE_USD:
             return None
-        
+
         # Calculate suspicion factors
         factors = []
         scores = {}
-        
+
         # 1. Trade size factor
         trade_size_score = self._calculate_trade_size_score(first_trade_size)
         scores["trade_size"] = trade_size_score
@@ -167,13 +169,33 @@ class FreshWalletAlerter:
             factors.append(f"Very large first trade: ${float(first_trade_size):,.0f}")
         else:
             factors.append(f"Large first trade: ${float(first_trade_size):,.0f}")
-        
-        # 2. Wallet age factor (always fresh for new traders)
-        # Since this is a new trader, they're by definition fresh
-        wallet_age_hours = 0.0  # Just discovered
-        wallet_age_score = 1.0  # Maximum freshness
+
+        # 2. Wallet age factor - use cached age if available
+        # Phase 3: Wallet age caching - DB lookup instead of API call (~500ms saved)
+        if cached_wallet_age_hours is not None:
+            wallet_age_hours = cached_wallet_age_hours
+            # Scale wallet age score: fresher = higher suspicion
+            if wallet_age_hours < 24:  # < 1 day
+                wallet_age_score = 1.0
+                factors.append("Brand new wallet (first trade detected)")
+            elif wallet_age_hours < 72:  # < 3 days
+                wallet_age_score = 0.9
+                factors.append(f"Very fresh wallet ({wallet_age_hours:.0f}h old)")
+            elif wallet_age_hours < 168:  # < 7 days
+                wallet_age_score = 0.7
+                factors.append(f"Fresh wallet ({wallet_age_hours:.0f}h old)")
+            elif wallet_age_hours < 336:  # < 14 days
+                wallet_age_score = 0.5
+                factors.append(f"Recent wallet ({wallet_age_hours:.0f}h old)")
+            else:
+                wallet_age_score = 0.3  # Established wallet, less suspicious
+                factors.append(f"Established wallet ({wallet_age_hours / 24:.0f}d old)")
+        else:
+            # No cached age - assume fresh (conservative: alert more)
+            wallet_age_hours = 0.0
+            wallet_age_score = 1.0
+            factors.append("Brand new wallet (first trade detected)")
         scores["wallet_age"] = wallet_age_score
-        factors.append("Brand new wallet (first trade detected)")
         
         # 3. Market liquidity factor (if market info available)
         liquidity_score = 0.5  # Default

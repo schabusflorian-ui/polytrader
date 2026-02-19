@@ -88,7 +88,7 @@ dockerfilePath = "Dockerfile"
 [services.deploy]
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
-restartPolicyMaxRetries = 5
+restartPolicyMaxRetries = 3
 startCommand = "python scripts/start_paper_trading_with_monitoring.py"
 # Disable healthcheck - this service doesn't expose HTTP endpoints
 healthcheckPath = ""
@@ -170,7 +170,7 @@ dockerfilePath = "Dockerfile"
 [services.deploy]
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
-restartPolicyMaxRetries = 5
+restartPolicyMaxRetries = 3
 startCommand = "python deployment/railway/run-migrations.py && python scripts/core/start/start_factor_calculation_service.py"
 # No healthcheck - this service doesn't expose HTTP endpoints
 healthcheckPath = ""
@@ -204,7 +204,7 @@ dockerfilePath = "Dockerfile"
 [services.deploy]
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
-restartPolicyMaxRetries = 5
+restartPolicyMaxRetries = 3
 startCommand = "python scripts/core/start/start_orderbook_collection.py --mode snapshot --interval 60 --limit 200"
 # No healthcheck - this service doesn't expose HTTP endpoints
 healthcheckPath = ""
@@ -245,7 +245,7 @@ dockerfilePath = "Dockerfile"
 [services.deploy]
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
-restartPolicyMaxRetries = 5
+restartPolicyMaxRetries = 3
 # Single Python entry point - avoids command chaining issues
 startCommand = "python deployment/railway/run-insider-detection.py"
 healthcheckPath = ""
@@ -278,7 +278,7 @@ dockerfilePath = "Dockerfile"
 [services.deploy]
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
-restartPolicyMaxRetries = 5
+restartPolicyMaxRetries = 3
 startCommand = "python deployment/railway/run-migrations.py && bash deployment/railway/start-whales.sh"
 healthcheckPath = ""
 
@@ -319,7 +319,7 @@ dockerfilePath = "Dockerfile"
 [services.deploy]
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
-restartPolicyMaxRetries = 5
+restartPolicyMaxRetries = 3
 startCommand = "bash deployment/railway/start-whale-monitoring.sh"
 healthcheckPath = ""
 

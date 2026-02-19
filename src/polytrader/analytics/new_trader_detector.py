@@ -1042,6 +1042,46 @@ class NewTraderDetector:
                 self.logger.debug("alerter_init_failed", error=str(e))
         return self._alerter
     
+    async def _get_cached_wallet_age(self, address: str) -> Optional[float]:
+        """Look up cached wallet age from trader_profiles table.
+
+        Phase 3 optimization: DB lookup (~2ms) instead of API call (~500ms).
+
+        Args:
+            address: Wallet address to look up
+
+        Returns:
+            Wallet age in hours if cached, None if not found
+        """
+        query = text("""
+            SELECT first_seen_timestamp, wallet_age_hours
+            FROM trader_profiles
+            WHERE trader_id = :address
+        """)
+
+        try:
+            # Use session-per-operation if database available
+            if self._database is not None:
+                async with self._database.async_session() as session:
+                    result = await session.execute(query, {"address": address.lower()})
+                    row = result.fetchone()
+            else:
+                result = await self.session.execute(query, {"address": address.lower()})
+                row = result.fetchone()
+
+            if row:
+                # Prefer stored wallet_age_hours, fall back to calculated from first_seen
+                if row.wallet_age_hours is not None:
+                    return float(row.wallet_age_hours)
+                elif row.first_seen_timestamp:
+                    age_delta = datetime.utcnow() - row.first_seen_timestamp
+                    return age_delta.total_seconds() / 3600.0
+            return None
+
+        except Exception as e:
+            self.logger.debug("wallet_age_cache_lookup_failed", error=str(e))
+            return None
+
     async def _generate_alert(
         self,
         address: str,
