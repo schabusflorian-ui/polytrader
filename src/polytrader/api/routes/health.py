@@ -414,7 +414,7 @@ async def seed_agents():
                         created_at, updated_at
                     ) VALUES (
                         :name, '1.0.0', 'paper', 'PAPER',
-                        :strategies::text[], 'QUIET', :regime_map::jsonb,
+                        CAST(:strategies AS text[]), 'QUIET', CAST(:regime_map AS jsonb),
                         10000, 10000,
                         20.0, 0.0,
                         NOW(), NOW()
