@@ -37,7 +37,7 @@ import argparse
 import asyncio
 import os
 import signal
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # Add project root to path
@@ -55,8 +55,15 @@ print("[STARTUP] Logging ready", flush=True)
 
 
 class InsiderDetectionPipeline:
-    """Orchestrates the full insider detection pipeline."""
-    
+    """Orchestrates the full insider detection pipeline.
+
+    Supports automatic fallback from WebSocket to polling mode when
+    Alchemy rate limits are hit, with periodic retry of WebSocket mode.
+    """
+
+    # Cooldown before retrying WebSocket after fallback (30 minutes)
+    WEBSOCKET_RETRY_COOLDOWN_MINUTES = 30
+
     def __init__(
         self,
         mode: str = "polling",
@@ -65,21 +72,25 @@ class InsiderDetectionPipeline:
         enable_cache_refresh: bool = True,
     ):
         """Initialize the pipeline.
-        
+
         Args:
             mode: Detection mode ('polling' or 'realtime')
             wss_url: WebSocket URL for realtime mode
             enable_signal_conversion: Enable FreshWalletSignalConverter
             enable_cache_refresh: Enable InsiderSignalStrategy cache refresh
         """
-        self.mode = mode
+        self._initial_mode = mode  # What we want to run
+        self._current_mode = mode  # What we're actually running
         self.wss_url = wss_url
         self.enable_signal_conversion = enable_signal_conversion
         self.enable_cache_refresh = enable_cache_refresh
-        
+
         self._running = False
         self._shutdown_event = asyncio.Event()
-        
+        self._mode_switch_event = asyncio.Event()  # Signal mode change
+        self._fallback_count = 0  # Track how many times we've fallen back
+        self._last_fallback_time = None  # When we last fell back
+
         self.database = get_database()
     
     async def run(self):
@@ -90,11 +101,13 @@ class InsiderDetectionPipeline:
             os.environ.get("PAPER_TRADING", "").lower() == "true"
             or os.environ.get("PAPER_TRADING_MODE", "").lower() == "true"
         )
-        
+
         print("\n" + "=" * 60)
         print("INSIDER DETECTION PIPELINE")
         print("=" * 60)
-        print(f"Mode:               {self.mode}")
+        print(f"Mode:               {self._current_mode}")
+        print(f"Initial Mode:       {self._initial_mode}")
+        print(f"Fallback Enabled:   {self._initial_mode == 'realtime' and self.wss_url}")
         print(f"Paper Trading:      {paper_trading}")
         print(f"Signal Conversion:  {self.enable_signal_conversion}")
         print(f"Cache Refresh:      {self.enable_cache_refresh}")
@@ -142,8 +155,36 @@ class InsiderDetectionPipeline:
         print("PIPELINE STOPPED")
         print("=" * 60 + "\n")
     
+    def _trigger_fallback(self):
+        """Callback triggered when WebSocket fails after max retries.
+
+        Switches to polling mode and schedules a retry of WebSocket mode.
+        """
+        self._fallback_count += 1
+        self._last_fallback_time = datetime.utcnow()
+        self._current_mode = "polling"
+
+        logger.warning(
+            "websocket_fallback_triggered",
+            fallback_count=self._fallback_count,
+            retry_in_minutes=self.WEBSOCKET_RETRY_COOLDOWN_MINUTES,
+            message="Switching to polling mode due to Alchemy rate limits",
+        )
+        print(f"\n{'='*60}", flush=True)
+        print("FALLBACK: WebSocket -> Polling Mode", flush=True)
+        print(f"Reason: Alchemy rate limit (HTTP 429)", flush=True)
+        print(f"Retry WebSocket in: {self.WEBSOCKET_RETRY_COOLDOWN_MINUTES} minutes", flush=True)
+        print(f"{'='*60}\n", flush=True)
+
+        # Signal the detector loop to switch modes
+        self._mode_switch_event.set()
+
     async def _run_detector(self):
-        """Run the NewTraderDetector."""
+        """Run the NewTraderDetector with automatic fallback support.
+
+        If WebSocket mode fails, automatically falls back to polling mode
+        and periodically retries WebSocket.
+        """
         from polytrader.analytics.new_trader_detector import NewTraderDetector
 
         async with self.database.async_session() as session:
@@ -151,20 +192,99 @@ class InsiderDetectionPipeline:
             detector = NewTraderDetector(session, database=self.database)
             await detector.initialize()  # Load known addresses from DB
 
-            if self.mode == "realtime" and self.wss_url:
-                logger.info(
-                    "starting_realtime_detector",
-                    wss_url=self.wss_url[:50] + "..." if len(self.wss_url) > 50 else self.wss_url,
-                    expected_latency="<500ms"
-                )
-                await detector.run_realtime(wss_url=self.wss_url)
-            else:
-                logger.info(
-                    "starting_polling_detector",
-                    mode="polling",
-                    note="5+ minute latency due to subgraph indexing delay"
-                )
-                await detector.run()
+            while self._running:
+                # Clear mode switch event at start of each iteration
+                self._mode_switch_event.clear()
+
+                if self._current_mode == "realtime" and self.wss_url:
+                    logger.info(
+                        "starting_realtime_detector",
+                        wss_url=self.wss_url[:50] + "..." if len(self.wss_url) > 50 else self.wss_url,
+                        expected_latency="<500ms",
+                        fallback_count=self._fallback_count,
+                    )
+                    # Run realtime with fallback callback
+                    await detector.run_realtime(
+                        wss_url=self.wss_url,
+                        on_fallback=self._trigger_fallback,
+                    )
+                    # If we get here, either shutdown or fallback was triggered
+                    if not self._running:
+                        break
+                    # Wait a moment before checking mode again
+                    await asyncio.sleep(1)
+
+                else:
+                    # Polling mode
+                    logger.info(
+                        "starting_polling_detector",
+                        mode="polling",
+                        note="5+ minute latency due to subgraph indexing delay",
+                        is_fallback=self._fallback_count > 0,
+                    )
+
+                    # If this is a fallback, schedule WebSocket retry
+                    if self._initial_mode == "realtime" and self.wss_url:
+                        retry_task = asyncio.create_task(
+                            self._schedule_websocket_retry(),
+                            name="websocket_retry"
+                        )
+                    else:
+                        retry_task = None
+
+                    try:
+                        # Run polling mode
+                        # Create a task so we can cancel it on mode switch
+                        polling_task = asyncio.create_task(detector.run())
+
+                        # Wait for either polling to complete or mode switch signal
+                        done, pending = await asyncio.wait(
+                            [polling_task, asyncio.create_task(self._mode_switch_event.wait())],
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+
+                        # Cancel any pending tasks
+                        for task in pending:
+                            task.cancel()
+                            try:
+                                await task
+                            except asyncio.CancelledError:
+                                pass
+
+                    finally:
+                        if retry_task:
+                            retry_task.cancel()
+                            try:
+                                await retry_task
+                            except asyncio.CancelledError:
+                                pass
+
+                    if not self._running:
+                        break
+
+    async def _schedule_websocket_retry(self):
+        """Wait for cooldown period, then try switching back to WebSocket mode."""
+        cooldown_seconds = self.WEBSOCKET_RETRY_COOLDOWN_MINUTES * 60
+
+        logger.info(
+            "websocket_retry_scheduled",
+            retry_in_seconds=cooldown_seconds,
+            retry_at=(datetime.utcnow() + timedelta(seconds=cooldown_seconds)).isoformat(),
+        )
+
+        await asyncio.sleep(cooldown_seconds)
+
+        if self._running and self._initial_mode == "realtime":
+            logger.info(
+                "websocket_retry_attempting",
+                fallback_count=self._fallback_count,
+            )
+            print(f"\n{'='*60}", flush=True)
+            print("RETRY: Attempting WebSocket mode again...", flush=True)
+            print(f"{'='*60}\n", flush=True)
+
+            self._current_mode = "realtime"
+            self._mode_switch_event.set()
     
     async def _run_signal_converter(self):
         """Run the FreshWalletSignalConverter."""
@@ -189,6 +309,11 @@ class InsiderDetectionPipeline:
                 try:
                     await strategy.refresh_signal_cache()
                 except Exception as e:
+                    # Rollback to clear aborted transaction state
+                    try:
+                        await session.rollback()
+                    except Exception:
+                        pass
                     logger.error("cache_refresh_failed", error=str(e))
                 
                 await asyncio.sleep(refresh_interval)

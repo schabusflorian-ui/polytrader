@@ -224,6 +224,13 @@ class NewTraderDetector:
                     self._last_poll_time = datetime.utcnow()
                     
                 except Exception as e:
+                    # CRITICAL: Rollback the session to clear aborted transaction state
+                    # Without this, the session is poisoned and all subsequent queries fail
+                    # with "current transaction is aborted, commands ignored"
+                    try:
+                        await self.session.rollback()
+                    except Exception:
+                        pass  # Session may already be closed or invalid
                     self.logger.error(
                         "detection_loop_error",
                         error=str(e),
@@ -477,15 +484,18 @@ class NewTraderDetector:
     async def run_realtime(
         self,
         wss_url: Optional[str] = None,
+        on_fallback: Optional[Callable[[], Any]] = None,
     ) -> None:
         """
         Run in real-time mode using Polygon WebSocket subscription.
-        
+
         This replaces the polling loop with a WebSocket subscription
         to CTF Exchange OrderFilled events.
-        
+
         Args:
             wss_url: Optional WebSocket URL override
+            on_fallback: Optional callback when WebSocket fails and max retries reached.
+                         Use this to switch to polling mode.
         """
         try:
             from polytrader.data.polygon.event_subscriber import (
@@ -501,9 +511,12 @@ class NewTraderDetector:
         
         self._running = True
         self.logger.info("new_trader_detector_realtime_mode_started")
-        
-        # Create subscriber
-        subscriber = PolygonEventSubscriber(wss_url=wss_url)
+
+        # Create subscriber with fallback callback for graceful degradation
+        subscriber = PolygonEventSubscriber(
+            wss_url=wss_url,
+            on_fallback=on_fallback,
+        )
         
         # Define trade handler
         async def on_trade(trade: ParsedTrade):
