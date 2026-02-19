@@ -582,3 +582,102 @@ async def cache_health():
             "status": "unhealthy",
             "error": str(e),
         }
+
+
+@router.get("/diagnostic")
+async def trading_diagnostic():
+    """Quick diagnostic of signal generation and trading activity.
+
+    Returns signal counts, trade activity, and agent status.
+    """
+    try:
+        from sqlalchemy import create_engine, text
+        from polytrader.core.config import get_settings
+        settings = get_settings()
+        database_url = getattr(settings, "database_url", None) or ""
+        if not database_url:
+            return {"ok": False, "error": "DATABASE_URL not configured"}
+        if database_url.startswith("postgres://"):
+            database_url = database_url.replace("postgres://", "postgresql://", 1)
+
+        engine = create_engine(database_url)
+        result = {}
+
+        with engine.connect() as conn:
+            # Signal generation (12h)
+            row = conn.execute(text("""
+                SELECT COUNT(*) as total,
+                       COUNT(DISTINCT source) as sources,
+                       COUNT(DISTINCT market_id) as markets
+                FROM signals
+                WHERE timestamp > NOW() - INTERVAL '12 hours'
+            """)).fetchone()
+            result["signals_12h"] = {
+                "total": row[0],
+                "sources": row[1],
+                "markets": row[2],
+            }
+
+            # Signals by source (top 10)
+            rows = conn.execute(text("""
+                SELECT source, COUNT(*) as count
+                FROM signals
+                WHERE timestamp > NOW() - INTERVAL '12 hours'
+                GROUP BY source ORDER BY count DESC LIMIT 10
+            """)).fetchall()
+            result["signals_by_source"] = [{"source": r[0], "count": r[1]} for r in rows]
+
+            # Signal rate per hour (last 6)
+            rows = conn.execute(text("""
+                SELECT DATE_TRUNC('hour', timestamp) as hour, COUNT(*) as signals
+                FROM signals
+                WHERE timestamp > NOW() - INTERVAL '6 hours'
+                GROUP BY 1 ORDER BY 1 DESC
+            """)).fetchall()
+            result["signal_rate_hourly"] = [
+                {"hour": r[0].isoformat() if r[0] else None, "count": r[1]} for r in rows
+            ]
+
+            # Orders (12h)
+            rows = conn.execute(text("""
+                SELECT status, COUNT(*) as count
+                FROM orders
+                WHERE created_at > NOW() - INTERVAL '12 hours'
+                GROUP BY status
+            """)).fetchall()
+            result["orders_12h"] = {r[0]: r[1] for r in rows} if rows else {}
+
+            # Trades (12h)
+            row = conn.execute(text("""
+                SELECT COUNT(*) as trades,
+                       COALESCE(SUM(quantity::numeric * price::numeric), 0) as volume
+                FROM trades
+                WHERE timestamp > NOW() - INTERVAL '12 hours'
+            """)).fetchone()
+            result["trades_12h"] = {"count": row[0], "volume": float(row[1])}
+
+            # Agent deployment
+            rows = conn.execute(text("""
+                SELECT agent_name, lifecycle_stage,
+                       array_length(active_strategy_names, 1) as strategies,
+                       allocated_capital
+                FROM agent_deployment_state
+                ORDER BY agent_name
+            """)).fetchall()
+            result["agents"] = [
+                {"name": r[0], "stage": r[1], "strategies": r[2], "capital": float(r[3])}
+                for r in rows
+            ]
+
+            # Positions
+            row = conn.execute(text("""
+                SELECT COUNT(*) as count,
+                       COALESCE(SUM((current_price - entry_price)::numeric * quantity::numeric), 0) as unrealized_pnl
+                FROM positions WHERE quantity != 0
+            """)).fetchone()
+            result["positions"] = {"count": row[0], "unrealized_pnl": float(row[1])}
+
+        return {"ok": True, **result}
+    except Exception as e:
+        logger.error("diagnostic_failed", error=str(e), exc_info=True)
+        return {"ok": False, "error": str(e)}

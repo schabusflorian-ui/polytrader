@@ -25,6 +25,8 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional, List, Dict, Any, TYPE_CHECKING
 
+from cachetools import TTLCache
+
 if TYPE_CHECKING:
     from polytrader.data.storage.database import Database
 
@@ -98,6 +100,10 @@ class FreshWalletAlerter:
         "category_specialty": 0.15,
         "timing": 0.10,
     }
+
+    # Class-level cache for market info lookups
+    # Shared across instances, 5-minute TTL, 1000 entries max
+    _market_info_cache: TTLCache = TTLCache(maxsize=1000, ttl=300)
     
     def __init__(
         self,
@@ -361,31 +367,80 @@ class FreshWalletAlerter:
             return 0.3  # More than 7 days
     
     async def _get_market_info(self, market_id: str) -> Optional[Dict[str, Any]]:
-        """Get market information from database."""
-        # Try to resolve token ID to market
-        query = text("""
-            SELECT 
-                m.id as market_id,
-                m.question,
-                m.category,
-                m.status,
-                m.end_date,
-                m.volume_24h,
-                m.liquidity
-            FROM outcomes o
-            JOIN markets m ON o.market_id = m.id
-            WHERE o.clob_token_id = :token_id
-               OR o.id = :token_id
-               OR m.id = :token_id
-            LIMIT 1
-        """)
-        
+        """Get market information from database.
+
+        Uses sequential indexed lookups instead of OR (which can't use indexes
+        efficiently across joins). Tries in order of most common use case:
+        1. clob_token_id (most common for trade events)
+        2. outcome.id
+        3. market.id (direct market lookup)
+
+        Results are cached for 5 minutes to avoid duplicate queries.
+        """
+        # Check cache first
+        if market_id in self._market_info_cache:
+            return self._market_info_cache[market_id]
+
         try:
-            result = await self.session.execute(query, {"token_id": market_id})
+            row = None
+
+            # 1. Try clob_token_id lookup (uses idx_outcomes_clob_token_id)
+            query_clob = text("""
+                SELECT
+                    m.id as market_id,
+                    m.question,
+                    m.category,
+                    m.status,
+                    m.end_date,
+                    m.volume_24h,
+                    m.liquidity
+                FROM outcomes o
+                JOIN markets m ON o.market_id = m.id
+                WHERE o.clob_token_id = :token_id
+                LIMIT 1
+            """)
+            result = await self.session.execute(query_clob, {"token_id": market_id})
             row = result.fetchone()
-            
+
+            # 2. Try outcome.id lookup (uses primary key)
+            if not row:
+                query_outcome = text("""
+                    SELECT
+                        m.id as market_id,
+                        m.question,
+                        m.category,
+                        m.status,
+                        m.end_date,
+                        m.volume_24h,
+                        m.liquidity
+                    FROM outcomes o
+                    JOIN markets m ON o.market_id = m.id
+                    WHERE o.id = :token_id
+                    LIMIT 1
+                """)
+                result = await self.session.execute(query_outcome, {"token_id": market_id})
+                row = result.fetchone()
+
+            # 3. Try market.id direct lookup (uses primary key, no join)
+            if not row:
+                query_market = text("""
+                    SELECT
+                        id as market_id,
+                        question,
+                        category,
+                        status,
+                        end_date,
+                        volume_24h,
+                        liquidity
+                    FROM markets
+                    WHERE id = :token_id
+                    LIMIT 1
+                """)
+                result = await self.session.execute(query_market, {"token_id": market_id})
+                row = result.fetchone()
+
             if row:
-                return {
+                info = {
                     "market_id": row.market_id,
                     "question": row.question,
                     "category": row.category,
@@ -394,9 +449,14 @@ class FreshWalletAlerter:
                     "volume_24h": Decimal(str(row.volume_24h)) if row.volume_24h else None,
                     "liquidity": Decimal(str(row.liquidity)) if row.liquidity else None,
                 }
-            
+                # Cache the result
+                self._market_info_cache[market_id] = info
+                return info
+
+            # Cache negative result to avoid re-querying
+            self._market_info_cache[market_id] = None
             return None
-            
+
         except Exception as e:
             self.logger.debug("get_market_info_failed", error=str(e))
             return None
