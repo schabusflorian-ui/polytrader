@@ -547,8 +547,8 @@ class TestPriceHandling:
         call_kwargs = paper_execution.simulator.simulate_fill.call_args[1]
         assert call_kwargs['current_price'] == sample_orderbook.best_bid_price
 
-    def test_fallback_to_default_price_when_no_orderbook(self, paper_execution, sample_market):
-        """Test fallback to default 0.5 when no orderbook provided."""
+    def test_uses_provided_price_when_no_orderbook(self, paper_execution, sample_market):
+        """Test that provided current_price is used when no orderbook available."""
         order = Order(
             id=str(uuid.uuid4()),
             market_id=sample_market.id,
@@ -567,20 +567,40 @@ class TestPriceHandling:
             outcome_id="outcome_yes",
             side=OrderSide.BUY,
             quantity=Decimal("100"),
-            price=Decimal("0.50"),  # Default midpoint
-            fee=Decimal("1.25"),
+            price=Decimal("0.55"),
+            fee=Decimal("1.38"),
             timestamp=datetime.now(timezone.utc),
         )
 
         fill_result = FillResult(trade=mock_trade, slippage=Decimal("0"))
         paper_execution.simulator.simulate_fill = MagicMock(return_value=fill_result)
 
-        # Execute WITHOUT orderbook
-        paper_execution.execute_order(order, sample_market, orderbook=None, current_price=None)
+        # Execute WITHOUT orderbook but WITH current_price
+        paper_execution.execute_order(order, sample_market, orderbook=None, current_price=Decimal("0.55"))
 
-        # Verify simulator was called with default price
+        # Verify simulator was called with provided price
         call_kwargs = paper_execution.simulator.simulate_fill.call_args[1]
-        assert call_kwargs['current_price'] == Decimal("0.5")
+        assert call_kwargs['current_price'] == Decimal("0.55")
+
+    def test_rejects_order_when_no_price_data(self, paper_execution, sample_market):
+        """Test that orders are rejected when no orderbook or price is available."""
+        order = Order(
+            id=str(uuid.uuid4()),
+            market_id=sample_market.id,
+            outcome_id="outcome_yes",
+            side=OrderSide.BUY,
+            order_type=OrderType.MARKET,
+            quantity=Decimal("100"),
+            timestamp=datetime.now(timezone.utc),
+            status=OrderStatus.PENDING,
+        )
+
+        # Execute WITHOUT orderbook AND without current_price
+        result = paper_execution.execute_order(order, sample_market, orderbook=None, current_price=None)
+
+        # Verify order was rejected
+        assert result.status == OrderStatus.REJECTED
+        assert "No orderbook or price data" in result.error_message
 
 
 # Test Class 6: Database Persistence

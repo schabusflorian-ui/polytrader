@@ -100,6 +100,7 @@ class TestPaperTradingMode:
                                     service = PolymarketExecutionService(
                                         database=mock_database,
                                         paper_service=mock_paper_service,
+                                        enable_enhanced_validation=False,  # Skip async validation path
                                     )
 
                                     filled_order = sample_order
