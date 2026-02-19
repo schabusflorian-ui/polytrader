@@ -787,6 +787,14 @@ class TradingOrchestrator:
                 interval_seconds=21600,  # 6 hours
             )
 
+            # Daily whale lifecycle check (false positive removal)
+            # Checks for: low quality scores, noise tier, inactivity
+            self.scheduler.add_periodic_task(
+                task_id="whale_lifecycle_check",
+                func=self._run_whale_lifecycle_check,
+                interval_seconds=86400,  # 24 hours
+            )
+
             logger.info(
                 "tiered_whale_monitoring_scheduled",
                 tier1_interval_min=self.settings.whale_tier1_interval_minutes,
@@ -794,8 +802,9 @@ class TradingOrchestrator:
                 tier3_interval_min=self.settings.whale_tier3_interval_minutes,
                 includes_historical_tracking=True,
                 includes_leaderboard_discovery=True,
+                includes_lifecycle_check=True,
             )
-        
+
         # OHLCV health monitoring (every 30 minutes)
         # NOTE: Real-time OHLCV collection should run as separate process via start_realtime_collection.py
         # This task monitors that OHLCV data is being collected
@@ -2405,6 +2414,44 @@ class TradingOrchestrator:
 
         except Exception as e:
             logger.error("whale_leaderboard_discovery_failed", error=str(e), exc_info=True)
+
+    async def _run_whale_lifecycle_check(self) -> None:
+        """Daily whale lifecycle check (scheduled task - every 24 hours).
+
+        This manages the whale tracking lifecycle:
+        - Validates whales with sufficient data (5+ trades, 7+ days)
+        - Removes false positives (quality < 0.25 after 30 days)
+        - Removes persistent noise (noise tier for 14+ consecutive days)
+        - Marks inactive whales (no activity for 60+ days)
+
+        This is critical for maintaining signal quality by pruning
+        low-quality whales from the tracking pool.
+        """
+        try:
+            from polytrader.analytics.factors.whale_lifecycle_manager import WhaleLifecycleManager
+
+            logger.info("whale_lifecycle_check_starting")
+
+            async with self.database.async_session() as session:
+                manager = WhaleLifecycleManager(session)
+                results = await manager.run_lifecycle_check()
+
+                # Aggregate results
+                actions = {"validated": 0, "removed": 0, "marked_inactive": 0, "none": 0}
+                for result in results:
+                    actions[result.action_taken] = actions.get(result.action_taken, 0) + 1
+
+                logger.info(
+                    "whale_lifecycle_check_completed",
+                    total_checked=len(results),
+                    validated=actions["validated"],
+                    removed=actions["removed"],
+                    marked_inactive=actions["marked_inactive"],
+                    no_action=actions["none"],
+                )
+
+        except Exception as e:
+            logger.error("whale_lifecycle_check_failed", error=str(e), exc_info=True)
 
     async def _check_tail_positions_task(self) -> None:
         """Scheduled task for tail position monitoring (Taleb-style optionality exits).
