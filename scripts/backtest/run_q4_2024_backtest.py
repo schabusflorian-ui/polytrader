@@ -17,7 +17,17 @@ _run_mode = os.environ.get("BACKTEST_RUN_MODE", "").lower()
 if _run_mode == "research":
     print("=" * 80)
     print("BACKTEST_RUN_MODE=research detected")
-    print("Delegating to research pipeline...")
+    print("=" * 80)
+
+    # Run migrations first
+    print("\nRunning database migrations...")
+    _migrations_script = Path(__file__).parent.parent.parent / "deployment" / "railway" / "run-migrations.py"
+    if _migrations_script.exists():
+        exec(open(_migrations_script).read())
+    else:
+        print(f"WARNING: Migrations script not found at {_migrations_script}")
+
+    print("\nDelegating to research pipeline...")
     print("=" * 80)
 
     # Execute the research script
