@@ -8,6 +8,8 @@ import asyncio
 from datetime import datetime
 from typing import Optional
 
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
 from polytrader.core.config import get_settings
 from polytrader.core.logging import get_logger
 from polytrader.data.intelligence.analyzer import IntelligenceAnalyzer
@@ -46,24 +48,63 @@ class IntelligenceOrchestrator:
             database=self.database, cache=self.cache, event_bus=self.event_bus
         )
 
+        # Initialize scheduler for periodic tasks
+        self.scheduler = AsyncIOScheduler()
+
         self.running = False
         self._tasks: list[asyncio.Task] = []
 
-        logger.info("intelligence_orchestrator_initialized")
+        logger.info(
+            "intelligence_orchestrator_initialized",
+            discovery_interval=self.settings.intelligence_discovery_interval_minutes,
+            collection_interval=self.settings.intelligence_collection_interval_minutes,
+            analysis_interval=self.settings.intelligence_analysis_interval_minutes,
+        )
 
     async def start(self) -> None:
-        """Start the intelligence orchestrator."""
+        """Start the intelligence orchestrator with scheduled jobs."""
         if self.running:
             logger.warning("intelligence_orchestrator_already_running")
             return
 
         logger.info("intelligence_orchestrator_starting")
+
+        # Schedule market discovery (default: every 15 minutes)
+        self.scheduler.add_job(
+            self.discover_markets,
+            "interval",
+            minutes=self.settings.intelligence_discovery_interval_minutes,
+            id="intelligence_discovery",
+            replace_existing=True,
+            next_run_time=datetime.now(),  # Run immediately on start
+        )
+
+        # Schedule data collection (default: every 5 minutes)
+        self.scheduler.add_job(
+            self.collect_data,
+            "interval",
+            minutes=self.settings.intelligence_collection_interval_minutes,
+            id="intelligence_collection",
+            replace_existing=True,
+            next_run_time=datetime.now(),  # Run immediately on start
+        )
+
+        # Schedule market analysis (default: every 60 minutes)
+        self.scheduler.add_job(
+            self.analyze_markets,
+            "interval",
+            minutes=self.settings.intelligence_analysis_interval_minutes,
+            id="intelligence_analysis",
+            replace_existing=True,
+        )
+
+        self.scheduler.start()
         self.running = True
 
-        # Perform initial discovery
-        await self.discover_markets()
-
-        logger.info("intelligence_orchestrator_started")
+        logger.info(
+            "intelligence_orchestrator_started",
+            jobs_scheduled=len(self.scheduler.get_jobs()),
+        )
 
     async def stop(self) -> None:
         """Stop the intelligence orchestrator."""
@@ -71,6 +112,11 @@ class IntelligenceOrchestrator:
             return
 
         logger.info("intelligence_orchestrator_stopping")
+
+        # Shutdown the scheduler (wait for running jobs to complete)
+        if self.scheduler.running:
+            self.scheduler.shutdown(wait=True)
+
         self.running = False
 
         # Cancel all running tasks
@@ -170,4 +216,24 @@ class IntelligenceOrchestrator:
             "discovery_stats": self.discovery.get_stats(),
             "collector_stats": self.collector.get_stats(),
             "analyzer_stats": self.analyzer.get_stats(),
+        }
+
+    def get_status(self) -> dict:
+        """Get scheduler status and next run times.
+
+        Returns:
+            Dictionary with scheduler status.
+        """
+        jobs = self.scheduler.get_jobs() if self.running else []
+
+        return {
+            "running": self.running,
+            "jobs_scheduled": len(jobs),
+            "discovery_interval_minutes": self.settings.intelligence_discovery_interval_minutes,
+            "collection_interval_minutes": self.settings.intelligence_collection_interval_minutes,
+            "analysis_interval_minutes": self.settings.intelligence_analysis_interval_minutes,
+            "next_runs": {
+                job.id: job.next_run_time.isoformat() if job.next_run_time else None
+                for job in jobs
+            },
         }

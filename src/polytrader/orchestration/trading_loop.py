@@ -87,7 +87,6 @@ from polytrader.analytics.regime.integration import (
 
 if TYPE_CHECKING:
     from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
-    from polytrader.data.intelligence import IntelligenceOrchestrator
 
 logger = get_logger(__name__)
 
@@ -231,16 +230,6 @@ class TradingOrchestrator:
 
         if self.orderbook_analyzer:
             logger.info("trade_planner_initialized_with_orderbook_analyzer")
-
-        # Initialize intelligence orchestrator (lazy import to avoid circular dependency)
-        self.intelligence = None
-        if self.settings.intelligence_enabled:
-            from polytrader.data.intelligence.orchestrator import IntelligenceOrchestrator
-            
-            self.intelligence = IntelligenceOrchestrator(
-                database=self.database,
-                event_bus=self.event_bus,
-            )
 
         # Initialize risk dashboard (lazy-load)
         self.risk_dashboard: Optional[Any] = None

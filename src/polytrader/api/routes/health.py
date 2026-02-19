@@ -340,10 +340,106 @@ async def run_missing_migrations():
         return {"ok": False, "error": str(e)}
 
 
+@router.post("/seed-agents")
+async def seed_agents():
+    """Seed all 11 trading agents into the database.
+
+    Safe to call multiple times (idempotent via ON CONFLICT DO UPDATE).
+    Run this after deploying to Railway to initialize agents.
+
+    Example:
+        curl -X POST https://your-api.railway.app/health/seed-agents
+    """
+    try:
+        from sqlalchemy import create_engine, text
+        from polytrader.core.config import get_settings
+        settings = get_settings()
+        database_url = getattr(settings, "database_url", None) or ""
+        if not database_url:
+            return {"ok": False, "error": "DATABASE_URL not configured"}
+        if database_url.startswith("postgres://"):
+            database_url = database_url.replace("postgres://", "postgresql://", 1)
+
+        engine = create_engine(database_url)
+
+        # Agent configurations: (name, strategies, regime_map)
+        agents = [
+            ('agent_01', ['value_based_market_selection', 'clear_win_detection'],
+             '{"QUIET": ["value_based_market_selection", "clear_win_detection"], "HIGH_VOLATILITY": ["clear_win_detection"], "MEAN_REVERTING": ["value_based_market_selection"]}'),
+            ('agent_02', ['sentiment_mean_reversion_enhanced', 'contrarian_enhanced', 'whale_following_enhanced'],
+             '{"QUIET": ["sentiment_mean_reversion_enhanced"], "HIGH_VOLATILITY": ["contrarian_enhanced"], "TRENDING": ["whale_following_enhanced"]}'),
+            ('agent_03', ['statistical_arbitrage_strategy', 'correlation_arbitrage_strategy'],
+             '{"QUIET": ["statistical_arbitrage_strategy", "correlation_arbitrage_strategy"], "HIGH_VOLATILITY": ["statistical_arbitrage_strategy"], "TRENDING": ["correlation_arbitrage_strategy"], "MEAN_REVERTING": ["statistical_arbitrage_strategy"]}'),
+            ('agent_04', ['information_asymmetry_strategy', 'whale_following_strategy', 'information_flow_strategy'],
+             '{"QUIET": ["information_flow_strategy"], "HIGH_VOLATILITY": ["information_asymmetry_strategy"], "TRENDING": ["whale_following_strategy"], "MEAN_REVERTING": ["information_flow_strategy"]}'),
+            ('agent_05', ['temporal_pattern_strategy', 'optimal_timing_strategy'],
+             '{"QUIET": ["temporal_pattern_strategy"], "HIGH_VOLATILITY": ["optimal_timing_strategy"], "TRENDING": ["optimal_timing_strategy"], "MEAN_REVERTING": ["temporal_pattern_strategy"]}'),
+            ('agent_06', ['orderflow_strategy', 'spread_capture_strategy', 'liquidity_farming_strategy'],
+             '{"HIGH_VOLATILITY": ["orderflow_strategy"], "QUIET": ["spread_capture_strategy", "liquidity_farming_strategy"], "TRENDING": ["orderflow_strategy"], "MEAN_REVERTING": ["spread_capture_strategy"]}'),
+            ('agent_07', ['market_efficiency_strategy'],
+             '{"QUIET": ["market_efficiency_strategy"], "HIGH_VOLATILITY": ["market_efficiency_strategy"], "TRENDING": ["market_efficiency_strategy"], "MEAN_REVERTING": ["market_efficiency_strategy"]}'),
+            ('agent_08', ['time_decay_value_strategy', 'tail_risk_strategy'],
+             '{"QUIET": ["time_decay_value_strategy"], "HIGH_VOLATILITY": ["tail_risk_strategy"], "TRENDING": ["time_decay_value_strategy"], "MEAN_REVERTING": ["time_decay_value_strategy"]}'),
+            ('agent_09', ['systematic_risk_parity_strategy', 'regime_adaptive_systematic_strategy'],
+             '{"QUIET": ["systematic_risk_parity_strategy"], "HIGH_VOLATILITY": ["regime_adaptive_systematic_strategy"], "TRENDING": ["systematic_risk_parity_strategy"], "MEAN_REVERTING": ["systematic_risk_parity_strategy"]}'),
+            ('agent_10', ['technical_pattern_strategy'],
+             '{"QUIET": ["technical_pattern_strategy"], "HIGH_VOLATILITY": ["technical_pattern_strategy"], "TRENDING": ["technical_pattern_strategy"], "MEAN_REVERTING": ["technical_pattern_strategy"]}'),
+            ('agent_15', ['imbalance_reversion_strategy', 'informed_flow_strategy'],
+             '{"HIGH_VOLATILITY": ["informed_flow_strategy"], "QUIET": ["imbalance_reversion_strategy"], "TRENDING": ["informed_flow_strategy"], "MEAN_REVERTING": ["imbalance_reversion_strategy"]}'),
+        ]
+
+        deployed = 0
+        with engine.connect() as conn:
+            for agent_name, strategies, regime_map in agents:
+                # Convert Python list to PostgreSQL array literal
+                strategies_array = "{" + ",".join(f'"{s}"' for s in strategies) + "}"
+                conn.execute(text("""
+                    INSERT INTO agent_deployment_state (
+                        agent_name, agent_version, deployment_mode, lifecycle_stage,
+                        active_strategy_names, current_regime, regime_strategy_map,
+                        allocated_capital, initial_capital,
+                        max_drawdown_trigger, current_drawdown_pct,
+                        created_at, updated_at
+                    ) VALUES (
+                        :name, '1.0.0', 'paper', 'PAPER',
+                        :strategies::text[], 'QUIET', :regime_map::jsonb,
+                        10000, 10000,
+                        20.0, 0.0,
+                        NOW(), NOW()
+                    ) ON CONFLICT (agent_name) DO UPDATE SET
+                        active_strategy_names = EXCLUDED.active_strategy_names,
+                        regime_strategy_map = EXCLUDED.regime_strategy_map,
+                        lifecycle_stage = EXCLUDED.lifecycle_stage,
+                        deployment_mode = EXCLUDED.deployment_mode,
+                        updated_at = NOW()
+                """), {"name": agent_name, "strategies": strategies_array, "regime_map": regime_map})
+                deployed += 1
+            conn.commit()
+
+        # Verify deployment
+        with engine.connect() as conn:
+            result = conn.execute(text("""
+                SELECT agent_name, lifecycle_stage, array_length(active_strategy_names, 1) as strategies
+                FROM agent_deployment_state
+                ORDER BY agent_name
+            """))
+            agents_in_db = [{"agent": row[0], "stage": row[1], "strategies": row[2]} for row in result]
+
+        logger.info("agents_seeded", count=deployed)
+        return {
+            "ok": True,
+            "message": f"Seeded {deployed} agents",
+            "agents": agents_in_db
+        }
+    except Exception as e:
+        logger.error("seed_agents_failed", error=str(e), exc_info=True)
+        return {"ok": False, "error": str(e)}
+
+
 @router.get("/cache")
 async def cache_health():
     """Cache health check with detailed status.
-    
+
     Returns:
         Cache health details including type and stats.
     """
