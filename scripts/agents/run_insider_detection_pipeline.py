@@ -10,35 +10,45 @@ This script orchestrates all components of the insider detection system:
 Usage:
     # Polling mode (MVP)
     python scripts/agents/run_insider_detection_pipeline.py
-    
+
     # Real-time WebSocket mode
     python scripts/agents/run_insider_detection_pipeline.py --mode realtime --wss-url wss://...
-    
+
     # Paper trading mode (conservative sizing)
     PAPER_TRADING_MODE=true python scripts/agents/run_insider_detection_pipeline.py
-    
+
 Environment Variables:
     PAPER_TRADING_MODE: Set to "true" for conservative position sizing
     POLYGON_WSS_URL: WebSocket URL for real-time mode
     INSIDER_STRATEGY_ENABLED: Set to "true" to enable signal generation
 """
 
+# Early diagnostics - before any imports
+import sys
+print("=" * 60, flush=True)
+print("INSIDER DETECTION - SCRIPT STARTING", flush=True)
+print(f"Python: {sys.version}", flush=True)
+print("=" * 60, flush=True)
+
 import argparse
 import asyncio
 import os
 import signal
-import sys
 from datetime import datetime
 from pathlib import Path
 
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parents[2]))
 
+print("[STARTUP] Importing polytrader modules...", flush=True)
 from polytrader.core.logging import setup_logging, get_logger
 from polytrader.data.storage import get_database
+print("[STARTUP] Imports complete", flush=True)
 
+print("[STARTUP] Setting up logging...", flush=True)
 setup_logging()
 logger = get_logger(__name__)
+print("[STARTUP] Logging ready", flush=True)
 
 
 class InsiderDetectionPipeline:
