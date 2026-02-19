@@ -40,7 +40,7 @@ class ConversionConfig:
     # Minimum thresholds to convert - calibrated to actual market
     min_suspicion_score: float = 0.55  # Slightly lower to catch more
     min_confidence: float = 0.45
-    min_trade_size_usd: Decimal = Decimal("250")  # Match alerter threshold
+    min_trade_size_usd: Decimal = Decimal("500")  # Match alerter threshold
     
     # Position sizing (conservative)
     base_position_pct: float = 0.01  # 1% base
