@@ -314,6 +314,20 @@ class PolymarketRiskManager:
         Raises:
             RiskLimitExceededError: If liquidity is insufficient.
         """
+        import os
+
+        # Skip liquidity check in backtest mode (historical liquidity data is unreliable)
+        backtest_mode = os.environ.get("BACKTEST_RUN_MODE", "").lower()
+        if backtest_mode in ("research", "q4", "backtest"):
+            logger.debug(
+                "liquidity_check_skipped_backtest_mode",
+                market_id=market.id,
+                liquidity=market.liquidity,
+                position_size=str(position_size),
+                backtest_mode=backtest_mode,
+            )
+            return True
+
         # Skip liquidity check if market.liquidity is zero or None (backtesting/historical data)
         if market.liquidity is None or market.liquidity <= Decimal("0"):
             logger.debug(
