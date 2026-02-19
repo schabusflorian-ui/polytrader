@@ -132,6 +132,17 @@ def setup_logging(log_level: str | None = None) -> None:
         elif level in ("DEBUG", "INFO"):
             level = "WARNING"
 
+    # Validate log level - fall back to WARNING if invalid
+    valid_levels = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+    if level not in valid_levels:
+        print(
+            f"WARNING: Invalid log level '{level}'. "
+            f"Valid levels are: {', '.join(valid_levels)}. "
+            f"Falling back to WARNING.",
+            file=sys.stderr,
+        )
+        level = "WARNING"
+
     # Configure standard logging
     logging.basicConfig(
         format="%(message)s",
