@@ -1091,8 +1091,14 @@ class NewTraderDetector:
         trade_price: Optional[float] = None,
         trade_timestamp: Optional[datetime] = None,
     ) -> None:
-        """Generate a fresh wallet alert for a new trader."""
+        """Generate a fresh wallet alert for a new trader.
+
+        Phase 3: Uses cached wallet age from DB (~2ms) instead of API call (~500ms).
+        """
         try:
+            # Look up cached wallet age first (Phase 3 optimization)
+            cached_wallet_age = await self._get_cached_wallet_age(address)
+
             alerter = await self._get_alerter()
             if alerter:
                 await alerter.evaluate_new_trader(
@@ -1102,6 +1108,7 @@ class NewTraderDetector:
                     outcome_id=outcome_id,
                     trade_price=trade_price,
                     trade_timestamp=trade_timestamp,
+                    cached_wallet_age_hours=cached_wallet_age,
                 )
         except Exception as e:
             self.logger.debug("generate_alert_failed", error=str(e))
