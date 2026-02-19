@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, List, Dict, Any
 
@@ -219,7 +219,13 @@ class FreshWalletSignalConverter:
         """
         # Skip if alert is too old
         if alert["created_at"]:
-            age = datetime.utcnow() - alert["created_at"]
+            # Use timezone-aware comparison
+            now = datetime.now(timezone.utc)
+            created_at = alert["created_at"]
+            if created_at.tzinfo is None:
+                # Make naive datetime timezone-aware
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            age = now - created_at
             if age > timedelta(hours=self.config.signal_ttl_hours):
                 return False
         
@@ -243,20 +249,31 @@ class FreshWalletSignalConverter:
         outcome_id: Optional[str],
     ) -> bool:
         """Check if there's already an active signal for this market."""
-        query = text("""
-            SELECT 1 FROM insider_trading_signals
-            WHERE market_id = :market_id
-              AND (:outcome_id IS NULL OR outcome_id = :outcome_id)
-              AND status = 'active'
-              AND source_type = 'fresh_wallet'
-            LIMIT 1
-        """)
-        
-        result = await self.session.execute(query, {
-            "market_id": market_id,
-            "outcome_id": outcome_id,
-        })
-        
+        if outcome_id:
+            query = text("""
+                SELECT 1 FROM insider_trading_signals
+                WHERE market_id = :market_id
+                  AND outcome_id = :outcome_id
+                  AND status = 'active'
+                  AND source_type = 'fresh_wallet'
+                LIMIT 1
+            """)
+            result = await self.session.execute(query, {
+                "market_id": market_id,
+                "outcome_id": outcome_id,
+            })
+        else:
+            query = text("""
+                SELECT 1 FROM insider_trading_signals
+                WHERE market_id = :market_id
+                  AND status = 'active'
+                  AND source_type = 'fresh_wallet'
+                LIMIT 1
+            """)
+            result = await self.session.execute(query, {
+                "market_id": market_id,
+            })
+
         return result.fetchone() is not None
     
     async def _create_trading_signal(self, alert: Dict) -> Optional[int]:
