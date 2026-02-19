@@ -422,6 +422,23 @@ class BacktestEngine:
             # Record equity at this timestep
             equity_curve.append((current_time, account_equity))
 
+            # Early bankruptcy check - BEFORE processing any signals for this timestep
+            # This prevents wasting compute on signals when we're already at risk of ruin
+            if not bankruptcy_triggered and account_equity <= MIN_EQUITY_THRESHOLD:
+                logger.critical(
+                    "bankruptcy_detected_halting_backtest_early",
+                    cash=str(cash),
+                    account_equity=str(account_equity),
+                    min_equity_threshold=str(MIN_EQUITY_THRESHOLD),
+                    initial_capital=str(initial_capital),
+                    timestamp=current_time.isoformat(),
+                    num_positions=len(positions),
+                    total_trades=len(trades),
+                )
+                funnel.rejection_reasons["bankruptcy"] = funnel.rejection_reasons.get("bankruptcy", 0) + 1
+                bankruptcy_triggered = True
+                break  # HALT BACKTEST - risk of ruin reached
+
             # Only process markets that have new bar data at this timestamp.
             # At daily-midnight equity-sample points the set will be empty,
             # which is correct — we just record equity and check resolutions.

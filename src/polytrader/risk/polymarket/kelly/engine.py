@@ -612,7 +612,59 @@ class KellyBetSizingEngine(BetSizingEngine):
                 )
 
             position_size = Decimal(str(final_fraction)) * account_equity / effective_entry_price
-            
+
+            # Portfolio-level gross exposure check (prevents overleveraging)
+            # This uses actual positions, not just Kelly fractions
+            current_positions = getattr(request, 'current_positions', None) or {}
+            if current_positions and account_equity > Decimal("0"):
+                # Calculate current gross exposure from actual positions
+                current_gross_exposure = Decimal("0")
+                for pos in current_positions.values():
+                    if pos.quantity and pos.current_price:
+                        current_gross_exposure += abs(pos.quantity * pos.current_price)
+
+                # Calculate new position's notional value
+                new_position_notional = position_size * effective_entry_price
+
+                # Max gross exposure is 100% of equity (no leverage in prediction markets)
+                max_gross_exposure = account_equity * Decimal("1.0")
+
+                # Check if adding this position would exceed max leverage
+                proposed_gross = current_gross_exposure + new_position_notional
+                if proposed_gross > max_gross_exposure:
+                    # Calculate remaining capacity
+                    remaining_capacity = max_gross_exposure - current_gross_exposure
+
+                    if remaining_capacity <= Decimal("0"):
+                        # Already at max leverage, reject position entirely
+                        logger.info(
+                            "position_rejected_max_leverage",
+                            market_id=market.id,
+                            current_gross_exposure=str(current_gross_exposure),
+                            max_gross_exposure=str(max_gross_exposure),
+                            account_equity=str(account_equity),
+                            leverage=f"{float(current_gross_exposure / account_equity):.2f}",
+                        )
+                        position_size = Decimal("0")
+                        warnings.append("max_portfolio_leverage_reached")
+                    else:
+                        # Scale down position to fit within remaining capacity
+                        original_size = position_size
+                        # remaining_capacity is in notional terms, convert to shares
+                        position_size = remaining_capacity / effective_entry_price
+                        position_size = max(Decimal("0"), position_size.quantize(Decimal("0.01")))
+
+                        logger.info(
+                            "position_scaled_for_leverage",
+                            market_id=market.id,
+                            original_size=str(original_size),
+                            scaled_size=str(position_size),
+                            current_gross_exposure=str(current_gross_exposure),
+                            remaining_capacity=str(remaining_capacity),
+                            leverage_before=f"{float(current_gross_exposure / account_equity):.2f}",
+                        )
+                        warnings.append(f"position_scaled_for_leverage")
+
             # Cap at maximum safe size from liquidity analysis
             if position_size > max_safe_size:
                 position_size = max_safe_size

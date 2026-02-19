@@ -32,11 +32,19 @@ from polytrader.backtest.false_negative_tracker import (
     FalseNegativeTracker,
 )
 from polytrader.backtest.nested_cv import NestedCrossValidator, NestedCVResult
+from polytrader.backtest.regime import RegimeAnalyzer, RegimeAnalysisResult
 from polytrader.backtest.results import BacktestResult
 from polytrader.backtest.walk_forward import WalkForwardAnalyzer, WalkForwardResult
 from polytrader.core.logging import get_logger
 from polytrader.core.types import Timeframe
 from polytrader.data.storage import Database, get_database
+from polytrader.signals.polymarket.market_conditions import (
+    MarketConditions,
+    MarketRegime,
+    VolatilityLevel,
+    LiquidityLevel,
+    VolumeProfile,
+)
 from polytrader.signals.polymarket.strategies.auto_register import get_default_registry
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 
@@ -752,68 +760,261 @@ class StrategyResearchRunner:
         initial_capital: Decimal,
         regimes: Optional[list[str]] = None,
     ) -> dict[str, RegimeConfig]:
-        """Analyze strategy performance by market regime."""
+        """Analyze strategy performance by market regime.
+
+        Runs a full backtest and segments trades by detected market regime,
+        then calculates performance metrics per regime.
+        """
         # Default regimes if not provided
         if regimes is None:
             regimes = ["calm", "trending", "volatile", "crisis"]
 
+        # Map simple regime names to MarketRegime enum values
+        # MarketRegime from market_conditions.py has: TRENDING, RANGING, VOLATILE
+        regime_mapping = {
+            "calm": [MarketRegime.RANGING],  # Ranging/sideways = calm
+            "trending": [MarketRegime.TRENDING],
+            "volatile": [MarketRegime.VOLATILE],
+            "crisis": [MarketRegime.VOLATILE],  # Crisis maps to volatile (most severe)
+        }
+
         configs = {}
 
-        for regime in regimes:
-            logger.info(
-                "analyzing_regime",
-                strategy_name=strategy_name,
-                regime=regime,
+        logger.info(
+            "regime_analysis_started",
+            strategy_name=strategy_name,
+            start_date=start_date.isoformat(),
+            end_date=end_date.isoformat(),
+            regimes=regimes,
+        )
+
+        try:
+            # Run a full backtest for the period
+            engine = BacktestEngine(
+                database=self.database,
+                config=self.backtest_config,
+            )
+            strategy = self.registry.create_instance(strategy_name, best_params)
+
+            result = engine.run_backtest(
+                strategies=[strategy],
+                start_date=start_date,
+                end_date=end_date,
+                initial_capital=initial_capital,
             )
 
-            # For regime analysis, we'd ideally filter markets by regime
-            # For now, we'll use simulated/estimated performance
-            # In production, this would query RegimeService
+            if result is None or result.total_trades == 0:
+                logger.warning(
+                    "regime_analysis_no_trades",
+                    strategy_name=strategy_name,
+                )
+                # Return default configs with no data
+                for regime in regimes:
+                    kelly_fraction = self._get_default_kelly_for_regime(regime)
+                    configs[regime] = RegimeConfig(
+                        regime=regime,
+                        enabled=True,
+                        sharpe=0.0,
+                        kelly_fraction=kelly_fraction,
+                        win_rate=0.0,
+                        total_trades=0,
+                    )
+                return configs
 
-            try:
-                # Placeholder - would filter by regime in production
-                sharpe = 0.0
-                win_rate = 0.0
+            # Build regime timeline from equity curve timestamps
+            # We use a simplified volatility-based regime classification
+            regime_timeline = self._build_regime_timeline(
+                result, start_date, end_date
+            )
+
+            # Use RegimeAnalyzer to segment trades by regime
+            analyzer = RegimeAnalyzer()
+            regime_analysis = analyzer.analyze_regimes(result, regime_timeline)
+
+            # Extract metrics for each simple regime type
+            for regime_name in regimes:
+                mapped_market_regimes = regime_mapping.get(regime_name, [])
+
+                # Aggregate metrics across all MarketRegime values that map to this simple regime
                 total_trades = 0
+                total_pnl = Decimal("0")
+                winning_trades = 0
+                sharpe_sum = 0.0
+                sharpe_count = 0
+
+                for market_regime in mapped_market_regimes:
+                    if market_regime in regime_analysis.regime_performance:
+                        perf = regime_analysis.regime_performance[market_regime]
+                        total_trades += perf.total_trades
+                        total_pnl += perf.total_pnl
+                        winning_trades += perf.winning_trades
+                        if perf.sharpe_ratio != 0:
+                            sharpe_sum += perf.sharpe_ratio * perf.total_trades
+                            sharpe_count += perf.total_trades
+
+                # Calculate aggregate metrics
+                win_rate = winning_trades / total_trades if total_trades > 0 else 0.0
+                sharpe = sharpe_sum / sharpe_count if sharpe_count > 0 else 0.0
+
+                # Determine Kelly fraction based on regime and performance
+                base_kelly = self._get_default_kelly_for_regime(regime_name)
+
+                # Adjust Kelly based on actual performance
+                if total_trades >= 10 and sharpe > 0:
+                    # Scale Kelly by Sharpe (capped at 2x base)
+                    performance_multiplier = min(2.0, max(0.5, sharpe / 0.5))
+                    kelly_fraction = base_kelly * performance_multiplier
+                else:
+                    kelly_fraction = base_kelly
 
                 # Determine if regime should be enabled
-                enabled = sharpe > 0 and total_trades >= 10
+                enabled = total_trades >= 10 and (sharpe > 0 or win_rate > 0.5)
 
-                # Calculate Kelly fraction based on regime
-                # More conservative in volatile/crisis regimes
-                if regime == "calm":
-                    kelly_fraction = 0.25
-                elif regime == "trending":
-                    kelly_fraction = 0.20
-                elif regime == "volatile":
-                    kelly_fraction = 0.15
-                else:  # crisis
-                    kelly_fraction = 0.10
-
-                configs[regime] = RegimeConfig(
-                    regime=regime,
-                    enabled=True,  # Enable all by default, let backtest data refine
-                    sharpe=sharpe,
-                    kelly_fraction=kelly_fraction,
-                    win_rate=win_rate,
+                configs[regime_name] = RegimeConfig(
+                    regime=regime_name,
+                    enabled=enabled,
+                    sharpe=round(sharpe, 4),
+                    kelly_fraction=round(kelly_fraction, 4),
+                    win_rate=round(win_rate, 4),
                     total_trades=total_trades,
                 )
 
-            except Exception as e:
-                logger.warning(
-                    "regime_analysis_failed",
+                logger.info(
+                    "regime_analysis_result",
                     strategy_name=strategy_name,
-                    regime=regime,
-                    error=str(e),
+                    regime=regime_name,
+                    total_trades=total_trades,
+                    win_rate=round(win_rate, 4),
+                    sharpe=round(sharpe, 4),
+                    kelly_fraction=round(kelly_fraction, 4),
+                    enabled=enabled,
                 )
+
+        except Exception as e:
+            logger.error(
+                "regime_analysis_failed",
+                strategy_name=strategy_name,
+                error=str(e),
+                exc_info=True,
+            )
+            # Return default configs on failure
+            for regime in regimes:
+                kelly_fraction = self._get_default_kelly_for_regime(regime)
                 configs[regime] = RegimeConfig(
                     regime=regime,
-                    enabled=False,
+                    enabled=True,  # Enable by default, be conservative
                     sharpe=0.0,
-                    kelly_fraction=0.05,
+                    kelly_fraction=kelly_fraction,
+                    win_rate=0.0,
+                    total_trades=0,
                 )
 
         return configs
+
+    def _get_default_kelly_for_regime(self, regime: str) -> float:
+        """Get default Kelly fraction for a regime."""
+        # More conservative in volatile/crisis regimes
+        if regime == "calm":
+            return 0.25
+        elif regime == "trending":
+            return 0.20
+        elif regime == "volatile":
+            return 0.15
+        else:  # crisis
+            return 0.10
+
+    def _build_regime_timeline(
+        self,
+        result: BacktestResult,
+        start_date: datetime,
+        end_date: datetime,
+    ) -> list[tuple[datetime, MarketConditions]]:
+        """Build a regime timeline based on equity curve volatility.
+
+        Uses rolling volatility of equity returns to classify market regimes.
+        This is a simplified approach - in production would use full price data.
+        """
+        timeline = []
+
+        # If we have equity curve data, use it to estimate regimes
+        if hasattr(result, 'equity_curve') and result.equity_curve:
+            equity_values = list(result.equity_curve.values())
+            timestamps = list(result.equity_curve.keys())
+
+            if len(equity_values) > 10:
+                # Calculate rolling volatility of returns
+                returns = []
+                for i in range(1, len(equity_values)):
+                    if equity_values[i - 1] > 0:
+                        ret = (equity_values[i] - equity_values[i - 1]) / equity_values[i - 1]
+                        returns.append(float(ret))
+                    else:
+                        returns.append(0.0)
+
+                # Calculate rolling volatility (10-period window)
+                window = min(10, len(returns))
+                for i in range(len(returns)):
+                    window_start = max(0, i - window + 1)
+                    window_returns = returns[window_start:i + 1]
+
+                    if len(window_returns) > 1:
+                        vol = np.std(window_returns) * np.sqrt(252)  # Annualized
+                    else:
+                        vol = 0.0
+
+                    # Classify regime based on volatility
+                    # Using MarketRegime from market_conditions.py: TRENDING, RANGING, VOLATILE
+                    if vol > 0.3:
+                        regime = MarketRegime.VOLATILE
+                    elif vol > 0.15:
+                        regime = MarketRegime.TRENDING
+                    else:
+                        regime = MarketRegime.RANGING  # Calm/sideways
+
+                    # Classify volatility level
+                    if vol > 0.25:
+                        vol_level = VolatilityLevel.HIGH
+                    elif vol > 0.10:
+                        vol_level = VolatilityLevel.MEDIUM
+                    else:
+                        vol_level = VolatilityLevel.LOW
+
+                    # Create MarketConditions with all required fields
+                    conditions = MarketConditions(
+                        volatility=vol,
+                        volatility_level=vol_level,
+                        trend_strength=0.5,  # Neutral
+                        liquidity_level=LiquidityLevel.MEDIUM,
+                        time_to_resolution=None,
+                        volume_profile=VolumeProfile.STABLE,
+                        arbitrage_opportunities=False,
+                        market_regime=regime,
+                        liquidity=Decimal("10000"),  # Default reasonable liquidity
+                        volume_24h=Decimal("1000"),  # Default reasonable volume
+                    )
+
+                    # Use timestamp from equity curve (offset by 1 for returns)
+                    if i + 1 < len(timestamps):
+                        timeline.append((timestamps[i + 1], conditions))
+
+        # If no equity curve data, create a simple neutral timeline
+        if not timeline:
+            # Default to ranging (calm) regime for entire period
+            conditions = MarketConditions(
+                volatility=0.1,
+                volatility_level=VolatilityLevel.LOW,
+                trend_strength=0.5,
+                liquidity_level=LiquidityLevel.MEDIUM,
+                time_to_resolution=None,
+                volume_profile=VolumeProfile.STABLE,
+                arbitrage_opportunities=False,
+                market_regime=MarketRegime.RANGING,
+                liquidity=Decimal("10000"),  # Default reasonable liquidity
+                volume_24h=Decimal("1000"),  # Default reasonable volume
+            )
+            timeline.append((start_date, conditions))
+
+        return timeline
 
     def _update_affinity_matrix(
         self,
