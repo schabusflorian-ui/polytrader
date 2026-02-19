@@ -144,14 +144,20 @@ def execute_sql_safely(conn, sql: str, filename: str) -> tuple[bool, str]:
             #   - "role" + "does not exist" - granting permissions to non-existent user
             #   - "violates foreign key" - FK to non-existent table (ignore, not critical)
             #   - "relation" + "does not exist" - referencing non-existent table in grant
+            # IMPORTANT: Only treat "does not exist" as idempotent for DROP operations
+            # Not for SELECT/INSERT which means a dependency is missing
+            statement_lower = statement.lower().strip()
+            is_drop = statement_lower.startswith('drop ')
+
             idempotent_patterns = [
                 'already exists',
                 'duplicate',
-                'does not exist',
                 'role "polytrader"',
-                'violates foreign key',
                 'permission denied',  # Ignore permission issues in shared hosting
             ]
+            # Only treat "does not exist" as idempotent for DROP operations
+            if is_drop:
+                idempotent_patterns.append('does not exist')
             if any(x in error_msg for x in idempotent_patterns):
                 conn.rollback()
                 continue

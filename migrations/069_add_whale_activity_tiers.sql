@@ -82,8 +82,14 @@ COMMENT ON COLUMN whale_activity_tiers.consecutive_inactive_checks IS 'Counter f
 
 -- Initialize existing curated whales as COLD tier (will be promoted on activity)
 -- Note: This is a one-time initialization. New whales start in PENDING status.
-INSERT INTO whale_activity_tiers (whale_address, current_tier, tracking_status, tracking_started_at)
-SELECT DISTINCT whale_address, 3, 'tracking', MIN(snapshot_timestamp)
-FROM whale_position_snapshots
-GROUP BY whale_address
-ON CONFLICT (whale_address) DO NOTHING;
+-- Wrapped in DO block to handle case where whale_position_snapshots doesn't exist yet
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'whale_position_snapshots') THEN
+        INSERT INTO whale_activity_tiers (whale_address, current_tier, tracking_status, tracking_started_at)
+        SELECT DISTINCT whale_address, 3, 'tracking', MIN(snapshot_timestamp)
+        FROM whale_position_snapshots
+        GROUP BY whale_address
+        ON CONFLICT (whale_address) DO NOTHING;
+    END IF;
+END $$;
