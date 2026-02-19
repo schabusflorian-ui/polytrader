@@ -278,7 +278,19 @@ class SignalToOrderPipeline:
             )
             return None
 
-        position_size = evaluation.recommended_position_size
+        # Convert from dollars to shares (recommended_position_size is in dollars, quantity is in shares)
+        # position_size_dollars = equity * kelly_fraction (from evaluator)
+        # position_size_shares = dollars / entry_price
+        position_size_dollars = evaluation.recommended_position_size
+        position_size = position_size_dollars / Decimal(str(entry_price)) if entry_price > 0 else Decimal("0")
+
+        logger.debug(
+            "position_size_conversion",
+            market_id=market.id,
+            position_size_dollars=str(position_size_dollars),
+            entry_price=entry_price,
+            position_size_shares=str(position_size),
+        )
 
         # Line shopping: find best execution price
         best_execution = None

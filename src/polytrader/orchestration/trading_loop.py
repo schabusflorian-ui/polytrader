@@ -990,8 +990,7 @@ class TradingOrchestrator:
                 has_orderbook=orderbook is not None,
             )
 
-            result = await asyncio.to_thread(
-                self.execution_service.execute_order,
+            result = await self.execution_service.execute_order_async(
                 order=order,
                 market=market,
                 orderbook=orderbook,
@@ -1030,6 +1029,57 @@ class TradingOrchestrator:
                 error=str(e),
                 exc_info=True,
             )
+
+    async def _execute_concurrent_orders(
+        self,
+        orders: list[tuple[Any, Any, Optional[Any]]],
+    ) -> list[Any]:
+        """Execute multiple orders concurrently for multi-leg arbitrage.
+
+        This method executes orders in parallel using asyncio.gather,
+        significantly reducing total execution time for multi-leg trades.
+
+        Args:
+            orders: List of (order, market, orderbook) tuples to execute.
+
+        Returns:
+            List of executed orders (or exceptions for failed orders).
+        """
+        if not orders:
+            return []
+
+        tasks = [
+            self.execution_service.execute_order_async(
+                order=order,
+                market=market,
+                orderbook=orderbook,
+            )
+            for order, market, orderbook in orders
+        ]
+
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        executed = []
+        for i, result in enumerate(results):
+            if isinstance(result, Exception):
+                order, market, _ = orders[i]
+                logger.error(
+                    "concurrent_order_execution_failed",
+                    market_id=market.id if market else None,
+                    order_id=order.id if hasattr(order, 'id') else None,
+                    error=str(result),
+                )
+            else:
+                executed.append(result)
+
+        logger.info(
+            "concurrent_orders_executed",
+            total=len(orders),
+            successful=len(executed),
+            failed=len(orders) - len(executed),
+        )
+
+        return executed
 
     async def _start_realtime_arbitrage_ingestion(self) -> None:
         """Start real-time ingestion for arbitrage-candidate markets.
