@@ -1596,6 +1596,13 @@ class TradingOrchestrator:
 
             logger.debug("resolution_monitoring_completed", checked=len(market_ids))
 
+        except asyncio.CancelledError:
+            # Graceful cancellation - log and re-raise for proper cleanup
+            logger.warning(
+                "resolution_monitoring_cancelled",
+                message="Task cancelled mid-operation - unsettled markets will be retried",
+            )
+            raise  # Re-raise to propagate cancellation properly
         except Exception as e:
             logger.error("resolution_monitoring_failed", error=str(e), exc_info=True)
             await self.event_bus.publish(
@@ -1605,8 +1612,19 @@ class TradingOrchestrator:
             )
 
     async def _monitor_resolutions_task(self) -> None:
-        """Scheduled task for resolution monitoring."""
-        await self._monitor_resolutions()
+        """Scheduled task for resolution monitoring with timeout protection."""
+        timeout_seconds = 300  # 5 minute timeout
+        try:
+            await asyncio.wait_for(self._monitor_resolutions(), timeout=timeout_seconds)
+        except asyncio.TimeoutError:
+            logger.warning(
+                "resolution_monitoring_timeout",
+                timeout_seconds=timeout_seconds,
+                message="Task timed out - unsettled markets will be retried next run",
+            )
+        except asyncio.CancelledError:
+            logger.info("resolution_monitoring_cancelled_gracefully")
+            raise  # Re-raise to let scheduler handle cleanup properly
 
     async def _health_check_task(self) -> None:
         """Scheduled task for health checks."""
@@ -2324,28 +2342,44 @@ class TradingOrchestrator:
         except Exception as e:
             logger.error("market_context_tier1_calculation_failed", error=str(e), exc_info=True)
 
-    async def _calculate_market_context_tier2_task(self) -> None:
-        """Scheduled task for Tier 2 market context calculation (every 60 min).
-        
-        Calculates unified context for all active markets.
-        """
+    async def _calculate_market_context_tier2(self) -> None:
+        """Inner implementation for Tier 2 market context calculation."""
         if not self.market_context_service:
             return
-        
+
+        # Ensure service is initialized
+        if not self.market_context_service.is_initialized():
+            await self.market_context_service.initialize()
+
+        logger.debug("market_context_tier2_calculation_starting")
+
+        count = await self.market_context_service.calculate_tier2_markets()
+
+        logger.debug(
+            "market_context_tier2_calculation_completed",
+            markets_processed=count,
+        )
+
+    async def _calculate_market_context_tier2_task(self) -> None:
+        """Scheduled task for Tier 2 market context calculation with timeout protection.
+
+        Calculates unified context for all active markets (every 60 min).
+        """
+        timeout_seconds = 600  # 10 minute timeout for Tier2 (more markets than Tier1)
         try:
-            # Ensure service is initialized
-            if not self.market_context_service.is_initialized():
-                await self.market_context_service.initialize()
-            
-            logger.debug("market_context_tier2_calculation_starting")
-            
-            count = await self.market_context_service.calculate_tier2_markets()
-            
-            logger.debug(
-                "market_context_tier2_calculation_completed",
-                markets_processed=count,
+            await asyncio.wait_for(
+                self._calculate_market_context_tier2(),
+                timeout=timeout_seconds
             )
-            
+        except asyncio.TimeoutError:
+            logger.warning(
+                "market_context_tier2_timeout",
+                timeout_seconds=timeout_seconds,
+                message="Task timed out - will retry next scheduled run",
+            )
+        except asyncio.CancelledError:
+            logger.info("market_context_tier2_cancelled_gracefully")
+            raise  # Re-raise to let scheduler handle cleanup properly
         except Exception as e:
             logger.error("market_context_tier2_calculation_failed", error=str(e), exc_info=True)
 

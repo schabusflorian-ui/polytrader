@@ -418,6 +418,7 @@ async def migrate_signal_deduplication():
                 conn.commit()
                 logger.info("migration_073_step5", status="constraint_added")
             except Exception as e:
+                conn.rollback()  # Rollback failed transaction to allow subsequent operations
                 if "already exists" in str(e).lower():
                     logger.info("migration_073_step5", status="constraint_exists")
                 else:
@@ -433,6 +434,7 @@ async def migrate_signal_deduplication():
                     conn.commit()
                     logger.info("migration_073_step6", status="index_created", index=idx_name)
                 except Exception as e:
+                    conn.rollback()  # Rollback failed transaction to allow subsequent operations
                     if "already exists" in str(e).lower():
                         logger.info("migration_073_step6", status="index_exists", index=idx_name)
                     else:

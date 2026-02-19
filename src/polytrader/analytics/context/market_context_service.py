@@ -324,40 +324,108 @@ class MarketContextService:
         
         return len(contexts)
     
-    async def calculate_tier2_markets(self) -> int:
+    # Configuration for Tier2 processing
+    TIER2_SOFT_TIMEOUT_SECONDS = 300.0  # 5 minute soft timeout
+    TIER2_CHUNK_SIZE = 50  # Markets per chunk for incremental save
+
+    async def calculate_tier2_markets(
+        self,
+        timeout_seconds: Optional[float] = None,
+        chunk_size: Optional[int] = None,
+    ) -> int:
         """
-        Calculate context for all active markets (Tier 2 - every 60 min).
-        
+        Calculate context for active markets (Tier 2 - every 60 min).
+
+        Features:
+        - Priority-based processing (positions > activity > volume)
+        - Incremental save after each chunk (no work lost on timeout)
+        - Soft timeout with graceful exit (partial results preserved)
+        - STANDARD tier for full calculations including exploitability
+
+        Args:
+            timeout_seconds: Soft timeout in seconds (default: 300s / 5 min)
+            chunk_size: Markets per chunk for incremental save (default: 50)
+
         Returns:
-            Number of markets processed
+            Number of markets successfully processed
         """
+        timeout = timeout_seconds or self.TIER2_SOFT_TIMEOUT_SECONDS
+        chunk_sz = chunk_size or self.TIER2_CHUNK_SIZE
+
+        # Get all active markets ordered by trading priority
+        # No limit - chunked processing with soft timeout handles large sets
         markets = await self._get_active_markets()
-        
+
         if not markets:
             self.logger.warning("no_active_markets_found")
             return 0
-        
-        contexts = await self.calculator.calculate_batch(
-            markets, tier=ContextCalculationTier.STANDARD
+
+        self.logger.info(
+            "tier2_calculation_starting",
+            total_markets=len(markets),
+            chunk_size=chunk_sz,
+            timeout_seconds=timeout,
         )
-        
-        # Store all
-        count = await self.storage.save_batch(contexts)
-        
-        # Update cache
-        for ctx in contexts:
-            cache_key = f"{ctx.market_id}:market"
-            self.cache.set(cache_key, ctx)
-        
+
+        start_time = datetime.utcnow()
+        total_processed = 0
+        total_saved = 0
+
+        # Process in chunks with incremental save
+        for i in range(0, len(markets), chunk_sz):
+            chunk = markets[i:i + chunk_sz]
+            chunk_num = i // chunk_sz + 1
+
+            # Check time budget before processing chunk
+            elapsed = (datetime.utcnow() - start_time).total_seconds()
+            if elapsed > timeout:
+                self.logger.warning(
+                    "tier2_soft_timeout",
+                    processed=total_processed,
+                    remaining=len(markets) - total_processed,
+                    elapsed_seconds=elapsed,
+                    timeout_seconds=timeout,
+                )
+                break  # Exit gracefully, partial results already saved
+
+            # Calculate context for this chunk
+            contexts = await self.calculator.calculate_batch(
+                chunk, tier=ContextCalculationTier.STANDARD
+            )
+
+            if contexts:
+                # Save immediately - ensures no work is lost on timeout
+                count = await self.storage.save_batch(contexts)
+                total_processed += len(contexts)
+                total_saved += count
+
+                # Update cache
+                for ctx in contexts:
+                    cache_key = f"{ctx.market_id}:market"
+                    self.cache.set(cache_key, ctx)
+
+                self.logger.info(
+                    "tier2_chunk_saved",
+                    chunk=chunk_num,
+                    markets_in_chunk=len(contexts),
+                    total_processed=total_processed,
+                    total_markets=len(markets),
+                    elapsed_seconds=(datetime.utcnow() - start_time).total_seconds(),
+                )
+
         self._last_tier2_calculation = datetime.utcnow()
-        
+        duration = (datetime.utcnow() - start_time).total_seconds()
+
         self.logger.info(
             "tier2_context_calculated",
-            markets_processed=len(contexts),
-            records_saved=count,
+            markets_processed=total_processed,
+            records_saved=total_saved,
+            total_markets=len(markets),
+            duration_seconds=duration,
+            markets_per_second=total_processed / duration if duration > 0 else 0,
         )
-        
-        return len(contexts)
+
+        return total_processed
     
     # =========================================
     # Discovery Methods
@@ -468,27 +536,69 @@ class MarketContextService:
             
             return markets
     
-    async def _get_active_markets(self) -> List["Market"]:
-        """Get all active markets for tier 2 calculation."""
+    async def _get_active_markets(self, limit: Optional[int] = None) -> List["Market"]:
+        """Get active markets for Tier 2 calculation, ordered by trading priority.
+
+        Priority scoring ensures the most important markets are processed first:
+        1. Markets with open positions (highest priority - we NEED fresh context)
+        2. Recent trading activity (last 4 hours indicates actionable markets)
+        3. Volume as tiebreaker
+
+        This way, if we hit the soft timeout, we've at least processed
+        the markets that matter most.
+
+        Uses LEFT JOINs instead of correlated subqueries for better performance
+        on large datasets.
+
+        Args:
+            limit: Maximum number of markets to return (None = no limit).
+        """
         from sqlalchemy import text
-        
+
         async with self.database.async_session() as session:
-            query = text("""
-                SELECT m.*
+            # Priority ordering: positions > recent activity > volume
+            # Uses LEFT JOINs for efficiency (vs correlated subqueries)
+            limit_clause = f"LIMIT {limit}" if limit else ""
+            query = text(f"""
+                WITH position_markets AS (
+                    -- Markets with open positions (pre-aggregated)
+                    SELECT DISTINCT market_id
+                    FROM positions
+                    WHERE quantity != 0
+                ),
+                recent_activity AS (
+                    -- Trade counts in last 4 hours (pre-aggregated)
+                    SELECT market_id, COUNT(*) as trade_count
+                    FROM trades
+                    WHERE timestamp >= NOW() - INTERVAL '4 hours'
+                    GROUP BY market_id
+                )
+                SELECT m.*,
+                    -- Priority score components:
+                    -- 1. Markets with open positions get +1000 priority
+                    CASE WHEN pm.market_id IS NOT NULL THEN 1000 ELSE 0 END +
+                    -- 2. Recent trading activity * 10
+                    COALESCE(ra.trade_count, 0) * 10 +
+                    -- 3. Volume as baseline priority (normalized to 0-100 range)
+                    LEAST(COALESCE(m.volume_24h, 0) / 10000.0, 100)
+                    AS priority_score
                 FROM markets m
+                LEFT JOIN position_markets pm ON m.id = pm.market_id
+                LEFT JOIN recent_activity ra ON m.id = ra.market_id
                 WHERE m.resolved_outcome_id IS NULL
-                ORDER BY COALESCE(m.volume_24h, 0) DESC
+                ORDER BY priority_score DESC, COALESCE(m.volume_24h, 0) DESC
+                {limit_clause}
             """)
-            
+
             result = await session.execute(query)
             rows = result.fetchall()
-            
+
             markets = []
             for row in rows:
                 market = self._row_to_market(row)
                 if market:
                     markets.append(market)
-            
+
             return markets
     
     def _row_to_market(self, row) -> Optional["Market"]:

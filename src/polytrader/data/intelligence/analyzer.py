@@ -83,33 +83,34 @@ class IntelligenceAnalyzer:
         }
 
         try:
-            # Get all open markets
+            # Get all open market IDs (extract inside session to avoid DetachedInstanceError)
             with self.database.session() as session:
                 market_repo = MarketRepository(session)
                 markets = market_repo.list_open(limit=1000)
+                market_ids = [market.id for market in markets]
 
-            # Analyze each market
-            for market in markets:
+            # Analyze each market by ID
+            for market_id in market_ids:
                 try:
                     # Generate market intelligence
-                    intelligence = await self._analyze_market(market.id)
+                    intelligence = await self._analyze_market(market_id)
 
                     if intelligence:
                         # Cache intelligence
                         if self.cache:
-                            self.cache.set_intelligence(market.id, intelligence)
+                            self.cache.set_intelligence(market_id, intelligence)
 
                         # Generate quality score
                         quality_score = self._calculate_quality_score(intelligence)
                         if self.cache:
-                            self.cache.set_quality_score(market.id, quality_score)
+                            self.cache.set_quality_score(market_id, quality_score)
 
                         # Detect opportunities
-                        opportunities = self._detect_opportunities(
-                            market.id, intelligence
+                        opportunities = await self._detect_opportunities(
+                            market_id, intelligence
                         )
                         if self.cache:
-                            self.cache.set_opportunities(market.id, opportunities)
+                            self.cache.set_opportunities(market_id, opportunities)
 
                         stats["opportunities_detected"] += len(opportunities)
 
@@ -118,7 +119,7 @@ class IntelligenceAnalyzer:
                             await self.event_bus.publish(
                                 EventType.INTELLIGENCE_UPDATED,
                                 data={
-                                    "market_id": market.id,
+                                    "market_id": market_id,
                                     "quality_score": quality_score.quality_score,
                                     "opportunities": len(opportunities),
                                 },
@@ -132,7 +133,7 @@ class IntelligenceAnalyzer:
                                     await self.event_bus.publish(
                                         EventType.OPPORTUNITY_DETECTED,
                                         data={
-                                            "market_id": market.id,
+                                            "market_id": market_id,
                                             "opportunity_type": opp.type.value,
                                             "confidence": opp.confidence,
                                             "expected_edge": opp.expected_edge,
@@ -145,7 +146,7 @@ class IntelligenceAnalyzer:
 
                 except Exception as e:
                     logger.warning(
-                        "market_analysis_failed", market_id=market.id, error=str(e)
+                        "market_analysis_failed", market_id=market_id, error=str(e)
                     )
                     continue
 
@@ -183,15 +184,22 @@ class IntelligenceAnalyzer:
                 if not market:
                     return None
 
-                # Get recent OHLCV data
-                end_date = datetime.utcnow()
-                start_date = end_date - timedelta(days=7)
-                bars = ohlcv_repo.get_range(
-                    market_id=market_id,
-                    timeframe=Timeframe.HOUR_1,
-                    start_date=start_date,
-                    end_date=end_date,
-                )
+                # Get primary outcome ID for the market
+                outcome_id = None
+                if market.outcomes and len(market.outcomes) > 0:
+                    outcome_id = market.outcomes[0].id
+
+                # Get recent OHLCV data (last 7 days)
+                since_date = datetime.utcnow() - timedelta(days=7)
+                bars = []
+                if outcome_id:
+                    bars = ohlcv_repo.get_recent(
+                        market_id=market_id,
+                        outcome_id=outcome_id,
+                        timeframe=Timeframe.HOUR_1,
+                        limit=168,  # 7 days * 24 hours
+                        since=since_date,
+                    )
 
                 # Calculate basic metrics
                 liquidity = float(market.liquidity) if market.liquidity else 0.0
@@ -321,7 +329,7 @@ class IntelligenceAnalyzer:
             },
         )
 
-    def _detect_opportunities(
+    async def _detect_opportunities(
         self, market_id: str, intelligence: MarketIntelligence
     ) -> list[TradingOpportunity]:
         """Detect trading opportunities.
@@ -371,11 +379,10 @@ class IntelligenceAnalyzer:
                     detected_at=datetime.utcnow(),
                 )
             )
-        
+
         # Detect whale-following opportunities (if enabled)
         if self.settings.whale_tracking_enabled:
-            import asyncio
-            whale_opps = asyncio.run(self._detect_whale_opportunities(market_id))
+            whale_opps = await self._detect_whale_opportunities(market_id)
             opportunities.extend(whale_opps)
 
         return opportunities
@@ -401,18 +408,18 @@ class IntelligenceAnalyzer:
                   AND ins.calculated_date = CURRENT_DATE
             """)
             
-            with self.database.session() as session:
+            async with self.database.async_session() as session:
                 result = await session.execute(query, {
                     "threshold": self.settings.insider_score_threshold
                 })
                 row = result.fetchone()
-                
+
                 suspicious_count = int(row.suspicious_traders or 0)
-                
+
                 # Determine risk level
                 risk_level = "low"
                 confidence = 0.5
-                
+
                 if suspicious_count >= 5:
                     risk_level = "critical"
                     confidence = 0.9
@@ -422,7 +429,7 @@ class IntelligenceAnalyzer:
                 elif suspicious_count >= 1:
                     risk_level = "medium"
                     confidence = 0.7
-                
+
                 # Check for recent pre-news positioning
                 prenews_query = text("""
                     SELECT COUNT(*) as prenews_count
@@ -430,11 +437,11 @@ class IntelligenceAnalyzer:
                     WHERE prenews_positioning_score > 0.6
                       AND calculated_date >= CURRENT_DATE - INTERVAL '2 days'
                 """)
-                
+
                 prenews_result = await session.execute(prenews_query)
                 prenews_row = prenews_result.fetchone()
                 recent_prenews = (prenews_row.prenews_count or 0) > 0
-                
+
                 return InsiderRisk(
                     risk_level=risk_level,
                     suspicious_trader_count=suspicious_count,
@@ -492,10 +499,10 @@ class IntelligenceAnalyzer:
                 LIMIT 5
             """)
             
-            with self.database.session() as session:
+            async with self.database.async_session() as session:
                 result = await session.execute(query, {"market_id": market_id})
                 rows = result.fetchall()
-                
+
                 for row in rows:
                     opportunities.append(TradingOpportunity(
                         opportunity_id=f"{market_id}_whale_{int(datetime.utcnow().timestamp())}",

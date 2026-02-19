@@ -66,40 +66,44 @@ class IntelligenceCollector:
         }
 
         try:
-            # Get all open markets
+            # Get all open markets - extract IDs and liquidity inside session
+            # to avoid DetachedInstanceError when session closes
             with self.database.session() as session:
                 market_repo = MarketRepository(session)
                 markets = market_repo.list_open(limit=10000)
+                # Extract (id, liquidity) tuples inside session context
+                market_data = [
+                    (m.id, float(m.liquidity) if m.liquidity else 0.0)
+                    for m in markets
+                ]
 
-            # Categorize by liquidity tier
+            # Categorize by liquidity tier (now using extracted data)
             high_value = []
             medium_value = []
             low_value = []
 
-            for market in markets:
-                liquidity = float(market.liquidity) if market.liquidity else 0.0
-
+            for market_id, liquidity in market_data:
                 if liquidity >= self.settings.high_value_market_threshold:
-                    high_value.append(market)
+                    high_value.append(market_id)
                 elif liquidity >= self.settings.medium_value_market_threshold:
-                    medium_value.append(market)
+                    medium_value.append(market_id)
                 else:
-                    low_value.append(market)
+                    low_value.append(market_id)
 
             # Collect data based on tier (simplified for now)
             # In production, this would respect collection intervals
-            for market in high_value[:50]:  # Limit for performance
-                await self._collect_market_data(market.id)
+            for market_id in high_value[:50]:  # Limit for performance
+                await self._collect_market_data(market_id)
                 stats["high_value"] += 1
                 stats["markets_collected"] += 1
 
-            for market in medium_value[:30]:
-                await self._collect_market_data(market.id)
+            for market_id in medium_value[:30]:
+                await self._collect_market_data(market_id)
                 stats["medium_value"] += 1
                 stats["markets_collected"] += 1
 
-            for market in low_value[:20]:
-                await self._collect_market_data(market.id)
+            for market_id in low_value[:20]:
+                await self._collect_market_data(market_id)
                 stats["low_value"] += 1
                 stats["markets_collected"] += 1
 
@@ -182,19 +186,18 @@ class IntelligenceCollector:
             market_id: Market ID (DB ID).
         """
         try:
-            # Get market outcomes with CLOB token IDs
+            # Get market outcomes with CLOB token IDs - extract data inside session
             with self.database.session() as session:
                 outcome_repo = OutcomeRepository(session)
-                outcomes = outcome_repo.list_by_market(market_id)
-
-            if not outcomes:
-                return
-
-            # Collect orderbook for primary outcome
-            primary_outcome = outcomes[0]
+                outcomes = outcome_repo.get_by_market(market_id)
+                if not outcomes:
+                    return
+                # Extract needed data inside session to avoid DetachedInstanceError
+                primary_outcome_id = outcomes[0].id
+                primary_clob_token_id = outcomes[0].clob_token_id
 
             # Need CLOB token ID for API call
-            if not primary_outcome.clob_token_id:
+            if not primary_clob_token_id:
                 logger.debug("orderbook_no_clob_token", market_id=market_id)
                 return
 
@@ -202,11 +205,11 @@ class IntelligenceCollector:
                 # get_orderbook returns OrderbookSnapshot with bids/asks populated
                 snapshot = self.clob_client.get_orderbook(
                     market_id=market_id,
-                    outcome_id=primary_outcome.clob_token_id,
+                    outcome_id=primary_clob_token_id,
                 )
 
                 # Update snapshot with DB outcome ID for storage (FK constraint)
-                snapshot = snapshot.model_copy(update={"outcome_id": primary_outcome.id})
+                snapshot = snapshot.model_copy(update={"outcome_id": primary_outcome_id})
 
                 # Store if we have any orderbook data
                 if snapshot.bids or snapshot.asks:
@@ -229,16 +232,14 @@ class IntelligenceCollector:
             market_id: Market ID.
         """
         try:
-            # Get market outcomes
+            # Get market outcomes - extract data inside session
             with self.database.session() as session:
                 outcome_repo = OutcomeRepository(session)
-                outcomes = outcome_repo.list_by_market(market_id)
-
-            if not outcomes:
-                return
-
-            # Collect OHLCV for primary outcome
-            primary_outcome = outcomes[0]
+                outcomes = outcome_repo.get_by_market(market_id)
+                if not outcomes:
+                    return
+                # Extract needed data inside session to avoid DetachedInstanceError
+                primary_outcome_id = outcomes[0].id
 
             # Fetch last 24 hours of hourly data
             end_time = int(datetime.utcnow().timestamp())
@@ -246,7 +247,7 @@ class IntelligenceCollector:
 
             try:
                 ohlcv_data = self.gamma_client.get_ohlcv(
-                    outcome_id=primary_outcome.id,
+                    outcome_id=primary_outcome_id,
                     start_time=start_time,
                     end_time=end_time,
                     interval="1h",
@@ -296,13 +297,13 @@ class IntelligenceCollector:
                   AND wps.position_value_usd > 1000
             """)
             
-            with self.database.session() as session:
+            async with self.database.async_session() as session:
                 result = await session.execute(query)
                 row = result.fetchone()
-                
+
                 if not row or row.whale_count == 0:
                     return None
-                
+
                 # Determine whale direction from flow
                 # This is simplified - would need more sophisticated analysis
                 flow_query = text("""
@@ -314,7 +315,7 @@ class IntelligenceCollector:
                     WHERE tp.trader_tier = 'whale'
                       AND wps.snapshot_timestamp > NOW() - INTERVAL '24 hours'
                 """)
-                
+
                 flow_result = await session.execute(flow_query)
                 flow_row = flow_result.fetchone()
                 

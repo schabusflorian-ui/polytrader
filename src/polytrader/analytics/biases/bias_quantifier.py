@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Dict, List, Literal, Optional
 
+from cachetools import TTLCache
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -100,37 +101,83 @@ class Resolution:
 class BiasQuantifier:
     """
     Quantify systematic biases in prediction markets.
-    
+
     Key Methods:
     - calculate_favorite_longshot_bias: Compare win rates to implied probs
     - calculate_recency_bias: Measure overweighting of recent events
     - calculate_anchoring_bias: Detect clustering around round numbers
     - find_bias_opportunities: Find markets with exploitable biases
-    
+
     Usage:
     1. Initialize with database session
     2. Call calculate methods to measure biases
     3. Use find_bias_opportunities for trading signals
+
+    Caching:
+    - Class-level TTLCache shared across instances
+    - 15 minute TTL balances freshness with performance
+    - Cache key: "bias:{market_id}:{category}"
     """
-    
+
+    # Time-based lookback windows for bias calculations
+    # These are statistically meaningful - old data may reflect different market regimes
+    RECENCY_LOOKBACK_DAYS = 14  # Recent price behavior for recency bias
+    ANCHORING_LOOKBACK_DAYS = 60  # Longer window - anchoring patterns are stable
+    OVERREACTION_LOOKBACK_DAYS = 14  # Recent volatility for overreaction
+
+    # Minimum sample sizes for statistical validity
+    MIN_TRADES_RECENCY = 20
+    MIN_TRADES_ANCHORING = 50
+    MIN_TRADES_OVERREACTION = 20
+
+    # Class-level cache for bias metrics (shared across instances)
+    # 15 minute TTL balances freshness with performance:
+    # - Tier1 (top 100) runs every 15 min with fresh calculation anyway
+    # - Tier2 benefits from cache during batch processing
+    # - Most markets don't have significant bias regime changes in 15 min
+    _bias_cache: TTLCache = TTLCache(maxsize=2000, ttl=900)
+
     def __init__(
         self,
         session: AsyncSession,
         historical_window_days: int = 180,
         min_resolutions: int = 30,
+        use_cache: bool = True,
     ):
         """
         Initialize the BiasQuantifier.
-        
+
         Args:
             session: Database session
             historical_window_days: Days of history to analyze
             min_resolutions: Minimum resolutions for statistical validity
+            use_cache: Whether to use the class-level TTL cache (default: True)
         """
         self.session = session
         self.historical_window_days = historical_window_days
         self.min_resolutions = min_resolutions
+        self.use_cache = use_cache
         self.logger = logger
+
+    @classmethod
+    def _cache_key(cls, market_id: str, category: Optional[str]) -> str:
+        """Generate cache key for bias metrics."""
+        return f"bias:{market_id}:{category or 'none'}"
+
+    @classmethod
+    def clear_cache(cls) -> None:
+        """Clear the bias metrics cache."""
+        cls._bias_cache.clear()
+        logger.info("bias_cache_cleared")
+
+    @classmethod
+    def get_cache_stats(cls) -> Dict[str, any]:
+        """Get cache statistics for monitoring."""
+        return {
+            "size": len(cls._bias_cache),
+            "maxsize": cls._bias_cache.maxsize,
+            "ttl": cls._bias_cache.ttl,
+        }
     
     async def calculate_favorite_longshot_bias(
         self,
@@ -241,35 +288,45 @@ class BiasQuantifier:
     ) -> float:
         """
         Measure recency bias for a specific market.
-        
+
         Recency bias = overweighting of recent events in price formation.
-        
+
         Detection method:
         - Look at price changes following news/events
         - Compare response to recent vs. older information
         - Higher response to recent = recency bias
-        
+
+        Uses a time-based lookback window (default 14 days) to focus on
+        recent behavioral patterns and avoid scanning entire trade history.
+
         Args:
             market_id: Market ID to analyze
-            
+
         Returns:
             Recency bias score (0-1, higher = more bias)
         """
-        # Get price history
+        # Time-based cutoff for performance - recency bias is about recent behavior
+        cutoff_time = datetime.utcnow() - timedelta(days=self.RECENCY_LOOKBACK_DAYS)
+
+        # Get price history within lookback window
         query = text("""
-            SELECT 
+            SELECT
                 timestamp,
                 price,
                 LAG(price) OVER (ORDER BY timestamp) as prev_price
             FROM trades
             WHERE market_id = :market_id
+              AND timestamp >= :cutoff_time
             ORDER BY timestamp
         """)
-        
-        result = await self.session.execute(query, {"market_id": market_id})
+
+        result = await self.session.execute(query, {
+            "market_id": market_id,
+            "cutoff_time": cutoff_time,
+        })
         rows = result.fetchall()
-        
-        if len(rows) < 20:
+
+        if len(rows) < self.MIN_TRADES_RECENCY:
             return 0.0
         
         # Calculate price changes
@@ -311,28 +368,38 @@ class BiasQuantifier:
     ) -> float:
         """
         Measure anchoring bias - price clustering around round numbers.
-        
+
         People anchor to psychologically significant prices like:
         - 0.25 (25%)
         - 0.50 (50%)
         - 0.75 (75%)
-        
+
+        Uses a 60-day lookback window - anchoring patterns are stable over time
+        so a longer window provides a robust sample while filtering stale data.
+
         Args:
             market_id: Market ID to analyze
-            
+
         Returns:
             Anchoring bias score (0-1, higher = more clustering)
         """
+        # Time-based cutoff - 60 days provides robust sample for anchoring analysis
+        cutoff_time = datetime.utcnow() - timedelta(days=self.ANCHORING_LOOKBACK_DAYS)
+
         query = text("""
             SELECT price
             FROM trades
             WHERE market_id = :market_id
+              AND timestamp >= :cutoff_time
         """)
-        
-        result = await self.session.execute(query, {"market_id": market_id})
+
+        result = await self.session.execute(query, {
+            "market_id": market_id,
+            "cutoff_time": cutoff_time,
+        })
         rows = result.fetchall()
-        
-        if len(rows) < 50:
+
+        if len(rows) < self.MIN_TRADES_ANCHORING:
             return 0.0
         
         prices = [float(row.price) for row in rows]
@@ -435,28 +502,38 @@ class BiasQuantifier:
     ) -> float:
         """
         Calculate overreaction score - magnitude of price overshoots.
-        
+
         Overreaction occurs when prices move too far and then revert.
-        
+
+        Uses a 14-day lookback window - overreaction is about recent volatility
+        patterns, historical data from months ago is less predictive.
+
         Args:
             market_id: Market ID to analyze
-            
+
         Returns:
             Overreaction score (0-1)
         """
+        # Time-based cutoff - overreaction is about recent price reversals
+        cutoff_time = datetime.utcnow() - timedelta(days=self.OVERREACTION_LOOKBACK_DAYS)
+
         query = text("""
-            SELECT 
+            SELECT
                 timestamp,
                 price
             FROM trades
             WHERE market_id = :market_id
+              AND timestamp >= :cutoff_time
             ORDER BY timestamp
         """)
-        
-        result = await self.session.execute(query, {"market_id": market_id})
+
+        result = await self.session.execute(query, {
+            "market_id": market_id,
+            "cutoff_time": cutoff_time,
+        })
         rows = result.fetchall()
-        
-        if len(rows) < 20:
+
+        if len(rows) < self.MIN_TRADES_OVERREACTION:
             return 0.0
         
         prices = [float(row.price) for row in rows]
@@ -493,26 +570,44 @@ class BiasQuantifier:
     async def get_bias_metrics(
         self,
         market_id: str,
-        category: Optional[str] = None
+        category: Optional[str] = None,
+        skip_cache: bool = False,
     ) -> BiasMetrics:
         """
         Get comprehensive bias metrics for a market.
-        
+
+        Uses a class-level TTL cache (15 min) to avoid redundant calculations
+        during batch processing. The cache is particularly effective during
+        Tier2 calculations which process hundreds of markets.
+
         Args:
             market_id: Market ID
             category: Optional category for FLB calculation
-            
+            skip_cache: Force fresh calculation, bypassing cache
+
         Returns:
             BiasMetrics with all bias measurements
         """
+        # Check cache first (unless disabled or skip requested)
+        if self.use_cache and not skip_cache:
+            cache_key = self._cache_key(market_id, category)
+            cached = self._bias_cache.get(cache_key)
+            if cached is not None:
+                self.logger.debug(
+                    "bias_metrics_cache_hit",
+                    market_id=market_id,
+                    category=category,
+                )
+                return cached
+
         # Calculate all biases
         flb = await self.calculate_favorite_longshot_bias(category)
         recency = await self.calculate_recency_bias(market_id)
         anchoring = await self.calculate_anchoring_bias(market_id)
         herding = await self.calculate_herding_intensity(market_id)
         overreaction = await self.calculate_overreaction_score(market_id)
-        
-        return BiasMetrics(
+
+        metrics = BiasMetrics(
             market_id=market_id,
             category=category,
             timestamp=datetime.utcnow(),
@@ -520,8 +615,20 @@ class BiasQuantifier:
             recency_bias=recency,
             anchoring_bias=anchoring,
             herding_intensity=herding,
-            overreaction_score=overreaction
+            overreaction_score=overreaction,
         )
+
+        # Store in cache
+        if self.use_cache:
+            cache_key = self._cache_key(market_id, category)
+            self._bias_cache[cache_key] = metrics
+            self.logger.debug(
+                "bias_metrics_cached",
+                market_id=market_id,
+                category=category,
+            )
+
+        return metrics
     
     async def find_bias_opportunities(
         self,

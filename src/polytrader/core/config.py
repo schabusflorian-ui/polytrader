@@ -427,7 +427,7 @@ class Settings(BaseSettings):
         description="Minimum liquidity for market analysis ($)",
     )
     intelligence_cache_ttl_seconds: int = Field(
-        default=300,
+        default=3900,  # 65 min - must outlast analysis interval (60 min)
         description="TTL for intelligence cache entries (seconds)",
     )
     max_cached_markets: int = Field(

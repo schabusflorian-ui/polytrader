@@ -11,6 +11,7 @@ Into a unified MarketContext.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
@@ -122,42 +123,94 @@ class ContextCalculator:
             data_quality_flags=data_quality_flags,
         )
     
+    # Default concurrency limit for parallel batch processing
+    # Railway PostgreSQL: ~50 max connections, leave headroom for other services
+    DEFAULT_BATCH_CONCURRENCY = 5
+
     async def calculate_batch(
         self,
         markets: List["Market"],
         tier: ContextCalculationTier = ContextCalculationTier.STANDARD,
+        max_concurrency: Optional[int] = None,
     ) -> List[MarketContext]:
         """
-        Calculate context for multiple markets.
-        
+        Calculate context for multiple markets with controlled parallelism.
+
+        Uses a semaphore to limit concurrent database connections, preventing
+        connection pool exhaustion while still achieving significant speedup
+        over sequential processing.
+
         Args:
             markets: List of markets
             tier: Calculation tier
-            
+            max_concurrency: Maximum concurrent calculations (default: 5)
+                Set based on database connection pool limits.
+
         Returns:
             List of MarketContext objects
         """
-        contexts = []
-        
-        async with self.database.async_session() as session:
-            for market in markets:
+        if not markets:
+            return []
+
+        concurrency = max_concurrency or self.DEFAULT_BATCH_CONCURRENCY
+        semaphore = asyncio.Semaphore(concurrency)
+        failed_count = 0
+
+        async def calculate_one(market: "Market", index: int) -> Optional[MarketContext]:
+            """Calculate context for a single market with semaphore protection."""
+            async with semaphore:
                 try:
-                    ctx = await self.calculate(market, session=session, tier=tier)
-                    contexts.append(ctx)
+                    # Each task gets its own session to avoid contention
+                    async with self.database.async_session() as session:
+                        ctx = await self.calculate(market, session=session, tier=tier)
+
+                        # Progress logging every 100 markets
+                        if (index + 1) % 100 == 0:
+                            self.logger.info(
+                                "batch_calculation_progress",
+                                completed=index + 1,
+                                total=len(markets),
+                                tier=tier.name,
+                            )
+
+                        return ctx
                 except Exception as e:
                     self.logger.warning(
                         "context_calculation_failed",
                         market_id=market.id,
                         error=str(e),
                     )
-        
+                    return None
+
+        # Create all tasks
+        tasks = [calculate_one(market, i) for i, market in enumerate(markets)]
+
+        # Execute with controlled concurrency
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        # Collect successful results
+        contexts = []
+        for result in results:
+            if isinstance(result, MarketContext):
+                contexts.append(result)
+            elif isinstance(result, Exception):
+                failed_count += 1
+                self.logger.warning(
+                    "batch_task_exception",
+                    error=str(result),
+                )
+            elif result is None:
+                failed_count += 1
+
         self.logger.info(
             "batch_context_calculated",
             total=len(markets),
             successful=len(contexts),
+            failed=failed_count,
             tier=tier.name,
+            concurrency=concurrency,
         )
-        
+
         return contexts
     
     async def _calculate_factors(
@@ -321,9 +374,12 @@ class ContextCalculator:
                     # Combined bias score
                     exploitability.bias_score = sum(bias_scores.values()) / 4
                 
-                # Calculate exploitability score
+                # Calculate exploitability score - pass pre-computed bias metrics
+                # to avoid duplicate BiasQuantifier.get_bias_metrics() call
                 scorer = ExploitabilityScorer(sess)
-                score = await scorer.score_market(market_id, category)
+                score = await scorer.score_market(
+                    market_id, category, pre_computed_bias_metrics=bias_metrics
+                )
                 
                 if score:
                     exploitability.exploitability_score = score.total_score
