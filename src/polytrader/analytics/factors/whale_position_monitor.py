@@ -570,14 +570,18 @@ class WhalePositionMonitor:
             if snapshot.positions:
                 for pos in snapshot.positions:
                     # Handle both dict and object positions
+                    # API returns: conditionId (market), asset (token ID - unique per outcome)
+                    # outcomeIndex is just 0 or 1, not suitable for unique constraint
                     if isinstance(pos, dict):
                         market_id = pos.get("market_id", pos.get("conditionId", ""))
-                        outcome_id = pos.get("outcome_id", pos.get("outcomeId", ""))
+                        # Use asset (token ID) as outcome_id - it's unique per outcome
+                        outcome_id = pos.get("outcome_id", pos.get("asset", pos.get("outcomeIndex", "")))
                         shares = pos.get("shares", pos.get("size", 0))
                         entry_price = pos.get("entry_price", pos.get("avgPrice", 0))
                         current_price = pos.get("current_price", pos.get("curPrice", 0))
                         value = pos.get("position_value_usd", pos.get("currentValue", 0))
-                        pnl = pos.get("unrealized_pnl", pos.get("pnl", 0))
+                        # API returns cashPnl, not pnl
+                        pnl = pos.get("unrealized_pnl", pos.get("cashPnl", 0))
                     else:
                         market_id = getattr(pos, "market_id", "")
                         outcome_id = getattr(pos, "outcome_id", "")
@@ -606,12 +610,23 @@ class WhalePositionMonitor:
                         positions_saved += 1
                     except Exception as pos_err:
                         # Log and continue - individual position failures shouldn't break batch
-                        self.logger.debug(
+                        # Use WARNING so it's visible in Railway logs (not hidden at DEBUG)
+                        self.logger.warning(
                             "position_insert_skipped",
                             address=snapshot.whale_address[:10],
                             market_id=str(market_id)[:20],
-                            error=str(pos_err)[:50],
+                            error=str(pos_err)[:100],
                         )
+
+            # Log summary of positions saved for this snapshot
+            if snapshot.positions:
+                self.logger.info(
+                    "whale_positions_batch_complete",
+                    address=snapshot.whale_address[:10],
+                    positions_saved=positions_saved,
+                    positions_attempted=len(snapshot.positions),
+                )
+
             # Commit whale_position_snapshots first (critical data)
             await self.session.commit()
 
