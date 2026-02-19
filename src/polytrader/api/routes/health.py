@@ -340,6 +340,115 @@ async def run_missing_migrations():
         return {"ok": False, "error": str(e)}
 
 
+@router.post("/migrate-signal-dedup")
+async def migrate_signal_deduplication():
+    """Run migration 073: Add signal deduplication (signal_bucket column + unique constraint).
+
+    Safe to call multiple times (idempotent via IF NOT EXISTS/IF EXISTS checks).
+
+    Example:
+        curl -X POST https://your-api.railway.app/health/migrate-signal-dedup
+    """
+    try:
+        from sqlalchemy import create_engine, text
+        from polytrader.core.config import get_settings
+        settings = get_settings()
+        database_url = getattr(settings, "database_url", None) or ""
+        if not database_url:
+            return {"ok": False, "error": "DATABASE_URL not configured"}
+        if database_url.startswith("postgres://"):
+            database_url = database_url.replace("postgres://", "postgresql://", 1)
+
+        engine = create_engine(database_url)
+
+        with engine.connect() as conn:
+            # Step 1: Add bucket column if not exists
+            conn.execute(text("""
+                ALTER TABLE signals
+                ADD COLUMN IF NOT EXISTS signal_bucket TIMESTAMP WITH TIME ZONE
+            """))
+            conn.commit()
+            logger.info("migration_073_step1", status="column_added")
+
+            # Step 2: Backfill existing signals (compute 5-minute bucket from timestamp)
+            result = conn.execute(text("""
+                UPDATE signals
+                SET signal_bucket = date_trunc('minute', timestamp) -
+                    (EXTRACT(MINUTE FROM timestamp)::int % 5) * INTERVAL '1 minute'
+                WHERE signal_bucket IS NULL
+            """))
+            conn.commit()
+            backfilled = result.rowcount
+            logger.info("migration_073_step2", status="backfilled", rows=backfilled)
+
+            # Step 3: Remove duplicates before adding constraint (keep latest per bucket)
+            result = conn.execute(text("""
+                WITH ranked AS (
+                    SELECT id,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY market_id, outcome_id, source, signal_bucket
+                               ORDER BY timestamp DESC
+                           ) as rn
+                    FROM signals
+                    WHERE market_id IS NOT NULL
+                )
+                DELETE FROM signals WHERE id IN (
+                    SELECT id FROM ranked WHERE rn > 1
+                )
+            """))
+            conn.commit()
+            deleted = result.rowcount
+            logger.info("migration_073_step3", status="duplicates_removed", rows=deleted)
+
+            # Step 4: Make column NOT NULL
+            conn.execute(text("""
+                ALTER TABLE signals
+                ALTER COLUMN signal_bucket SET NOT NULL
+            """))
+            conn.commit()
+            logger.info("migration_073_step4", status="not_null_set")
+
+            # Step 5: Add unique constraint (if not exists)
+            try:
+                conn.execute(text("""
+                    ALTER TABLE signals
+                    ADD CONSTRAINT uq_signals_market_outcome_source_bucket
+                    UNIQUE (market_id, outcome_id, source, signal_bucket)
+                """))
+                conn.commit()
+                logger.info("migration_073_step5", status="constraint_added")
+            except Exception as e:
+                if "already exists" in str(e).lower():
+                    logger.info("migration_073_step5", status="constraint_exists")
+                else:
+                    raise
+
+            # Step 6: Add indexes
+            for idx_name, idx_sql in [
+                ("idx_signals_bucket", "CREATE INDEX IF NOT EXISTS idx_signals_bucket ON signals(signal_bucket DESC)"),
+                ("idx_signals_market_source_bucket", "CREATE INDEX IF NOT EXISTS idx_signals_market_source_bucket ON signals(market_id, source, signal_bucket DESC)"),
+            ]:
+                try:
+                    conn.execute(text(idx_sql))
+                    conn.commit()
+                    logger.info("migration_073_step6", status="index_created", index=idx_name)
+                except Exception as e:
+                    if "already exists" in str(e).lower():
+                        logger.info("migration_073_step6", status="index_exists", index=idx_name)
+                    else:
+                        raise
+
+        return {
+            "ok": True,
+            "message": "Migration 073 complete: signal deduplication enabled",
+            "backfilled": backfilled,
+            "duplicates_removed": deleted
+        }
+    except Exception as e:
+        logger.error("migration_073_failed", error=str(e), exc_info=True)
+        return {"ok": False, "error": str(e)}
+
+
 @router.post("/seed-agents")
 async def seed_agents():
     """Seed all 11 trading agents into the database.
