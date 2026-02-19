@@ -56,7 +56,7 @@ class TokenBucketRateLimiter:
         self.last_update = time.time()
         self.lock = Lock()
         
-        logger.info(
+        logger.debug(
             "rate_limiter_initialized",
             name=self.name,
             rate=rate,
@@ -227,7 +227,7 @@ class SlidingWindowRateLimiter:
         self.requests: deque[float] = deque()
         self.lock = Lock()
         
-        logger.info(
+        logger.debug(
             "sliding_window_initialized",
             name=self.name,
             max_requests=max_requests,

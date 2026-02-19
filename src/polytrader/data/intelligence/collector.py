@@ -71,11 +71,23 @@ class IntelligenceCollector:
             with self.database.session() as session:
                 market_repo = MarketRepository(session)
                 markets = market_repo.list_open(limit=10000)
+                total_markets = len(markets)
                 # Extract (id, liquidity) tuples inside session context
+                # Filter out condition IDs (0x...) - only numeric IDs work with Gamma API
                 market_data = [
                     (m.id, float(m.liquidity) if m.liquidity else 0.0)
                     for m in markets
+                    if not str(m.id).startswith("0x")
                 ]
+
+            filtered_count = total_markets - len(market_data)
+            if filtered_count > 0:
+                logger.debug(
+                    "filtered_condition_ids",
+                    total=total_markets,
+                    valid=len(market_data),
+                    filtered=filtered_count,
+                )
 
             # Categorize by liquidity tier (now using extracted data)
             high_value = []
