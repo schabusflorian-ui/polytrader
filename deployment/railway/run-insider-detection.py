@@ -9,6 +9,7 @@ print("=" * 60, flush=True)
 print("INSIDER DETECTION - ENTRY POINT", flush=True)
 print("=" * 60, flush=True)
 
+import os
 import sys
 import subprocess
 from pathlib import Path
@@ -30,18 +31,10 @@ if migration_result.returncode != 0:
 
 print("[1/2] Migrations complete\n", flush=True)
 
-# Step 2: Run insider detection pipeline
+# Step 2: Run insider detection pipeline via subprocess (not import)
+# This avoids module import issues since scripts/ is not a Python package
 print("[2/2] Starting insider detection pipeline...", flush=True)
 print("=" * 60, flush=True)
 
-# Import and run the pipeline directly (not subprocess) for better error reporting
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-try:
-    from scripts.agents.run_insider_detection_pipeline import main
-    main()
-except Exception as e:
-    print(f"ERROR: Pipeline failed: {e}", flush=True)
-    import traceback
-    traceback.print_exc()
-    sys.exit(1)
+pipeline_script = PROJECT_ROOT / "scripts" / "agents" / "run_insider_detection_pipeline.py"
+os.execv(sys.executable, [sys.executable, str(pipeline_script)])
