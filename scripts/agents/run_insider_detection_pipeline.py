@@ -186,6 +186,10 @@ class InsiderDetectionPipeline:
 
 
 def main():
+    print("=" * 60, flush=True)
+    print("INSIDER DETECTION PIPELINE - STARTING", flush=True)
+    print("=" * 60, flush=True)
+
     # Import settings to get defaults
     from polytrader.core.config import get_settings
     settings = get_settings()
@@ -224,13 +228,15 @@ def main():
 
     # Validate realtime mode requires WSS URL
     if effective_mode == "realtime" and not args.wss_url:
-        print("ERROR: WebSocket/realtime mode requires:")
-        print("  - ALCHEMY_API_KEY environment variable, or")
-        print("  - POLYGON_WSS_URL environment variable, or")
-        print("  - --wss-url command line argument")
-        print("")
-        print("Get a free Alchemy API key at: https://alchemy.com")
-        sys.exit(1)
+        print("ERROR: WebSocket/realtime mode requires:", flush=True)
+        print("  - ALCHEMY_API_KEY environment variable, or", flush=True)
+        print("  - POLYGON_WSS_URL environment variable, or", flush=True)
+        print("  - --wss-url command line argument", flush=True)
+        print("", flush=True)
+        print("Get a free Alchemy API key at: https://alchemy.com", flush=True)
+        print("", flush=True)
+        print("Falling back to POLLING mode (slower, ~5min latency)", flush=True)
+        effective_mode = "polling"  # Graceful fallback instead of crash
 
     # Create pipeline
     pipeline = InsiderDetectionPipeline(
