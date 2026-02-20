@@ -1,0 +1,11 @@
+# Redis Dockerfile for Railway
+# Uses official Redis Alpine image with password auth
+
+FROM redis:7-alpine
+
+# Create data directory for persistence
+RUN mkdir -p /data
+
+# Start redis with password from environment variable
+# Using shell form to allow env var expansion
+CMD sh -c 'redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes --appendfsync everysec --dir /data --protected-mode no --bind 0.0.0.0 --requirepass "$REDIS_PASSWORD"'
