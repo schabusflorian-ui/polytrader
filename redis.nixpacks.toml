@@ -6,4 +6,5 @@ nixPkgs = ["redis"]
 
 [start]
 # Note: REDIS_PASSWORD env var must be set in Railway dashboard
-cmd = "redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes --protected-mode no --bind 0.0.0.0 --requirepass ${REDIS_PASSWORD}"
+# Use sh -c to ensure environment variable expansion works
+cmd = "sh -c 'redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes --protected-mode no --bind 0.0.0.0 --requirepass $REDIS_PASSWORD'"

@@ -60,7 +60,8 @@ restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
 # Redis command with memory limit and LRU eviction
 # Note: REDIS_PASSWORD env var must be set in Railway dashboard for the Redis service
-startCommand = "redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes --protected-mode no --bind 0.0.0.0 --requirepass ${REDIS_PASSWORD}"
+# Use sh -c to ensure environment variable expansion works
+startCommand = "sh -c 'redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes --protected-mode no --bind 0.0.0.0 --requirepass $REDIS_PASSWORD'"
 healthcheckPath = ""
 
 [services.resources]
