@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Optional, TYPE_CHECKING
@@ -595,8 +595,30 @@ class TradingOrchestrator:
             # Continue startup even if initialization fails
 
     async def _on_shutdown(self) -> None:
-        """Shutdown callback."""
-        # Stop real-time arbitrage ingestion
+        """Shutdown callback.
+
+        Graceful shutdown sequence:
+        1. Stop accepting new trades
+        2. Cancel all pending orders
+        3. Run final reconciliation
+        4. Stop monitoring services
+        5. Stop scheduler
+        """
+        logger.info("graceful_shutdown_started")
+
+        # STEP 1: Cancel all pending orders
+        try:
+            await self._cancel_all_pending_orders()
+        except Exception as e:
+            logger.error("shutdown_cancel_orders_failed", error=str(e), exc_info=True)
+
+        # STEP 2: Run final reconciliation to ensure state consistency
+        try:
+            await self._run_final_reconciliation()
+        except Exception as e:
+            logger.error("shutdown_reconciliation_failed", error=str(e), exc_info=True)
+
+        # STEP 3: Stop real-time arbitrage ingestion
         if self._realtime_ingestion:
             try:
                 await self._realtime_ingestion.stop()
@@ -604,7 +626,7 @@ class TradingOrchestrator:
             except Exception as e:
                 logger.warning("realtime_arbitrage_ingestion_shutdown_failed", error=str(e))
 
-        # Stop risk dashboard
+        # STEP 4: Stop risk dashboard
         if self.risk_dashboard:
             try:
                 await self.risk_dashboard.stop()
@@ -612,7 +634,7 @@ class TradingOrchestrator:
             except Exception as e:
                 logger.warning("risk_dashboard_shutdown_failed", error=str(e))
 
-        # PHASE 1: Stop autonomous monitoring system
+        # STEP 5: Stop autonomous monitoring system
         if self.autonomous_system:
             try:
                 await self.autonomous_system.stop()
@@ -620,7 +642,7 @@ class TradingOrchestrator:
             except Exception as e:
                 logger.warning("autonomous_system_shutdown_failed", error=str(e))
 
-        # Stop risk monitoring service
+        # STEP 6: Stop risk monitoring service
         if self.risk_monitoring:
             try:
                 await self.risk_monitoring.stop()
@@ -628,7 +650,66 @@ class TradingOrchestrator:
             except Exception as e:
                 logger.warning("risk_monitoring_shutdown_failed", error=str(e))
 
+        # STEP 7: Stop scheduler (wait for in-progress tasks)
         await self.scheduler.stop(wait=True)
+        logger.info("graceful_shutdown_completed")
+
+    async def _cancel_all_pending_orders(self) -> None:
+        """Cancel all pending orders during graceful shutdown."""
+        from polytrader.data.storage.repositories import OrderRepository
+        from polytrader.execution.polymarket.models import OrderStatus
+
+        try:
+            with self.database.session() as session:
+                order_repo = OrderRepository(session)
+                pending_orders = order_repo.get_by_status(
+                    [OrderStatus.PENDING.value, OrderStatus.SUBMITTED.value]
+                )
+
+                if not pending_orders:
+                    logger.info("shutdown_no_pending_orders")
+                    return
+
+                logger.info("shutdown_cancelling_pending_orders", count=len(pending_orders))
+
+                cancelled = 0
+                failed = 0
+                for order in pending_orders:
+                    try:
+                        if self.execution_service and order.broker_order_id:
+                            self.execution_service.cancel_order(order.broker_order_id)
+                            cancelled += 1
+                    except Exception as e:
+                        logger.warning(
+                            "shutdown_cancel_order_failed",
+                            order_id=order.id,
+                            broker_order_id=order.broker_order_id,
+                            error=str(e),
+                        )
+                        failed += 1
+
+                logger.info(
+                    "shutdown_orders_cancelled",
+                    cancelled=cancelled,
+                    failed=failed,
+                    total=len(pending_orders),
+                )
+
+        except Exception as e:
+            logger.error("shutdown_cancel_orders_error", error=str(e), exc_info=True)
+
+    async def _run_final_reconciliation(self) -> None:
+        """Run final order and position reconciliation during shutdown."""
+        try:
+            # Only run if we have the necessary services
+            if not self.settings.paper_trading and self.order_reconciliation:
+                logger.info("shutdown_running_final_reconciliation")
+                await asyncio.to_thread(self.order_reconciliation.reconcile_orders)
+                logger.info("shutdown_final_reconciliation_completed")
+            else:
+                logger.info("shutdown_skipping_reconciliation", paper_trading=self.settings.paper_trading)
+        except Exception as e:
+            logger.error("shutdown_final_reconciliation_error", error=str(e), exc_info=True)
 
     async def _setup_scheduled_tasks(self) -> None:
         """Setup scheduled tasks.
@@ -644,70 +725,88 @@ class TradingOrchestrator:
         - Standard pattern for scheduled tasks
         """
         # Market discovery task (scheduler-only timing)
+        # Timeout: 2 minutes (task interval is typically 5 minutes)
         self.scheduler.add_periodic_task(
             task_id="market_discovery",
             func=self._discover_markets_task,
             interval_seconds=self.settings.market_discovery_interval_minutes * 60,
+            timeout_seconds=120,  # 2 minutes max
         )
 
         # Signal generation task (scheduler-only timing)
+        # Timeout: 45 seconds (task interval is typically 1 minute)
         self.scheduler.add_periodic_task(
             task_id="signal_generation",
             func=self._generate_signals_task,
             interval_seconds=self.settings.signal_generation_interval_minutes * 60,
+            timeout_seconds=45,  # 45 seconds max
         )
 
         # Resolution monitoring task (scheduler-only timing)
+        # Timeout: 5 minutes (task interval is typically 10 minutes)
         self.scheduler.add_periodic_task(
             task_id="resolution_monitoring",
             func=self._monitor_resolutions_task,
             interval_seconds=self.settings.resolution_monitoring_interval_minutes * 60,
+            timeout_seconds=300,  # 5 minutes max
         )
 
         # Health check task
+        # Timeout: 30 seconds (should be fast)
         self.scheduler.add_periodic_task(
             task_id="health_check",
             func=self._health_check_task,
             interval_seconds=self.settings.health_check_interval_seconds,
+            timeout_seconds=30,  # 30 seconds max
         )
 
         # Alert delivery task (deliver pending alerts to Slack/Email/PagerDuty)
         # Runs every 30 seconds to ensure timely notification delivery
+        # Timeout: 15 seconds (should be very fast)
         self.scheduler.add_periodic_task(
             task_id="alert_delivery",
             func=self._deliver_alerts_task,
             interval_seconds=30,  # Check for pending alerts every 30 seconds
+            timeout_seconds=15,  # 15 seconds max
         )
         logger.info("alert_delivery_task_scheduled", interval_seconds=30)
 
         # CONSOLIDATED: Position valuation (combines price updates + equity refresh)
         # Runs every 2 minutes for better performance (was 30s + 5min = 2 separate tasks)
+        # Timeout: 60 seconds
         self.scheduler.add_periodic_task(
             task_id="position_valuation",
             func=self._position_valuation_task,
             interval_seconds=120,  # 2 minutes
+            timeout_seconds=60,  # 1 minute max
         )
 
         # CONSOLIDATED: Reconciliation (combines order + account reconciliation)
         # Runs every 5 minutes for better efficiency (was 60s + daily = 2 separate tasks)
+        # Timeout: 2 minutes
         self.scheduler.add_periodic_task(
             task_id="reconciliation",
             func=self._reconciliation_task,
             interval_seconds=300,  # 5 minutes
+            timeout_seconds=120,  # 2 minutes max
         )
 
         # Position synchronization (every 5 minutes)
+        # Timeout: 2 minutes
         self.scheduler.add_periodic_task(
             task_id="position_sync",
             func=self._sync_positions_task,
             interval_seconds=300,
+            timeout_seconds=120,  # 2 minutes max
         )
 
         # Drawdown protection monitoring (every 30 seconds)
+        # Timeout: 15 seconds (CRITICAL - must be fast)
         self.scheduler.add_periodic_task(
             task_id="drawdown_protection",
             func=self._check_drawdown_protection_task,
             interval_seconds=30,
+            timeout_seconds=15,  # 15 seconds max - this is critical
         )
         
         # Whale monitoring is now handled by standalone whale-monitoring service
@@ -847,7 +946,7 @@ class TradingOrchestrator:
             # Key format: arb:{market_id}:{10-second-bucket}
             from polytrader.core.idempotency import get_idempotency_manager
 
-            time_bucket = int(datetime.utcnow().timestamp() // 10)  # 10-second buckets
+            time_bucket = int(datetime.now(timezone.utc).timestamp() // 10)  # 10-second buckets
             idempotency_key = f"arb:{opportunity.market_id}:{time_bucket}"
 
             idempotency_manager = get_idempotency_manager()
@@ -1005,7 +1104,7 @@ class TradingOrchestrator:
                         "market_id": opportunity.market_id,
                         "source": "realtime_arbitrage",
                         "deviation": str(opportunity.deviation),
-                        "timestamp": datetime.utcnow().isoformat(),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
                     },
                     source="orchestrator",
                 )
@@ -1184,7 +1283,7 @@ class TradingOrchestrator:
             self.running = True
             await self.event_bus.publish(
                 EventType.SYSTEM_STARTED,
-                {"timestamp": datetime.utcnow().isoformat()},
+                {"timestamp": datetime.now(timezone.utc).isoformat()},
                 source="orchestrator",
             )
 
@@ -1192,14 +1291,39 @@ class TradingOrchestrator:
 
             # Main loop
             while self.running:
-                loop_start = datetime.utcnow()
+                loop_start = datetime.now(timezone.utc)
+
+                # CRITICAL: Check kill switch at start of every loop iteration
+                # Kill switch is activated by reconciliation on position mismatches
+                # or manually via CLI. Must halt trading immediately when active.
+                from polytrader.orchestration.kill_switch import get_kill_switch
+                kill_switch = get_kill_switch()
+                if kill_switch.is_active():
+                    state = kill_switch.get_state()
+                    logger.critical(
+                        "kill_switch_active_halting_trading",
+                        activated_by=state.activated_by,
+                        activation_reason=state.activation_reason,
+                        activated_at=str(state.activated_at) if state.activated_at else None,
+                    )
+                    await self.event_bus.publish(
+                        EventType.ERROR,
+                        {
+                            "type": "kill_switch_active",
+                            "severity": "CRITICAL",
+                            "reason": state.activation_reason,
+                            "action": "trading_halted",
+                        },
+                        source="orchestrator",
+                    )
+                    break
 
                 try:
                     # Run trading cycle
                     await self._trading_cycle()
 
                     # Calculate loop duration
-                    loop_duration = (datetime.utcnow() - loop_start).total_seconds()
+                    loop_duration = (datetime.now(timezone.utc) - loop_start).total_seconds()
 
                     # Record heartbeat for container health checks
                     self.heartbeat.beat(
@@ -1262,7 +1386,7 @@ class TradingOrchestrator:
             await self.lifecycle.shutdown()
             await self.event_bus.publish(
                 EventType.SYSTEM_STOPPED,
-                {"timestamp": datetime.utcnow().isoformat()},
+                {"timestamp": datetime.now(timezone.utc).isoformat()},
                 source="orchestrator",
             )
             logger.info("trading_orchestrator_stopped")
@@ -1273,12 +1397,61 @@ class TradingOrchestrator:
         Phase 3.4: All scheduled tasks (market discovery, signal generation,
         resolution monitoring) are now handled exclusively by the scheduler.
 
-        The main loop only performs heartbeat and health monitoring.
-        This eliminates scheduler/loop overlap and duplicate work.
+        The main loop performs health monitoring and raises if critical tasks are failing.
+        This ensures the circuit breaker in the main loop catches scheduler failures.
         """
-        # Main loop now intentionally minimal - scheduler handles all timing
-        # No manual time checks - cleaner separation of concerns
-        pass
+        # Check scheduler health - raise exception if tasks are failing
+        # This connects scheduler failures to the main loop's circuit breaker
+        health = self.scheduler.get_task_health()
+
+        if not health["is_healthy"]:
+            stale_tasks = health.get("stale_tasks", [])
+            logger.error(
+                "scheduler_health_check_failed",
+                stale_tasks=stale_tasks,
+                scheduler_running=health.get("scheduler_running"),
+                task_count=health.get("task_count"),
+            )
+
+            # Emit event for alerting
+            await self.event_bus.publish(
+                EventType.ERROR,
+                {
+                    "type": "scheduler_unhealthy",
+                    "severity": "WARNING",
+                    "stale_tasks": stale_tasks,
+                    "task_count": health.get("task_count"),
+                },
+                source="orchestrator",
+            )
+
+            # If scheduler itself isn't running, that's critical
+            if not health.get("scheduler_running"):
+                raise RuntimeError(
+                    f"Scheduler is not running! Cannot execute trading tasks."
+                )
+
+            # If critical tasks are stale, raise to trigger circuit breaker
+            critical_tasks = {"market_discovery", "signal_generation", "position_valuation", "reconciliation"}
+            stale_critical = set(stale_tasks) & critical_tasks
+            if stale_critical:
+                raise RuntimeError(
+                    f"Critical scheduled tasks are stale: {stale_critical}. "
+                    f"Circuit breaker may trigger if this continues."
+                )
+
+        # Log health status periodically (every ~10 iterations to reduce noise)
+        if hasattr(self, "_health_log_counter"):
+            self._health_log_counter += 1
+        else:
+            self._health_log_counter = 0
+
+        if self._health_log_counter % 10 == 0:
+            logger.debug(
+                "scheduler_health_ok",
+                task_count=health.get("task_count"),
+                scheduler_running=health.get("scheduler_running"),
+            )
 
     # Phase 3.4: Removed _should_* time-check methods
     # Scheduler handles all timing - no manual interval checks needed
@@ -1303,7 +1476,7 @@ class TradingOrchestrator:
 
             await self.event_bus.publish(
                 EventType.MARKET_DISCOVERED,
-                {"count": count, "timestamp": datetime.utcnow().isoformat()},
+                {"count": count, "timestamp": datetime.now(timezone.utc).isoformat()},
                 source="orchestrator",
             )
 
@@ -1441,7 +1614,7 @@ class TradingOrchestrator:
 
             await self.event_bus.publish(
                 EventType.SIGNAL_GENERATED,
-                {"count": len(orders), "timestamp": datetime.utcnow().isoformat()},
+                {"count": len(orders), "timestamp": datetime.now(timezone.utc).isoformat()},
                 source="orchestrator",
             )
 
@@ -1595,7 +1768,7 @@ class TradingOrchestrator:
                     logger.info("markets_resolved", count=resolved_count)
                     await self.event_bus.publish(
                         EventType.MARKET_RESOLVED,
-                        {"count": resolved_count, "timestamp": datetime.utcnow().isoformat()},
+                        {"count": resolved_count, "timestamp": datetime.now(timezone.utc).isoformat()},
                         source="orchestrator",
                     )
 
@@ -1826,15 +1999,8 @@ class TradingOrchestrator:
             # Step 3: CRITICAL - Position reconciliation with broker
             # This checks if our internal position records match what broker reports
             # Triggers kill switch if there's a critical mismatch
-            # Skip in paper trading mode without broker credentials
-            if self.settings.paper_trading:
-                polymarket_username = getattr(self.settings, "polymarket_username", None)
-                if not polymarket_username:
-                    logger.debug(
-                        "broker_reconciliation_skipped_paper_mode",
-                        reason="no_polymarket_username",
-                    )
-                    return
+            # In paper trading mode without broker credentials, we still do internal
+            # consistency checks but skip the broker comparison
 
             from polytrader.execution.reconciliation_service import (
                 get_reconciliation_service,
@@ -1842,7 +2008,30 @@ class TradingOrchestrator:
                 KillSwitchTrigger,
             )
 
+            skip_broker_reconciliation = False
+            if self.settings.paper_trading:
+                polymarket_username = getattr(self.settings, "polymarket_username", None)
+                if not polymarket_username:
+                    skip_broker_reconciliation = True
+                    logger.info(
+                        "broker_reconciliation_limited_paper_mode",
+                        reason="no_polymarket_username",
+                        message="Running internal reconciliation only - broker position check skipped",
+                    )
+
             position_service = get_reconciliation_service()
+
+            if skip_broker_reconciliation:
+                # In paper mode without credentials, still log reconciliation status
+                # but don't attempt broker API calls that would fail
+                logger.info(
+                    "reconciliation_completed_paper_mode",
+                    orders_reconciled=reconciled,
+                    account_balanced=account_report.is_balanced,
+                    broker_check="skipped",
+                )
+                return
+
             position_report = position_service.reconcile_positions()
 
             if position_report.has_critical_mismatch:
@@ -1915,13 +2104,13 @@ class TradingOrchestrator:
         """
         try:
             from polytrader.data.storage.repositories.ohlcv_repository import OHLCVBarRepository
-            from datetime import datetime, timedelta
+            from datetime import datetime, timedelta, timezone
             
             with self.database.session() as session:
                 ohlcv_repo = OHLCVBarRepository(session)
                 
                 # Check for recent OHLCV bars (last 15 minutes)
-                since = datetime.utcnow() - timedelta(minutes=15)
+                since = datetime.now(timezone.utc) - timedelta(minutes=15)
                 
                 # Sample a few markets to check (use same session)
                 from polytrader.data.storage.repositories import MarketRepository

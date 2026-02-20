@@ -132,6 +132,14 @@ class PolymarketExecutionService:
         """
         # Track latency
         with self.latency_tracker.measure("order_execution", metadata={"order_id": order.id}):
+            # CRITICAL: Capture original order params BEFORE risk adjustment
+            # These are used for idempotency key generation to ensure:
+            # - Same original request always gets same idempotency key
+            # - Risk-adjusted quantities don't change the key
+            # - Retries of same request are properly deduplicated
+            original_quantity = order.quantity
+            original_price = order.price
+
             # Risk validation (enforce critical limits)
             try:
                 # Get current equity for risk validation
@@ -362,13 +370,16 @@ class PolymarketExecutionService:
             return result
         # Attempt live trading
         try:
-            # Build request_data once for idempotency (used for key generation and hash)
+            # Build request_data using ORIGINAL params for idempotency
+            # CRITICAL: Use original_quantity/original_price captured before risk adjustment
+            # This ensures same original request always gets same idempotency key,
+            # regardless of how risk validation adjusts the quantity
             request_data = {
                 "market_id": order.market_id or market.id,
                 "outcome_id": order.outcome_id,
                 "side": order.side.name,
-                "quantity": str(order.quantity),
-                "price": str(order.price) if order.price else None,
+                "quantity": str(original_quantity),  # Use ORIGINAL, not risk-adjusted
+                "price": str(original_price) if original_price else None,  # Use ORIGINAL
             }
             if not order.idempotency_key:
                 order.idempotency_key = self.idempotency_manager.generate_key(
@@ -410,6 +421,23 @@ class PolymarketExecutionService:
             )
             order.broker_order_id = response.get("orderId")
             order.status = OrderStatus.SUBMITTED
+
+            # CRITICAL: Record idempotency result IMMEDIATELY after successful API call
+            # This must happen BEFORE database persistence to minimize the window
+            # where a crash could lead to duplicate orders on restart.
+            # If we crash after API call but before this, the idempotency record
+            # prevents duplicate submission on retry.
+            if order.idempotency_key:
+                self.idempotency_manager.record_result(
+                    order.idempotency_key,
+                    result={
+                        "order_id": order.id,
+                        "broker_order_id": order.broker_order_id,
+                        "status": order.status.value,
+                    },
+                    status="pending",  # Will be updated to "completed" when filled
+                )
+
             with self.database.session() as session:
                 order_repo = OrderRepository(session)
                 order_repo.create(order)
@@ -424,12 +452,6 @@ class PolymarketExecutionService:
                 outcome_id=order.outcome_id,
             )
             logger.info("order_execution_completed", order_id=order.id, broker_order_id=order.broker_order_id)
-            if order.idempotency_key:
-                self.idempotency_manager.record_result(
-                    order.idempotency_key,
-                    result={"order_id": order.id, "status": order.status.value},
-                    status="completed" if order.status == OrderStatus.FILLED else "pending",
-                )
             self.execution_quality_tracker.record_order_update(order)
             if order.status == OrderStatus.FILLED:
                 self._track_slippage(order, order, orderbook, market)
@@ -450,6 +472,54 @@ class PolymarketExecutionService:
                     order_id=order.id,
                     reason="CLOB API failure with fallback enabled",
                 )
+
+                # CRITICAL: Re-run risk validation before paper trading fallback
+                # Market conditions may have changed, and paper trading should
+                # respect the same risk limits as live trading
+                try:
+                    # Get fresh equity
+                    try:
+                        account = self.account_service.get_account("default")
+                        fallback_equity = account.equity
+                    except (ValueError, KeyError, AttributeError) as e:
+                        logger.warning("fallback_equity_retrieval_failed", error=str(e))
+                        fallback_equity = None
+
+                    risk_enforcer = RiskEnforcer(
+                        database=self.database,
+                        risk_manager=self.risk_manager,
+                    )
+                    fallback_validation = risk_enforcer.validate_order(
+                        order=order,
+                        market=market,
+                        current_equity=fallback_equity,
+                        account_id="default",
+                    )
+
+                    if not fallback_validation.approved:
+                        logger.warning(
+                            "paper_trading_fallback_blocked_by_risk",
+                            order_id=order.id,
+                            reason=fallback_validation.reason,
+                            message="Order would have been placed via paper trading but failed risk re-validation",
+                        )
+                        raise RiskLimitExceededError(
+                            f"Paper trading fallback blocked by risk: {fallback_validation.reason}"
+                        )
+
+                except RiskLimitExceededError:
+                    raise
+                except Exception as risk_error:
+                    # Fail closed on risk validation error
+                    logger.error(
+                        "paper_trading_fallback_risk_check_failed",
+                        order_id=order.id,
+                        error=str(risk_error),
+                    )
+                    raise RiskLimitExceededError(
+                        f"Paper trading fallback blocked - risk check failed: {risk_error}"
+                    )
+
                 result = self.paper_service.execute_order(order, market, orderbook, current_price)
                 self.execution_quality_tracker.record_order_update(result)
                 if result.status == OrderStatus.FILLED and orderbook:
@@ -759,6 +829,36 @@ class PolymarketExecutionService:
         """
         logger.info("order_cancellation_started", order_id=order_id)
 
+        # CRITICAL: Add idempotency protection for cancel operations
+        # This prevents duplicate cancel attempts if the operation succeeds
+        # on the broker but fails to update local database
+        cancel_idempotency_key = self.idempotency_manager.generate_key(
+            "cancel", {"order_id": order_id}
+        )
+        cancel_hash = hashlib.sha256(f"cancel:{order_id}".encode()).hexdigest()
+
+        is_duplicate, cached_result = self.idempotency_manager.check_duplicate(
+            cancel_idempotency_key, cancel_hash
+        )
+        if is_duplicate:
+            if cached_result:
+                logger.info(
+                    "idempotent_cancel_retry",
+                    order_id=order_id,
+                    idempotency_key=cancel_idempotency_key,
+                    message="Cancel already processed - returning cached result",
+                )
+                return cached_result.get("success", True)
+            else:
+                logger.warning(
+                    "cancel_already_in_progress",
+                    order_id=order_id,
+                    idempotency_key=cancel_idempotency_key,
+                )
+                return False
+
+        self.idempotency_manager.record_request(cancel_idempotency_key, cancel_hash)
+
         try:
             # Get order to find broker_order_id
             with self.database.session() as session:
@@ -767,10 +867,20 @@ class PolymarketExecutionService:
 
                 if not db_order:
                     logger.warning("order_not_found", order_id=order_id)
+                    self.idempotency_manager.record_result(
+                        cancel_idempotency_key,
+                        result={"success": False, "reason": "order_not_found"},
+                        status="completed",
+                    )
                     return False
 
                 if not db_order.broker_order_id:
                     logger.warning("order_no_broker_id", order_id=order_id)
+                    self.idempotency_manager.record_result(
+                        cancel_idempotency_key,
+                        result={"success": False, "reason": "no_broker_id"},
+                        status="completed",
+                    )
                     return False
 
                 # Cancel via CLOB API (if available)
@@ -781,16 +891,29 @@ class PolymarketExecutionService:
                     logger.info("paper_order_cancel", order_id=order_id)
                 else:
                     logger.warning("cannot_cancel_order_no_client", order_id=order_id)
+                    self.idempotency_manager.record_result(
+                        cancel_idempotency_key,
+                        result={"success": False, "reason": "no_client"},
+                        status="completed",
+                    )
                     return False
 
                 # Update status
                 order_repo.update_status(order_id, OrderStatus.CANCELLED.value)
+
+            # Record successful cancellation
+            self.idempotency_manager.record_result(
+                cancel_idempotency_key,
+                result={"success": True, "order_id": order_id},
+                status="completed",
+            )
 
             logger.info("order_cancelled", order_id=order_id)
             return True
 
         except Exception as e:
             logger.error("order_cancellation_failed", order_id=order_id, error=str(e), exc_info=True)
+            # Don't record failure result - allow retry
             return False
 
     def close(self) -> None:

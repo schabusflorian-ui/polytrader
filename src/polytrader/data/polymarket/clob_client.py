@@ -270,6 +270,8 @@ class CLOBClient:
             ExecutionError: If order placement fails.
             CircuitBreakerOpenError: If circuit breaker is open.
         """
+        # Acquire rate limit token before placing order
+        self.rate_limiter.acquire(tokens=1, blocking=True)
         return self._call_with_circuit_breaker(
             self._place_order_impl, market_id, outcome_id, side, size, price, order_type
         )
@@ -340,6 +342,66 @@ class CLOBClient:
 
         except httpx.TimeoutException as e:
             logger.error("order_placement_timeout", endpoint=path, timeout=timeout, error=str(e))
+
+            # CRITICAL: On timeout, the order may have been placed successfully
+            # The broker may have received and processed the order, but the response
+            # didn't make it back to us. We must check if the order exists before
+            # assuming failure, to prevent "phantom orders" (orders on broker that
+            # we don't know about) or duplicate orders on retry.
+            try:
+                logger.warning(
+                    "checking_for_phantom_order_after_timeout",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    side=side.name,
+                    size=size,
+                )
+
+                # Query recent orders for this market to find potential phantom
+                # Use a short timeout for this check
+                recent_orders = self._get_recent_orders_for_market(
+                    market_id=market_id,
+                    limit=10,
+                    timeout_seconds=5.0,
+                )
+
+                # Look for an order matching our request
+                for order in recent_orders:
+                    order_side = order.get("side", "").upper()
+                    order_size = float(order.get("size", 0))
+                    order_outcome = order.get("outcome_id", "") or order.get("outcomeId", "")
+                    order_status = order.get("status", "").upper()
+
+                    # Match by side, size, outcome, and recent status
+                    if (
+                        order_side == side.name.upper()
+                        and abs(order_size - size) < 0.01  # Allow small float diff
+                        and order_outcome == outcome_id
+                        and order_status in ("OPEN", "FILLED", "PARTIALLY_FILLED")
+                    ):
+                        logger.warning(
+                            "phantom_order_detected_after_timeout",
+                            order_id=order.get("orderId") or order.get("id"),
+                            market_id=market_id,
+                            status=order_status,
+                            message="Order was placed despite timeout - returning existing order",
+                        )
+                        return order
+
+                # No matching order found - safe to report timeout
+                logger.info(
+                    "no_phantom_order_found",
+                    market_id=market_id,
+                    message="Order not found on broker - timeout was genuine failure",
+                )
+
+            except Exception as check_error:
+                logger.error(
+                    "phantom_order_check_failed",
+                    error=str(check_error),
+                    message="Could not verify order status after timeout - assuming failure",
+                )
+
             raise BrokerTimeoutError(f"Order placement timed out after {timeout}s: {e}") from e
         except httpx.RequestError as e:
             logger.error("api_request_failed", endpoint=path, error=str(e))
@@ -359,6 +421,8 @@ class CLOBClient:
             DataNotFoundError: If order not found.
             CircuitBreakerOpenError: If circuit breaker is open.
         """
+        # Acquire rate limit token before querying order
+        self.rate_limiter.acquire(tokens=1, blocking=True)
         return self._call_with_circuit_breaker(self._get_order_impl, order_id)
 
     @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
@@ -396,6 +460,57 @@ class CLOBClient:
         except httpx.RequestError as e:
             logger.error("api_request_failed", endpoint=path, error=str(e))
             raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    def _get_recent_orders_for_market(
+        self,
+        market_id: str,
+        limit: int = 10,
+        timeout_seconds: float = 5.0,
+    ) -> list[dict[str, Any]]:
+        """Get recent orders for a market with a custom timeout.
+
+        Used for phantom order detection after timeout.
+
+        Args:
+            market_id: Market ID to query.
+            limit: Maximum number of orders to return.
+            timeout_seconds: Timeout for this specific request.
+
+        Returns:
+            List of order dictionaries.
+        """
+        path = "/orders"
+        params: dict[str, Any] = {
+            "market": market_id,
+            "limit": limit,
+        }
+
+        try:
+            headers = self._get_auth_headers("GET", path)
+            response = self.client.get(
+                f"{self.base_url}{path}",
+                params=params,
+                headers=headers,
+                timeout=timeout_seconds,
+            )
+
+            if response.status_code == 200:
+                return response.json()
+            else:
+                logger.warning(
+                    "get_recent_orders_failed",
+                    status_code=response.status_code,
+                    market_id=market_id,
+                )
+                return []
+
+        except Exception as e:
+            logger.warning(
+                "get_recent_orders_error",
+                error=str(e),
+                market_id=market_id,
+            )
+            return []
 
     def list_orders(
         self,
@@ -480,6 +595,8 @@ class CLOBClient:
             ExecutionError: If cancellation fails.
             CircuitBreakerOpenError: If circuit breaker is open.
         """
+        # Acquire rate limit token before cancelling order
+        self.rate_limiter.acquire(tokens=1, blocking=True)
         return self._call_with_circuit_breaker(self._cancel_order_impl, order_id)
 
     @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)

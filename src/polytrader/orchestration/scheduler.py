@@ -79,6 +79,7 @@ class TaskScheduler:
         interval_seconds: int,
         args: Optional[tuple[Any, ...]] = None,
         kwargs: Optional[dict[str, Any]] = None,
+        timeout_seconds: Optional[int] = None,
     ) -> None:
         """Add a periodic task.
 
@@ -88,14 +89,22 @@ class TaskScheduler:
             interval_seconds: Interval in seconds.
             args: Positional arguments for the function.
             kwargs: Keyword arguments for the function.
+            timeout_seconds: Optional timeout in seconds. If task exceeds this,
+                           it will be cancelled and logged as failed.
         """
         if task_id in self._tasks:
             logger.warning("task_already_exists", task_id=task_id)
             self.remove_task(task_id)
 
+        # Wrap function with timeout if specified
+        if timeout_seconds is not None:
+            wrapped_func = self._wrap_with_timeout(func, task_id, timeout_seconds)
+        else:
+            wrapped_func = func
+
         trigger = IntervalTrigger(seconds=interval_seconds)
         job = self.scheduler.add_job(
-            func=func,
+            func=wrapped_func,
             trigger=trigger,
             id=task_id,
             args=args or (),
@@ -108,7 +117,42 @@ class TaskScheduler:
             "periodic_task_added",
             task_id=task_id,
             interval_seconds=interval_seconds,
+            timeout_seconds=timeout_seconds,
         )
+
+    def _wrap_with_timeout(
+        self,
+        func: Callable[..., Any],
+        task_id: str,
+        timeout_seconds: int,
+    ) -> Callable[..., Any]:
+        """Wrap an async function with timeout handling.
+
+        Args:
+            func: Async function to wrap.
+            task_id: Task identifier for logging.
+            timeout_seconds: Timeout in seconds.
+
+        Returns:
+            Wrapped async function with timeout.
+        """
+        async def wrapped(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return await asyncio.wait_for(
+                    func(*args, **kwargs),
+                    timeout=timeout_seconds,
+                )
+            except asyncio.TimeoutError:
+                logger.error(
+                    "scheduled_task_timeout",
+                    task_id=task_id,
+                    timeout_seconds=timeout_seconds,
+                    message=f"Task {task_id} exceeded {timeout_seconds}s timeout and was cancelled",
+                )
+                raise RuntimeError(
+                    f"Scheduled task {task_id} timed out after {timeout_seconds}s"
+                )
+        return wrapped
 
     def add_cron_task(
         self,
@@ -184,3 +228,60 @@ class TaskScheduler:
             True if scheduler is running.
         """
         return self._running
+
+    def get_task_health(self) -> dict[str, Any]:
+        """Get health status of all scheduled tasks.
+
+        Returns:
+            Dictionary with task health information:
+            - is_healthy: True if all tasks are running normally
+            - tasks: Dictionary of task_id -> task status
+            - stale_tasks: List of tasks that haven't run within expected interval
+        """
+        now = datetime.utcnow()
+        health: dict[str, Any] = {
+            "is_healthy": True,
+            "scheduler_running": self._running,
+            "task_count": len(self._tasks),
+            "tasks": {},
+            "stale_tasks": [],
+        }
+
+        if not self._running:
+            health["is_healthy"] = False
+            return health
+
+        for task_id, job in self._tasks.items():
+            # Get job from scheduler to get accurate run times
+            scheduler_job = self.scheduler.get_job(task_id)
+            if not scheduler_job:
+                health["tasks"][task_id] = {"status": "missing", "error": "Job not found in scheduler"}
+                health["stale_tasks"].append(task_id)
+                health["is_healthy"] = False
+                continue
+
+            # Get interval from trigger if available
+            interval_seconds = None
+            if hasattr(scheduler_job.trigger, "interval"):
+                interval_seconds = scheduler_job.trigger.interval.total_seconds()
+
+            task_info = {
+                "next_run_time": str(scheduler_job.next_run_time) if scheduler_job.next_run_time else None,
+                "interval_seconds": interval_seconds,
+                "status": "ok" if scheduler_job.next_run_time else "paused",
+            }
+
+            # Check if task is overdue (next_run_time should be in the future)
+            if scheduler_job.next_run_time:
+                seconds_until_next = (scheduler_job.next_run_time.replace(tzinfo=None) - now).total_seconds()
+                task_info["seconds_until_next"] = seconds_until_next
+
+                # If a task's next run is more than 2x its interval overdue, it's stale
+                if interval_seconds and seconds_until_next < -interval_seconds:
+                    task_info["status"] = "overdue"
+                    health["stale_tasks"].append(task_id)
+                    health["is_healthy"] = False
+
+            health["tasks"][task_id] = task_info
+
+        return health

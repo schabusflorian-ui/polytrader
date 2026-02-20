@@ -531,11 +531,16 @@ class RiskEnforcer:
             should_avoid, reason = monitor.should_avoid_market(metrics)
             
             if should_avoid:
-                # Extreme concentration is a hard block
-                if metrics.concentration_level == "EXTREME":
-                    result["critical"] = f"Market blocked due to extreme concentration: {reason}"
+                # CRITICAL: Both HIGH and EXTREME concentration are hard blocks
+                # HIGH (HHI > 0.40) means a few players control 40%+ of the market
+                # This creates significant adverse selection and manipulation risk
+                # The warning-only approach allowed dangerous concentration buildups
+                if metrics.concentration_level in ("EXTREME", "HIGH"):
+                    result["critical"] = f"Market blocked due to {metrics.concentration_level.lower()} concentration: {reason}"
                 else:
-                    result["warning"] = f"High concentration risk: {reason}"
+                    # MEDIUM or LOW concentration with should_avoid=True
+                    # This would be unusual but handle defensively
+                    result["warning"] = f"Concentration risk: {reason}"
             
             # Additional check: if our position would make us a top holder
             order_value = float(order.quantity * (order.price or Decimal("0.5")))

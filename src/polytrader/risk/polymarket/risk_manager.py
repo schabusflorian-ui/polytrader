@@ -53,11 +53,13 @@ class PolymarketRiskManager:
         self.drawdown_protection_enabled = self.settings.drawdown_protection_enabled
 
         # Initialize drawdown protection (use config for cooldown hours)
+        # CRITICAL: Pass database for state persistence across restarts
         self.drawdown_protection = drawdown_protection or DrawdownProtection(
             max_drawdown_threshold=float(self.settings.max_drawdown),
             hard_stop_threshold=float(self.settings.max_drawdown) * 1.25,  # 25% above max
             cooldown_hours=self.settings.drawdown_cooldown_hours,  # Use config (4h for paper, 24h for live)
             recovery_threshold=float(self.settings.max_drawdown) * 0.75,  # 75% of max
+            database=self.database,  # Persist drawdown state across restarts
         )
 
         if not self.drawdown_protection_enabled:

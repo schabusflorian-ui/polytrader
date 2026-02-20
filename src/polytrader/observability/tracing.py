@@ -1,9 +1,18 @@
 """
 OpenTelemetry distributed tracing setup.
+
+Provides:
+- OpenTelemetry integration for distributed tracing
+- Trade context propagation (signal -> execution -> reconciliation)
+- Correlation IDs for linking related operations
 """
 
 import os
-from typing import Optional
+import uuid
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Optional
 
 from opentelemetry import trace
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
@@ -175,3 +184,263 @@ def instrument_httpx() -> None:
     """Instrument HTTPX with OpenTelemetry."""
     HTTPXClientInstrumentor().instrument()
     logger.debug("httpx_instrumented")
+
+
+# =============================================================================
+# Trade Context Propagation
+# =============================================================================
+# Links trading operations: signal -> execution -> reconciliation
+# Uses ContextVar for thread-safe context propagation
+
+# Context variable for current trade context
+_trade_context: ContextVar[Optional["TradeContext"]] = ContextVar("trade_context", default=None)
+
+
+@dataclass
+class TradeContext:
+    """Context for tracking a trading operation through the system.
+
+    Links signal generation → order execution → reconciliation.
+    """
+
+    # Unique identifier for this trade flow
+    trace_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+
+    # Market being traded
+    market_id: Optional[str] = None
+
+    # Signal that triggered this trade
+    signal_id: Optional[str] = None
+    strategy_name: Optional[str] = None
+
+    # Order details (populated during execution)
+    order_id: Optional[str] = None
+    broker_order_id: Optional[str] = None
+
+    # Timing
+    started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    signal_generated_at: Optional[datetime] = None
+    order_submitted_at: Optional[datetime] = None
+    order_filled_at: Optional[datetime] = None
+
+    # Additional metadata
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_log_context(self) -> dict[str, Any]:
+        """Convert to dictionary for structured logging.
+
+        Returns:
+            Dictionary with trace context for logging.
+        """
+        return {
+            "trade_trace_id": self.trace_id,
+            "market_id": self.market_id,
+            "signal_id": self.signal_id,
+            "strategy_name": self.strategy_name,
+            "order_id": self.order_id,
+            "broker_order_id": self.broker_order_id,
+        }
+
+    def to_span_attributes(self) -> dict[str, str]:
+        """Convert to OpenTelemetry span attributes.
+
+        Returns:
+            Dictionary of span attributes.
+        """
+        attrs = {
+            "trade.trace_id": self.trace_id,
+            "trade.started_at": self.started_at.isoformat(),
+        }
+        if self.market_id:
+            attrs["trade.market_id"] = self.market_id
+        if self.signal_id:
+            attrs["trade.signal_id"] = self.signal_id
+        if self.strategy_name:
+            attrs["trade.strategy_name"] = self.strategy_name
+        if self.order_id:
+            attrs["trade.order_id"] = self.order_id
+        if self.broker_order_id:
+            attrs["trade.broker_order_id"] = self.broker_order_id
+        return attrs
+
+
+def create_trade_context(
+    market_id: Optional[str] = None,
+    signal_id: Optional[str] = None,
+    strategy_name: Optional[str] = None,
+    **metadata,
+) -> TradeContext:
+    """Create and set a new trade context.
+
+    Args:
+        market_id: Market being traded.
+        signal_id: Signal that triggered this trade.
+        strategy_name: Strategy that generated the signal.
+        **metadata: Additional metadata.
+
+    Returns:
+        New TradeContext instance.
+    """
+    ctx = TradeContext(
+        market_id=market_id,
+        signal_id=signal_id,
+        strategy_name=strategy_name,
+        signal_generated_at=datetime.now(timezone.utc),
+        metadata=metadata,
+    )
+    _trade_context.set(ctx)
+
+    # Also set OpenTelemetry span attributes if tracing is enabled
+    if _tracing_enabled:
+        current_span = trace.get_current_span()
+        if current_span and current_span.is_recording():
+            for key, value in ctx.to_span_attributes().items():
+                current_span.set_attribute(key, value)
+
+    logger.debug("trade_context_created", **ctx.to_log_context())
+    return ctx
+
+
+def get_trade_context() -> Optional[TradeContext]:
+    """Get the current trade context.
+
+    Returns:
+        Current TradeContext or None if not set.
+    """
+    return _trade_context.get()
+
+
+def update_trade_context(
+    order_id: Optional[str] = None,
+    broker_order_id: Optional[str] = None,
+    order_submitted_at: Optional[datetime] = None,
+    order_filled_at: Optional[datetime] = None,
+    **metadata,
+) -> Optional[TradeContext]:
+    """Update the current trade context with execution details.
+
+    Args:
+        order_id: Local order ID.
+        broker_order_id: Broker-assigned order ID.
+        order_submitted_at: When order was submitted.
+        order_filled_at: When order was filled.
+        **metadata: Additional metadata to merge.
+
+    Returns:
+        Updated TradeContext or None if no context exists.
+    """
+    ctx = _trade_context.get()
+    if ctx is None:
+        return None
+
+    if order_id:
+        ctx.order_id = order_id
+    if broker_order_id:
+        ctx.broker_order_id = broker_order_id
+    if order_submitted_at:
+        ctx.order_submitted_at = order_submitted_at
+    if order_filled_at:
+        ctx.order_filled_at = order_filled_at
+    if metadata:
+        ctx.metadata.update(metadata)
+
+    # Update OpenTelemetry span attributes
+    if _tracing_enabled:
+        current_span = trace.get_current_span()
+        if current_span and current_span.is_recording():
+            for key, value in ctx.to_span_attributes().items():
+                current_span.set_attribute(key, value)
+
+    logger.debug("trade_context_updated", **ctx.to_log_context())
+    return ctx
+
+
+def clear_trade_context() -> None:
+    """Clear the current trade context."""
+    ctx = _trade_context.get()
+    if ctx:
+        logger.debug("trade_context_cleared", trade_trace_id=ctx.trace_id)
+    _trade_context.set(None)
+
+
+class trade_span:
+    """Context manager for creating a traced trading operation.
+
+    Example:
+        with trade_span("signal_generation", market_id="abc") as ctx:
+            # Generate signal
+            ctx.signal_id = "sig_123"
+            # ...
+    """
+
+    def __init__(
+        self,
+        operation_name: str,
+        market_id: Optional[str] = None,
+        signal_id: Optional[str] = None,
+        strategy_name: Optional[str] = None,
+        **metadata,
+    ):
+        """Initialize trade span.
+
+        Args:
+            operation_name: Name of the operation (e.g., "signal_generation").
+            market_id: Market being traded.
+            signal_id: Signal ID if known.
+            strategy_name: Strategy name.
+            **metadata: Additional metadata.
+        """
+        self.operation_name = operation_name
+        self.market_id = market_id
+        self.signal_id = signal_id
+        self.strategy_name = strategy_name
+        self.metadata = metadata
+        self._context: Optional[TradeContext] = None
+        self._otel_span = None
+        self._token = None
+
+    def __enter__(self) -> TradeContext:
+        """Enter the trade span context."""
+        # Check if there's an existing context (nested operation)
+        existing = get_trade_context()
+        if existing:
+            # Use existing context but add operation metadata
+            self._context = existing
+            self._context.metadata[f"{self.operation_name}_started"] = datetime.now(
+                timezone.utc
+            ).isoformat()
+        else:
+            # Create new context
+            self._context = create_trade_context(
+                market_id=self.market_id,
+                signal_id=self.signal_id,
+                strategy_name=self.strategy_name,
+                **self.metadata,
+            )
+
+        # Start OpenTelemetry span if enabled
+        if _tracing_enabled:
+            tracer = get_tracer("polytrader.trading")
+            self._otel_span = tracer.start_span(self.operation_name)
+            self._otel_span.__enter__()
+            for key, value in self._context.to_span_attributes().items():
+                self._otel_span.set_attribute(key, value)
+
+        return self._context
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Exit the trade span context."""
+        if self._context:
+            self._context.metadata[f"{self.operation_name}_completed"] = datetime.now(
+                timezone.utc
+            ).isoformat()
+            if exc_type:
+                self._context.metadata[f"{self.operation_name}_error"] = str(exc_val)
+
+        if self._otel_span:
+            if exc_type:
+                self._otel_span.set_attribute("error", True)
+                self._otel_span.set_attribute("error.message", str(exc_val))
+            self._otel_span.__exit__(exc_type, exc_val, exc_tb)
+
+        return False  # Don't suppress exceptions

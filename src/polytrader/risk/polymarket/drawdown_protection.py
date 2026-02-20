@@ -7,16 +7,20 @@ When drawdown exceeds threshold, automatically closes all positions and enters c
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
-from typing import Optional
+from typing import Any, Optional
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Position
 
 logger = get_logger(__name__)
+
+# Database keys for persistent state
+DRAWDOWN_STATE_KEY = "drawdown_protection_state"
 
 
 class DrawdownStatus(str, Enum):
@@ -80,6 +84,9 @@ class DrawdownProtection:
     - Requires recovery before resuming trading
     """
 
+    # Maximum cooldown duration (prevents infinite extension)
+    MAX_COOLDOWN_HOURS = 168  # 7 days maximum cooldown
+
     def __init__(
         self,
         max_drawdown_threshold: float = 0.20,  # 20% default
@@ -87,28 +94,137 @@ class DrawdownProtection:
         cooldown_hours: int = 24,  # 24 hour cooldown after breach
         recovery_threshold: float = 0.15,  # Must recover to 15% before resuming
         warning_threshold: float = 0.15,  # Warning at 15% drawdown
+        database: Any = None,  # Optional database for state persistence
+        max_cooldown_hours: Optional[int] = None,  # Maximum cooldown duration
     ):
         """Initialize drawdown protection.
-        
+
         Args:
             max_drawdown_threshold: Maximum drawdown threshold (e.g., 0.20 for 20%).
             hard_stop_threshold: Hard stop threshold (e.g., 0.25 for 25%).
             cooldown_hours: Hours to wait after breach before allowing new positions.
             recovery_threshold: Drawdown must recover to this level before resuming.
             warning_threshold: Warning threshold (e.g., 0.15 for 15%).
+            database: Optional database instance for state persistence.
+                     If provided, state survives restarts.
+            max_cooldown_hours: Maximum cooldown duration in hours (default: 168 = 7 days).
+                               Prevents indefinite cooldown extension.
         """
         self.max_drawdown_threshold = max_drawdown_threshold
         self.hard_stop_threshold = hard_stop_threshold
         self.cooldown_hours = cooldown_hours
         self.recovery_threshold = recovery_threshold
         self.warning_threshold = warning_threshold
+        self._database = database
+        self.max_cooldown_hours = max_cooldown_hours or self.MAX_COOLDOWN_HOURS
 
-        # State tracking
+        # State tracking (initialized to defaults, then loaded from DB if available)
         self._peak_equity: Optional[Decimal] = None
         self._breach_time: Optional[datetime] = None
         self._cooldown_end_time: Optional[datetime] = None
         self._positions_closed: bool = False
         self._equity_history: list[tuple[datetime, Decimal]] = []
+
+        # CRITICAL: Load persisted state from database on startup
+        # This ensures we remember drawdown breaches and cooldowns across restarts
+        if self._database:
+            self._load_state_from_db()
+
+    def _load_state_from_db(self) -> None:
+        """Load persisted state from database.
+
+        CRITICAL: This ensures we remember:
+        - Peak equity (prevents artificial reset on restart)
+        - Breach time (prevents bypassing cooldown via restart)
+        - Cooldown end time (enforces cooldown across restarts)
+        - Positions closed flag (prevents double-closure)
+        """
+        try:
+            from polytrader.data.storage.repositories import SystemStateRepository
+
+            with self._database.session() as session:
+                repo = SystemStateRepository(session)
+                state_json = repo.get(DRAWDOWN_STATE_KEY)
+
+                if state_json:
+                    state = json.loads(state_json)
+
+                    # Restore peak equity
+                    if state.get("peak_equity"):
+                        self._peak_equity = Decimal(state["peak_equity"])
+
+                    # Restore breach time
+                    if state.get("breach_time"):
+                        self._breach_time = datetime.fromisoformat(state["breach_time"])
+
+                    # Restore cooldown end time
+                    if state.get("cooldown_end_time"):
+                        self._cooldown_end_time = datetime.fromisoformat(state["cooldown_end_time"])
+
+                    # Restore positions closed flag
+                    self._positions_closed = state.get("positions_closed", False)
+
+                    logger.info(
+                        "drawdown_state_loaded_from_db",
+                        peak_equity=str(self._peak_equity) if self._peak_equity else None,
+                        breach_time=str(self._breach_time) if self._breach_time else None,
+                        cooldown_end_time=str(self._cooldown_end_time) if self._cooldown_end_time else None,
+                        positions_closed=self._positions_closed,
+                    )
+                else:
+                    logger.info("drawdown_state_no_persisted_state", message="Starting fresh")
+
+        except Exception as e:
+            logger.error(
+                "drawdown_state_load_failed",
+                error=str(e),
+                exc_info=True,
+                message="Starting with default state - may have lost drawdown memory",
+            )
+
+    def _save_state_to_db(self) -> None:
+        """Save current state to database for persistence across restarts."""
+        if not self._database:
+            return
+
+        try:
+            from polytrader.data.storage.repositories import SystemStateRepository
+
+            with self._database.session() as session:
+                repo = SystemStateRepository(session)
+
+                state = {
+                    "peak_equity": str(self._peak_equity) if self._peak_equity else None,
+                    "breach_time": self._breach_time.isoformat() if self._breach_time else None,
+                    "cooldown_end_time": self._cooldown_end_time.isoformat() if self._cooldown_end_time else None,
+                    "positions_closed": self._positions_closed,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+
+                repo.set(
+                    key=DRAWDOWN_STATE_KEY,
+                    value=json.dumps(state),
+                    value_type="json",
+                    description="Drawdown protection state - peak equity, breach time, cooldown",
+                    updated_by="drawdown_protection",
+                    metadata={"version": 1},
+                )
+
+                logger.debug(
+                    "drawdown_state_saved_to_db",
+                    peak_equity=str(self._peak_equity) if self._peak_equity else None,
+                    breach_time=str(self._breach_time) if self._breach_time else None,
+                    cooldown_end_time=str(self._cooldown_end_time) if self._cooldown_end_time else None,
+                    positions_closed=self._positions_closed,
+                )
+
+        except Exception as e:
+            logger.error(
+                "drawdown_state_save_failed",
+                error=str(e),
+                exc_info=True,
+                message="State not persisted - may lose drawdown memory on restart",
+            )
 
     def update_equity(self, current_equity: Decimal) -> DrawdownState:
         """Update equity and check drawdown protection.
@@ -119,7 +235,7 @@ class DrawdownProtection:
         Returns:
             DrawdownState with current protection status.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
 
         # Update peak equity
         if self._peak_equity is None or current_equity > self._peak_equity:
@@ -160,13 +276,39 @@ class DrawdownProtection:
                         recovery_threshold=self.recovery_threshold,
                     )
                 else:
-                    # Still in drawdown, extend cooldown
-                    self._cooldown_end_time = now + timedelta(hours=self.cooldown_hours)
-                    logger.warning(
-                        "drawdown_cooldown_extended",
-                        current_drawdown=current_drawdown,
-                        recovery_threshold=self.recovery_threshold,
-                    )
+                    # Still in drawdown, extend cooldown (with max limit)
+                    if self._breach_time:
+                        max_cooldown_end = self._breach_time + timedelta(hours=self.max_cooldown_hours)
+                        new_cooldown_end = now + timedelta(hours=self.cooldown_hours)
+
+                        if new_cooldown_end > max_cooldown_end:
+                            # Max cooldown reached - force recovery and log critical warning
+                            logger.critical(
+                                "drawdown_max_cooldown_reached",
+                                current_drawdown=current_drawdown,
+                                recovery_threshold=self.recovery_threshold,
+                                max_cooldown_hours=self.max_cooldown_hours,
+                                breach_time=str(self._breach_time),
+                                message="Max cooldown duration reached. Forcing recovery status. "
+                                        "MANUAL INTERVENTION MAY BE REQUIRED.",
+                            )
+                            status = DrawdownStatus.RECOVERED
+                        else:
+                            self._cooldown_end_time = new_cooldown_end
+                            logger.warning(
+                                "drawdown_cooldown_extended",
+                                current_drawdown=current_drawdown,
+                                recovery_threshold=self.recovery_threshold,
+                                cooldown_remaining_hours=(max_cooldown_end - now).total_seconds() / 3600,
+                            )
+                    else:
+                        # No breach time recorded (shouldn't happen), just extend
+                        self._cooldown_end_time = now + timedelta(hours=self.cooldown_hours)
+                        logger.warning(
+                            "drawdown_cooldown_extended",
+                            current_drawdown=current_drawdown,
+                            recovery_threshold=self.recovery_threshold,
+                        )
 
         # Check if hard stop breached
         if current_drawdown >= self.hard_stop_threshold:
@@ -182,6 +324,12 @@ class DrawdownProtection:
                     peak_equity=float(self._peak_equity) if self._peak_equity else 0,
                     current_equity=float(current_equity),
                 )
+
+        # CRITICAL: Persist state to database after any updates
+        # This ensures we remember drawdown state across restarts
+        # Only save if database is configured (to avoid overhead in tests)
+        if self._database:
+            self._save_state_to_db()
 
         return DrawdownState(
             status=status,

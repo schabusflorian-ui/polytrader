@@ -201,7 +201,7 @@ class TestDrawdownProtectionRobust:
     def test_successful_initialization_with_execution_service(self):
         """Test that initialization succeeds when execution_service is provided."""
         mock_execution_service = Mock()
-        mock_database = Mock()
+        mock_database = MagicMock()  # MagicMock for context manager support
 
         # Should succeed
         protector = MaximumDrawdownProtector(
@@ -210,7 +210,15 @@ class TestDrawdownProtectionRobust:
         )
 
         assert protector.execution_service is mock_execution_service
-        assert protector.is_emergency_halt_active() is False
+
+        # Mock the SystemStateRepository to return False (no halt)
+        # Note: Bug #3 fix - emergency halt now reads from database with fail-safe behavior
+        with patch('polytrader.risk.polymarket.max_drawdown_protector.SystemStateRepository') as mock_repo_class:
+            mock_repo = Mock()
+            mock_repo_class.return_value = mock_repo
+            mock_repo.get_bool.return_value = False
+
+            assert protector.is_emergency_halt_active() is False
 
     def test_production_configuration_is_safe(self):
         """Test that production configuration enforces safety by default."""

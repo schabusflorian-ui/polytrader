@@ -114,9 +114,12 @@ class OrderReconciliationService:
             with self.database.session() as session:
                 order_repo = OrderRepository(session)
 
-                # Get pending and partially filled orders
+                # Get pending, submitted, and partially filled orders
+                # CRITICAL: Include SUBMITTED orders to handle crash recovery
+                # If system crashes after submitting order but before recording fill,
+                # the order must be reconciled on restart
                 pending_orders = order_repo.get_by_status(
-                    [OrderStatus.PENDING.value, OrderStatus.PARTIALLY_FILLED.value]
+                    [OrderStatus.PENDING.value, OrderStatus.SUBMITTED.value, OrderStatus.PARTIALLY_FILLED.value]
                 )
                 total_orders = len(pending_orders)
 
@@ -153,12 +156,39 @@ class OrderReconciliationService:
                             self.execution_service.update_order_status(order.id, new_status)
 
                             # Update filled quantity if available
+                            # CRITICAL: Prevent double-counting fills and detect anomalies
                             if "filledSize" in broker_order:
                                 from decimal import Decimal
 
                                 filled_qty = Decimal(str(broker_order["filledSize"]))
-                                if filled_qty != order.filled_quantity:
+                                current_filled = order.filled_quantity or Decimal("0")
+
+                                if filled_qty > current_filled:
+                                    # Normal case: fill quantity increased
+                                    fill_delta = filled_qty - current_filled
+                                    logger.info(
+                                        "order_fill_update",
+                                        order_id=order.id,
+                                        previous_filled=str(current_filled),
+                                        new_filled=str(filled_qty),
+                                        fill_delta=str(fill_delta),
+                                    )
                                     order_repo.update_filled_quantity(order.id, filled_qty)
+                                elif filled_qty < current_filled:
+                                    # ANOMALY: Broker shows less filled than we have recorded
+                                    # This could indicate double-counting or a broker error
+                                    logger.error(
+                                        "fill_quantity_anomaly_detected",
+                                        order_id=order.id,
+                                        broker_order_id=order.broker_order_id,
+                                        local_filled=str(current_filled),
+                                        broker_filled=str(filled_qty),
+                                        discrepancy=str(current_filled - filled_qty),
+                                        message="Local fill quantity exceeds broker - possible double-counting!",
+                                    )
+                                    # Do NOT update to avoid data corruption
+                                    # This needs manual investigation
+                                # If filled_qty == current_filled, no update needed
 
                             reconciled_count += 1
                             _orders_reconciled.inc(labels={"status": order.status})
@@ -307,13 +337,58 @@ class OrderReconciliationService:
                         # Find local order by broker_order_id
                         local_order = order_repo.get_by_broker_order_id(broker_order_id)
                         if not local_order:
-                            # Order exists in broker but not locally - log warning
+                            # CRITICAL: Order exists in broker but not locally
+                            # This is an "orphan order" - could be from a crash after API call
+                            # but before database persistence
                             orphan_count += 1
                             _order_reconciliation_orphans.inc()
+
+                            orphan_status = broker_order.get("status", "").upper()
+                            orphan_market = broker_order.get("market") or broker_order.get("market_id", "unknown")
+
                             logger.warning(
-                                "orphan_broker_order",
+                                "orphan_broker_order_detected",
                                 broker_order_id=broker_order_id,
+                                status=orphan_status,
+                                market_id=orphan_market,
+                                message="Order exists on broker but not in local database",
                             )
+
+                            # Attempt to cancel orphan orders that are still open
+                            # This prevents them from filling and creating mystery positions
+                            if orphan_status in ("OPEN", "PARTIALLY_FILLED"):
+                                try:
+                                    if self.clob_client:
+                                        self.clob_client.cancel_order(broker_order_id)
+                                        logger.warning(
+                                            "orphan_order_cancelled",
+                                            broker_order_id=broker_order_id,
+                                            market_id=orphan_market,
+                                            message="Cancelled orphan order to prevent mystery position",
+                                        )
+                                    else:
+                                        logger.error(
+                                            "orphan_order_cannot_cancel_no_client",
+                                            broker_order_id=broker_order_id,
+                                            message="Cannot cancel orphan - no CLOB client available",
+                                        )
+                                except Exception as cancel_error:
+                                    logger.error(
+                                        "orphan_order_cancel_failed",
+                                        broker_order_id=broker_order_id,
+                                        error=str(cancel_error),
+                                        message="Failed to cancel orphan order - may create mystery position",
+                                    )
+                            elif orphan_status == "FILLED":
+                                # CRITICAL: Orphan order already filled - we have a mystery position!
+                                logger.critical(
+                                    "orphan_order_already_filled",
+                                    broker_order_id=broker_order_id,
+                                    market_id=orphan_market,
+                                    filled_size=broker_order.get("filledSize"),
+                                    message="CRITICAL: Orphan order was FILLED - position exists on broker but not locally!",
+                                )
+
                             continue
 
                         # Reconcile status

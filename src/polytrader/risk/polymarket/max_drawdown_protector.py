@@ -71,12 +71,18 @@ class MaximumDrawdownProtector:
                 "If you are testing, set require_execution_service=False explicitly."
             )
 
-        self.drawdown_protection = drawdown_protection or DrawdownProtection()
-        self.account_service = account_service or AccountService(database=database)
-        self.execution_service = execution_service
-        self.lifecycle_manager = lifecycle_manager
+        # CRITICAL: Initialize database FIRST so it can be passed to DrawdownProtection
         self.database = database or get_database()
         self.account_id = account_id
+
+        # CRITICAL: Pass database to DrawdownProtection for state persistence
+        # This ensures drawdown state (peak equity, breach time, cooldown) survives restarts
+        self.drawdown_protection = drawdown_protection or DrawdownProtection(
+            database=self.database,
+        )
+        self.account_service = account_service or AccountService(database=self.database)
+        self.execution_service = execution_service
+        self.lifecycle_manager = lifecycle_manager
         self._positions_closed = False
         self._last_check_time = None
         # Emergency halt is now stored in database (persistent across restarts)
@@ -126,7 +132,10 @@ class MaximumDrawdownProtector:
         return drawdown_state
 
     # Position closure configuration
-    POSITION_CLOSURE_TIMEOUT_SECONDS = 30  # Timeout per position
+    # CRITICAL: Reduced from 30s to 10s for faster emergency liquidation
+    # 30s per position was too slow (100 positions = 50 minutes!)
+    # 10s is still enough for market order execution while reducing total time
+    POSITION_CLOSURE_TIMEOUT_SECONDS = 10  # Timeout per position (reduced from 30s)
     POSITION_CLOSURE_MAX_RETRIES = 2  # Retry failed closures
     PARTIAL_FAILURE_THRESHOLD = 0.5  # Set emergency halt if more than 50% fail
 
@@ -226,36 +235,47 @@ class MaximumDrawdownProtector:
                 failed_positions=failed_positions,
             )
 
-        # EMERGENCY HALT on high failure rate (more than threshold failed)
+        # CRITICAL: During drawdown breach, ANY failure to close positions is unacceptable
+        # Even 1 failed position means we have uncontrolled exposure during a crisis
         failure_rate = failed_count / total_positions if total_positions > 0 else 0
-        if failure_rate > self.PARTIAL_FAILURE_THRESHOLD:
-            error_msg = (
-                f"HIGH FAILURE RATE: {failed_count}/{total_positions} positions failed to close "
-                f"({failure_rate:.0%} > {self.PARTIAL_FAILURE_THRESHOLD:.0%} threshold). "
-                f"EMERGENCY TRADING HALT ACTIVATED."
-            )
-            logger.critical("high_position_closure_failure_rate", message=error_msg)
+
+        if failed_count > 0:
+            # Determine severity based on failure rate
+            if failure_rate > self.PARTIAL_FAILURE_THRESHOLD:
+                error_msg = (
+                    f"HIGH FAILURE RATE: {failed_count}/{total_positions} positions failed to close "
+                    f"({failure_rate:.0%} > {self.PARTIAL_FAILURE_THRESHOLD:.0%} threshold). "
+                    f"EMERGENCY TRADING HALT ACTIVATED."
+                )
+                logger.critical("high_position_closure_failure_rate", message=error_msg)
+            else:
+                error_msg = (
+                    f"PARTIAL FAILURE: {failed_count}/{total_positions} positions failed to close "
+                    f"({failure_rate:.0%}). During drawdown breach, any failure is critical. "
+                    f"EMERGENCY TRADING HALT ACTIVATED."
+                )
+                logger.critical("partial_position_closure_failure", message=error_msg)
+
+            # Set emergency halt for ANY failures during drawdown
             self._set_emergency_halt(
                 True,
-                reason=f"High position closure failure rate: {failure_rate:.0%}",
+                reason=f"Position closure failure during drawdown: {failed_count}/{total_positions} failed ({failure_rate:.0%})",
                 metadata={
                     "total_positions": total_positions,
                     "closed_successfully": closed_successfully,
                     "failed_count": failed_count,
                     "failure_rate": failure_rate,
+                    "failed_positions": [pos_id for pos_id, _ in failed_positions],
                 }
             )
 
-        # WARNING: Partial failure below threshold
-        if failed_count > 0 and failure_rate <= self.PARTIAL_FAILURE_THRESHOLD:
-            logger.error(
-                "partial_position_closure_failure",
-                total=total_positions,
-                closed=closed_successfully,
-                failed=failed_count,
-                failure_rate=f"{failure_rate:.0%}",
-                failed_positions=[pos_id for pos_id, _ in failed_positions],
-                message=f"WARNING: {closed_successfully}/{total_positions} positions closed"
+            # CRITICAL: Always raise exception when ANY positions fail during drawdown
+            # The trading loop must know that position closure was incomplete
+            raise PositionClosureError(
+                error_msg,
+                total_positions=total_positions,
+                closed_successfully=closed_successfully,
+                failed_positions=failed_positions,
             )
 
     def _close_single_position_with_retry(
@@ -377,7 +397,8 @@ class MaximumDrawdownProtector:
         try:
             account = self.account_service.get_account(self.account_id)
             return self.drawdown_protection.update_equity(account.equity)
-        except Exception:
+        except (ValueError, KeyError, AttributeError) as e:
+            logger.warning("drawdown_status_equity_retrieval_failed", account_id=self.account_id, error=str(e))
             return self.drawdown_protection.update_equity(Decimal("0"))
 
     def _get_emergency_halt(self) -> bool:
@@ -392,9 +413,10 @@ class MaximumDrawdownProtector:
                 return repo.get_bool("emergency_halt", default=False)
         except Exception as e:
             logger.error("failed_to_read_emergency_halt_state", error=str(e))
-            # Fail safe: if we can't read the state, assume halt is NOT active
-            # (conservative approach - allow trading if database is down)
-            return False
+            # FAIL-SAFE: If we can't read the state, assume halt IS active
+            # This is the correct fail-safe behavior - halt trading when uncertain
+            # Trading should NOT continue if we can't verify emergency halt status
+            return True
 
     def _set_emergency_halt(self, active: bool, reason: str = "", metadata: Optional[dict] = None) -> None:
         """Set emergency halt state in database.

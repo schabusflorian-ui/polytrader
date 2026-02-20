@@ -80,19 +80,25 @@ def _init_metrics() -> None:
 class PositionSyncService:
     """Service for synchronizing positions with broker API."""
 
+    # Default timeout for position sync operations (seconds)
+    DEFAULT_TIMEOUT_SECONDS = 60
+
     def __init__(
         self,
         database: Optional[Database] = None,
         data_client: Optional[DataClient] = None,
+        timeout_seconds: Optional[int] = None,
     ) -> None:
         """Initialize position sync service.
 
         Args:
             database: Database instance (uses global if None).
             data_client: Data API client (creates new if None).
+            timeout_seconds: Request timeout in seconds (default: 60).
         """
         self.database = database or get_database()
-        self.data_client = data_client or DataClient()
+        self.timeout_seconds = timeout_seconds or self.DEFAULT_TIMEOUT_SECONDS
+        self.data_client = data_client or DataClient(timeout=self.timeout_seconds)
 
     def sync_positions_from_broker(self, user: Optional[str] = None) -> dict[str, int]:
         """Sync positions from broker API.

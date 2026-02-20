@@ -7,8 +7,11 @@ with validation and sensible defaults for development.
 
 from __future__ import annotations
 
+import asyncio
+import os
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Literal, Optional
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
@@ -335,6 +338,7 @@ class Settings(BaseSettings):
     redis_password: SecretStr = Field(
         default=SecretStr(""),
         description="Redis password (auto-redacted in logs)",
+        validation_alias=AliasChoices("redis_password", "redispassword"),
     )
     # Legacy cache settings (for backward compatibility)
     data_cache_enabled: bool = Field(
@@ -1292,19 +1296,29 @@ def reload_settings() -> Settings:
 
 class ConfigManager:
     """Enhanced configuration manager with hot-reloading support.
-    
+
     Provides:
     - Hot-reloading of configuration
+    - Automatic file watching (polling-based)
     - Environment-specific configs
     - Config change notifications
     - Validation on reload
     """
-    
+
+    # Default polling interval for file watching (seconds)
+    DEFAULT_POLL_INTERVAL = 30
+
     def __init__(self):
         """Initialize config manager."""
         self._settings = Settings()
         self._listeners: list[callable] = []
         self._last_reload_time = None
+        self._env_file_mtime: Optional[float] = None
+        self._watching = False
+        self._watch_task: Optional[asyncio.Task] = None
+
+        # Track env file modification time
+        self._update_env_file_mtime()
     
     def get_settings(self) -> Settings:
         """Get current settings.
@@ -1393,8 +1407,101 @@ class ConfigManager:
             # Development defaults
             settings.log_level = "DEBUG"
             settings.paper_trading = True
-        
+
         return settings
+
+    def _update_env_file_mtime(self) -> None:
+        """Update the tracked modification time of the .env file."""
+        try:
+            env_path = Path(".env")
+            if env_path.exists():
+                self._env_file_mtime = env_path.stat().st_mtime
+            else:
+                self._env_file_mtime = None
+        except OSError:
+            self._env_file_mtime = None
+
+    def _check_env_file_changed(self) -> bool:
+        """Check if the .env file has been modified.
+
+        Returns:
+            True if the file has changed since last check.
+        """
+        try:
+            env_path = Path(".env")
+            if not env_path.exists():
+                return False
+
+            current_mtime = env_path.stat().st_mtime
+            if self._env_file_mtime is None:
+                self._env_file_mtime = current_mtime
+                return False
+
+            return current_mtime > self._env_file_mtime
+        except OSError:
+            return False
+
+    async def start_watching(self, poll_interval: int = None) -> None:
+        """Start watching for configuration file changes.
+
+        Args:
+            poll_interval: Polling interval in seconds (default: 30).
+        """
+        if self._watching:
+            _get_logger().warning("config_watching_already_started")
+            return
+
+        interval = poll_interval or self.DEFAULT_POLL_INTERVAL
+        self._watching = True
+        self._watch_task = asyncio.create_task(self._watch_loop(interval))
+        _get_logger().info("config_watching_started", poll_interval=interval)
+
+    async def stop_watching(self) -> None:
+        """Stop watching for configuration file changes."""
+        self._watching = False
+        if self._watch_task:
+            self._watch_task.cancel()
+            try:
+                await self._watch_task
+            except asyncio.CancelledError:
+                pass
+            self._watch_task = None
+        _get_logger().info("config_watching_stopped")
+
+    async def _watch_loop(self, poll_interval: int) -> None:
+        """Background task that polls for configuration changes.
+
+        Args:
+            poll_interval: Polling interval in seconds.
+        """
+        while self._watching:
+            try:
+                await asyncio.sleep(poll_interval)
+
+                if self._check_env_file_changed():
+                    _get_logger().info("config_file_changed_detected")
+                    try:
+                        self.reload(validate=True)
+                        self._update_env_file_mtime()
+                    except Exception as e:
+                        _get_logger().error(
+                            "config_hot_reload_failed",
+                            error=str(e),
+                            exc_info=True,
+                        )
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                _get_logger().error("config_watch_loop_error", error=str(e))
+
+    @property
+    def is_watching(self) -> bool:
+        """Check if config watching is active.
+
+        Returns:
+            True if watching is active.
+        """
+        return self._watching
 
 
 # Global config manager instance
