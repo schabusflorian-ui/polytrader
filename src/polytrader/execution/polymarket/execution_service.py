@@ -89,7 +89,10 @@ class PolymarketExecutionService:
         self.settings = get_settings()
         self.account_service = AccountService(database=self.database)
         self.clob_client = clob_client or CLOBClient() if not self.settings.paper_trading else None
-        self.paper_service = paper_service or PaperExecutionService(database=self.database)
+        self.paper_service = paper_service or PaperExecutionService(
+            database=self.database,
+            bankruptcy_threshold_pct=0.10,  # Halt trading if equity falls below 10% of initial capital
+        )
         self.slippage_tracker = slippage_tracker or get_slippage_tracker()
         self.latency_tracker = get_latency_tracker()
         self.smart_router = smart_router or SmartOrderRouter()

@@ -247,20 +247,20 @@ class Settings(BaseSettings):
         description="Weight for strategy probability in calibration",
     )
     kelly_uncertainty_shrinkage_factor: float = Field(
-        default=1.0,
-        description="Factor to adjust uncertainty-based shrinkage",
+        default=0.0,  # DISABLED for paper trading - aligns with KellyConfig default
+        description="Factor to adjust uncertainty-based shrinkage (0.0 = disabled for paper trading)",
     )
     kelly_drawdown_adjustment_enabled: bool = Field(
-        default=True,
-        description="Whether to adjust bet sizes based on current drawdown",
+        default=False,  # DISABLED for paper trading - aligns with KellyConfig default
+        description="Whether to adjust bet sizes based on current drawdown (disabled for paper trading)",
     )
     kelly_max_drawdown_threshold: float = Field(
         default=0.20,
         description="Maximum drawdown threshold for Kelly adjustments (20%)",
     )
     kelly_transaction_cost_rate: float = Field(
-        default=0.02,
-        description="Transaction cost rate for Kelly calculations (2% default for Polymarket)",
+        default=0.005,  # 0.5% - matches Polymarket actual taker fees (0-0.5%)
+        description="Transaction cost rate for Kelly calculations (0.5% for Polymarket taker fee)",
     )
     kelly_min_bet_size: Decimal = Field(
         default=Decimal("1.0"),

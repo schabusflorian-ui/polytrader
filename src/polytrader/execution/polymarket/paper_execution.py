@@ -46,6 +46,7 @@ class PaperExecutionService:
         fee_rate: Decimal = Decimal("0.025"),
         kelly_engine: Optional["KellyBetSizingEngine"] = None,
         clv_service: Optional[CLVService] = None,
+        bankruptcy_threshold_pct: float = 0.10,
     ) -> None:
         """Initialize paper execution service.
 
@@ -55,6 +56,7 @@ class PaperExecutionService:
             fee_rate: Trading fee rate (default 0.025 = 2.5%).
             kelly_engine: Optional Kelly bet sizing engine for CLV tracking.
             clv_service: Optional CLV service (uses global if None and kelly_engine provided).
+            bankruptcy_threshold_pct: Halt trading if equity falls below this % of initial capital (default 10%).
         """
         self.database = database or get_database()
         self.account_service = AccountService(database=self.database)
@@ -64,13 +66,18 @@ class PaperExecutionService:
             enable_slippage=True,
             enable_fees=True,
         )
-        
+
         # CLV tracking integration
         self.kelly_engine = kelly_engine
         self.clv_service = clv_service or (get_clv_service() if kelly_engine else None)
-        
+
         # Track bet entries for CLV (bet_id -> entry info)
         self._bet_entries: dict[str, dict] = {}
+
+        # Bankruptcy protection (mirrors backtest engine behavior)
+        self.bankruptcy_threshold_pct = Decimal(str(bankruptcy_threshold_pct))
+        self._initial_capital: Optional[Decimal] = None
+        self._bankruptcy_triggered = False
 
     def execute_order(
         self,
@@ -102,6 +109,83 @@ class PaperExecutionService:
         )
 
         try:
+            # === RISK CONTROLS (mirrors backtest engine) ===
+
+            # 1. Bankruptcy halt check - if already triggered, reject all orders
+            if self._bankruptcy_triggered:
+                order.status = OrderStatus.REJECTED
+                order.error_message = "Trading halted: bankruptcy protection active"
+                logger.critical("paper_order_rejected_bankruptcy_halt", order_id=order.id)
+                with self.database.session() as session:
+                    OrderRepository(session).create(order)
+                return order
+
+            # 2. Check current equity against bankruptcy threshold
+            try:
+                current_equity = self.account_service.calculate_equity("default")
+
+                # Lazy initialize initial capital on first trade
+                if self._initial_capital is None:
+                    self._initial_capital = current_equity
+                    logger.info(
+                        "paper_trading_initial_capital_set",
+                        initial_capital=str(self._initial_capital),
+                    )
+
+                min_equity_threshold = self._initial_capital * self.bankruptcy_threshold_pct
+
+                if current_equity <= min_equity_threshold:
+                    self._bankruptcy_triggered = True
+                    logger.critical(
+                        "bankruptcy_detected_halting_paper_trading",
+                        current_equity=str(current_equity),
+                        min_equity_threshold=str(min_equity_threshold),
+                        initial_capital=str(self._initial_capital),
+                    )
+                    order.status = OrderStatus.REJECTED
+                    order.error_message = (
+                        f"Bankruptcy protection: equity {current_equity} <= "
+                        f"threshold {min_equity_threshold} (10% of initial {self._initial_capital})"
+                    )
+                    with self.database.session() as session:
+                        OrderRepository(session).create(order)
+                    return order
+            except Exception as e:
+                logger.warning("bankruptcy_check_failed", error=str(e))
+                # Continue execution if check fails - fail-open for this check
+
+            # 3. Pre-execution cash validation (BUY orders only)
+            if order.side == OrderSide.BUY:
+                try:
+                    account = self.account_service.get_account("default")
+
+                    # Estimate trade cost using best available price
+                    estimated_price = current_price
+                    if estimated_price is None and orderbook:
+                        estimated_price = orderbook.best_ask_price or orderbook.midpoint
+                    if estimated_price is None:
+                        estimated_price = Decimal("0.5")  # Fallback
+
+                    estimated_cost = order.quantity * estimated_price * (1 + self.simulator.fee_rate)
+
+                    if estimated_cost > account.cash:
+                        order.status = OrderStatus.REJECTED
+                        order.error_message = (
+                            f"Insufficient cash: need {estimated_cost:.2f}, have {account.cash:.2f}"
+                        )
+                        logger.warning(
+                            "paper_order_rejected_insufficient_cash",
+                            order_id=order.id,
+                            estimated_cost=str(estimated_cost),
+                            available_cash=str(account.cash),
+                        )
+                        with self.database.session() as session:
+                            OrderRepository(session).create(order)
+                        return order
+                except Exception as e:
+                    logger.warning("cash_check_failed", error=str(e))
+                    # Continue execution if check fails - fail-open for this check
+
             # Pre-execution liquidity validation
             if orderbook:
                 # Check orderbook staleness (> 5 minutes is stale)
@@ -620,3 +704,22 @@ class PaperExecutionService:
 
             logger.info("paper_order_cancelled", order_id=order_id)
             return True
+
+    def reset_bankruptcy_state(self, new_initial_capital: Optional[Decimal] = None) -> None:
+        """Reset bankruptcy protection state.
+
+        Use when reinitializing the account or for testing.
+
+        Args:
+            new_initial_capital: If provided, sets a new initial capital baseline.
+                                 If None, initial capital will be re-detected on next trade.
+        """
+        self._bankruptcy_triggered = False
+        if new_initial_capital is not None:
+            self._initial_capital = new_initial_capital
+        else:
+            self._initial_capital = None  # Will be re-detected on next trade
+        logger.info(
+            "bankruptcy_state_reset",
+            new_initial_capital=str(new_initial_capital) if new_initial_capital else "auto-detect",
+        )
