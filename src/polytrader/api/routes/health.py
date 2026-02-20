@@ -569,7 +569,7 @@ async def cache_health():
     try:
         cache_health_check = CacheHealthCheck()
         status = cache_health_check.get_status()
-        
+
         return {
             "status": "healthy" if status["healthy"] else "unhealthy",
             "type": status.get("type", "unknown"),
@@ -580,6 +580,36 @@ async def cache_health():
         logger.error("cache_health_check_failed", error=str(e))
         return {
             "status": "unhealthy",
+            "error": str(e),
+        }
+
+
+@router.post("/cache/clear")
+async def clear_cache():
+    """Clear all entries from the cache.
+
+    Use this to flush stale or corrupted cache data.
+    Required after cache serialization format changes.
+
+    Returns:
+        Status of the cache clear operation.
+    """
+    try:
+        from polytrader.core.cache import get_cache
+
+        cache = get_cache()
+        cache.clear()
+
+        logger.info("cache_cleared_via_api")
+        return {
+            "ok": True,
+            "message": "Cache cleared successfully",
+            "cache_type": "redis" if is_redis_cache() else "memory",
+        }
+    except Exception as e:
+        logger.error("cache_clear_failed", error=str(e))
+        return {
+            "ok": False,
             "error": str(e),
         }
 

@@ -98,7 +98,7 @@ class PolymarketExecutionService:
         self.smart_router = smart_router or SmartOrderRouter()
         self.use_smart_routing = use_smart_routing
         self.execution_quality_tracker = get_execution_quality_tracker()
-        self.idempotency_manager = get_idempotency_manager()
+        self.idempotency_manager = get_idempotency_manager(database=self.database)
         self.risk_manager = risk_manager
         self.enable_enhanced_validation = enable_enhanced_validation
         self.lifecycle_manager = lifecycle_manager
