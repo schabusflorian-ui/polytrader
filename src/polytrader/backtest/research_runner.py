@@ -937,9 +937,10 @@ class StrategyResearchRunner:
         timeline = []
 
         # If we have equity curve data, use it to estimate regimes
-        if hasattr(result, 'equity_curve') and result.equity_curve:
-            equity_values = list(result.equity_curve.values())
-            timestamps = list(result.equity_curve.keys())
+        # equity_curve is list[tuple[datetime, Decimal]]
+        if hasattr(result, 'equity_curve') and result.equity_curve and len(result.equity_curve) > 0:
+            timestamps = [ts for ts, _ in result.equity_curve]
+            equity_values = [float(eq) for _, eq in result.equity_curve]
 
             if len(equity_values) > 10:
                 # Calculate rolling volatility of returns
