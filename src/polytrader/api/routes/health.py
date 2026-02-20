@@ -617,6 +617,104 @@ async def clear_cache():
         }
 
 
+@router.get("/cache/debug")
+async def cache_debug():
+    """Detailed cache debug info - shows all keys, types, and memory usage.
+
+    Use this to validate Redis is actually being used by services.
+
+    Returns:
+        Detailed cache contents and Redis INFO stats.
+    """
+    try:
+        from polytrader.core.cache import get_cache
+
+        cache = get_cache()
+        result = {
+            "cache_type": "redis" if is_redis_cache() else "memory",
+            "is_redis": is_redis_cache(),
+        }
+
+        if is_redis_cache():
+            # Get the underlying Redis client
+            redis_client = cache._redis
+
+            # Get all keys with their types
+            keys = redis_client.keys("*")
+            key_details = []
+            total_memory = 0
+
+            for key in keys[:50]:  # Limit to first 50 keys
+                key_str = key.decode() if isinstance(key, bytes) else key
+                key_type = redis_client.type(key)
+                key_type_str = key_type.decode() if isinstance(key_type, bytes) else key_type
+
+                # Get memory usage if available (Redis 4.0+)
+                try:
+                    memory = redis_client.memory_usage(key) or 0
+                    total_memory += memory
+                except Exception:
+                    memory = None
+
+                # Get TTL
+                ttl = redis_client.ttl(key)
+
+                key_details.append({
+                    "key": key_str,
+                    "type": key_type_str,
+                    "memory_bytes": memory,
+                    "ttl_seconds": ttl if ttl > 0 else ("no_expiry" if ttl == -1 else "expired"),
+                })
+
+            result["keys"] = key_details
+            result["total_keys"] = len(keys)
+            result["keys_shown"] = len(key_details)
+            result["estimated_memory_bytes"] = total_memory
+
+            # Get detailed Redis INFO
+            info = redis_client.info()
+            result["redis_info"] = {
+                "redis_version": info.get("redis_version"),
+                "connected_clients": info.get("connected_clients"),
+                "used_memory_human": info.get("used_memory_human"),
+                "used_memory_peak_human": info.get("used_memory_peak_human"),
+                "total_connections_received": info.get("total_connections_received"),
+                "total_commands_processed": info.get("total_commands_processed"),
+                "keyspace_hits": info.get("keyspace_hits"),
+                "keyspace_misses": info.get("keyspace_misses"),
+                "hit_rate": f"{info.get('keyspace_hits', 0) / max(info.get('keyspace_hits', 0) + info.get('keyspace_misses', 1), 1) * 100:.1f}%",
+                "instantaneous_ops_per_sec": info.get("instantaneous_ops_per_sec"),
+                "uptime_in_seconds": info.get("uptime_in_seconds"),
+                "uptime_in_days": info.get("uptime_in_days"),
+            }
+
+            # Get client list (who's connected)
+            try:
+                clients = redis_client.client_list()
+                result["connected_clients"] = [
+                    {
+                        "addr": c.get("addr"),
+                        "age": c.get("age"),
+                        "cmd": c.get("cmd"),
+                    }
+                    for c in clients[:20]  # Limit to 20 clients
+                ]
+            except Exception as e:
+                result["connected_clients_error"] = str(e)
+        else:
+            # In-memory cache - show what we can
+            result["note"] = "Using in-memory cache - Redis not connected"
+            result["cache_size"] = len(cache._cache) if hasattr(cache, "_cache") else "unknown"
+
+        return result
+    except Exception as e:
+        logger.error("cache_debug_failed", error=str(e), exc_info=True)
+        return {
+            "ok": False,
+            "error": str(e),
+        }
+
+
 @router.get("/diagnostic")
 async def trading_diagnostic():
     """Quick diagnostic of signal generation and trading activity.
