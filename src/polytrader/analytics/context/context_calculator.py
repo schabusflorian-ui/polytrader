@@ -91,7 +91,7 @@ class ContextCalculator:
         data_quality_flags = {}
         
         # Calculate factors
-        factors = await self._calculate_factors(market, session, data_quality_flags)
+        factors = await self._calculate_factors(market, outcome_id, session, data_quality_flags)
         
         # Calculate metrics
         metrics = await self._calculate_metrics(market_id, outcome_id, session, data_quality_flags)
@@ -216,20 +216,31 @@ class ContextCalculator:
     async def _calculate_factors(
         self,
         market: "Market",
+        outcome_id: Optional[str],
         session: Optional["AsyncSession"],
         data_quality_flags: Dict,
     ) -> FactorScores:
         """Calculate factor scores for a market."""
         try:
             from polytrader.analytics.factors.factor_calculator import FactorCalculator
-            
+
+            # Get outcome_id - use first outcome if not provided
+            oid = outcome_id
+            if not oid and hasattr(market, 'outcomes') and market.outcomes:
+                oid = market.outcomes[0].id if hasattr(market.outcomes[0], 'id') else str(market.outcomes[0])
+
+            # Fallback: generate a placeholder outcome_id if still None
+            # This allows factor calculation to proceed with market-level factors
+            if not oid:
+                oid = f"{market.id}-primary"
+
             if session is None:
                 async with self.database.async_session() as sess:
                     calculator = FactorCalculator(sess)
-                    market_factors = await calculator.calculate_factors(market)
+                    market_factors = await calculator.calculate_factors(market, outcome_id=oid)
             else:
                 calculator = FactorCalculator(session)
-                market_factors = await calculator.calculate_factors(market)
+                market_factors = await calculator.calculate_factors(market, outcome_id=oid)
             
             if market_factors is None:
                 data_quality_flags["factors_missing"] = True

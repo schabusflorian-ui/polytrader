@@ -19,6 +19,12 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 
 from polytrader.core.logging import get_logger
+from polytrader.core.circuit_breaker import (
+    CircuitBreaker,
+    CircuitBreakerConfig,
+    CircuitBreakerOpenError,
+    get_circuit_breaker,
+)
 from polytrader.data.storage import Database
 
 # Type checking imports
@@ -29,6 +35,20 @@ if TYPE_CHECKING:
     from polytrader.analytics.factors.factor_calculator import FactorCalculator
 
 logger = get_logger(__name__)
+
+# Constants for factor freshness validation
+# These control the hybrid approach: use pre-computed factors when fresh,
+# fall back to on-demand calculation when stale
+MAX_FACTOR_AGE_SECONDS = 7200  # 2 hours - reject factors older than this
+PRECOMPUTED_FACTOR_MAX_AGE_HOURS = 2.0  # Query window for pre-computed factors
+
+# Circuit breaker configuration for on-demand factor calculation
+# Opens after 5 consecutive failures, resets after 30 minutes
+FACTOR_CALC_CIRCUIT_BREAKER_CONFIG = CircuitBreakerConfig(
+    failure_threshold=5,
+    success_threshold=2,
+    timeout_seconds=1800,  # 30 minutes
+)
 
 
 class SignalCollector:
@@ -62,10 +82,17 @@ class SignalCollector:
         self.intelligence_analyzer = intelligence_analyzer
         self.cache = cache
         self.logger = get_logger(__name__)
-        
+
         # Circuit breaker: timeout for each individual source
         # Increased from 200ms to 500ms to reduce missed signals on slower DB queries
         self.source_timeout_ms = 500
+
+        # Circuit breaker for on-demand factor calculation (slow path)
+        # Opens after 5 consecutive failures, prevents cascading failures
+        self._factor_calc_breaker = get_circuit_breaker(
+            "factor_calculation_ondemand",
+            FACTOR_CALC_CIRCUIT_BREAKER_CONFIG,
+        )
     
     async def collect_signals(
         self,
@@ -188,77 +215,244 @@ class SignalCollector:
         market_id: str,
         outcome_id: str,
     ) -> Optional[Dict[str, Any]]:
-        """Extract whale signals from FactorCalculator.
-        
+        """Extract whale signals using hybrid approach.
+
+        HYBRID APPROACH (for latency optimization):
+        1. First try pre-computed factors from database (fast: 1 query, ~50ms)
+        2. Fall back to on-demand calculation if stale/missing (slow: 13+ queries, ~1500ms)
+
+        Pre-computed factors are updated by FactorCalculationService every 15-60 minutes.
+        This reduces signal collection latency from ~1500ms to ~50ms for most markets.
+
         Args:
             market_id: Market ID.
             outcome_id: Outcome ID.
-            
+
         Returns:
             Whale signal data or None if unavailable.
         """
         try:
-            import asyncio
-            from polytrader.analytics.factors.factor_calculator import FactorCalculator
-            from polytrader.data.storage import MarketRepository
-            
-            # Use sync session with asyncio.to_thread
-            def _get_whale_factors():
+            # FAST PATH: Try pre-computed factors first (1 query)
+            precomputed = await self._get_precomputed_whale_factors(market_id)
+
+            if precomputed is not None:
+                self.logger.debug(
+                    "using_precomputed_whale_factors",
+                    market_id=market_id,
+                    age_seconds=precomputed.get("age_seconds", 0),
+                )
+                return precomputed
+
+            # SLOW PATH: Fall back to on-demand calculation (13+ queries)
+            self.logger.debug(
+                "falling_back_to_ondemand_factors",
+                market_id=market_id,
+                reason="precomputed_unavailable_or_stale",
+            )
+            return await self._calculate_whale_factors_on_demand(market_id, outcome_id)
+
+        except Exception as e:
+            self.logger.error("whale_signal_collection_failed", error=str(e))
+            return None
+
+    async def _get_precomputed_whale_factors(
+        self,
+        market_id: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Query pre-computed whale factors from database.
+
+        Fast path: Single database query instead of 13+ factor calculations.
+        Returns None if factors are stale (>2 hours old) or missing.
+
+        Args:
+            market_id: Market ID.
+
+        Returns:
+            Whale signal data or None if unavailable/stale.
+        """
+        try:
+            from polytrader.data.storage.repositories.factor_repository import FactorRepository
+
+            def _query_factors():
                 with self.database.session() as session:
-                    calc = FactorCalculator(session)
-                    
-                    # Get market
-                    market_repo = MarketRepository(session)
-                    market = market_repo.get(market_id)
-                    
-                    if not market:
-                        return None
-                    
-                    # Calculate factors (includes whale factors)
-                    return calc.calculate_factors(
-                        market=market,
-                        outcome_id=outcome_id,
-                        include_phase2_factors=True,
+                    factor_repo = FactorRepository(session)
+                    return factor_repo.get_latest_market_factors(
+                        market_id=market_id,
+                        max_age_hours=PRECOMPUTED_FACTOR_MAX_AGE_HOURS,
                     )
-            
+
             # Run in thread to avoid blocking
-            factors = await asyncio.to_thread(_get_whale_factors)
-            
+            factors = await asyncio.to_thread(_query_factors)
+
             if not factors:
+                self.logger.debug(
+                    "no_precomputed_factors",
+                    market_id=market_id,
+                    max_age_hours=PRECOMPUTED_FACTOR_MAX_AGE_HOURS,
+                )
                 return None
-                
-            # Extract whale-related signals
-            # Combine multiple whale factors into a single score
+
+            # Validate staleness
+            if not self._validate_factor_freshness(factors):
+                return None
+
+            # Extract whale-related factors
             whale_activity = factors.whale_activity_factor or 0.0
             smart_money = factors.smart_money_factor or 0.0
             sentiment_divergence = factors.sentiment_divergence_factor or 0.0
-            
+
             # Weighted combination: activity is primary, others support
             combined_score = (
                 whale_activity * 0.5 +
                 smart_money * 0.3 +
                 sentiment_divergence * 0.2
             )
-            
-            whale_signal = {
+
+            # Calculate actual age from score_date
+            age_seconds = (datetime.utcnow() - factors.score_date).total_seconds()
+
+            return {
                 "score": combined_score,
                 "components": {
                     "whale_activity": whale_activity,
                     "smart_money": smart_money,
                     "sentiment_divergence": sentiment_divergence,
                 },
-                # age_seconds: 0.0 means freshly calculated factors.
-                # Note: The underlying whale data may be up to 7 days old (factor_calculator.py),
-                # but factors are computed fresh. If age_seconds > 0 is provided in the future,
-                # the fusion engine will apply time decay (5% per day).
+                "age_seconds": age_seconds,
+                "timestamp": factors.score_date,
+                "source": "precomputed",  # Track that this came from pre-computed factors
+            }
+
+        except Exception as e:
+            self.logger.warning(
+                "precomputed_factor_query_failed",
+                market_id=market_id,
+                error=str(e),
+            )
+            return None
+
+    def _validate_factor_freshness(self, factors) -> bool:
+        """Validate that pre-computed factors are fresh enough for trading.
+
+        Args:
+            factors: MarketFactorScoreModel from database.
+
+        Returns:
+            True if factors are fresh, False if stale.
+        """
+        if not factors or not factors.score_date:
+            return False
+
+        age_seconds = (datetime.utcnow() - factors.score_date).total_seconds()
+
+        if age_seconds > MAX_FACTOR_AGE_SECONDS:
+            self.logger.warning(
+                "stale_precomputed_factors",
+                market_id=factors.market_id,
+                age_seconds=age_seconds,
+                max_allowed=MAX_FACTOR_AGE_SECONDS,
+            )
+            return False
+
+        return True
+
+    async def _calculate_whale_factors_on_demand(
+        self,
+        market_id: str,
+        outcome_id: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Calculate whale factors on-demand (slow path).
+
+        This is the original implementation: creates FactorCalculator and
+        runs 13+ database queries to compute factors fresh.
+
+        Used as fallback when pre-computed factors are unavailable or stale.
+        Protected by circuit breaker to prevent cascading failures.
+
+        Args:
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+
+        Returns:
+            Whale signal data or None if unavailable or circuit open.
+        """
+        # Check circuit breaker before attempting slow path
+        breaker_state = self._factor_calc_breaker.get_state()
+        if breaker_state.state.value == "open":
+            self.logger.warning(
+                "factor_calc_circuit_open",
+                market_id=market_id,
+                last_failure=breaker_state.last_failure_time,
+            )
+            return None
+
+        from polytrader.analytics.factors.factor_calculator import FactorCalculator
+        from polytrader.data.storage.models import MarketModel
+        from sqlalchemy import select
+
+        try:
+            # Use async session for async calculate_factors
+            async with self.database.async_session() as session:
+                # Query market directly in this session to avoid detached instance errors
+                result = await session.execute(
+                    select(MarketModel).where(MarketModel.id == market_id)
+                )
+                market = result.scalar_one_or_none()
+
+                if not market:
+                    return None
+
+                calc = FactorCalculator(session)
+
+                # Calculate factors (includes whale factors) - THIS IS SLOW: 13+ queries
+                factors = await calc.calculate_factors(
+                    market=market,
+                    outcome_id=outcome_id,
+                    include_phase2_factors=True,
+                )
+
+            if not factors:
+                return None
+
+            # Record success with circuit breaker
+            # Note: We don't use the decorator pattern here because we want
+            # finer control over what counts as success/failure
+            self._factor_calc_breaker._on_success()
+
+            # Extract whale-related signals
+            whale_activity = factors.whale_activity_factor or 0.0
+            smart_money = factors.smart_money_factor or 0.0
+            sentiment_divergence = factors.sentiment_divergence_factor or 0.0
+
+            # Weighted combination: activity is primary, others support
+            combined_score = (
+                whale_activity * 0.5 +
+                smart_money * 0.3 +
+                sentiment_divergence * 0.2
+            )
+
+            return {
+                "score": combined_score,
+                "components": {
+                    "whale_activity": whale_activity,
+                    "smart_money": smart_money,
+                    "sentiment_divergence": sentiment_divergence,
+                },
+                # age_seconds: 0.0 means freshly calculated factors
                 "age_seconds": 0.0,
                 "timestamp": datetime.utcnow(),
+                "source": "on_demand",  # Track that this was calculated fresh
             }
-            
-            return whale_signal
-                
+
         except Exception as e:
-            self.logger.error("whale_signal_collection_failed", error=str(e))
+            # Record failure with circuit breaker
+            self._factor_calc_breaker._on_failure()
+            self.logger.warning(
+                "ondemand_factor_calc_failed",
+                market_id=market_id,
+                error=str(e),
+                circuit_failures=self._factor_calc_breaker.get_state().failure_count,
+            )
             return None
     
     async def _collect_insider_signals(

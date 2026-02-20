@@ -123,6 +123,16 @@ class FactorCalculationService:
         # Running the converter here without the detector is pointless.
         # See scripts/agents/run_insider_detection_pipeline.py
 
+        # Health check: Monitor factor freshness coverage
+        self.scheduler.add_job(
+            self._check_factor_health,
+            'interval',
+            minutes=15,
+            id='factor_health_check',
+            replace_existing=True,
+            next_run_time=datetime.now()  # Run immediately on start
+        )
+
         self.scheduler.start()
         self.is_running = True
 
@@ -409,11 +419,85 @@ class FactorCalculationService:
                 exc_info=True
             )
 
+    async def _check_factor_health(self):
+        """Monitor factor freshness and alert on low coverage.
+
+        Queries the factor scores table to check what percentage of active markets
+        have fresh factors (< 2 hours old). Logs an error if coverage drops below 80%.
+
+        This provides operational visibility into factor calculation health:
+        - If FactorCalculationService stops working, this will alert
+        - If database issues cause factor staleness, this will detect it
+        - Helps operators identify when signal quality may be degraded
+        """
+        try:
+            async with self.database.async_session() as session:
+                # Count total factors and fresh factors (< 2 hours old)
+                query = text("""
+                    SELECT
+                        COUNT(*) as total,
+                        COUNT(*) FILTER (WHERE score_date > NOW() - INTERVAL '2 hours') as fresh,
+                        MIN(score_date) as oldest_score,
+                        MAX(score_date) as newest_score
+                    FROM market_factor_scores
+                """)
+
+                result = await session.execute(query)
+                row = result.fetchone()
+
+                if not row or not row.total:
+                    logger.warning(
+                        "factor_health_check_no_data",
+                        message="No factor scores found in database"
+                    )
+                    return
+
+                total = row.total
+                fresh = row.fresh
+                fresh_pct = fresh / total if total > 0 else 0.0
+
+                # Calculate age of oldest and newest factors
+                oldest_age_hours = None
+                newest_age_hours = None
+                if row.oldest_score:
+                    oldest_age_hours = (datetime.utcnow() - row.oldest_score).total_seconds() / 3600
+                if row.newest_score:
+                    newest_age_hours = (datetime.utcnow() - row.newest_score).total_seconds() / 3600
+
+                # Alert if coverage drops below 80%
+                if fresh_pct < 0.8:
+                    logger.error(
+                        "low_factor_coverage",
+                        fresh_pct=round(fresh_pct, 3),
+                        fresh_count=fresh,
+                        total_count=total,
+                        stale_count=total - fresh,
+                        oldest_factor_hours=round(oldest_age_hours, 1) if oldest_age_hours else None,
+                        newest_factor_hours=round(newest_age_hours, 2) if newest_age_hours else None,
+                        threshold=0.8,
+                        action="Check FactorCalculationService jobs and database health"
+                    )
+                else:
+                    logger.info(
+                        "factor_health_ok",
+                        fresh_pct=round(fresh_pct, 3),
+                        fresh_count=fresh,
+                        total_count=total,
+                        newest_factor_hours=round(newest_age_hours, 2) if newest_age_hours else None,
+                    )
+
+        except Exception as e:
+            logger.error(
+                "factor_health_check_error",
+                error=str(e),
+                exc_info=True
+            )
+
     async def calculate_now(self, tier: str = "tier1"):
         """Manually trigger factor calculation.
-        
+
         Args:
-            tier: Which tier to calculate ("tier1", "tier2", or "aggregate")
+            tier: Which tier to calculate ("tier1", "tier2", "aggregate", or "health")
         """
         if tier == "tier1":
             await self._calculate_tier1_markets()
@@ -421,6 +505,8 @@ class FactorCalculationService:
             await self._calculate_all_markets()
         elif tier == "aggregate":
             await self._aggregate_category_factors()
+        elif tier == "health":
+            await self._check_factor_health()
         else:
             raise ValueError(f"Invalid tier: {tier}")
     

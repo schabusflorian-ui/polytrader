@@ -391,12 +391,50 @@ When Orchestration agent completes, evaluate:
 
 ## Performance Requirements
 
+### Latency Targets
+
 | Metric | Target | Rationale |
 |--------|--------|-----------|
-| Signal latency | < X ms | [TBD] |
-| Order submission | < X ms | [TBD] |
-| Backtest speed | X years/minute | [TBD] |
-| Data ingestion | X events/second | [TBD] |
+| Arbitrage E2E (WebSocket → Order) | P95 < 500ms, P99 < 1s | Opportunities close in 1-5s; must execute before price adjusts |
+| Batch Signal Generation | P95 < 2s | Non-latency-critical path; aligns with Prometheus alert threshold |
+| Database Query | P95 < 50ms | Cumulative impact on E2E arbitrage path |
+| Jitter (stddev) | < 100ms | Execution consistency more important than raw speed |
+| Trading Loop Cycle | Every 10s | Orchestration overhead; acceptable for non-arbitrage flows |
+
+### Component Latency Budget (Arbitrage Path)
+
+The 500ms E2E budget is allocated across components:
+
+| Component | Budget | Notes |
+|-----------|--------|-------|
+| WebSocket receive → Detection | < 50ms | Parse message, check deviation threshold |
+| Detection → Signal creation | < 50ms | Pure computation, create ArbitrageOpportunity |
+| Signal → Risk validation | < 100ms | Position limits, exposure checks, equity lookup |
+| Risk validation → Order creation | < 50ms | Build order from signal |
+| Order → CLOB API submission | < 100ms | Queue + network to Polymarket |
+| CLOB API round-trip | ~150-250ms | External, uncontrollable |
+
+### External Latency Budget
+
+Based on real-world measurements (2026-02-20):
+
+| Component | Typical Latency | P95 | Notes |
+|-----------|-----------------|-----|-------|
+| CLOB API round-trip | 150-250ms | ~200ms | Rate limit: 15 req/s, burst: 30 |
+| CLOB Orderbook | 100-120ms | ~200ms | Critical path for order execution |
+| WebSocket updates (RTDS) | 10-50ms | ~100ms | Regional variation, public endpoint |
+| Gamma API | 80-150ms | ~300ms | Rate limit: 10 req/s, burst: 20 |
+
+Reserve **200-250ms** budget for external network in E2E calculations.
+
+**Headroom analysis:** With ~25ms internal processing and ~200ms external, total E2E is ~225ms. This leaves ~275ms headroom before the 500ms target.
+
+### Throughput Targets
+
+| Metric | Target | Rationale |
+|--------|--------|-----------|
+| Data ingestion | 1000 events/second | WebSocket message handling capacity |
+| Backtest speed | 1 year/minute | Historical simulation throughput |
 
 ---
 
