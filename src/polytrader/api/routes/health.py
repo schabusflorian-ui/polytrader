@@ -705,6 +705,128 @@ async def trading_diagnostic():
             """)).fetchone()
             result["markets_discovered_24h"] = row[0]
 
+            # Filter failure breakdown - why aren't more markets generating signals?
+            # Using thresholds from config/strategy_thresholds.yaml
+            row = conn.execute(text("""
+                WITH market_analysis AS (
+                    SELECT
+                        m.id,
+                        m.status,
+                        m.end_date,
+                        m.liquidity,
+                        m.volume_24h,
+                        EXTRACT(EPOCH FROM (m.end_date - NOW())) / 3600 AS hours_to_close,
+                        EXISTS (
+                            SELECT 1 FROM signals s
+                            WHERE s.market_id = m.id
+                            AND s.timestamp > NOW() - INTERVAL '12 hours'
+                        ) AS has_signals
+                    FROM markets m
+                    WHERE m.status = 'open'
+                    AND m.end_date > NOW()
+                )
+                SELECT
+                    -- Total tradeable markets
+                    COUNT(*) AS tradeable,
+                    -- Markets with signals (12h)
+                    COUNT(*) FILTER (WHERE has_signals) AS with_signals,
+                    -- Filter failures
+                    COUNT(*) FILTER (
+                        WHERE liquidity IS NULL OR liquidity < 10
+                    ) AS fail_liquidity_filter_tier,
+                    COUNT(*) FILTER (
+                        WHERE liquidity IS NOT NULL AND liquidity >= 10 AND liquidity < 100
+                    ) AS low_liquidity_tier,
+                    COUNT(*) FILTER (
+                        WHERE liquidity IS NOT NULL AND liquidity >= 100 AND liquidity < 1000
+                    ) AS medium_liquidity_tier,
+                    COUNT(*) FILTER (
+                        WHERE liquidity IS NOT NULL AND liquidity >= 1000
+                    ) AS high_liquidity_tier,
+                    -- Time to close failures
+                    COUNT(*) FILTER (
+                        WHERE hours_to_close < 0.5
+                    ) AS fail_too_close_to_end,
+                    COUNT(*) FILTER (
+                        WHERE hours_to_close > 4320
+                    ) AS fail_too_far_out,
+                    -- Volume check (Gamma API may not provide this)
+                    COUNT(*) FILTER (
+                        WHERE volume_24h IS NULL OR volume_24h = 0
+                    ) AS no_volume_data,
+                    -- Breakdown by hours to close
+                    COUNT(*) FILTER (
+                        WHERE hours_to_close >= 0.5 AND hours_to_close <= 24
+                    ) AS closing_within_24h,
+                    COUNT(*) FILTER (
+                        WHERE hours_to_close > 24 AND hours_to_close <= 168
+                    ) AS closing_1_7_days,
+                    COUNT(*) FILTER (
+                        WHERE hours_to_close > 168 AND hours_to_close <= 720
+                    ) AS closing_7_30_days,
+                    COUNT(*) FILTER (
+                        WHERE hours_to_close > 720 AND hours_to_close <= 4320
+                    ) AS closing_30_180_days
+                FROM market_analysis
+            """)).fetchone()
+
+            result["filter_breakdown"] = {
+                "tradeable_markets": row[0],
+                "markets_with_signals_12h": row[1],
+                "markets_without_signals": row[0] - row[1] if row[0] and row[1] else 0,
+                "liquidity_tiers": {
+                    "FILTER (<$10)": row[2],
+                    "LOW ($10-$100)": row[3],
+                    "MEDIUM ($100-$1k)": row[4],
+                    "HIGH (>$1k)": row[5],
+                },
+                "time_failures": {
+                    "too_close_to_end (<30min)": row[6],
+                    "too_far_out (>180 days)": row[7],
+                },
+                "volume": {
+                    "no_volume_data": row[8],
+                },
+                "time_to_close_distribution": {
+                    "0-24h": row[9],
+                    "1-7 days": row[10],
+                    "7-30 days": row[11],
+                    "30-180 days": row[12],
+                },
+            }
+
+            # Markets that PASS basic filters but still have no signals
+            # (These are the interesting ones - why no strategy picked them?)
+            row = conn.execute(text("""
+                WITH filtered_markets AS (
+                    SELECT m.id
+                    FROM markets m
+                    WHERE m.status = 'open'
+                    AND m.end_date > NOW()
+                    AND m.liquidity IS NOT NULL
+                    AND m.liquidity >= 100  -- MEDIUM+ tier
+                    AND EXTRACT(EPOCH FROM (m.end_date - NOW())) / 3600 >= 0.5  -- Not too close
+                    AND EXTRACT(EPOCH FROM (m.end_date - NOW())) / 3600 <= 4320  -- Not too far
+                )
+                SELECT
+                    COUNT(*) AS pass_basic_filters,
+                    COUNT(*) FILTER (
+                        WHERE EXISTS (
+                            SELECT 1 FROM signals s
+                            WHERE s.market_id = fm.id
+                            AND s.timestamp > NOW() - INTERVAL '12 hours'
+                        )
+                    ) AS with_signals
+                FROM filtered_markets fm
+            """)).fetchone()
+
+            result["filter_breakdown"]["pass_basic_filters"] = {
+                "count": row[0],
+                "with_signals": row[1],
+                "without_signals": row[0] - row[1] if row[0] and row[1] else 0,
+                "note": "Markets with MEDIUM+ liquidity, valid time range - should be evaluated by strategies"
+            }
+
         return {"ok": True, **result}
     except Exception as e:
         logger.error("diagnostic_failed", error=str(e), exc_info=True)
