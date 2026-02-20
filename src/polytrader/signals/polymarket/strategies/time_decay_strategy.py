@@ -249,7 +249,7 @@ class TimeDecayStrategy(BaseStrategy):
             if not market.end_date:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=market_data.timestamp,
                     signals=[],
                     confidence=0.0,
                     market_conditions={},
@@ -266,8 +266,10 @@ class TimeDecayStrategy(BaseStrategy):
                 end_date = parse(market.end_date)
             else:
                 end_date = market.end_date
-            
-            time_to_close = end_date - datetime.utcnow()
+
+            # Use market_data.timestamp for backtesting compatibility (not datetime.utcnow())
+            current_time = market_data.timestamp
+            time_to_close = end_date - current_time
             hours_to_close = time_to_close.total_seconds() / 3600
             days_to_close = hours_to_close / 24
             
@@ -275,7 +277,7 @@ class TimeDecayStrategy(BaseStrategy):
             if hours_to_close < self.exit_before_hours:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=current_time,
                     signals=[],
                     confidence=0.0,
                     market_conditions={"timing": "too_close_to_expiry"},
@@ -291,7 +293,7 @@ class TimeDecayStrategy(BaseStrategy):
             if days_to_close > self.early_entry_days:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=current_time,
                     signals=[],
                     confidence=0.0,
                     market_conditions={"timing": "too_early"},
@@ -304,7 +306,7 @@ class TimeDecayStrategy(BaseStrategy):
                 )
             
             # Check if in acceleration phase (exit existing positions)
-            in_acceleration = self.time_decay_analyzer.detect_acceleration_phase(market)
+            in_acceleration = self.time_decay_analyzer.detect_acceleration_phase(market, as_of_time=current_time)
             if in_acceleration:
                 logger.info(
                     "acceleration_phase_detected",
@@ -314,7 +316,7 @@ class TimeDecayStrategy(BaseStrategy):
                 # In acceleration phase, we should exit, not enter
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=current_time,
                     signals=[],
                     confidence=0.0,
                     market_conditions={"timing": "in_exit_window"},
@@ -330,7 +332,7 @@ class TimeDecayStrategy(BaseStrategy):
             if not market_data.all_outcomes:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=current_time,
                     signals=[],
                     confidence=0.0,
                     market_conditions={},
@@ -341,7 +343,7 @@ class TimeDecayStrategy(BaseStrategy):
             if not market_data.ohlcv_bars or len(market_data.ohlcv_bars) < 5:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=current_time,
                     signals=[],
                     confidence=0.0,
                     market_conditions={},
@@ -376,10 +378,11 @@ class TimeDecayStrategy(BaseStrategy):
                 market=market,
                 signal_strength=base_signal_strength,
                 market_data=market_data,
+                as_of_time=current_time,
             )
-            
+
             # Adjust signal strength based on timing
-            time_until_entry = (optimal_timing.recommended_entry - datetime.utcnow()).total_seconds()
+            time_until_entry = (optimal_timing.recommended_entry - current_time).total_seconds()
             if time_until_entry > 0:
                 # Not yet in optimal window - defer
                 timing_decision = TimingDecision(
@@ -398,7 +401,7 @@ class TimeDecayStrategy(BaseStrategy):
                 
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=current_time,
                     signals=[],
                     confidence=0.0,
                     market_conditions={"timing": "wait_for_optimal"},
@@ -417,7 +420,7 @@ class TimeDecayStrategy(BaseStrategy):
             if signal_strength < self.min_signal_strength:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=current_time,
                     signals=[],
                     confidence=0.0,
                     market_conditions={"signal_quality": "weak"},
@@ -452,7 +455,7 @@ class TimeDecayStrategy(BaseStrategy):
                     "strategy": "time_decay",
                     "agent": "agent_05_timing_master",
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=current_time,
             )
             
             logger.info(
@@ -466,7 +469,7 @@ class TimeDecayStrategy(BaseStrategy):
             
             return StrategyResult(
                 strategy_name=self.name,
-                timestamp=datetime.utcnow(),
+                timestamp=current_time,
                 signals=[signal],
                 confidence=float(signal_strength),
                 market_conditions={"timing": "optimal", "liquidity": "sufficient"},
@@ -493,7 +496,7 @@ class TimeDecayStrategy(BaseStrategy):
             )
             return StrategyResult(
                 strategy_name=self.name,
-                timestamp=datetime.utcnow(),
+                timestamp=market_data.timestamp,
                 signals=[],
                 confidence=0.0,
                 market_conditions={},
