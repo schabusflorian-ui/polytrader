@@ -53,6 +53,19 @@ logger = get_logger(__name__)
 
 
 # =============================================================================
+# Strategies Excluded from Backtesting
+# =============================================================================
+
+# These strategies require live-collected data that doesn't exist in historical datasets
+# (e.g., whale alerts, insider signals). They cannot be meaningfully backtested.
+STRATEGIES_EXCLUDED_FROM_BACKTEST = frozenset({
+    "insider_signal",        # Requires live insider_trading_signals table
+    "whale_following",       # Requires live whale alerts from Polymarket
+    "whale_following_enhanced",  # Requires live whale quality metrics
+})
+
+
+# =============================================================================
 # Configuration from Environment
 # =============================================================================
 
@@ -273,26 +286,37 @@ def resolve_strategies(spec: str) -> list[str]:
         spec: "all", agent tag (e.g., "agent08"), or comma-separated names.
 
     Returns:
-        List of strategy names.
+        List of strategy names (excluding those that can't be backtested).
     """
     registry = get_default_registry()
     all_strategies = registry.get_all_strategies()
 
     if spec.lower() == "all":
-        return [meta.name for meta in all_strategies]
-
-    # Check if it's an agent tag
-    if spec.startswith("agent"):
+        strategies = [meta.name for meta in all_strategies]
+    elif spec.startswith("agent"):
+        # Check if it's an agent tag
         strategies = [
             meta.name
             for meta in all_strategies
             if spec in (meta.tags or [])
         ]
-        if strategies:
-            return strategies
+        if not strategies:
+            # Treat as comma-separated list if no agent tag match
+            strategies = [s.strip() for s in spec.split(",") if s.strip()]
+    else:
+        # Treat as comma-separated list
+        strategies = [s.strip() for s in spec.split(",") if s.strip()]
 
-    # Treat as comma-separated list
-    return [s.strip() for s in spec.split(",") if s.strip()]
+    # Filter out strategies that can't be backtested (require live data)
+    excluded = [s for s in strategies if s in STRATEGIES_EXCLUDED_FROM_BACKTEST]
+    if excluded:
+        logger.info(
+            "excluding_strategies_without_backtest_data",
+            excluded=excluded,
+            reason="These strategies require live-collected data not available in historical datasets",
+        )
+
+    return [s for s in strategies if s not in STRATEGIES_EXCLUDED_FROM_BACKTEST]
 
 
 # =============================================================================
