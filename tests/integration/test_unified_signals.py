@@ -191,33 +191,74 @@ class TestSignalFusionEngine:
         assert len(signal.contributing_signals) >= 2
     
     async def test_insufficient_sources(self):
-        """Test fusion with insufficient sources."""
+        """Test fusion with insufficient sources.
+
+        Note: whale_net_flow, insider_risk, and orderbook_imbalance are now
+        trusted single sources and will NOT return None. Use a non-trusted
+        source to test the insufficient sources behavior.
+        """
         registry = SignalRegistry()
-        
+
         collector = MagicMock(spec=SignalCollector)
+        # Use "strategy_signals" which is NOT a trusted single source
         collector.collect_signals = AsyncMock(return_value={
-            "whale_net_flow": {
+            "strategy_signals": {
                 "score": 0.6,
                 "age_seconds": 10.0,
                 "timestamp": datetime.utcnow(),
             },
         })
-        
+
         engine = SignalFusionEngine(
             registry=registry,
             collector=collector,
             min_sources=2,
         )
-        
-        # Should return None (insufficient sources)
+
+        # Should return None (insufficient sources - strategy_signals is not trusted)
         signal = await engine.generate_unified_signal(
             market_id="test_market",
             outcome_id="test_outcome",
             timeout_ms=1000,
         )
-        
+
         assert signal is None
-    
+
+    async def test_trusted_single_source_allowed(self):
+        """Test that trusted single sources (whale, insider, orderbook) are allowed.
+
+        Phase 2 paper trading change: whale_net_flow, insider_risk, and
+        orderbook_imbalance can generate signals without requiring 2+ sources.
+        """
+        registry = SignalRegistry()
+
+        collector = MagicMock(spec=SignalCollector)
+        # Use whale_net_flow - a trusted single source
+        collector.collect_signals = AsyncMock(return_value={
+            "whale_net_flow": {
+                "score": 0.7,
+                "age_seconds": 10.0,
+                "timestamp": datetime.utcnow(),
+            },
+        })
+
+        engine = SignalFusionEngine(
+            registry=registry,
+            collector=collector,
+            min_sources=2,  # Still requires 2 sources normally
+        )
+
+        # Should return a valid signal (whale_net_flow is trusted)
+        signal = await engine.generate_unified_signal(
+            market_id="test_market",
+            outcome_id="test_outcome",
+            timeout_ms=1000,
+        )
+
+        # Trusted single source should generate a signal
+        assert signal is not None
+        assert signal.strength > 0
+
     async def test_signal_staleness(self):
         """Test staleness detection."""
         registry = SignalRegistry()

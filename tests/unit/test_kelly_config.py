@@ -17,14 +17,14 @@ class TestKellyConfig:
         Note: Values are optimized for paper trading:
         - Higher base_fraction (0.50) for more aggressive sizing
         - Higher max_bet_fraction (0.15) for larger positions
-        - Higher max_total_exposure (0.30) for more capital deployment
+        - Higher max_total_exposure (0.50) for testing portfolio effects
         - Drawdown adjustment disabled to see full position sizes
         """
         config = KellyConfig()
 
         assert config.base_fraction == 0.50  # Paper trading: raised from 0.35
         assert config.max_bet_fraction == 0.15  # Paper trading: raised from 0.07
-        assert config.max_total_exposure == 0.30  # Paper trading: raised from 0.20
+        assert config.max_total_exposure == 0.50  # Paper trading: raised from 0.30
         assert config.min_edge_threshold == 0.01
         assert config.rebalance_interval_seconds == 300
         assert config.drawdown_adjustment_enabled is False  # Disabled for paper trading
