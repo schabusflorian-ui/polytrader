@@ -96,6 +96,7 @@ class IntelligenceOrchestrator:
             minutes=self.settings.intelligence_analysis_interval_minutes,
             id="intelligence_analysis",
             replace_existing=True,
+            next_run_time=datetime.now(),  # Run immediately on start for DB persistence
         )
 
         self.scheduler.start()

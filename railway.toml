@@ -511,6 +511,9 @@ source = "."
 watchPatterns = [
   "src/polytrader/analytics/**",
   "src/polytrader/intelligence/**",
+  "src/polytrader/data/intelligence/**",
+  "src/polytrader/data/storage/repositories/intelligence_repository.py",
+  "scripts/core/start/start_intelligence_service.py",
   "Dockerfile",
   "requirements.txt",
   "pyproject.toml"
