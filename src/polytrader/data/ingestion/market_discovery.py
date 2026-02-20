@@ -200,11 +200,14 @@ class MarketDiscoveryService:
             outcome_prices = []
 
         # Build outcome dicts
+        # Use clobTokenId as the outcome 'id' since it's the unique identifier
         result = []
         for i, outcome_name in enumerate(outcomes):
+            clob_token_id = clob_token_ids[i] if i < len(clob_token_ids) else None
             result.append({
+                "id": clob_token_id,  # Use clobTokenId as outcome id
                 "name": outcome_name,
-                "clobTokenId": clob_token_ids[i] if i < len(clob_token_ids) else None,
+                "clobTokenId": clob_token_id,
                 "price": outcome_prices[i] if i < len(outcome_prices) else None,
             })
         return result
