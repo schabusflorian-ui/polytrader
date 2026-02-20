@@ -32,6 +32,7 @@ from polytrader.api.routes import (
     risk,
     risk_controls,
     risk_dashboard,
+    safety_controls,
     strategies,
     strategy_analytics,
     strategy_control,
@@ -262,6 +263,7 @@ app.include_router(
 )  # /api/prometheus/webhook
 app.include_router(risk.router, prefix="/api/risk", tags=["risk"])  # /api/risk/* endpoints
 app.include_router(risk_controls.router, prefix="/api", tags=["risk-controls"])  # /api/risk-controls/* endpoints
+app.include_router(safety_controls.router, prefix="/api/safety", tags=["safety"])  # /api/safety/* endpoints
 app.include_router(intelligence.router, prefix="/api", tags=["intelligence"])  # /api/intelligence/* endpoints
 app.include_router(risk_dashboard.router, prefix="/api/risk", tags=["risk-dashboard"])  # /api/risk/ws/risk, /api/risk/heatmap
 app.include_router(unified_signals.router, prefix="/api", tags=["unified-signals"])  # /api/unified-signals/* endpoints

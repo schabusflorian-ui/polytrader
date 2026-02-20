@@ -364,6 +364,13 @@ class Settings(BaseSettings):
         description="Enable auto-reload in development",
     )
 
+    # Safety API Authentication
+    safety_api_key: Optional[SecretStr] = Field(
+        default=None,
+        description="API key for safety control endpoints (auto-redacted in logs). "
+        "Set via SAFETY_API_KEY environment variable.",
+    )
+
     # Orchestration Settings
     trading_loop_interval_seconds: int = Field(
         default=10,
