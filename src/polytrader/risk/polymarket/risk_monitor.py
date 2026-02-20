@@ -9,7 +9,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
 
 from polytrader.core.account_service import AccountService
 from polytrader.core.logging import get_logger
@@ -67,6 +70,7 @@ class RiskMonitor:
         account_service: Optional[AccountService] = None,
         database: Optional[Database] = None,
         account_id: str = "default",
+        execution_service: Optional["PolymarketExecutionService"] = None,
     ):
         """Initialize risk monitor.
 
@@ -77,13 +81,16 @@ class RiskMonitor:
             account_service: Account service (creates default if None).
             database: Database instance (uses global if None).
             account_id: Account identifier.
+            execution_service: Execution service for drawdown protection.
         """
         self.policy_manager = policy_manager or RiskPolicyManager()
         self.risk_enforcer = risk_enforcer or RiskEnforcer(
             policy_manager=self.policy_manager, database=database
         )
         self.drawdown_protector = drawdown_protector or MaximumDrawdownProtector(
-            database=database, account_id=account_id
+            database=database,
+            account_id=account_id,
+            execution_service=execution_service,
         )
         self.account_service = account_service or AccountService(database=database)
         self.database = database or get_database()

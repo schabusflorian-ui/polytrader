@@ -10,7 +10,10 @@ import asyncio
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from polytrader.execution.polymarket.execution_service import PolymarketExecutionService
 
 from polytrader.data.storage import Database
 from polytrader.core.logging import get_logger
@@ -71,6 +74,7 @@ class RiskDashboard:
         performance_attributor: Optional[PerformanceAttributor] = None,
         risk_budget_manager: Optional[RiskBudgetManager] = None,
         update_interval: float = 5.0,  # Update every 5 seconds
+        execution_service: Optional["PolymarketExecutionService"] = None,
     ):
         """Initialize risk dashboard.
 
@@ -81,10 +85,14 @@ class RiskDashboard:
             performance_attributor: Performance attributor instance.
             risk_budget_manager: Risk budget manager instance.
             update_interval: Update interval in seconds.
+            execution_service: Execution service for drawdown protection.
         """
         self.database = database or Database()
         self.event_bus = event_bus or EventBus()
-        self.risk_monitor = risk_monitor or RiskMonitor(database=self.database)
+        self.risk_monitor = risk_monitor or RiskMonitor(
+            database=self.database,
+            execution_service=execution_service,
+        )
         self.performance_attributor = performance_attributor or PerformanceAttributor(database=self.database)
         self.risk_budget_manager = risk_budget_manager or RiskBudgetManager(database=self.database)
         self.update_interval = update_interval

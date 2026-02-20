@@ -541,6 +541,7 @@ class TradingOrchestrator:
                 database=self.database,
                 event_bus=self.event_bus,
                 update_interval=30.0,  # Update every 30 seconds
+                execution_service=self.execution_service,
             )
             await self.risk_dashboard.start()
             logger.info("risk_dashboard_started")
