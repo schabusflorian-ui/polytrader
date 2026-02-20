@@ -972,7 +972,7 @@ async def trading_diagnostic():
                     COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '1 hour') as last_1h,
                     COUNT(DISTINCT market_id) as unique_markets,
                     AVG(confidence::float) as avg_confidence,
-                    AVG(edge::float) as avg_edge
+                    AVG(expected_edge::float) as avg_edge
                 FROM unified_signals
                 WHERE created_at > NOW() - INTERVAL '12 hours'
             """)).fetchone()
