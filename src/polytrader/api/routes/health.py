@@ -946,6 +946,45 @@ async def trading_diagnostic():
                 for r in rows
             ]
 
+            # Check factor scores - critical for trade planning
+            # If no factor scores exist, plan_trades() returns empty!
+            row = conn.execute(text("""
+                SELECT
+                    COUNT(*) as total_scores,
+                    COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '1 hour') as scores_1h,
+                    COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '12 hours') as scores_12h,
+                    MAX(created_at) as latest_score
+                FROM market_factor_scores
+            """)).fetchone()
+
+            result["factor_scores"] = {
+                "total": row[0] if row[0] else 0,
+                "last_1h": row[1] if row[1] else 0,
+                "last_12h": row[2] if row[2] else 0,
+                "latest": row[3].isoformat() if row[3] else None,
+                "warning": "NO FACTOR SCORES - plan_trades() will return empty!" if (row[0] or 0) == 0 else None,
+            }
+
+            # Check unified_signals - these should convert to orders
+            row = conn.execute(text("""
+                SELECT
+                    COUNT(*) as total,
+                    COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '1 hour') as last_1h,
+                    COUNT(DISTINCT market_id) as unique_markets,
+                    AVG(confidence::float) as avg_confidence,
+                    AVG(edge::float) as avg_edge
+                FROM unified_signals
+                WHERE created_at > NOW() - INTERVAL '12 hours'
+            """)).fetchone()
+
+            result["unified_signals"] = {
+                "total_12h": row[0] if row[0] else 0,
+                "last_1h": row[1] if row[1] else 0,
+                "unique_markets": row[2] if row[2] else 0,
+                "avg_confidence": f"{row[3]:.2%}" if row[3] else None,
+                "avg_edge": f"{row[4]:.2%}" if row[4] else None,
+            }
+
         return {"ok": True, **result}
     except Exception as e:
         logger.error("diagnostic_failed", error=str(e), exc_info=True)
