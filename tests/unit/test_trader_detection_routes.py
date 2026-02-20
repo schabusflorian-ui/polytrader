@@ -198,34 +198,50 @@ class TestTokenResolver:
 
 class TestFreshWalletAlerter:
     """Test fresh wallet alerter."""
-    
+
     @pytest.mark.asyncio
     async def test_alerter_initialization(self):
         """Test alerter can be initialized."""
         from polytrader.analytics.fresh_wallet_alerter import FreshWalletAlerter
-        
+
         mock_session = AsyncMock()
         alerter = FreshWalletAlerter(mock_session, broadcast_alerts=False)
-        
-        assert alerter.LARGE_TRADE_USD == Decimal("5000")
-        assert alerter.FRESH_WALLET_HOURS == 168
-    
+
+        # Thresholds lowered to detect smaller suspicious trades
+        assert alerter.LARGE_TRADE_USD == Decimal("500")
+        assert alerter.VERY_LARGE_TRADE_USD == Decimal("2000")
+        assert alerter.FRESH_WALLET_HOURS == 336  # 14 days
+
     def test_trade_size_score(self):
-        """Test trade size scoring."""
+        """Test trade size scoring.
+
+        Thresholds (based on LARGE=500, VERY_LARGE=2000):
+        - >= $4000 (VERY_LARGE * 2): 1.0
+        - >= $2000 (VERY_LARGE): 0.85
+        - >= $1000 (LARGE * 2): 0.7
+        - >= $500 (LARGE): 0.5
+        - < $500: 0.3
+        """
         from polytrader.analytics.fresh_wallet_alerter import FreshWalletAlerter
-        
+
         mock_session = AsyncMock()
         alerter = FreshWalletAlerter(mock_session, broadcast_alerts=False)
-        
-        # Small trade
-        assert alerter._calculate_trade_size_score(Decimal("1000")) == 0.3
-        
-        # Large trade
-        assert alerter._calculate_trade_size_score(Decimal("5000")) == 0.5
-        
-        # Very large trade
-        assert alerter._calculate_trade_size_score(Decimal("25000")) == 0.85
-        
+
+        # Below threshold
+        assert alerter._calculate_trade_size_score(Decimal("300")) == 0.3
+
+        # At LARGE threshold ($500+)
+        assert alerter._calculate_trade_size_score(Decimal("500")) == 0.5
+
+        # At LARGE * 2 threshold ($1000+)
+        assert alerter._calculate_trade_size_score(Decimal("1000")) == 0.7
+
+        # At VERY_LARGE threshold ($2000+)
+        assert alerter._calculate_trade_size_score(Decimal("2000")) == 0.85
+
+        # At VERY_LARGE * 2 threshold ($4000+)
+        assert alerter._calculate_trade_size_score(Decimal("5000")) == 1.0
+
         # Huge trade
         assert alerter._calculate_trade_size_score(Decimal("75000")) == 1.0
 

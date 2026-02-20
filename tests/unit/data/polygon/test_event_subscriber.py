@@ -186,7 +186,7 @@ class TestPolygonEventSubscriber:
         )
 
         assert subscriber.min_trade_size_usd == Decimal("500")
-        assert subscriber.reconnect_delay == 5
+        assert subscriber.initial_reconnect_delay == 1.0  # Exponential backoff starts at 1s
         assert subscriber.max_reconnect_attempts == 10
         assert subscriber.events_received == 0
         assert subscriber.trades_parsed == 0
