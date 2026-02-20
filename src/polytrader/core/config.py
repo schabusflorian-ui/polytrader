@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from polytrader.core.exceptions import ConfigurationError
@@ -317,13 +317,16 @@ class Settings(BaseSettings):
         description="Default cache TTL in seconds",
     )
     # Redis Configuration (only used if cache_type="redis")
+    # Accepts both REDIS_HOST and REDISHOST (Railway naming)
     redis_host: str = Field(
         default="",
         description="Redis host (required if cache_type=redis)",
+        validation_alias=AliasChoices("redis_host", "redishost"),
     )
     redis_port: int = Field(
         default=6379,
         description="Redis port",
+        validation_alias=AliasChoices("redis_port", "redisport"),
     )
     redis_db: int = Field(
         default=0,

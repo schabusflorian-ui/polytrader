@@ -35,14 +35,14 @@ In Railway Dashboard:
 
 ### Step 3: Configure Services to Use Redis
 
-For **each service** that should use Redis cache, add these environment variables in Railway Dashboard:
+For **each service** that should use Redis cache, add this environment variable in Railway Dashboard:
 
 ```bash
 CACHE_TYPE=redis
-REDIS_HOST=redis.railway.internal
-REDIS_PORT=6379
-REDIS_PASSWORD=        # Leave empty if using internal service, set if using plugin
 ```
+
+**Note:** The app auto-detects Railway's Redis variables (`REDISHOST`, `REDISPORT`, `REDIS_PASSWORD`).
+If using Railway's Redis plugin, the connection variables are injected automatically.
 
 **Services to configure:**
 - [ ] paper-trading
