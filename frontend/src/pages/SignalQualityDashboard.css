@@ -1,0 +1,384 @@
+.signal-quality-dashboard {
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+.signal-quality-dashboard .subtitle {
+  color: #888;
+  margin-bottom: 24px;
+}
+
+/* Dashboard Controls */
+.dashboard-controls {
+  display: flex;
+  gap: 24px;
+  margin-bottom: 24px;
+  flex-wrap: wrap;
+}
+
+.control-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.control-group label {
+  color: #888;
+  font-weight: 500;
+}
+
+.control-group select {
+  background: #2a2a2a;
+  border: 1px solid #444;
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 6px;
+  font-size: 1rem;
+  min-width: 250px;
+}
+
+/* Metrics Grid */
+.metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.metric-card {
+  background: var(--card-bg, #1e1e1e);
+  border-radius: 8px;
+  padding: 16px;
+  text-align: center;
+}
+
+.metric-card .metric-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #fff;
+  margin-bottom: 4px;
+}
+
+.metric-card .metric-value.positive {
+  color: #4caf50;
+}
+
+.metric-card .metric-value.negative {
+  color: #f44336;
+}
+
+.metric-card .metric-value.warning {
+  color: #ff9800;
+}
+
+.metric-card .metric-label {
+  font-size: 0.75rem;
+  color: #888;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* Cards */
+.card {
+  background: var(--card-bg, #1e1e1e);
+  border-radius: 8px;
+  padding: 20px;
+  margin-bottom: 24px;
+}
+
+.card h3 {
+  margin: 0 0 8px 0;
+  color: #fff;
+}
+
+.card-subtitle {
+  color: #888;
+  font-size: 0.9rem;
+  margin-bottom: 16px;
+}
+
+.chart-note {
+  text-align: center;
+  color: #888;
+  font-size: 0.85rem;
+  margin-top: 12px;
+  font-style: italic;
+}
+
+/* Two Column Grid */
+.two-column-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+  gap: 24px;
+  margin-bottom: 24px;
+}
+
+.two-column-grid .card {
+  margin-bottom: 0;
+}
+
+/* Funnel Visualization */
+.funnel-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 20px;
+}
+
+.funnel-stage {
+  padding: 16px 24px;
+  border-radius: 8px;
+  transition: all 0.3s;
+  min-width: 200px;
+  text-align: center;
+}
+
+.funnel-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  color: #fff;
+}
+
+.stage-name {
+  font-weight: 600;
+}
+
+.stage-count {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.stage-percent {
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+
+.funnel-legend {
+  text-align: center;
+  color: #888;
+  margin-top: 12px;
+  font-size: 0.9rem;
+}
+
+/* Comparison Table */
+.comparison-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.comparison-table th,
+.comparison-table td {
+  padding: 12px;
+  text-align: left;
+  border-bottom: 1px solid #333;
+}
+
+.comparison-table th {
+  color: #888;
+  font-weight: 500;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+}
+
+.comparison-table td {
+  color: #fff;
+}
+
+.comparison-table .clickable-row {
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.comparison-table .clickable-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.comparison-table .positive {
+  color: #4caf50;
+}
+
+.comparison-table .warning {
+  color: #ff9800;
+}
+
+/* Signals Table */
+.signals-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.signals-table th,
+.signals-table td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid #333;
+}
+
+.signals-table th {
+  color: #888;
+  font-weight: 500;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+}
+
+.signals-table td {
+  color: #fff;
+}
+
+.signals-table .market-id {
+  font-family: monospace;
+  font-size: 0.85rem;
+  color: #888;
+}
+
+.signals-table .win-row {
+  background: rgba(76, 175, 80, 0.05);
+}
+
+.signals-table .loss-row {
+  background: rgba(244, 67, 54, 0.05);
+}
+
+.signals-table .positive {
+  color: #4caf50;
+}
+
+.signals-table .negative {
+  color: #f44336;
+}
+
+.date-cell {
+  color: #888;
+  font-size: 0.85rem;
+}
+
+/* Badges */
+.badge {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 12px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-transform: capitalize;
+}
+
+.badge-win {
+  background: rgba(76, 175, 80, 0.2);
+  color: #4caf50;
+}
+
+.badge-loss {
+  background: rgba(244, 67, 54, 0.2);
+  color: #f44336;
+}
+
+.badge-pending {
+  background: rgba(158, 158, 158, 0.2);
+  color: #9e9e9e;
+}
+
+.badge-buy {
+  background: rgba(76, 175, 80, 0.2);
+  color: #4caf50;
+}
+
+.badge-sell {
+  background: rgba(244, 67, 54, 0.2);
+  color: #f44336;
+}
+
+/* Tooltip */
+.signal-tooltip {
+  background: rgba(30, 30, 30, 0.95);
+  border: 1px solid #444;
+  border-radius: 8px;
+  padding: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.signal-tooltip .tooltip-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: #fff;
+  border-bottom: 1px solid #444;
+  padding-bottom: 6px;
+}
+
+.signal-tooltip p {
+  margin: 4px 0;
+  font-size: 0.9rem;
+  color: #fff;
+}
+
+.signal-tooltip .tooltip-label {
+  color: #888;
+}
+
+/* Educational Card */
+.educational-card {
+  background: rgba(33, 150, 243, 0.05);
+  border: 1px solid rgba(33, 150, 243, 0.2);
+}
+
+.education-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 20px;
+  margin-top: 16px;
+}
+
+.education-item {
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  border-radius: 6px;
+}
+
+.education-item strong {
+  color: #2196f3;
+  display: block;
+  margin-bottom: 8px;
+}
+
+.education-item p {
+  margin: 0 0 8px 0;
+  color: #ccc;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.education-item .threshold {
+  color: #4caf50;
+  font-size: 0.85rem;
+  font-style: italic;
+}
+
+/* Empty State */
+.empty-state {
+  text-align: center;
+  color: #888;
+  padding: 40px;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .dashboard-controls {
+    flex-direction: column;
+  }
+
+  .metrics-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .two-column-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .funnel-stage {
+    width: 100% !important;
+    max-width: 100%;
+  }
+}

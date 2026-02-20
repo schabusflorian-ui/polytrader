@@ -1,7 +1,6 @@
-import React, { useMemo } from 'react'
+import { useMemo } from 'react'
 import {
   ComposedChart,
-  Line,
   Area,
   XAxis,
   YAxis,
@@ -50,6 +49,9 @@ export default function EquityCurve({
   strategyName,
   color = '#4caf50',
 }: EquityCurveProps) {
+  // Silence unused prop warning (for future implementation)
+  void showDailyPnL
+
   // Process data and calculate drawdown
   const processedData = useMemo(() => {
     if (!data || data.length === 0) return []

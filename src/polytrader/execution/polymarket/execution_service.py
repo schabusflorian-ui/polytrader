@@ -141,128 +141,132 @@ class PolymarketExecutionService:
             original_price = order.price
 
             # Risk validation (enforce critical limits)
-            try:
-                # Get current equity for risk validation
+            with self.latency_tracker.measure_component("risk_validation"):
                 try:
-                    account = self.account_service.get_account("default")
-                    current_equity = account.equity
-                except Exception as e:
-                    logger.warning("equity_retrieval_failed", error=str(e))
-                    current_equity = None
-                
-                # Create risk enforcer with existing risk manager for drawdown checks
-                risk_enforcer = RiskEnforcer(
-                    database=self.database,
-                    risk_manager=self.risk_manager,
-                )
-                
-                # Check risk budget if strategy is known (optional check)
-                strategy_name = None
-                # Try to get strategy from order metadata if available
-                if hasattr(order, "metadata") and order.metadata and isinstance(order.metadata, dict):
-                    strategy_name = order.metadata.get("strategy_name")
-                if strategy_name and self.risk_budget_manager:
-                    budget_result = self.risk_budget_manager.check_budget_available(
-                        strategy_name=strategy_name,
-                        proposed_order=order,
-                        market=market,
+                    # Get current equity for risk validation
+                    with self.latency_tracker.measure_component("equity_lookup"):
+                        try:
+                            account = self.account_service.get_account("default")
+                            current_equity = account.equity
+                        except Exception as e:
+                            logger.warning("equity_retrieval_failed", error=str(e))
+                            current_equity = None
+
+                    # Create risk enforcer with existing risk manager for drawdown checks
+                    risk_enforcer = RiskEnforcer(
+                        database=self.database,
+                        risk_manager=self.risk_manager,
                     )
-                    if not budget_result.approved:
-                        logger.warning(
-                            "order_blocked_by_risk_budget",
-                            order_id=order.id,
+
+                    # Check risk budget if strategy is known (optional check)
+                    strategy_name = None
+                    # Try to get strategy from order metadata if available
+                    if hasattr(order, "metadata") and order.metadata and isinstance(order.metadata, dict):
+                        strategy_name = order.metadata.get("strategy_name")
+                    if strategy_name and self.risk_budget_manager:
+                        budget_result = self.risk_budget_manager.check_budget_available(
                             strategy_name=strategy_name,
-                            reason=budget_result.message,
+                            proposed_order=order,
+                            market=market,
                         )
-                        raise RiskLimitExceededError(
-                            f"Order blocked by risk budget: {budget_result.message}"
-                        )
-                
-                # Validate order against risk limits (basic sync validation)
-                validation_result = risk_enforcer.validate_order(
-                    order=order,
-                    market=market,
-                    current_equity=current_equity,
-                    account_id="default",
-                )
-                
-                # Enhanced validation: squeeze detection and concentration checks
-                if self.enable_enhanced_validation and validation_result.approved:
-                    validation_result = self._run_enhanced_validation(
-                        risk_enforcer=risk_enforcer,
-                        order=order,
-                        market=market,
-                        current_equity=current_equity,
-                    )
-                
-                if not validation_result.approved:
-                    # Critical limit violation - block trade
-                    logger.critical(
-                        "order_blocked_by_risk_enforcer",
-                        order_id=order.id,
-                        reason=validation_result.reason,
-                        severity=validation_result.severity,
-                    )
-                    
-                    # Emit risk event
-                    event_handler = get_risk_event_handler()
-                    event_handler.emit_limit_violation(
-                        limit_name="order_validation",
-                        actual_value=order.quantity,
-                        limit_value=0,  # Would need to get actual limit
-                        account_id="default",
-                        market_id=order.market_id,
-                        severity=validation_result.severity,
-                    )
-                    
-                    raise RiskLimitExceededError(
-                        f"Order blocked by risk enforcer: {validation_result.reason}"
-                    )
-                
-                # Log warnings if any
-                if validation_result.warnings:
-                    logger.warning(
-                        "order_risk_warnings",
-                        order_id=order.id,
-                        warnings=validation_result.warnings,
-                    )
-                    
-                    # Emit exposure warnings
-                    event_handler = get_risk_event_handler()
-                    for warning in validation_result.warnings:
-                        if "exposure" in warning.lower():
-                            event_handler.emit_exposure_warning(
-                                exposure_type="order",
-                                current_exposure=order.quantity,
-                                limit=order.quantity * 2,  # Placeholder
-                                utilization=0.8,  # Placeholder
-                                account_id="default",
+                        if not budget_result.approved:
+                            logger.warning(
+                                "order_blocked_by_risk_budget",
+                                order_id=order.id,
+                                strategy_name=strategy_name,
+                                reason=budget_result.message,
                             )
-                
-                # Apply adjusted quantity if risk enforcer modified it
-                if validation_result.adjusted_quantity is not None:
-                    logger.info(
-                        "order_quantity_adjusted_by_risk",
+                            raise RiskLimitExceededError(
+                                f"Order blocked by risk budget: {budget_result.message}"
+                            )
+
+                    # Validate order against risk limits (basic sync validation)
+                    with self.latency_tracker.measure_component("risk_rules"):
+                        validation_result = risk_enforcer.validate_order(
+                            order=order,
+                            market=market,
+                            current_equity=current_equity,
+                            account_id="default",
+                        )
+
+                    # Enhanced validation: squeeze detection and concentration checks
+                    if self.enable_enhanced_validation and validation_result.approved:
+                        with self.latency_tracker.measure_component("enhanced_validation"):
+                            validation_result = self._run_enhanced_validation(
+                                risk_enforcer=risk_enforcer,
+                                order=order,
+                                market=market,
+                                current_equity=current_equity,
+                            )
+
+                    if not validation_result.approved:
+                        # Critical limit violation - block trade
+                        logger.critical(
+                            "order_blocked_by_risk_enforcer",
+                            order_id=order.id,
+                            reason=validation_result.reason,
+                            severity=validation_result.severity,
+                        )
+
+                        # Emit risk event
+                        event_handler = get_risk_event_handler()
+                        event_handler.emit_limit_violation(
+                            limit_name="order_validation",
+                            actual_value=order.quantity,
+                            limit_value=0,  # Would need to get actual limit
+                            account_id="default",
+                            market_id=order.market_id,
+                            severity=validation_result.severity,
+                        )
+
+                        raise RiskLimitExceededError(
+                            f"Order blocked by risk enforcer: {validation_result.reason}"
+                        )
+
+                    # Log warnings if any
+                    if validation_result.warnings:
+                        logger.warning(
+                            "order_risk_warnings",
+                            order_id=order.id,
+                            warnings=validation_result.warnings,
+                        )
+
+                        # Emit exposure warnings
+                        event_handler = get_risk_event_handler()
+                        for warning in validation_result.warnings:
+                            if "exposure" in warning.lower():
+                                event_handler.emit_exposure_warning(
+                                    exposure_type="order",
+                                    current_exposure=order.quantity,
+                                    limit=order.quantity * 2,  # Placeholder
+                                    utilization=0.8,  # Placeholder
+                                    account_id="default",
+                                )
+
+                    # Apply adjusted quantity if risk enforcer modified it
+                    if validation_result.adjusted_quantity is not None:
+                        logger.info(
+                            "order_quantity_adjusted_by_risk",
+                            order_id=order.id,
+                            original_quantity=str(order.quantity),
+                            adjusted_quantity=str(validation_result.adjusted_quantity),
+                        )
+                        order.quantity = validation_result.adjusted_quantity
+
+                except RiskLimitExceededError:
+                    # Re-raise risk limit exceptions
+                    raise
+                except Exception as e:
+                    # Fail closed - unexpected risk validation errors should block trades
+                    logger.error(
+                        "risk_validation_error",
                         order_id=order.id,
-                        original_quantity=str(order.quantity),
-                        adjusted_quantity=str(validation_result.adjusted_quantity),
+                        error=str(e),
+                        exc_info=True,
                     )
-                    order.quantity = validation_result.adjusted_quantity
-                    
-            except RiskLimitExceededError:
-                # Re-raise risk limit exceptions
-                raise
-            except Exception as e:
-                # Fail closed - unexpected risk validation errors should block trades
-                logger.error(
-                    "risk_validation_error",
-                    order_id=order.id,
-                    error=str(e),
-                    exc_info=True,
-                )
-                raise RiskLimitExceededError(
-                    f"Risk validation failed unexpectedly: {e}. Order blocked for safety."
-                ) from e
+                    raise RiskLimitExceededError(
+                        f"Risk validation failed unexpectedly: {e}. Order blocked for safety."
+                    ) from e
             
             # Arbitrage: use adaptive execution (sliced orders by urgency)
             strategy_name = None
@@ -354,17 +358,18 @@ class PolymarketExecutionService:
         use_paper_trading = self.settings.paper_trading
         if use_paper_trading:
             logger.info("using_paper_trading", order_id=order.id)
-            if routed_order and routed_order.child_orders:
-                result = order
-                for child_order in routed_order.child_orders:
-                    child_result = self.paper_service.execute_order(
-                        child_order, market, orderbook, current_price
-                    )
-                    if child_result.status == OrderStatus.FILLED:
-                        result.status = OrderStatus.PARTIALLY_FILLED if result.status != OrderStatus.FILLED else OrderStatus.FILLED
-                        result.filled_quantity = (result.filled_quantity or Decimal("0")) + (child_result.filled_quantity or Decimal("0"))
-            else:
-                result = self.paper_service.execute_order(order, market, orderbook, current_price)
+            with self.latency_tracker.measure_component("paper_execution"):
+                if routed_order and routed_order.child_orders:
+                    result = order
+                    for child_order in routed_order.child_orders:
+                        child_result = self.paper_service.execute_order(
+                            child_order, market, orderbook, current_price
+                        )
+                        if child_result.status == OrderStatus.FILLED:
+                            result.status = OrderStatus.PARTIALLY_FILLED if result.status != OrderStatus.FILLED else OrderStatus.FILLED
+                            result.filled_quantity = (result.filled_quantity or Decimal("0")) + (child_result.filled_quantity or Decimal("0"))
+                else:
+                    result = self.paper_service.execute_order(order, market, orderbook, current_price)
             if result.status in [OrderStatus.FILLED, OrderStatus.PARTIALLY_FILLED] and orderbook:
                 self._track_slippage(order, result, orderbook, market)
             return result
@@ -411,14 +416,18 @@ class PolymarketExecutionService:
             )
             if not self.clob_client:
                 raise Exception("CLOB client not available")
-            response = self.clob_client.place_order(
-                market_id=order.market_id or market.id,
-                outcome_id=order.outcome_id or "",
-                side=order.side,
-                size=float(order.quantity),
-                price=float(order.price) if order.price else None,
-                order_type=order.order_type,
-            )
+
+            # Track CLOB API call latency separately
+            with self.latency_tracker.measure_component("clob_api_call"):
+                response = self.clob_client.place_order(
+                    market_id=order.market_id or market.id,
+                    outcome_id=order.outcome_id or "",
+                    side=order.side,
+                    size=float(order.quantity),
+                    price=float(order.price) if order.price else None,
+                    order_type=order.order_type,
+                )
+
             order.broker_order_id = response.get("orderId")
             order.status = OrderStatus.SUBMITTED
 

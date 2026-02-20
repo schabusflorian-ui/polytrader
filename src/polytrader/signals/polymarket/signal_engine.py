@@ -425,10 +425,10 @@ class SignalEngine:
         market_data: MarketData,
         context: StrategyContext,
     ) -> StrategyContext:
-        """Enrich strategy context with pre-computed factor scores.
+        """Enrich strategy context with pre-computed factor scores and intelligence.
 
         Uses pre-computed factors from Factor Calculation Service for performance.
-        Falls back to on-demand calculation if needed.
+        Also enriches with market intelligence from Intelligence Service.
 
         Args:
             market: Market being analyzed.
@@ -436,8 +436,11 @@ class SignalEngine:
             context: Base strategy context.
 
         Returns:
-            Enriched context with factor_scores populated (or original if unavailable).
+            Enriched context with factor_scores and market_intelligence populated.
         """
+        # Initialize enriched_context with the original context
+        enriched_context = context
+
         try:
             # Primary path: Use pre-computed factors from database (FAST)
             from polytrader.data.storage.repositories import FactorRepository
@@ -504,8 +507,7 @@ class SignalEngine:
                         liquidity=factor_scores.liquidity_factor,
                         momentum=factor_scores.momentum_factor,
                     )
-
-                    return enriched_context
+                    # Don't return early - continue to intelligence enrichment below
 
             # NOTE: On-demand factor calculation disabled for performance.
             # If precomputed factors aren't available, continue without them.
@@ -519,12 +521,47 @@ class SignalEngine:
 
         except Exception as e:
             logger.warning(
-                "context_enrichment_failed",
+                "factor_enrichment_failed",
                 market_id=market.id,
                 error=str(e),
             )
 
-        return context
+        # Enrich with market intelligence from Intelligence Service
+        try:
+            from polytrader.data.intelligence import get_intelligence_api
+
+            intel_api = get_intelligence_api()
+            intelligence = intel_api.get_market_intelligence(market.id)
+
+            if intelligence:
+                from dataclasses import replace
+
+                enriched_context = replace(
+                    enriched_context,
+                    market_intelligence=intelligence,
+                )
+                # Also populate market_data.intelligence for strategies that check there
+                market_data.intelligence = intelligence
+
+                sampled_debug(
+                    logger,
+                    "context_enriched_with_intelligence",
+                    market_id=market.id,
+                    quality_score=intelligence.quality_score,
+                )
+        except Exception as e:
+            logger.warning(
+                "intelligence_enrichment_failed",
+                market_id=market.id,
+                error=str(e),
+            )
+
+        # Copy factor_scores to market_data.factors for backward compatibility
+        # (Some strategies check market_data.factors instead of context.factor_scores)
+        if enriched_context.factor_scores:
+            market_data.factors = enriched_context.factor_scores
+
+        return enriched_context
 
     def _batch_load_market_data(self, markets: list[Market]) -> dict[str, MarketData]:
         """Batch load market data for multiple markets (OPTIMIZED).

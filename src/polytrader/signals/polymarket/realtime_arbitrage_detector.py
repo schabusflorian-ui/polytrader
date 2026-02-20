@@ -3,18 +3,22 @@ Real-time statistical arbitrage detector.
 
 Monitors WebSocket price updates and detects arbitrage opportunities
 in real-time when outcome prices don't sum to 1.0.
+
+Enhanced with E2E latency tracking for performance measurement.
 """
 
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Callable, Optional, Awaitable
 import uuid
 
+from polytrader.core.latency_tracker import get_e2e_latency_tracker
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Signal
 from polytrader.core.types import SignalDirection
@@ -34,6 +38,16 @@ class ArbitrageOpportunity:
     outcomes: dict[str, Decimal]  # outcome_id -> price
     detected_at: datetime
     urgency: str = "HIGH"
+
+    # Latency tracking fields
+    trace_id: Optional[str] = None
+    """E2E trace ID for latency measurement (from WebSocket to execution)."""
+
+    entry_timestamp_ns: Optional[int] = None
+    """Nanosecond timestamp when price update was received (time.perf_counter_ns)."""
+
+    server_timestamp: Optional[datetime] = None
+    """Timestamp from WebSocket server (for external latency calculation)."""
 
 
 @dataclass
@@ -96,20 +110,43 @@ class RealtimeArbitrageDetector:
             cooldown_seconds=cooldown_seconds,
         )
 
-    async def on_price_update(self, data: dict) -> Optional[ArbitrageOpportunity]:
+    async def on_price_update(
+        self,
+        data: dict,
+        entry_timestamp_ns: Optional[int] = None,
+    ) -> Optional[ArbitrageOpportunity]:
         """Handle a price update from WebSocket.
 
         Args:
             data: Price update with keys: market, outcome_id, price, timestamp
+            entry_timestamp_ns: Optional entry timestamp from caller (time.perf_counter_ns).
+                               If not provided, captured here.
 
         Returns:
             ArbitrageOpportunity if detected, None otherwise.
         """
+        # Capture entry timestamp for latency tracking
+        if entry_timestamp_ns is None:
+            entry_timestamp_ns = time.perf_counter_ns()
+
         self._price_updates_processed += 1
 
         market_id = data.get("market")
         outcome_id = data.get("outcome_id")
         price = data.get("price")
+
+        # Parse server timestamp if available (for external latency calculation)
+        server_timestamp = None
+        if "timestamp" in data:
+            try:
+                # Polymarket sends ISO format timestamps
+                ts = data["timestamp"]
+                if isinstance(ts, str):
+                    server_timestamp = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                elif isinstance(ts, (int, float)):
+                    server_timestamp = datetime.fromtimestamp(ts / 1000, tz=timezone.utc)
+            except (ValueError, TypeError):
+                pass  # Ignore invalid timestamps
 
         if not all([market_id, outcome_id, price]):
             return None
@@ -141,7 +178,7 @@ class RealtimeArbitrageDetector:
 
         state = self._market_states[market_id]
         state.outcome_prices[outcome_id] = price_decimal
-        state.last_update = datetime.utcnow()
+        state.last_update = datetime.now(timezone.utc)
 
         # Check if we have prices for all outcomes
         if len(state.outcome_prices) < state.outcome_count:
@@ -155,7 +192,7 @@ class RealtimeArbitrageDetector:
             # Check cooldown
             last_signal = self._last_signal_time.get(market_id)
             if last_signal:
-                elapsed = (datetime.utcnow() - last_signal).total_seconds()
+                elapsed = (datetime.now(timezone.utc) - last_signal).total_seconds()
                 if elapsed < self.cooldown_seconds:
                     logger.debug(
                         "arbitrage_cooldown_active",
@@ -165,8 +202,37 @@ class RealtimeArbitrageDetector:
                     )
                     return None
 
-            self._last_signal_time[market_id] = datetime.utcnow()
+            # Start E2E latency trace
+            e2e_tracker = get_e2e_latency_tracker()
+            trace_id = e2e_tracker.start_trace(
+                path="arbitrage",
+                metadata={
+                    "market_id": market_id,
+                    "deviation": str(opportunity.deviation),
+                    "direction": opportunity.direction.value,
+                },
+            )
+
+            # Record initial checkpoints
+            e2e_tracker.checkpoint(
+                trace_id, "websocket_received", timestamp_ns=entry_timestamp_ns
+            )
+            e2e_tracker.checkpoint(trace_id, "arbitrage_detected")
+
+            # Attach latency tracking to opportunity
+            opportunity.trace_id = trace_id
+            opportunity.entry_timestamp_ns = entry_timestamp_ns
+            opportunity.server_timestamp = server_timestamp
+
+            self._last_signal_time[market_id] = datetime.now(timezone.utc)
             self._opportunities_detected += 1
+
+            # Calculate external latency if server timestamp available
+            external_latency_ms = None
+            if server_timestamp:
+                external_latency_ms = (
+                    datetime.now(timezone.utc) - server_timestamp
+                ).total_seconds() * 1000
 
             logger.info(
                 "realtime_arbitrage_detected",
@@ -175,16 +241,20 @@ class RealtimeArbitrageDetector:
                 direction=opportunity.direction.value,
                 total_price=str(opportunity.total_price),
                 outcomes=len(opportunity.outcomes),
+                trace_id=trace_id,
+                external_latency_ms=round(external_latency_ms, 2) if external_latency_ms else None,
             )
 
             # Call callback if set
             if self.on_opportunity:
                 try:
+                    e2e_tracker.checkpoint(trace_id, "callback_invoked")
                     await self.on_opportunity(opportunity)
                 except Exception as e:
                     logger.error(
                         "arbitrage_callback_failed",
                         market_id=market_id,
+                        trace_id=trace_id,
                         error=str(e),
                     )
 
@@ -224,7 +294,7 @@ class RealtimeArbitrageDetector:
             deviation=deviation,
             direction=direction,
             outcomes=dict(state.outcome_prices),
-            detected_at=datetime.utcnow(),
+            detected_at=datetime.now(timezone.utc),
             urgency="HIGH",
         )
 
@@ -296,20 +366,28 @@ class RealtimeArbitrageDetector:
         # Higher deviation = stronger signal
         strength = min(1.0, 0.10 + float(opportunity.deviation) * 10.0)
 
+        metadata = {
+            "total_price": str(opportunity.total_price),
+            "deviation": str(opportunity.deviation),
+            "num_outcomes": str(len(opportunity.outcomes)),
+            "urgency": opportunity.urgency,
+            "detection_type": "realtime",
+            "detected_at": opportunity.detected_at.isoformat(),
+        }
+
+        # Include latency tracking info if available
+        if opportunity.trace_id:
+            metadata["trace_id"] = opportunity.trace_id
+        if opportunity.entry_timestamp_ns:
+            metadata["entry_timestamp_ns"] = str(opportunity.entry_timestamp_ns)
+
         return Signal(
             market_id=opportunity.market_id,
             outcome_id=best_outcome_id,
             direction=opportunity.direction,
             strength=strength,
             source="realtime_statistical_arbitrage",
-            metadata={
-                "total_price": str(opportunity.total_price),
-                "deviation": str(opportunity.deviation),
-                "num_outcomes": str(len(opportunity.outcomes)),
-                "urgency": opportunity.urgency,
-                "detection_type": "realtime",
-                "detected_at": opportunity.detected_at.isoformat(),
-            },
+            metadata=metadata,
         )
 
     def get_stats(self) -> dict:

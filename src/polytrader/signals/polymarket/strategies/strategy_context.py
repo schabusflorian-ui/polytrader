@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from polytrader.analytics.biases.exploitability_service import MarketExploitabilityMetrics
     from polytrader.analytics.context.models import MarketContext
     from polytrader.backtest.capacity_analyzer import CapacityAnalyzer
+    from polytrader.data.intelligence.models import MarketIntelligence
 
 
 @dataclass
@@ -243,6 +244,32 @@ class StrategyContext:
             capacity = context.capacity_analyzer.get_market_capacity(market_id)
             if capacity and capacity.max_position_usd < desired_size:
                 # Reduce position size to avoid market impact
+                pass
+    """
+
+    # Market Intelligence from Intelligence Service
+    market_intelligence: Optional["MarketIntelligence"] = None
+    """Market intelligence from the Intelligence Service.
+
+    Provides comprehensive market analysis including:
+    - quality_score: Overall market tradability (0-1)
+    - liquidity_score: Market liquidity quality (0-1)
+    - efficiency_score: Market efficiency (0-1)
+    - volatility: Price volatility measure
+    - spread: Current bid-ask spread
+    - price_trend: BULLISH, BEARISH, or NEUTRAL
+    - structural_features: Market structure characteristics
+
+    Persisted to PostgreSQL for durability and backtesting.
+    Falls back to database if not in cache.
+
+    Usage:
+        if context.market_intelligence:
+            if context.market_intelligence.quality_score > 0.7:
+                # High quality market - safe to trade
+                pass
+            if context.market_intelligence.price_trend == PriceTrend.BULLISH:
+                # Bullish trend detected
                 pass
     """
 

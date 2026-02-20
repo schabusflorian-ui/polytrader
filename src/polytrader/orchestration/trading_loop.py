@@ -37,6 +37,10 @@ from polytrader.signals.polymarket.realtime_arbitrage_detector import (
     ArbitrageOpportunity,
 )
 
+# Hot paths (latency-critical, isolated from scheduler)
+from polytrader.orchestration.hot_paths.arbitrage_handler import ArbitrageHandler
+from polytrader.core.latency_tracker import get_e2e_latency_tracker
+
 # PHASE 1: Autonomous optimization system (monitoring only)
 from polytrader.orchestration.autonomous_system import (
     AutonomousSystem,
@@ -149,11 +153,23 @@ class TradingOrchestrator:
             )
             logger.info("orderbook_streaming_initialized")
 
-        # Initialize real-time arbitrage detector (if enabled)
+        # Initialize real-time arbitrage detector and handler (if enabled)
         # Monitors WebSocket price updates for statistical arbitrage opportunities
+        # Uses isolated ArbitrageHandler for optimal latency
         self.realtime_arbitrage_detector = None
+        self.arbitrage_handler: Optional[ArbitrageHandler] = None
         self._realtime_ingestion = None
         if getattr(self.settings, 'realtime_arbitrage_enabled', True):
+            # Create handler first (detector will be set after)
+            self.arbitrage_handler = ArbitrageHandler(
+                database=self.database,
+                execution_service=self.execution_service,
+                event_bus=self.event_bus,
+                realtime_arbitrage_detector=None,  # Set after detector creation
+                account_service=self.account_service,
+            )
+
+            # Create detector with handler's callback
             self.realtime_arbitrage_detector = RealtimeArbitrageDetector(
                 database=self.database,
                 min_deviation=getattr(
@@ -162,9 +178,13 @@ class TradingOrchestrator:
                 cooldown_seconds=getattr(
                     self.settings, 'realtime_arbitrage_cooldown_seconds', 5.0
                 ),
-                on_opportunity=self._handle_arbitrage_opportunity,
+                on_opportunity=self.arbitrage_handler.handle_arbitrage_opportunity,
             )
-            logger.info("realtime_arbitrage_detector_initialized")
+
+            # Wire detector back to handler
+            self.arbitrage_handler.realtime_arbitrage_detector = self.realtime_arbitrage_detector
+
+            logger.info("realtime_arbitrage_handler_initialized")
         else:
             logger.info("realtime_arbitrage_detector_disabled")
         
@@ -933,312 +953,35 @@ class TradingOrchestrator:
         self,
         opportunity: ArbitrageOpportunity,
     ) -> None:
-        """Handle detected arbitrage opportunity for urgent execution.
+        """Handle detected arbitrage opportunity (delegates to ArbitrageHandler).
 
-        Called by RealtimeArbitrageDetector when price deviation detected.
-        Bypasses normal signal aggregation for immediate execution.
-
-        Args:
-            opportunity: Detected arbitrage opportunity.
+        DEPRECATED: Use self.arbitrage_handler.handle_arbitrage_opportunity() directly.
+        This wrapper is kept for backward compatibility.
         """
-        try:
-            # Idempotency check: prevent duplicate orders within 10-second window
-            # Key format: arb:{market_id}:{10-second-bucket}
-            from polytrader.core.idempotency import get_idempotency_manager
-
-            time_bucket = int(datetime.now(timezone.utc).timestamp() // 10)  # 10-second buckets
-            idempotency_key = f"arb:{opportunity.market_id}:{time_bucket}"
-
-            idempotency_manager = get_idempotency_manager()
-            if idempotency_manager:
-                existing = idempotency_manager.store.get(idempotency_key)
-                if existing:
-                    logger.debug(
-                        "arbitrage_opportunity_duplicate_skipped",
-                        market_id=opportunity.market_id,
-                        idempotency_key=idempotency_key,
-                    )
-                    return
-                # Mark as pending
-                idempotency_manager.store.set(
-                    key=idempotency_key,
-                    request_hash=f"{opportunity.deviation}:{opportunity.direction.value}",
-                    status="pending",
-                    ttl_seconds=30,  # Short TTL for arbitrage
-                )
-
-            logger.info(
-                "realtime_arbitrage_opportunity_received",
-                market_id=opportunity.market_id,
-                deviation=str(opportunity.deviation),
-                direction=opportunity.direction.value,
-                urgency=opportunity.urgency,
-            )
-
-            # Create signal from opportunity
-            signal = self.realtime_arbitrage_detector.create_signal_from_opportunity(
-                opportunity
-            )
-
-            # Get account equity for position sizing
-            try:
-                account = self.account_service.get_account("default")
-                account_equity = account.equity
-            except Exception as e:
-                logger.warning(
-                    "arbitrage_account_equity_failed",
-                    error=str(e),
-                    using_default=True,
-                )
-                account_equity = Decimal("10000")
-
-            # Calculate position size (conservative for arbitrage)
-            # Use 2% of equity per arbitrage trade max
-            max_position_value = account_equity * Decimal("0.02")
-
-            # Get market for order creation
-            with self.database.session() as session:
-                market_repo = MarketRepository(session)
-                db_market = market_repo.get(opportunity.market_id)
-
-                if not db_market:
-                    logger.warning(
-                        "arbitrage_market_not_found",
-                        market_id=opportunity.market_id,
-                    )
-                    return
-
-                from polytrader.core.models_polymarket import Market, MarketStatus, MarketType
-
-                market = Market(
-                    id=db_market.id,
-                    question=db_market.question,
-                    slug=db_market.slug,
-                    status=MarketStatus(db_market.status) if db_market.status else MarketStatus.OPEN,
-                    market_type=MarketType(db_market.market_type) if db_market.market_type else MarketType.BINARY,
-                    liquidity=db_market.liquidity,
-                    volume_24h=db_market.volume_24h,
-                    end_date=db_market.end_date,
-                )
-
-            # Create urgent order
-            from polytrader.core.models import Order
-            from polytrader.core.types import OrderSide, OrderType
-
-            # Determine side based on direction
-            side = OrderSide.BUY if signal.direction.value == "LONG" else OrderSide.SELL
-
-            # Calculate quantity based on price and max position value
-            best_outcome_id = signal.outcome_id
-            best_price = opportunity.outcomes.get(best_outcome_id, Decimal("0.5"))
-            if best_price > 0:
-                quantity = min(
-                    max_position_value / best_price,
-                    Decimal("100"),  # Max 100 contracts per arb trade
-                )
-            else:
-                quantity = Decimal("10")
-
-            order = Order(
-                market_id=opportunity.market_id,
-                outcome_id=best_outcome_id,
-                side=side,
-                order_type=OrderType.MARKET,  # Market order for speed
-                quantity=quantity,
-                signal_source="realtime_statistical_arbitrage",
-                metadata={
-                    "urgency": "HIGH",
-                    "deviation": str(opportunity.deviation),
-                    "total_price": str(opportunity.total_price),
-                    "detection_type": "realtime",
-                },
-            )
-
-            # Fetch orderbook for better fill simulation
-            orderbook = None
-            try:
-                with self.database.session() as session:
-                    orderbook_repo = OrderbookSnapshotRepository(session)
-                    orderbook = orderbook_repo.get_latest(
-                        market_id=opportunity.market_id,
-                        outcome_id=best_outcome_id,
-                    )
-                    if orderbook:
-                        session.refresh(orderbook)
-                        session.expunge(orderbook)
-            except Exception as e:
-                logger.warning(
-                    "orderbook_fetch_failed_for_arbitrage",
-                    market_id=opportunity.market_id,
-                    error=str(e),
-                )
-
-            # Execute immediately
-            logger.info(
-                "executing_urgent_arbitrage_order",
-                market_id=opportunity.market_id,
-                side=side.value,
-                quantity=str(quantity),
-                deviation=str(opportunity.deviation),
-                has_orderbook=orderbook is not None,
-            )
-
-            result = await self.execution_service.execute_order_async(
-                order=order,
-                market=market,
-                orderbook=orderbook,
-            )
-
-            if result and result.success:
-                logger.info(
-                    "arbitrage_order_executed",
-                    market_id=opportunity.market_id,
-                    order_id=result.order_id if hasattr(result, 'order_id') else None,
-                    fill_price=str(result.fill_price) if hasattr(result, 'fill_price') else None,
-                )
-
-                # Publish event
-                await self.event_bus.publish(
-                    EventType.ORDER_FILLED,
-                    {
-                        "market_id": opportunity.market_id,
-                        "source": "realtime_arbitrage",
-                        "deviation": str(opportunity.deviation),
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
-                    },
-                    source="orchestrator",
-                )
-            else:
-                logger.warning(
-                    "arbitrage_order_failed",
-                    market_id=opportunity.market_id,
-                    error=str(result.error) if result and hasattr(result, 'error') else "unknown",
-                )
-
-        except Exception as e:
-            logger.error(
-                "arbitrage_opportunity_handling_failed",
-                market_id=opportunity.market_id,
-                error=str(e),
-                exc_info=True,
-            )
+        if self.arbitrage_handler:
+            await self.arbitrage_handler.handle_arbitrage_opportunity(opportunity)
+        else:
+            logger.warning("arbitrage_handler_not_initialized")
 
     async def _execute_concurrent_orders(
         self,
         orders: list[tuple[Any, Any, Optional[Any]]],
     ) -> list[Any]:
-        """Execute multiple orders concurrently for multi-leg arbitrage.
+        """Execute concurrent orders (delegates to ArbitrageHandler).
 
-        This method executes orders in parallel using asyncio.gather,
-        significantly reducing total execution time for multi-leg trades.
-
-        Args:
-            orders: List of (order, market, orderbook) tuples to execute.
-
-        Returns:
-            List of executed orders (or exceptions for failed orders).
+        DEPRECATED: Use self.arbitrage_handler.execute_concurrent_orders() directly.
         """
-        if not orders:
-            return []
-
-        tasks = [
-            self.execution_service.execute_order_async(
-                order=order,
-                market=market,
-                orderbook=orderbook,
-            )
-            for order, market, orderbook in orders
-        ]
-
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        executed = []
-        for i, result in enumerate(results):
-            if isinstance(result, Exception):
-                order, market, _ = orders[i]
-                logger.error(
-                    "concurrent_order_execution_failed",
-                    market_id=market.id if market else None,
-                    order_id=order.id if hasattr(order, 'id') else None,
-                    error=str(result),
-                )
-            else:
-                executed.append(result)
-
-        logger.info(
-            "concurrent_orders_executed",
-            total=len(orders),
-            successful=len(executed),
-            failed=len(orders) - len(executed),
-        )
-
-        return executed
+        if self.arbitrage_handler:
+            return await self.arbitrage_handler.execute_concurrent_orders(orders)
+        return []
 
     async def _start_realtime_arbitrage_ingestion(self) -> None:
-        """Start real-time ingestion for arbitrage-candidate markets.
+        """Start real-time arbitrage ingestion (delegates to ArbitrageHandler).
 
-        Subscribes to WebSocket price updates for markets with
-        historical price deviations, enabling real-time arbitrage detection.
+        DEPRECATED: Use self.arbitrage_handler.start_realtime_arbitrage_ingestion() directly.
         """
-        logger.info("realtime_arbitrage_ingestion_starting")
-        try:
-            from polytrader.data.ingestion import RealtimeIngestionService
-            from polytrader.signals.polymarket.market_filter import MarketFilter
-
-            # Find markets with historical arbitrage opportunities
-            market_filter = MarketFilter(database=self.database)
-            arb_markets = market_filter.find_statistical_arbitrage_markets(
-                min_deviation=Decimal("0.003"),
-                limit=30,  # Focus on top 30 arbitrage candidates
-            )
-
-            logger.info(
-                "arbitrage_markets_found_for_subscription",
-                count=len(arb_markets) if arb_markets else 0,
-            )
-
-            if not arb_markets:
-                logger.info("no_arbitrage_markets_found_for_subscription")
-                return
-
-            # Build subscription list: (market_id, clob_token_id)
-            market_outcomes = []
-            with self.database.session() as session:
-                from polytrader.data.storage.repositories import OutcomeRepository
-                outcome_repo = OutcomeRepository(session)
-
-                for market, deviation in arb_markets:
-                    outcomes = outcome_repo.get_by_market(market.id)
-                    for outcome in outcomes:
-                        if outcome.clob_token_id:
-                            market_outcomes.append(
-                                (market.id, str(outcome.clob_token_id))
-                            )
-
-            if not market_outcomes:
-                logger.warning("no_valid_outcomes_for_arbitrage_subscription")
-                return
-
-            # Start real-time ingestion with arbitrage callback
-            self._realtime_ingestion = RealtimeIngestionService(self.database)
-            await self._realtime_ingestion.start(
-                market_outcomes=market_outcomes,
-                on_price_update=self.realtime_arbitrage_detector.on_price_update,
-            )
-
-            logger.info(
-                "realtime_arbitrage_ingestion_started",
-                markets=len(arb_markets),
-                subscriptions=len(market_outcomes),
-                deviations=[f"{float(d):.4f}" for _, d in arb_markets[:5]],
-            )
-
-        except Exception as e:
-            logger.error(
-                "realtime_arbitrage_ingestion_start_failed",
-                error=str(e),
-                exc_info=True,
-            )
+        if self.arbitrage_handler:
+            await self.arbitrage_handler.start_realtime_arbitrage_ingestion()
 
     async def run(self) -> None:
         """Run the main trading loop."""
@@ -1269,9 +1012,9 @@ class TradingOrchestrator:
 
             # Start real-time arbitrage ingestion (if enabled)
             # Subscribes to WebSocket price updates for arbitrage-candidate markets
-            if self.realtime_arbitrage_detector:
+            if self.arbitrage_handler:
                 try:
-                    await self._start_realtime_arbitrage_ingestion()
+                    await self.arbitrage_handler.start_realtime_arbitrage_ingestion()
                 except Exception as e:
                     logger.error(
                         "realtime_arbitrage_ingestion_start_failed",

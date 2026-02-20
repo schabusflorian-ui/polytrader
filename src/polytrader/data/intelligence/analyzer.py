@@ -112,6 +112,11 @@ class IntelligenceAnalyzer:
                         if self.cache:
                             self.cache.set_opportunities(market_id, opportunities)
 
+                        # Persist to database for durability and backtesting
+                        await self._persist_to_database(
+                            intelligence, quality_score, opportunities
+                        )
+
                         stats["opportunities_detected"] += len(opportunities)
 
                         # Publish intelligence updated event
@@ -621,6 +626,57 @@ class IntelligenceAnalyzer:
                 exc_info=True,
             )
             return None
+
+    async def _persist_to_database(
+        self,
+        intelligence: MarketIntelligence,
+        quality_score: MarketQualityScore,
+        opportunities: list[TradingOpportunity],
+    ) -> None:
+        """Persist intelligence data to PostgreSQL for durability.
+
+        This enables:
+        - Data survival across service restarts
+        - Historical intelligence for backtesting
+        - DB fallback when cache misses
+
+        Args:
+            intelligence: Market intelligence to persist.
+            quality_score: Quality score to persist.
+            opportunities: Trading opportunities to persist.
+        """
+        try:
+            from polytrader.data.storage.repositories import (
+                IntelligenceRepository,
+                TradingOpportunityRepository,
+            )
+
+            with self.database.session() as session:
+                # Persist intelligence (upsert by market_id)
+                intel_repo = IntelligenceRepository(session)
+                intel_repo.upsert_intelligence(intelligence)
+
+                # Persist opportunities (upsert by opportunity_id)
+                opp_repo = TradingOpportunityRepository(session)
+                for opp in opportunities:
+                    opp_repo.upsert(opp)
+
+                session.commit()
+
+                logger.debug(
+                    "intelligence_persisted_to_db",
+                    market_id=intelligence.market_id,
+                    quality_score=intelligence.quality_score,
+                    opportunities_count=len(opportunities),
+                )
+
+        except Exception as e:
+            # Log but don't fail - cache is primary, DB is backup
+            logger.warning(
+                "intelligence_db_persist_failed",
+                market_id=intelligence.market_id,
+                error=str(e),
+            )
 
     def get_stats(self) -> dict:
         """Get analyzer statistics.

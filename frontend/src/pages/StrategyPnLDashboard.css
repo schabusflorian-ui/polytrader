@@ -1,0 +1,362 @@
+.strategy-pnl-dashboard {
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+.strategy-pnl-dashboard .subtitle {
+  color: #888;
+  margin-bottom: 24px;
+}
+
+/* Dashboard Controls */
+.dashboard-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 24px;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.time-range-selector {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.time-range-selector label {
+  color: #888;
+  font-weight: 500;
+}
+
+.range-buttons {
+  display: flex;
+  gap: 4px;
+}
+
+.range-buttons button {
+  background: #2a2a2a;
+  border: 1px solid #444;
+  color: #888;
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.range-buttons button:hover {
+  background: #333;
+  color: #fff;
+}
+
+.range-buttons button.active {
+  background: #2196f3;
+  border-color: #2196f3;
+  color: #fff;
+}
+
+.toggle-control label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #888;
+  cursor: pointer;
+}
+
+.toggle-control input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+}
+
+/* Metrics Row */
+.pnl-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.metric-card {
+  background: var(--card-bg, #1e1e1e);
+  border-radius: 8px;
+  padding: 16px;
+  text-align: center;
+}
+
+.metric-card .metric-value {
+  font-size: 1.6rem;
+  font-weight: 700;
+  color: #fff;
+  margin-bottom: 4px;
+}
+
+.metric-card .metric-value.positive {
+  color: #4caf50;
+}
+
+.metric-card .metric-value.negative {
+  color: #f44336;
+}
+
+.metric-card .metric-value.warning {
+  color: #ff9800;
+}
+
+.metric-card .metric-label {
+  font-size: 0.8rem;
+  color: #888;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* Rolling Metrics Card */
+.rolling-metrics-card {
+  background: var(--card-bg, #1e1e1e);
+  border-radius: 8px;
+  padding: 20px;
+  margin-bottom: 24px;
+}
+
+.rolling-metrics-card h3 {
+  margin: 0 0 16px 0;
+  color: #fff;
+}
+
+.rolling-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 24px;
+}
+
+.rolling-period {
+  padding: 16px;
+  background: rgba(255, 255, 255, 0.02);
+  border-radius: 8px;
+}
+
+.rolling-period .period-label {
+  display: block;
+  font-weight: 600;
+  color: #fff;
+  margin-bottom: 12px;
+}
+
+.period-metrics {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.period-metrics span {
+  font-size: 0.95rem;
+  color: #888;
+}
+
+.period-metrics span.positive {
+  color: #4caf50;
+  font-weight: 500;
+}
+
+.period-metrics span.negative {
+  color: #f44336;
+  font-weight: 500;
+}
+
+/* Cards */
+.card {
+  background: var(--card-bg, #1e1e1e);
+  border-radius: 8px;
+  padding: 20px;
+  margin-bottom: 24px;
+}
+
+.card h3 {
+  margin: 0 0 8px 0;
+  color: #fff;
+}
+
+.card-subtitle {
+  color: #888;
+  font-size: 0.9rem;
+  margin-bottom: 16px;
+}
+
+/* Strategy Chips */
+.strategy-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.strategy-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  background: #2a2a2a;
+  border: 2px solid #444;
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.strategy-chip:hover {
+  background: #333;
+}
+
+.strategy-chip.active {
+  background: rgba(33, 150, 243, 0.1);
+}
+
+.strategy-chip .chip-name {
+  font-size: 0.85rem;
+  color: #fff;
+}
+
+.strategy-chip .chip-pnl {
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.strategy-chip .chip-pnl.positive {
+  color: #4caf50;
+}
+
+.strategy-chip .chip-pnl.negative {
+  color: #f44336;
+}
+
+/* P&L Table */
+.pnl-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.pnl-table th,
+.pnl-table td {
+  padding: 12px;
+  text-align: left;
+  border-bottom: 1px solid #333;
+}
+
+.pnl-table th {
+  color: #888;
+  font-weight: 500;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+}
+
+.pnl-table td {
+  color: #fff;
+}
+
+.pnl-table .positive {
+  color: #4caf50;
+}
+
+.pnl-table .negative {
+  color: #f44336;
+}
+
+.pnl-table .warning {
+  color: #ff9800;
+}
+
+.color-indicator {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+/* Tooltip */
+.pnl-tooltip {
+  background: rgba(30, 30, 30, 0.95);
+  border: 1px solid #444;
+  border-radius: 8px;
+  padding: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.pnl-tooltip .tooltip-date {
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: #fff;
+  border-bottom: 1px solid #444;
+  padding-bottom: 6px;
+}
+
+.pnl-tooltip p {
+  margin: 4px 0;
+  font-size: 0.9rem;
+}
+
+.pnl-tooltip .tooltip-label {
+  color: #888;
+}
+
+.pnl-tooltip .positive {
+  color: #4caf50;
+  font-weight: 500;
+}
+
+.pnl-tooltip .negative {
+  color: #f44336;
+  font-weight: 500;
+}
+
+/* Drawdown Stats */
+.drawdown-stats {
+  display: flex;
+  gap: 32px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #333;
+}
+
+.stat-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stat-item .stat-label {
+  font-size: 0.8rem;
+  color: #888;
+  text-transform: uppercase;
+}
+
+.stat-item .stat-value {
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: #fff;
+}
+
+.stat-item .stat-value.positive {
+  color: #4caf50;
+}
+
+.stat-item .stat-value.negative {
+  color: #f44336;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .dashboard-controls {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .pnl-metrics-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .drawdown-stats {
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+}

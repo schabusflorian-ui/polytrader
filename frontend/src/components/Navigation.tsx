@@ -51,11 +51,12 @@ const NAVIGATION_STRUCTURE: Record<string, NavSection> = {
   analytics: {
     label: 'Analytics',
     items: [
-      { 
-        path: '/performance', 
+      {
+        path: '/performance',
         label: 'Performance',
         submenu: [
           { path: '/analytics/bet-performance', label: 'Bet Results' },
+          { path: '/analytics/strategy-pnl', label: 'Strategy P&L' },
           { path: '/analytics/clv', label: 'CLV' },
           { path: '/analytics/calibration', label: 'Calibration' },
         ]
@@ -82,6 +83,7 @@ const NAVIGATION_STRUCTURE: Record<string, NavSection> = {
         path: '/analytics/advanced',
         label: 'Advanced',
         submenu: [
+          { path: '/analytics/signals', label: 'Signal Quality' },
           { path: '/analytics/kelly', label: 'Kelly Optimizer' },
           { path: '/analytics/regime', label: 'Regime Detection' },
           { path: '/analytics/signal-evaluation', label: 'Signal Eval' },
@@ -104,6 +106,7 @@ export default function Navigation() {
   const location = useLocation()
   const [alertCount, setAlertCount] = useState(0)
   const [showAlertPanel, setShowAlertPanel] = useState(false)
+  const [showPreferences, setShowPreferences] = useState(false)
   const [expandedSection, setExpandedSection] = useState<string | null>('analytics')
   const [expandedSubmenu, setExpandedSubmenu] = useState<string | null>(null)
 

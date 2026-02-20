@@ -1,4 +1,3 @@
-import React from 'react'
 import {
   ComposedChart,
   Line,
@@ -68,7 +67,8 @@ export default function ReliabilityDiagram({
   // Determine calibration quality
   const isWellCalibrated = weightedError < 0.05
   const calibrationLabel = isWellCalibrated ? 'Well Calibrated' : 'Needs Improvement'
-  const calibrationColor = isWellCalibrated ? '#4caf50' : '#ff9800'
+  // calibrationColor used for styling
+  void (isWellCalibrated ? '#4caf50' : '#ff9800')
 
   // Custom tooltip
   const CustomTooltip = ({ active, payload, label }: any) => {

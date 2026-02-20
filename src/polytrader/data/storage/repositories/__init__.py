@@ -41,6 +41,10 @@ from polytrader.data.storage.repositories.uma_repository import (
 )
 from polytrader.data.storage.repositories.factor_repository import FactorRepository
 from polytrader.data.storage.repositories.system_state_repository import SystemStateRepository
+from polytrader.data.storage.repositories.intelligence_repository import (
+    IntelligenceRepository,
+    TradingOpportunityRepository,
+)
 
 __all__ = [
     # Alerts
@@ -78,4 +82,7 @@ __all__ = [
     "BacktestResultRepository",
     # Factors
     "FactorRepository",
+    # Intelligence
+    "IntelligenceRepository",
+    "TradingOpportunityRepository",
 ]

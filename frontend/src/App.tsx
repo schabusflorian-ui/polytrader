@@ -1,5 +1,5 @@
-import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom'
-import { useState, useEffect } from 'react'
+import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { useEffect } from 'react'
 import Dashboard from './pages/Dashboard'
 import DashboardNew from './pages/DashboardNew'
 import CommandCenter from './pages/CommandCenter'
@@ -37,7 +37,23 @@ import StrategyControlPanel from './pages/StrategyControlPanel'
 import TradingCommandCenter from './pages/TradingCommandCenter'
 import SignalReview from './pages/SignalReview'
 import OpportunityScanner from './pages/OpportunityScanner'
+import StrategyPnLDashboard from './pages/StrategyPnLDashboard'
+import SignalQualityDashboard from './pages/SignalQualityDashboard'
+import StrategyBuilder from './pages/StrategyBuilder'
+import PerformanceAttribution from './pages/PerformanceAttribution'
+import PerformanceDeepDive from './pages/PerformanceDeepDive'
+import StrategyDeploy from './pages/StrategyDeploy'
+import RiskScenarios from './pages/RiskScenarios'
+import RiskAttribution from './pages/RiskAttribution'
+import BacktestDesigner from './pages/BacktestDesigner'
+import BacktestCompare from './pages/BacktestCompare'
+import MarketDeepDive from './pages/MarketDeepDive'
+import StrategyResearch from './pages/StrategyResearch'
+import StrategyTestingWorkbench from './pages/StrategyTestingWorkbench'
+import DataQueryBuilder from './pages/DataQueryBuilder'
+import CustomAnalytics from './pages/CustomAnalytics'
 import Navigation from './components/Navigation'
+import WorkspaceSwitcher from './components/workspace/WorkspaceSwitcher'
 import QuickJump from './components/navigation/QuickJump'
 import ErrorBoundary from './components/ErrorBoundary'
 import useKeyboardShortcuts from './hooks/useKeyboardShortcuts'
@@ -124,6 +140,8 @@ function App() {
               <Route path="/analytics/calibration" element={<CalibrationDashboard />} />
               <Route path="/analytics/bet-performance" element={<BetPerformanceTracker />} />
               <Route path="/analytics/portfolio-monitor" element={<PortfolioMonitor />} />
+              <Route path="/analytics/strategy-pnl" element={<StrategyPnLDashboard />} />
+              <Route path="/analytics/signals" element={<SignalQualityDashboard />} />
               <Route path="/uma" element={<UMAIntelligence />} />
               <Route path="/strategy-management" element={<StrategyPortfolio />} />
               <Route path="/strategy-management/control" element={<StrategyControlPanel />} />

@@ -1256,3 +1256,95 @@ class StrategyMarketAffinityModel(Base):
         Index("idx_affinity_sharpe", "sharpe_ratio"),
         Index("idx_affinity_decay", "edge_decay_rate"),
     )
+
+
+# ============================================================================
+# Market Intelligence Models (Migration 009)
+# ============================================================================
+
+
+class MarketIntelligenceModel(Base):
+    """SQLAlchemy model for market_intelligence table.
+
+    Stores computed market intelligence including quality scores,
+    trading characteristics, and analysis metadata.
+
+    Note: Table created by migration 009_add_intelligence_tables.sql
+    """
+
+    __tablename__ = "market_intelligence"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    market_id = Column(String(255), unique=True, nullable=False)
+
+    # Quality scores (0-1)
+    quality_score = Column(Float, nullable=False)
+    liquidity_score = Column(Float, nullable=False)
+    efficiency_score = Column(Float, nullable=False)
+
+    # Market characteristics
+    volatility = Column(Float, nullable=False)
+    spread = Column(Float, nullable=False)
+    volume_24h = Column(Float, nullable=False)
+    liquidity = Column(Float, nullable=False)
+    price_trend = Column(String(50), nullable=False)  # bullish, bearish, neutral
+
+    # Extended data
+    structural_features = Column(JSONB, nullable=True)
+    intel_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
+
+    # Timestamps
+    last_updated = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+
+    __table_args__ = (
+        Index("idx_market_intelligence_market_id", "market_id"),
+        Index("idx_market_intelligence_quality_score", "quality_score"),
+        Index("idx_market_intelligence_last_updated", "last_updated"),
+    )
+
+
+class TradingOpportunityModel(Base):
+    """SQLAlchemy model for trading_opportunities table.
+
+    Stores detected trading opportunities with confidence scores,
+    expected edge, and expiration tracking.
+
+    Note: Table created by migration 009_add_intelligence_tables.sql
+    """
+
+    __tablename__ = "trading_opportunities"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    opportunity_id = Column(String(255), unique=True, nullable=False)
+
+    # Opportunity details
+    type = Column(String(50), nullable=False)  # arbitrage, mispricing, momentum, etc.
+    market_id = Column(String(255), nullable=False)
+    outcome_id = Column(String(255), nullable=False)
+
+    # Signal strength
+    confidence = Column(Float, nullable=False)
+    expected_edge = Column(Float, nullable=False)
+    recommended_side = Column(String(10), nullable=False)  # buy, sell
+
+    # Pricing
+    current_price = Column(Float, nullable=True)
+    fair_value = Column(Float, nullable=True)
+
+    # Analysis
+    reasons = Column(JSONB, nullable=True)
+    opp_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
+
+    # Timing
+    detected_at = Column(DateTime(timezone=True), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+
+    __table_args__ = (
+        Index("idx_opportunities_market_id", "market_id"),
+        Index("idx_opportunities_type", "type"),
+        Index("idx_opportunities_confidence", "confidence"),
+        Index("idx_opportunities_detected_at", "detected_at"),
+    )

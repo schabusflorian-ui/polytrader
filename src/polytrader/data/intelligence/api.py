@@ -12,6 +12,7 @@ from polytrader.data.intelligence.models import (
     MarketIntelligence,
     MarketQualityScore,
     MarketQuery,
+    PriceTrend,
     TradingOpportunity,
 )
 from polytrader.data.storage import Database, MarketRepository, get_database
@@ -39,7 +40,7 @@ class IntelligenceAPI:
         logger.info("intelligence_api_initialized")
 
     def get_market_intelligence(self, market_id: str) -> Optional[MarketIntelligence]:
-        """Get market intelligence.
+        """Get market intelligence from cache or database.
 
         Args:
             market_id: Market ID.
@@ -47,13 +48,37 @@ class IntelligenceAPI:
         Returns:
             MarketIntelligence or None if not available.
         """
-        # Try cache first
+        # Try cache first (fast path)
         intelligence = self.cache.get_intelligence(market_id)
         if intelligence:
             return intelligence
 
-        # If not in cache, return None (would need to trigger analysis)
-        logger.debug("intelligence_not_cached", market_id=market_id)
+        # Fallback to database (slower but persistent)
+        try:
+            from polytrader.data.storage.repositories import IntelligenceRepository
+
+            with self.database.session() as session:
+                repo = IntelligenceRepository(session)
+                model = repo.get_latest(market_id, max_age_hours=2.0)
+                if model:
+                    # Convert model to domain object
+                    intelligence = self._model_to_intelligence(model)
+                    # Warm the cache for next request
+                    self.cache.set_intelligence(market_id, intelligence)
+                    logger.debug(
+                        "intelligence_loaded_from_db",
+                        market_id=market_id,
+                        quality_score=intelligence.quality_score,
+                    )
+                    return intelligence
+        except Exception as e:
+            logger.warning(
+                "intelligence_db_fetch_failed",
+                market_id=market_id,
+                error=str(e),
+            )
+
+        logger.debug("intelligence_not_available", market_id=market_id)
         return None
 
     def get_market_quality_score(self, market_id: str) -> Optional[MarketQualityScore]:
@@ -442,6 +467,35 @@ class IntelligenceAPI:
             "high_quality_markets": high_quality_count,
             "cache_stats": stats,
         }
+
+    def _model_to_intelligence(self, model) -> MarketIntelligence:
+        """Convert SQLAlchemy model to domain object.
+
+        Args:
+            model: MarketIntelligenceModel from database.
+
+        Returns:
+            MarketIntelligence domain object.
+        """
+        # Handle price_trend conversion
+        try:
+            price_trend = PriceTrend(model.price_trend)
+        except (ValueError, KeyError):
+            price_trend = PriceTrend.NEUTRAL
+
+        return MarketIntelligence(
+            market_id=model.market_id,
+            quality_score=model.quality_score,
+            liquidity_score=model.liquidity_score,
+            efficiency_score=model.efficiency_score,
+            volatility=model.volatility,
+            spread=model.spread,
+            volume_24h=model.volume_24h,
+            liquidity=model.liquidity,
+            price_trend=price_trend,
+            last_updated=model.last_updated,
+            structural_features=model.structural_features or {},
+        )
 
 
 # Global API instance
