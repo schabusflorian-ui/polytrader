@@ -337,7 +337,7 @@ class ExecutionValidator:
         database: Optional[Database] = None,
         min_net_edge_pct: float = 1.5,  # Lowered from 3.0 for paper trading
         max_spread_pct: float = 10.0,
-        max_orderbook_age_seconds: float = 30.0,
+        max_orderbook_age_seconds: float = 90.0,  # Increased from 30s to 90s (orderbook collected every 60s)
         fee_rate: float = 0.025,
         min_execution_price: float = 0.03,
         max_execution_price: float = 0.97,
