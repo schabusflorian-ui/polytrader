@@ -985,12 +985,17 @@ class TradePlanner:
         try:
             if current_positions:
                 # Build returns dict from position data (simplified - uses recent PnL as proxy)
+                # Note: PositionModel has entry_price, current_price, quantity - we calculate PnL
                 market_returns = {}
                 for market_id, pos in current_positions.items():
-                    if pos.unrealized_pnl is not None and pos.cost_basis:
-                        # Use unrealized return as proxy for recent market return
-                        ret = float(pos.unrealized_pnl / pos.cost_basis) if float(pos.cost_basis) > 0 else 0.0
-                        market_returns[market_id] = [ret]
+                    # Calculate cost_basis and unrealized_pnl from position attributes
+                    if pos.entry_price is not None and pos.current_price is not None and pos.quantity:
+                        cost_basis = float(pos.quantity) * float(pos.entry_price)
+                        unrealized_pnl = (float(pos.current_price) - float(pos.entry_price)) * float(pos.quantity)
+                        if cost_basis > 0:
+                            # Use unrealized return as proxy for recent market return
+                            ret = unrealized_pnl / cost_basis
+                            market_returns[market_id] = [ret]
 
                 if market_returns:
                     self.regime_service.update_from_returns(market_returns)
