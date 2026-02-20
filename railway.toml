@@ -47,16 +47,19 @@ restartPolicyMaxRetries = 3
 
 [[services]]
 name = "redis"
-# Use nixpacks with redis package
-# REDIS_PASSWORD env var must be set in Railway dashboard
+# Use official Redis Alpine image - lightweight and production-ready
+# Railway will pull this image directly (no Dockerfile needed)
 
 [services.build]
+# Use nixpacks to pull official image
 nixpacksConfigPath = "redis.nixpacks.toml"
 
 [services.deploy]
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
+# Redis command with memory limit and LRU eviction
+startCommand = "redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes --protected-mode no --bind 0.0.0.0"
 healthcheckPath = ""
 
 [services.resources]
