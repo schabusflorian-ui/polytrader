@@ -861,7 +861,12 @@ class UnifiedSignalModel(Base):
     recommended_position_size = Column(Numeric(6, 4), nullable=True)
     expires_at = Column(DateTime(timezone=True), nullable=True)
     signal_record_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
-    
+
+    # Audit trail columns (for easy querying of signal composition)
+    num_contributing_sources = Column(Integer, nullable=True, default=1)
+    is_single_trusted_source = Column(Boolean, nullable=True, default=False)
+    primary_source = Column(String(255), nullable=True)
+
     # Relationships (via back_populates)
     outcomes = relationship("SignalOutcomeModel", back_populates="signal", cascade="all, delete-orphan")
     
@@ -877,6 +882,9 @@ class UnifiedSignalModel(Base):
         Index("idx_unified_signals_quality", "signal_quality", "confidence"),
         Index("idx_unified_signals_expires", "expires_at"),
         Index("idx_unified_signals_direction", "direction", "created_at"),
+        Index("idx_unified_signals_source_count", "num_contributing_sources"),
+        Index("idx_unified_signals_single_trusted", "is_single_trusted_source", postgresql_where=text("is_single_trusted_source = TRUE")),
+        Index("idx_unified_signals_primary_source", "primary_source"),
     )
 
 

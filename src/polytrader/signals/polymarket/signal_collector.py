@@ -93,14 +93,13 @@ class SignalCollector:
         signals = {}
         
         # Collect in parallel with individual timeouts
+        # Note: insider_risk removed from fusion - conflicts with fresh_wallet_activity
+        # (insider_risk = avoid, fresh_wallet = follow). Strategies can still access
+        # insider_risk data via IntelligenceAnalyzer directly.
         tasks = [
             self._with_timeout(
                 self._collect_whale_signals(market_id, outcome_id),
                 "whale_net_flow"
-            ),
-            self._with_timeout(
-                self._collect_insider_signals(market_id, outcome_id),
-                "insider_risk"
             ),
             self._with_timeout(
                 self._collect_orderbook_signals(market_id, outcome_id),
@@ -123,13 +122,12 @@ class SignalCollector:
                 "fresh_wallet_activity"
             ),
         ]
-        
+
         results = await asyncio.gather(*tasks, return_exceptions=True)
-        
+
         # Process results
         source_ids = [
             "whale_net_flow",
-            "insider_risk",
             "orderbook_imbalance",
             "market_intelligence",
             "strategy_signals",
@@ -249,7 +247,11 @@ class SignalCollector:
                     "smart_money": smart_money,
                     "sentiment_divergence": sentiment_divergence,
                 },
-                "age_seconds": 0.0,  # Fresh calculation
+                # age_seconds: 0.0 means freshly calculated factors.
+                # Note: The underlying whale data may be up to 7 days old (factor_calculator.py),
+                # but factors are computed fresh. If age_seconds > 0 is provided in the future,
+                # the fusion engine will apply time decay (5% per day).
+                "age_seconds": 0.0,
                 "timestamp": datetime.utcnow(),
             }
             

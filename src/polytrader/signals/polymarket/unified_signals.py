@@ -151,13 +151,18 @@ class UnifiedSignal:
     
     def get_agreement_score(self) -> float:
         """Calculate how well the contributing signals agree.
-        
+
         Returns:
             Agreement score [0.0, 1.0], where 1.0 means all sources agree.
+            Returns 0.0 for single-source signals (no agreement to measure).
         """
         if not self.contributing_signals:
             return 0.0
-        
+
+        # Single source has no agreement to measure
+        if len(self.contributing_signals) == 1:
+            return 0.0
+
         # Count signals pointing in the same direction as the final signal
         same_direction = 0
         opposite_direction = 0

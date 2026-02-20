@@ -8,6 +8,7 @@ conflict resolution, and human-readable explanations.
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
@@ -29,7 +30,9 @@ logger = get_logger(__name__)
 
 # Trusted single sources that can generate signals without requiring consensus
 # These are market microstructure signals that have strong directional value on their own
-TRUSTED_SINGLE_SOURCES = {"whale_net_flow", "insider_risk", "orderbook_imbalance"}
+# Note: insider_risk removed - it conflicts with fresh_wallet_activity (follow vs avoid)
+# Strategies can still access insider_risk data via IntelligenceAnalyzer directly
+TRUSTED_SINGLE_SOURCES = {"whale_net_flow", "orderbook_imbalance"}
 
 
 class SignalFusionEngine:
@@ -253,35 +256,50 @@ class SignalFusionEngine:
         weights: Dict[str, float],
     ) -> Dict[str, Any]:
         """Fuse multiple signals with weighted average.
-        
+
         Args:
             signals: Dictionary of source_id → signal data.
             weights: Dictionary of source_id → weight.
-            
+
         Returns:
             Fused signal data.
         """
+        # Time decay configuration: 5% decay per day
+        # At 1 day: decay = 0.95, at 7 days: decay = 0.70, at 14 days: decay = 0.49
+        DECAY_RATE_PER_DAY = 0.05
+
         # Extract scores and weights
         total_weight = 0.0
         weighted_score = 0.0
         weighted_confidence = 0.0
         contributing_signals = {}
         weights_used = {}
-        
+
         for source_id, signal_data in signals.items():
             weight = weights.get(source_id, 0.0)
             if weight <= 0:
                 continue
-            
+
             score = signal_data.get("score", 0.0)
             confidence = signal_data.get("confidence", 0.5)
-            
-            total_weight += weight
-            weighted_score += score * weight
-            weighted_confidence += confidence * weight
-            
+
+            # Apply time decay based on signal age
+            age_seconds = signal_data.get("age_seconds", 0.0)
+            if age_seconds > 0:
+                age_days = age_seconds / 86400.0
+                decay_factor = math.exp(-DECAY_RATE_PER_DAY * age_days)
+            else:
+                decay_factor = 1.0
+
+            # Apply decay to effective weight
+            effective_weight = weight * decay_factor
+
+            total_weight += effective_weight
+            weighted_score += score * effective_weight
+            weighted_confidence += confidence * effective_weight
+
             contributing_signals[source_id] = score
-            weights_used[source_id] = weight
+            weights_used[source_id] = weight  # Store original weight for audit
         
         if total_weight == 0:
             # No valid signals
@@ -345,17 +363,22 @@ class SignalFusionEngine:
         direction: str,
     ) -> float:
         """Calculate how well signals agree on direction.
-        
+
         Args:
             signals: Dictionary of signals.
             direction: Final direction.
-            
+
         Returns:
             Agreement score [0.0, 1.0].
         """
         if not signals:
             return 0.0
-        
+
+        # Single source has no agreement to measure - return 0.0
+        # This triggers the existing confidence penalty (0.8x) in generate_unified_signal
+        if len(signals) == 1:
+            return 0.0
+
         agreeing = 0
         total = 0
         
@@ -502,7 +525,23 @@ class SignalFusionEngine:
         """
         try:
             from polytrader.data.storage.models import UnifiedSignalModel
-            
+
+            # Calculate audit trail fields
+            num_sources = len(signal.contributing_signals) if signal.contributing_signals else 0
+            primary_source = None
+            is_single_trusted = False
+
+            if signal.contributing_signals:
+                # Find the source with the highest contribution score
+                primary_source = max(
+                    signal.contributing_signals,
+                    key=lambda k: abs(signal.contributing_signals.get(k, 0))
+                )
+                # Check if this is a single trusted source signal
+                if num_sources == 1:
+                    single_source = list(signal.contributing_signals.keys())[0]
+                    is_single_trusted = single_source in TRUSTED_SINGLE_SOURCES
+
             async with self.database.async_session() as session:
                 model = UnifiedSignalModel(
                     signal_id=signal.signal_id,
@@ -525,6 +564,10 @@ class SignalFusionEngine:
                     signal_quality=signal.signal_quality,
                     recommended_position_size=signal.recommended_position_size,
                     expires_at=signal.expires_at,
+                    # Audit trail columns
+                    num_contributing_sources=num_sources,
+                    is_single_trusted_source=is_single_trusted,
+                    primary_source=primary_source,
                 )
                 
                 session.add(model)

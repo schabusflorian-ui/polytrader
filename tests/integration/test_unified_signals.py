@@ -292,6 +292,87 @@ class TestSignalFusionEngine:
         assert signal is not None
         assert signal.is_stale
 
+    async def test_single_source_agreement_score_is_zero(self):
+        """Test that single-source signals get agreement_score = 0.0.
+
+        Regression test: Single sources should NOT get agreement_score = 1.0
+        (agreeing with themselves). This ensures the confidence penalty is applied.
+        """
+        registry = SignalRegistry()
+
+        collector = MagicMock(spec=SignalCollector)
+        # Single trusted source
+        collector.collect_signals = AsyncMock(return_value={
+            "whale_net_flow": {
+                "score": 0.7,
+                "confidence": 0.8,
+                "age_seconds": 0.0,
+                "timestamp": datetime.utcnow(),
+            },
+        })
+
+        engine = SignalFusionEngine(
+            registry=registry,
+            collector=collector,
+            min_sources=2,
+        )
+
+        signal = await engine.generate_unified_signal(
+            market_id="test_market",
+            outcome_id="test_outcome",
+            timeout_ms=1000,
+        )
+
+        assert signal is not None
+        # Single source should have 0.0 agreement (not 1.0)
+        assert signal.get_agreement_score() == 0.0
+        # This should trigger the 0.8x confidence penalty
+        # Original confidence 0.8 * 0.8 = 0.64 (approximately)
+        assert signal.confidence < 0.8  # Less than original due to penalty
+
+    async def test_time_decay_applied_to_old_signals(self):
+        """Test that time decay is applied to signals with age_seconds > 0.
+
+        Signals that report age should have reduced influence via exponential decay.
+        At 5% decay per day: 7 days old = 0.70 decay factor.
+        """
+        registry = SignalRegistry()
+
+        collector = MagicMock(spec=SignalCollector)
+        # Two sources: one fresh, one 7 days old
+        collector.collect_signals = AsyncMock(return_value={
+            "whale_net_flow": {
+                "score": 0.8,  # Strong positive
+                "confidence": 0.8,
+                "age_seconds": 7 * 86400,  # 7 days old
+                "timestamp": datetime.utcnow() - timedelta(days=7),
+            },
+            "orderbook_imbalance": {
+                "score": 0.2,  # Weak positive
+                "confidence": 0.6,
+                "age_seconds": 0.0,  # Fresh
+                "timestamp": datetime.utcnow(),
+            },
+        })
+
+        engine = SignalFusionEngine(
+            registry=registry,
+            collector=collector,
+            min_sources=2,
+        )
+
+        signal = await engine.generate_unified_signal(
+            market_id="test_market",
+            outcome_id="test_outcome",
+            timeout_ms=1000,
+        )
+
+        assert signal is not None
+        # The old whale signal should be decayed, so final strength
+        # should be closer to the fresh orderbook signal than the whale signal
+        # If no decay, whale would dominate. With decay, orderbook has more influence.
+        assert signal.strength < 0.7  # Less than raw whale signal due to decay
+
 
 class TestSignalScorer:
     """Test signal scorer."""

@@ -96,6 +96,9 @@ class SignalRegistry:
             required_data=["trader_profiles"],
             ttl_seconds=1800,  # 30 minutes
             description="Insider trading risk assessment",
+            # DISABLED: Conflicts with fresh_wallet_activity (follow vs avoid insiders)
+            # Strategies can still access insider_risk via IntelligenceAnalyzer directly
+            enabled=False,
         ),
         "orderbook_imbalance": SignalSourceMetadata(
             source_id="orderbook_imbalance",
@@ -156,12 +159,12 @@ class SignalRegistry:
             source_id="fresh_wallet_activity",
             name="Fresh Wallet Activity",
             category="intelligence",
-            weight=0.10,  # FIXED - moderate weight for new insider detection
+            weight=0.19,  # FIXED - increased from 0.10 (absorbed insider_risk weight)
             latency_ms=100,
             reliability=0.70,  # PLACEHOLDER - needs validation
             required_data=["trader_profiles", "fresh_wallet_alerts"],
             ttl_seconds=1800,  # 30 minutes
-            description="Fresh wallet large trades indicating potential insider activity",
+            description="Fresh wallet large trades indicating potential insider activity (FOLLOW mode)",
         ),
         # NOTE: Sentiment excluded - user will implement separately
     }

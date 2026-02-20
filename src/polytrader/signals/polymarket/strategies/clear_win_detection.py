@@ -473,9 +473,10 @@ class ClearWinDetection(BaseStrategy):
         # Generate signal for the favored outcome
         # Signal strength based on margin (lower margin = stronger signal)
         # and edge percentage
-        margin_factor = 1.0 - (margin / self.max_margin)  # 0 to 1, higher is better
+        # Floor at 0.2 ensures passing trades get minimum 0.1 strength (0.2 * 0.5)
+        margin_factor = max(0.2, 1.0 - (margin / self.max_margin))
         edge_factor = min(1.0, abs(edge_calc.edge_percentage) / 20.0)  # Scale edge
-        signal_strength = max(0.0, margin_factor * 0.5 + edge_factor * 0.5)  # Clamp to [0, 1]
+        signal_strength = margin_factor * 0.5 + edge_factor * 0.5
         confidence = min(1.0, signal_strength)
         
         # Apply calibration-based confidence multiplier if in optimal window
