@@ -457,6 +457,11 @@ class LogSampler:
 
     def _should_log(self, event: str) -> bool:
         """Check if this event should be logged based on sampling."""
+        # Prevent unbounded growth of counters dict (memory optimization)
+        # Each unique event string creates an entry; over time this can accumulate
+        # 10K events × ~50 bytes ≈ 500KB - reset when exceeding threshold
+        if len(self._counters) > 10000:
+            self._counters.clear()
         count = self._counters.get(event, 0) + 1
         self._counters[event] = count
         return count % self.sample_rate == 1  # Log first, then every Nth

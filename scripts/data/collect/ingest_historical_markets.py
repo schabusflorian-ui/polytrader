@@ -87,37 +87,43 @@ def fetch_closed_markets_from_api(
 def parse_market_from_api(market_data: Dict[str, Any]) -> Optional[Market]:
     """
     Parse market data from API response into Market model.
-    
-    The API returns markets with integer IDs, but we need to use
-    a different ID format for our database (slug or condition_id).
-    
+
+    Uses the numeric ID from the API as the primary key, and stores
+    conditionId separately for OHLCV data matching.
+
     Args:
         market_data: Market dictionary from API
-        
+
     Returns:
         Market model instance or None if parsing fails
     """
     try:
-        # Extract basic fields
+        # Extract basic fields - use numeric ID as primary key
         api_id = market_data.get('id')
         slug = market_data.get('slug')
         question = market_data.get('question') or market_data.get('title', '')
-        
-        if not slug:
-            logger.warning("market_missing_slug", api_id=api_id)
+        condition_id = market_data.get('conditionId') or market_data.get('condition_id')
+
+        if not api_id:
+            logger.warning("market_missing_id", slug=slug)
             return None
-        
-        # Use slug as our primary ID (compatible with our schema)
-        # This allows matching with existing markets if they exist
-        market_id = slug
-        
+
+        # Use the numeric API ID as our primary key
+        # This is the correct format expected by the Gamma API for lookups
+        market_id = str(api_id)
+
+        # Validate that we're not accidentally using a conditionId
+        if market_id.startswith('0x'):
+            logger.warning("market_id_is_condition_id", market_id=market_id, slug=slug)
+            return None
+
         # Parse status
         closed = market_data.get('closed', False)
         if closed:
             status = MarketStatus.CLOSED
         else:
             status = MarketStatus.OPEN
-        
+
         # Parse timestamps
         def parse_timestamp(ts_str: Optional[str]) -> Optional[datetime]:
             if not ts_str:
@@ -127,11 +133,11 @@ def parse_market_from_api(market_data: Dict[str, Any]) -> Optional[Market]:
                 return parser.parse(ts_str)
             except:
                 return None
-        
+
         end_date = parse_timestamp(market_data.get('endDate'))
         closed_time = parse_timestamp(market_data.get('closedTime'))
-        
-        # Create market model
+
+        # Create market model with numeric ID and condition_id stored separately
         market = Market(
             id=market_id,
             slug=slug,
@@ -147,8 +153,9 @@ def parse_market_from_api(market_data: Dict[str, Any]) -> Optional[Market]:
             volume_total=Decimal(str(market_data.get('volume', 0))),
             volume_24h=Decimal(str(market_data.get('volume24hr', 0))),
             liquidity=Decimal(str(market_data.get('liquidity', 0))),
+            condition_id=condition_id,  # Store conditionId for OHLCV matching
         )
-        
+
         return market
     
     except Exception as e:
@@ -167,54 +174,62 @@ def parse_outcomes_from_api(
 ) -> List[Outcome]:
     """
     Parse outcomes from API market data.
-    
+
     Args:
         market_data: Market dictionary from API
-        market_id: Market ID (slug) in our database
-        
+        market_id: Numeric market ID in our database
+
     Returns:
         List of Outcome models
     """
     outcomes = []
-    
+
     try:
-        # Extract outcomes and prices
+        # Extract outcomes, prices, and token IDs
         outcomes_raw = market_data.get('outcomes')
         prices_raw = market_data.get('outcomePrices')
-        
+        clob_token_ids_raw = market_data.get('clobTokenIds')
+
         if not outcomes_raw or not prices_raw:
             logger.debug("market_missing_outcomes", market_id=market_id)
             return []
-        
+
         # Parse JSON if needed
         outcomes_list = json.loads(outcomes_raw) if isinstance(outcomes_raw, str) else outcomes_raw
         prices_list = json.loads(prices_raw) if isinstance(prices_raw, str) else prices_raw
-        
+        clob_token_ids = []
+        if clob_token_ids_raw:
+            clob_token_ids = json.loads(clob_token_ids_raw) if isinstance(clob_token_ids_raw, str) else clob_token_ids_raw
+
         if not isinstance(outcomes_list, list) or not isinstance(prices_list, list):
             return []
-        
+
         # Create outcome models
         for i, (outcome_name, price) in enumerate(zip(outcomes_list, prices_list)):
             if not outcome_name or not isinstance(outcome_name, str):
                 continue
-            
+
             # Parse price
             try:
                 price_val = float(price) if isinstance(price, str) else price
             except:
                 price_val = 0.0
-            
+
+            # Get clobTokenId if available (use as outcome ID for better matching)
+            clob_token_id = clob_token_ids[i] if i < len(clob_token_ids) else None
+            outcome_id = clob_token_id if clob_token_id else f"{market_id}-outcome-{i}"
+
             outcome = Outcome(
-                id=f"{market_id}-outcome-{i}",
+                id=outcome_id,
                 market_id=market_id,
                 name=outcome_name.strip(),
-                clob_token_id=None,  # Not available in this endpoint
+                clob_token_id=clob_token_id,
                 price=Decimal(str(price_val)),
                 resolved_price=None,  # Will be filled by backfill script
                 is_winning=None,  # Will be filled by backfill script
             )
             outcomes.append(outcome)
-        
+
         return outcomes
     
     except Exception as e:

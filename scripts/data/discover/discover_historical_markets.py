@@ -172,10 +172,12 @@ class HistoricalMarketDiscovery:
                                 if token_id:
                                     token_ids.append(token_id)
                     
+                    # Extract conditionId - this is different from market_id (numeric)
+                    gamma_condition_id = market_data.get("conditionId") or market_data.get("condition_id")
                     markets.append({
                         "source": "gamma",
-                        "market_id": market_id,
-                        "condition_id": market_id,  # Typically the same
+                        "market_id": str(market_id),  # Numeric ID from Gamma API
+                        "condition_id": gamma_condition_id,  # 0x... address for OHLCV matching
                         "token_ids": token_ids,
                         "market_data": market_data,
                     })
@@ -283,9 +285,13 @@ class HistoricalMarketDiscovery:
                         if token_id:
                             token_ids.append(token_id)
                     
+                    # Extract question/slug for later API lookup
+                    question = market_data.get("question") or market_data.get("title")
+                    # Note: CLOB API doesn't return numeric market ID
+                    # We'll need to look it up from Gamma API by slug during sync
                     markets.append({
                         "source": "clob",
-                        "market_id": condition_id,  # Use condition_id as market_id
+                        "market_id": None,  # Will be resolved during sync
                         "condition_id": condition_id,
                         "token_ids": token_ids,
                         "market_data": market_data,
@@ -507,24 +513,57 @@ class HistoricalMarketDiscovery:
                         synced += 1
                     else:
                         # For CLOB/trades sources, we need to fetch from Gamma API
-                        # to get complete market data
+                        # to get complete market data. market_id may be None or a conditionId.
                         try:
-                            market_data = self.gamma_client.get_market(market_id)
-                            if market_data:
-                                market = self.gamma_client.parse_market(market_data)
+                            # Try to get numeric ID - first check if market_id is already numeric
+                            numeric_id = market_id
+                            if not numeric_id or str(numeric_id).startswith("0x"):
+                                # Need to look up by slug or conditionId
+                                slug = market_data.get("slug") or market_data.get("question_slug")
+                                if slug:
+                                    api_data = self.gamma_client.get_market_by_slug(slug, use_cache=False)
+                                    if api_data:
+                                        numeric_id = str(api_data.get("id"))
+                                        if numeric_id.startswith("0x"):
+                                            numeric_id = None
+                                        market_data = api_data  # Use fresh API data
+
+                            if not numeric_id or str(numeric_id).startswith("0x"):
+                                # Could not resolve to numeric ID, skip
+                                logger.debug(
+                                    "market_no_numeric_id",
+                                    condition_id=condition_id[:20] if condition_id else None,
+                                    slug=market_data.get("slug"),
+                                )
+                                skipped += 1
+                                continue
+
+                            # Check if already exists with numeric ID
+                            existing = market_repo.get(numeric_id)
+                            if existing:
+                                skipped += 1
+                                continue
+
+                            # Fetch full market data from Gamma API
+                            full_market_data = self.gamma_client.get_market(numeric_id)
+                            if full_market_data:
+                                market = self.gamma_client.parse_market(full_market_data)
                                 market_repo.get_or_create(market)
-                                
+
                                 # Sync outcomes
-                                outcomes_data = self.gamma_client.get_market_outcomes(market_id)
+                                outcomes_data = self.gamma_client.get_market_outcomes(numeric_id)
                                 for outcome_data in outcomes_data:
-                                    outcome = self.gamma_client.parse_outcome(outcome_data, market_id)
+                                    outcome = self.gamma_client.parse_outcome(outcome_data, numeric_id)
                                     outcome_repo.get_or_create(outcome)
-                                
+
+                                # Update market_id for identifier mapping
+                                market_id = numeric_id
                                 synced += 1
                         except Exception as e:
                             logger.warning(
                                 "market_fetch_failed",
                                 market_id=market_id,
+                                condition_id=condition_id[:20] if condition_id else None,
                                 error=str(e),
                             )
                             skipped += 1

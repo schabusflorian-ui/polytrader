@@ -334,7 +334,33 @@ class CorrelationEstimator:
         
         self._regime = regime
         logger.info("regime_set", regime=regime)
-    
+
+    def prune_stale_return_history(self, active_bet_ids: set[str]) -> int:
+        """Remove return history for closed bets to prevent memory accumulation.
+
+        The _return_history dict accumulates entries for all bets ever processed.
+        While each entry is bounded (100 returns max), the number of keys grows
+        unbounded. This method removes entries for bets that are no longer active.
+
+        Args:
+            active_bet_ids: Set of currently active bet IDs to keep.
+
+        Returns:
+            Number of stale entries removed.
+        """
+        stale_keys = set(self._return_history.keys()) - active_bet_ids
+        for key in stale_keys:
+            del self._return_history[key]
+
+        if stale_keys:
+            logger.debug(
+                "correlation_history_pruned",
+                removed_count=len(stale_keys),
+                remaining_count=len(self._return_history),
+            )
+
+        return len(stale_keys)
+
     def _apply_regime_adjustments(self, corr_matrix: np.ndarray) -> np.ndarray:
         """Apply regime-dependent adjustments to correlation matrix.
         

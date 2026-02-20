@@ -34,6 +34,7 @@ from polytrader.data.storage import (
     MarketRepository,
     OutcomeRepository,
 )
+from polytrader.data.polymarket.gamma_client import GammaClient
 
 logger = get_logger(__name__)
 
@@ -50,9 +51,72 @@ class TradeCollectorDB:
         self.base_url = base_url
         self.client = httpx.Client(timeout=30)
         self.database = get_database()
-        
-        # Cache: conditionId -> market_id mapping
+        self.gamma_client = GammaClient()
+
+        # Cache: conditionId -> numeric market_id mapping
         self.condition_to_market_id: Dict[str, str] = {}
+        self._load_condition_id_cache()
+
+    def _load_condition_id_cache(self) -> None:
+        """Load existing conditionId -> market_id mappings from database."""
+        with self.database.session() as session:
+            from sqlalchemy import text
+            result = session.execute(
+                text("""
+                    SELECT id, condition_id FROM markets
+                    WHERE condition_id IS NOT NULL
+                    AND id NOT LIKE '0x%'
+                """)
+            )
+            for row in result.fetchall():
+                market_id, condition_id = row
+                self.condition_to_market_id[condition_id] = market_id
+
+        logger.info("condition_id_cache_loaded", count=len(self.condition_to_market_id))
+
+    def _lookup_market_by_condition_id(self, condition_id: str, slug: Optional[str] = None) -> Optional[str]:
+        """Look up numeric market ID for a conditionId.
+
+        First checks local cache, then database, then Gamma API.
+
+        Args:
+            condition_id: The conditionId (0x...) to look up.
+            slug: Optional slug for API lookup.
+
+        Returns:
+            Numeric market ID or None if not found.
+        """
+        # Check cache first
+        if condition_id in self.condition_to_market_id:
+            return self.condition_to_market_id[condition_id]
+
+        # Check database by condition_id field
+        with self.database.session() as session:
+            from sqlalchemy import text
+            result = session.execute(
+                text("SELECT id FROM markets WHERE condition_id = :cid AND id NOT LIKE '0x%' LIMIT 1"),
+                {"cid": condition_id}
+            )
+            row = result.fetchone()
+            if row:
+                market_id = row[0]
+                self.condition_to_market_id[condition_id] = market_id
+                return market_id
+
+        # Try Gamma API lookup by slug
+        if slug:
+            try:
+                market_data = self.gamma_client.get_market_by_slug(slug, use_cache=False)
+                if market_data:
+                    api_id = market_data.get("id")
+                    if api_id and not str(api_id).startswith("0x"):
+                        market_id = str(api_id)
+                        self.condition_to_market_id[condition_id] = market_id
+                        return market_id
+            except Exception as e:
+                logger.debug("gamma_api_lookup_failed", slug=slug, error=str(e))
+
+        return None
 
     def fetch_trades(self, limit: int = 1000, offset: int = 0) -> List[Dict]:
         """Fetch trades from Data API.
@@ -90,6 +154,9 @@ class TradeCollectorDB:
     def sync_markets_from_trades(self, trades: List[Dict]) -> int:
         """Sync markets from trade data to database.
 
+        Looks up numeric market IDs for trades. Only creates new markets
+        if we can resolve a proper numeric ID from the Gamma API.
+
         Args:
             trades: List of trade dictionaries.
 
@@ -104,7 +171,7 @@ class TradeCollectorDB:
                 markets_data[condition_id] = {
                     "condition_id": condition_id,
                     "title": trade.get("title", "Unknown"),
-                    "slug": trade.get("slug", f"market-{condition_id[:8]}"),
+                    "slug": trade.get("slug"),
                     "outcome": trade.get("outcome", ""),
                     "asset": trade.get("asset", ""),
                 }
@@ -112,63 +179,91 @@ class TradeCollectorDB:
         logger.info("syncing_markets", count=len(markets_data))
 
         synced = 0
+        skipped = 0
 
         with self.database.session() as session:
             market_repo = MarketRepository(session)
             outcome_repo = OutcomeRepository(session)
 
             for condition_id, data in markets_data.items():
-                # Use condition_id as our market_id
-                market_id = condition_id
+                slug = data["slug"]
 
-                # Check if market exists
-                existing = market_repo.get(market_id)
+                # Look up numeric market ID
+                market_id = self._lookup_market_by_condition_id(condition_id, slug)
 
-                if not existing:
-                    # Create new market
-                    market = Market(
-                        id=market_id,
-                        slug=data["slug"],
-                        question=data["title"],
-                        description=None,
-                        category=None,  # Could infer from title
-                        status=MarketStatus.OPEN,
-                        market_type=MarketType.BINARY,
-                        start_date=None,
-                        end_date=None,
-                        resolution_date=None,
-                        resolved_outcome_id=None,
-                        volume_total=Decimal("0"),
-                        volume_24h=Decimal("0"),
-                        liquidity=Decimal("0"),
-                    )
+                if market_id:
+                    # Found existing market with proper numeric ID
+                    self.condition_to_market_id[condition_id] = market_id
+                    continue
 
-                    market_repo.create(market)
-                    session.flush()  # Ensure market is in DB before creating outcome
+                # No existing market found - try to get numeric ID from Gamma API
+                if slug:
+                    try:
+                        market_data = self.gamma_client.get_market_by_slug(slug, use_cache=False)
+                        if market_data:
+                            api_id = market_data.get("id")
+                            if api_id and not str(api_id).startswith("0x"):
+                                market_id = str(api_id)
+                                api_condition_id = market_data.get("conditionId", condition_id)
 
-                    # Create outcome for this asset
-                    outcome = Outcome(
-                        id=f"{market_id}-{data['asset'][:8]}",
-                        market_id=market_id,
-                        name=data["outcome"],
-                        clob_token_id=data["asset"],
-                        price=Decimal("0"),
-                        resolved_price=None,
-                        is_winning=None,
-                    )
+                                # Check if market already exists by numeric ID
+                                existing = market_repo.get(market_id)
+                                if existing:
+                                    # Market exists, just cache the mapping
+                                    self.condition_to_market_id[condition_id] = market_id
+                                    continue
 
-                    outcome_repo.create(outcome)
-                    session.flush()  # Ensure outcome is created
+                                # Create new market with proper numeric ID
+                                market = Market(
+                                    id=market_id,
+                                    slug=slug,
+                                    question=market_data.get("question") or data["title"],
+                                    description=market_data.get("description"),
+                                    category=market_data.get("category"),
+                                    status=MarketStatus.OPEN,
+                                    market_type=MarketType.BINARY,
+                                    start_date=None,
+                                    end_date=None,
+                                    resolution_date=None,
+                                    resolved_outcome_id=None,
+                                    volume_total=Decimal(str(market_data.get("volume", 0) or 0)),
+                                    volume_24h=Decimal(str(market_data.get("volume24hr", 0) or 0)),
+                                    liquidity=Decimal(str(market_data.get("liquidity", 0) or 0)),
+                                    condition_id=api_condition_id,
+                                )
 
-                    synced += 1
-                    logger.info("market_synced", market_id=market_id, title=data["title"][:50])
+                                market_repo.create(market)
+                                session.flush()
 
-                # Cache the mapping
-                self.condition_to_market_id[condition_id] = market_id
-            
-            session.commit()  # Commit all markets and outcomes
+                                # Create outcome for this asset
+                                outcome = Outcome(
+                                    id=data["asset"] if data["asset"] else f"{market_id}-outcome-0",
+                                    market_id=market_id,
+                                    name=data["outcome"],
+                                    clob_token_id=data["asset"],
+                                    price=Decimal("0"),
+                                    resolved_price=None,
+                                    is_winning=None,
+                                )
 
-        logger.info("sync_complete", synced=synced, total=len(markets_data))
+                                outcome_repo.create(outcome)
+                                session.flush()
+
+                                self.condition_to_market_id[condition_id] = market_id
+                                synced += 1
+                                logger.info("market_synced", market_id=market_id, title=data["title"][:50])
+                                continue
+
+                    except Exception as e:
+                        logger.warning("market_lookup_failed", slug=slug, error=str(e))
+
+                # Could not resolve numeric ID - skip this market
+                skipped += 1
+                logger.debug("market_skipped_no_numeric_id", condition_id=condition_id[:20], slug=slug)
+
+            session.commit()
+
+        logger.info("sync_complete", synced=synced, skipped=skipped, total=len(markets_data))
         return synced
 
     def build_ohlcv_bars(

@@ -681,13 +681,13 @@ async def trading_diagnostic():
             row = conn.execute(text("""
                 SELECT
                     COUNT(*) as total_markets,
-                    COUNT(*) FILTER (WHERE active = true) as active_markets,
-                    COUNT(*) FILTER (WHERE closed = false AND active = true) as tradeable_markets
+                    COUNT(*) FILTER (WHERE status = 'open') as open_markets,
+                    COUNT(*) FILTER (WHERE status = 'open' AND end_date > NOW()) as tradeable_markets
                 FROM markets
             """)).fetchone()
             result["markets"] = {
                 "total": row[0],
-                "active": row[1],
+                "open": row[1],
                 "tradeable": row[2],
             }
 

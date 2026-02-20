@@ -1207,13 +1207,24 @@ class KellyBetSizingEngine(BetSizingEngine):
         # Remove from active bets
         if bet_id in self._active_bets:
             del self._active_bets[bet_id]
-        
+
+        # Prune stale return history to prevent memory accumulation
+        # Keep history for active bets only (closed bets no longer needed for correlation)
+        active_bet_ids = set(self._active_bets.keys())
+        stale_history_keys = set(self._return_history.keys()) - active_bet_ids
+        for key in stale_history_keys:
+            del self._return_history[key]
+
+        # Also prune the correlation estimator's history
+        self.correlation_estimator.prune_stale_return_history(active_bet_ids)
+
         logger.info(
             "bet_settled",
             bet_id=bet_id,
             closing_price=closing_price,
             was_profitable=was_profitable,
             final_return=final_return,
+            pruned_history_count=len(stale_history_keys),
         )
     
     def _get_correlation_matrix(
