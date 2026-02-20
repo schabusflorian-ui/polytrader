@@ -1825,6 +1825,16 @@ class TradingOrchestrator:
             # Step 3: CRITICAL - Position reconciliation with broker
             # This checks if our internal position records match what broker reports
             # Triggers kill switch if there's a critical mismatch
+            # Skip in paper trading mode without broker credentials
+            if self.settings.paper_trading:
+                polymarket_username = getattr(self.settings, "polymarket_username", None)
+                if not polymarket_username:
+                    logger.debug(
+                        "broker_reconciliation_skipped_paper_mode",
+                        reason="no_polymarket_username",
+                    )
+                    return
+
             from polytrader.execution.reconciliation_service import (
                 get_reconciliation_service,
                 get_kill_switch,
