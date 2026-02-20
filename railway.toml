@@ -47,18 +47,16 @@ restartPolicyMaxRetries = 3
 
 [[services]]
 name = "redis"
-# Use official Redis Alpine image with password auth
-# Dockerfile.redis handles password from REDIS_PASSWORD env var
-
-[services.build]
-builder = "dockerfile"
-dockerfilePath = "Dockerfile.redis"
+# Use official Redis Alpine image directly (no build needed)
+# REDIS_PASSWORD env var must be set in Railway dashboard
+source = { image = "redis:7-alpine" }
 
 [services.deploy]
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
-# startCommand handled by Dockerfile CMD
+# Override entrypoint and run redis-server with password
+startCommand = "redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes --protected-mode no --bind 0.0.0.0 --requirepass $REDIS_PASSWORD"
 healthcheckPath = ""
 
 [services.resources]
