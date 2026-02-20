@@ -469,17 +469,14 @@ class AccountService:
             # For now, return all positions as we have a single account
             return [
                 Position(
-                    position_id=p.position_id,
-                    account_id=account_id,
                     market_id=p.market_id,
                     outcome_id=p.outcome_id,
+                    quantity=p.quantity or Decimal("0"),
                     outcome_token_quantity=p.outcome_token_quantity,
                     entry_price=p.entry_price,
                     current_price=p.current_price,
-                    unrealized_pnl=p.unrealized_pnl,
                     strategy_id=p.strategy_id if hasattr(p, "strategy_id") else None,
-                    created_at=p.created_at,
-                    updated_at=p.updated_at,
+                    updated_at=p.updated_at or datetime.utcnow(),
                 )
                 for p in db_positions
             ]
@@ -502,17 +499,14 @@ class AccountService:
             # Filter by strategy_id
             strategy_positions = [
                 Position(
-                    position_id=p.position_id,
-                    account_id="default",  # Single account
                     market_id=p.market_id,
                     outcome_id=p.outcome_id,
+                    quantity=p.quantity or Decimal("0"),
                     outcome_token_quantity=p.outcome_token_quantity,
                     entry_price=p.entry_price,
                     current_price=p.current_price,
-                    unrealized_pnl=p.unrealized_pnl,
                     strategy_id=p.strategy_id if hasattr(p, "strategy_id") else None,
-                    created_at=p.created_at,
-                    updated_at=p.updated_at,
+                    updated_at=p.updated_at or datetime.utcnow(),
                 )
                 for p in db_positions
                 if hasattr(p, "strategy_id") and p.strategy_id == strategy_id
