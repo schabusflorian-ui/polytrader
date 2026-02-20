@@ -45,26 +45,9 @@ restartPolicyMaxRetries = 3
 #
 # Fallback: If Redis unavailable, services automatically use in-memory cache
 
-[[services]]
-name = "redis"
-# Use official Redis Alpine image - lightweight and production-ready
-# Railway will pull this image directly (no Dockerfile needed)
-
-[services.build]
-# Use nixpacks to pull official image
-nixpacksConfigPath = "redis.nixpacks.toml"
-
-[services.deploy]
-numReplicas = 1
-restartPolicyType = "ON_FAILURE"
-restartPolicyMaxRetries = 3
-# Redis command with memory limit and LRU eviction
-startCommand = "redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes --protected-mode no --bind 0.0.0.0"
-healthcheckPath = ""
-
-[services.resources]
-memory = 384   # 384MB RAM (256MB for Redis data + overhead)
-cpu = 0.25     # 0.25 vCPU (Redis is memory-bound, not CPU-bound)
+# NOTE: Using Railway-managed Redis (Redis-Q233) instead of custom deployment
+# The custom "redis" service was removed - delete it from Railway dashboard
+# Services should use: REDISHOST=redis-q233.railway.internal
 
 
 # ============================================================================
