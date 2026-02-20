@@ -39,6 +39,7 @@ from polytrader.signals.polymarket.realtime_arbitrage_detector import (
 
 # Hot paths (latency-critical, isolated from scheduler)
 from polytrader.orchestration.hot_paths.arbitrage_handler import ArbitrageHandler
+from polytrader.orchestration.hot_paths.signal_pipeline import SignalPipeline
 from polytrader.core.latency_tracker import get_e2e_latency_tracker
 
 # PHASE 1: Autonomous optimization system (monitoring only)
