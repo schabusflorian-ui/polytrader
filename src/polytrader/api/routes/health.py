@@ -677,6 +677,34 @@ async def trading_diagnostic():
             """)).fetchone()
             result["positions"] = {"count": row[0], "unrealized_pnl": float(row[1])}
 
+            # Market discovery stats
+            row = conn.execute(text("""
+                SELECT
+                    COUNT(*) as total_markets,
+                    COUNT(*) FILTER (WHERE active = true) as active_markets,
+                    COUNT(*) FILTER (WHERE closed = false AND active = true) as tradeable_markets
+                FROM markets
+            """)).fetchone()
+            result["markets"] = {
+                "total": row[0],
+                "active": row[1],
+                "tradeable": row[2],
+            }
+
+            # Outcomes count
+            row = conn.execute(text("""
+                SELECT COUNT(*) FROM outcomes
+            """)).fetchone()
+            result["outcomes_total"] = row[0]
+
+            # Recent market discovery
+            row = conn.execute(text("""
+                SELECT COUNT(*)
+                FROM markets
+                WHERE created_at > NOW() - INTERVAL '24 hours'
+            """)).fetchone()
+            result["markets_discovered_24h"] = row[0]
+
         return {"ok": True, **result}
     except Exception as e:
         logger.error("diagnostic_failed", error=str(e), exc_info=True)
