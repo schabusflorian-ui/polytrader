@@ -599,23 +599,37 @@ class ResolutionMonitor:
         logger.info("resolution_monitoring_completed", checked=len(market_ids), resolved=resolved_count)
         return resolved_count
 
-    def get_pending_resolutions(self) -> list[str]:
+    def get_pending_resolutions(self, lookback_days: int = 30) -> list[str]:
         """Get list of market IDs that are pending resolution check.
+
+        Only checks markets that closed within the lookback period to avoid
+        querying stale/legacy markets that no longer exist in the API.
+
+        Args:
+            lookback_days: Only check markets that closed within this many days.
 
         Returns:
             List of market IDs that should be checked for resolution.
         """
         with self.database.session() as session:
             from polytrader.data.storage.models import MarketModel
-            from sqlalchemy import and_
+            from sqlalchemy import and_, or_
 
-            # Get markets that are closed but not yet resolved
+            # Cutoff date - only check markets that closed recently
+            cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+
+            # Get markets that are closed but not yet resolved, and closed recently
             markets = (
                 session.query(MarketModel)
                 .filter(
                     and_(
                         MarketModel.status.in_(["closed", "resolved"]),  # Include "resolved" to catch edge cases
                         MarketModel.resolved_outcome_id.is_(None),
+                        # Only check recently closed markets
+                        or_(
+                            MarketModel.end_date >= cutoff_date,
+                            MarketModel.updated_at >= cutoff_date,
+                        ),
                     )
                 )
                 .all()
@@ -624,7 +638,7 @@ class ResolutionMonitor:
             # Filter out markets that are already marked as resolved
             pending = [m.id for m in markets if m.status != "resolved"]
 
-            logger.debug("pending_resolutions_found", count=len(pending))
+            logger.debug("pending_resolutions_found", count=len(pending), lookback_days=lookback_days)
             return pending
 
     def close(self) -> None:
