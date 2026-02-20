@@ -292,7 +292,12 @@ class UMAContractProvider:
         try:
             block = w3.eth.get_block(block_number)
             return datetime.fromtimestamp(block.timestamp)
-        except Exception:
+        except (ValueError, TypeError, AttributeError) as e:
+            logger.debug(
+                "block_timestamp_fetch_failed",
+                block_number=block_number,
+                error=str(e)
+            )
             return datetime.utcnow()
 
 

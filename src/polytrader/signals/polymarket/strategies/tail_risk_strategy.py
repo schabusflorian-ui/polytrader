@@ -168,7 +168,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
                 try:
                     from dateutil.parser import parse as parse_dt
                     resolution_date = parse_dt(end_iso) if isinstance(end_iso, str) else end_iso
-                except Exception:
+                except (ImportError, ValueError, TypeError):
                     pass
         if resolution_date is not None:
             # Exit 1 day before resolution to avoid holding into settlement

@@ -594,7 +594,7 @@ class UniverseScreener:
                         auto_register_all_strategies,
                     )
                     auto_register_all_strategies(registry)
-                except Exception:
+                except (ImportError, RuntimeError, AttributeError):
                     pass
 
                 available = strategy_names or registry.list_all()

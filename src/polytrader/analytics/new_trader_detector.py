@@ -229,7 +229,7 @@ class NewTraderDetector:
                     # with "current transaction is aborted, commands ignored"
                     try:
                         await self.session.rollback()
-                    except Exception:
+                    except (RuntimeError, AttributeError):
                         pass  # Session may already be closed or invalid
                     self.logger.error(
                         "detection_loop_error",

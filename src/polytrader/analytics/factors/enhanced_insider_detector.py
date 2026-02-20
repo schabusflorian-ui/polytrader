@@ -590,8 +590,12 @@ class EnhancedInsiderDetector:
         try:
             await self.session.execute(query, {"address": trader_address})
             await self.session.commit()
-        except Exception:
-            await self.session.rollback()
+        except (RuntimeError, AttributeError):
+            # Session may be in an invalid state
+            try:
+                await self.session.rollback()
+            except (RuntimeError, AttributeError):
+                pass  # Session may already be closed
     
     def _calculate_combined_score(
         self,

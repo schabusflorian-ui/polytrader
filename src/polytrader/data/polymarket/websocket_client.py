@@ -315,7 +315,7 @@ class WebSocketClient:
                     # Only log if message is not empty (empty messages are normal keep-alives)
                     if message and message.strip():
                         logger.debug("websocket_invalid_json", error=str(e), message_preview=message[:50])
-                except Exception as e:
+                except (KeyError, ValueError, TypeError) as e:
                     logger.error("websocket_message_error", error=str(e), exc_info=True)
 
         except websockets.exceptions.ConnectionClosed:
@@ -519,8 +519,8 @@ class WebSocketClient:
             if self.websocket:
                 try:
                     await self.websocket.close()
-                except Exception:
-                    pass
+                except (RuntimeError, AttributeError, OSError):
+                    pass  # Connection may already be closed or invalid
 
             # Reconnect - determine channel from subscription messages
             # If we have user subscriptions, use user channel, otherwise market

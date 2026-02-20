@@ -532,8 +532,9 @@ class PortfolioKellyOptimizer:
                     avg_correlation = max(0.5, min(1.0, avg_correlation))
                 else:
                     avg_correlation = 0.9  # Conservative default for singular matrix
-            except Exception:
+            except (ValueError, TypeError, IndexError) as e:
                 # If we can't calculate, use very conservative estimate
+                logger.warning("correlation_calculation_failed", error=str(e))
                 avg_correlation = 0.9
 
             logger.critical(

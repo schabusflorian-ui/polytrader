@@ -100,7 +100,8 @@ def compute_tail_concentration(
                     bucket = "60-90d"
                 else:
                     bucket = "90d+"
-            except Exception:
+            except (ValueError, TypeError, AttributeError) as e:
+                logger.debug("tail_concentration_bucket_calc_failed", error=str(e))
                 bucket = "unknown"
         else:
             bucket = "unknown"

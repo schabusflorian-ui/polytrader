@@ -90,8 +90,9 @@ async def health_check():
                 components[api_name] = "degraded"
             else:
                 components[api_name] = "unhealthy"
-        except Exception:
+        except (KeyError, AttributeError, ValueError) as e:
             # Circuit breaker not initialized yet
+            logger.debug("circuit_breaker_not_initialized", api_name=api_name, error=str(e))
             components[api_name] = "unknown"
     
     # Determine overall status
@@ -317,8 +318,9 @@ async def run_missing_migrations():
             ]:
                 try:
                     conn.execute(text(stmt))
-                except Exception:
-                    pass  # Column may exist with different type
+                except Exception as e:
+                    # Column may exist with different type - this is expected during migrations
+                    logger.debug("alter_table_column_skipped", stmt=stmt[:50], error=str(e))
             # Backfill from bootstrap column names (first_seen_at, last_active_at, total_volume, trade_count, tier)
             try:
                 conn.execute(text("""
@@ -330,8 +332,9 @@ async def run_missing_migrations():
                         trader_tier = COALESCE(trader_tier, tier)
                     WHERE (first_seen_at IS NOT NULL OR last_active_at IS NOT NULL OR total_volume IS NOT NULL OR trade_count IS NOT NULL OR tier IS NOT NULL)
                 """))
-            except Exception:
-                pass  # Schema may not have bootstrap column names
+            except Exception as e:
+                # Schema may not have bootstrap column names - this is expected for newer schemas
+                logger.debug("backfill_bootstrap_columns_skipped", error=str(e))
             conn.commit()
         logger.info("migration_run", table="trader_composite_scores", status="ok")
         return {"ok": True, "message": "trader_composite_scores and trader_profiles columns created or updated"}

@@ -31,7 +31,7 @@ def _get_lifecycle_tracker():
     try:
         from polytrader.signals.polymarket.strategy_lifecycle import get_lifecycle_tracker
         return get_lifecycle_tracker()
-    except Exception:
+    except (ImportError, RuntimeError, AttributeError):
         return None
 
 

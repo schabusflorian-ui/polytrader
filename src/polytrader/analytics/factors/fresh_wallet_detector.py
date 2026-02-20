@@ -23,6 +23,7 @@ from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 from enum import Enum
 
+import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -447,8 +448,13 @@ class FreshWalletDetector:
                 is_fresh = True
                 total_volume = 0
                 
-        except Exception:
+        except (httpx.HTTPError, KeyError, ValueError) as e:
             # API error - assume fresh
+            logger.debug(
+                "wallet_positions_fetch_failed",
+                address=address[:10],
+                error=str(e)
+            )
             estimated_age_hours = Decimal("0")
             is_fresh = True
             total_volume = 0

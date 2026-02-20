@@ -266,7 +266,7 @@ class AntiArbitrageFilter:
                 from polytrader.data.storage import get_database
 
                 database = get_database()
-            except Exception:
+            except (ImportError, RuntimeError, AttributeError):
                 return 60.0  # No DB - assume opportunity
 
         try:

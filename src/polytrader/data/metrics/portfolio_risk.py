@@ -69,8 +69,13 @@ class PortfolioRiskAnalyzer:
                     corr, p_value = pearsonr(returns_i, returns_j)
                     corr_matrix[i, j] = corr
                     corr_matrix[j, i] = corr
-                except:
-                    pass
+                except (ValueError, FloatingPointError) as e:
+                    logger.debug(
+                        "pearson_correlation_failed",
+                        position_i=i,
+                        position_j=j,
+                        error=str(e)
+                    )
         
         logger.info(
             "bet_correlations_calculated",

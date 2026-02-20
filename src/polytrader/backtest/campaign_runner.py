@@ -984,13 +984,13 @@ class CampaignRunner:
                     auto_register_all_strategies,
                 )
                 auto_register_all_strategies(registry)
-            except Exception:
+            except (ImportError, RuntimeError, AttributeError):
                 pass
 
             instance = registry.create_instance(strategy_name)
             if instance:
                 return [instance]
-        except Exception as e:
+        except (ValueError, TypeError, RuntimeError, AttributeError) as e:
             logger.warning(
                 "strategy_load_failed",
                 strategy=strategy_name,
@@ -1039,10 +1039,10 @@ class CampaignRunner:
                     auto_register_all_strategies,
                 )
                 auto_register_all_strategies(registry)
-            except Exception:
+            except (ImportError, RuntimeError, AttributeError):
                 pass
             return registry.list_all()
-        except Exception:
+        except (ValueError, TypeError, RuntimeError, AttributeError):
             return []
 
     def _update_affinity_from_stage(

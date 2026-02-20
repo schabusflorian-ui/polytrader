@@ -40,7 +40,7 @@ def _get_time_to_close_hours(market: Market) -> Optional[float]:
         try:
             from dateutil.parser import parse
             end = parse(end)
-        except Exception:
+        except (ValueError, TypeError, AttributeError):
             return None
     delta = end - datetime.utcnow()
     return max(0.0, delta.total_seconds() / 3600)
@@ -108,12 +108,12 @@ def _orderbook_imbalance_confidence_boost(orderbook: Optional[OrderbookSnapshot]
             bid_sz = float(orderbook.best_bid_size or 0)
             ask_sz = float(orderbook.best_ask_size or 0)
             imb = (bid_sz / ask_sz) if ask_sz else 1.0
-        except Exception:
+        except (ValueError, TypeError, ZeroDivisionError, AttributeError):
             imb = None
     if imb is None and getattr(orderbook, "bid_depth", None) is not None and getattr(orderbook, "ask_depth", None) is not None:
         try:
             imb = float(orderbook.bid_depth / orderbook.ask_depth) if orderbook.ask_depth else 1.0
-        except Exception:
+        except (ValueError, TypeError, ZeroDivisionError, AttributeError):
             imb = None
     if imb is None:
         return 1.0

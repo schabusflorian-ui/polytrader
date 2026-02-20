@@ -399,7 +399,7 @@ class AntifragilityTester:
         try:
             coeffs = np.polyfit(bin_vols, bin_returns, 2)
             convexity = 2 * coeffs[0]  # Second derivative of quadratic
-        except Exception:
+        except (ValueError, TypeError, np.linalg.LinAlgError):
             convexity = 0.0
         
         return float(convexity)

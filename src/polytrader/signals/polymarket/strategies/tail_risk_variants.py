@@ -136,7 +136,7 @@ class TailRiskVolScaledStrategy(BaseStrategy):
                 try:
                     from dateutil.parser import parse as parse_dt
                     resolution_date = parse_dt(end_iso) if isinstance(end_iso, str) else end_iso
-                except Exception:
+                except (ImportError, ValueError, TypeError):
                     pass
         if resolution_date is not None:
             exit_at = min(max_exit, resolution_date - timedelta(days=1))
@@ -373,7 +373,7 @@ class FavoriteOverpricingStrategy(BaseStrategy):
                 try:
                     from dateutil.parser import parse as parse_dt
                     resolution_date = parse_dt(end_iso) if isinstance(end_iso, str) else end_iso
-                except Exception:
+                except (ImportError, ValueError, TypeError):
                     pass
         if resolution_date is not None:
             exit_at = min(max_exit, resolution_date - timedelta(days=1))
@@ -611,7 +611,7 @@ class TailRiskFinancedStrategy(BaseStrategy):
                 try:
                     from dateutil.parser import parse as parse_dt
                     resolution_date = parse_dt(end_iso) if isinstance(end_iso, str) else end_iso
-                except Exception:
+                except (ImportError, ValueError, TypeError):
                     pass
         if resolution_date is not None:
             exit_at = min(max_exit, resolution_date - timedelta(days=1))

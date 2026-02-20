@@ -4,7 +4,7 @@ Quantitative trading platform for professional traders.
 
 ## Project Status
 
-🚧 **Early Development** — Project structure is set up, implementation in progress.
+**Production** — Multi-agent quantitative trading system for Polymarket.
 
 ## Setup
 
@@ -74,7 +74,15 @@ polytrader/
 │   ├── risk/          # Position sizing, limits, exposure
 │   ├── execution/     # Order management, broker integration
 │   ├── backtest/      # Historical simulation engine
-│   └── api/           # External interfaces (REST, WebSocket)
+│   ├── api/           # External interfaces (REST, WebSocket)
+│   ├── agents/        # Multi-agent trading system
+│   ├── orchestration/ # Trading loop and system coordination
+│   ├── analytics/     # Factor calculation and market analysis
+│   ├── portfolio/     # HRP optimization and position management
+│   ├── ml/            # Machine learning models
+│   ├── observability/ # Metrics, tracing, monitoring
+│   ├── safety/        # Risk controls and circuit breakers
+│   └── monitoring/    # Alerting and dashboards
 ├── tests/             # Test suite
 ├── scripts/           # Operational scripts
 ├── notebooks/         # Research and analysis
@@ -84,10 +92,7 @@ polytrader/
 ## Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — System design and architectural decisions
-- [CONVENTIONS.md](CONVENTIONS.md) — Code standards and conventions
 - [CLAUDE.md](CLAUDE.md) — AI assistant working instructions
-- [BACKLOG.md](BACKLOG.md) — Task tracking
-- [SESSION_LOG.md](SESSION_LOG.md) — Development history
 
 ## License
 

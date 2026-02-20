@@ -361,7 +361,7 @@ class TalebStyleTailRiskStrategy(BaseStrategy):
                 try:
                     from dateutil.parser import parse as parse_dt
                     resolution_date = parse_dt(end_iso) if isinstance(end_iso, str) else end_iso
-                except Exception:
+                except (ImportError, ValueError, TypeError):
                     pass
         
         max_exit = now + timedelta(days=int(self.max_holding_days))

@@ -301,7 +301,12 @@ class RedditCollector:
             if submission.author:
                 try:
                     author_karma = submission.author.link_karma + submission.author.comment_karma
-                except:
+                except AttributeError as e:
+                    logger.debug(
+                        "reddit_author_karma_fetch_failed",
+                        author=str(submission.author),
+                        error=str(e)
+                    )
                     author_karma = 0
             
             # Parse timestamp

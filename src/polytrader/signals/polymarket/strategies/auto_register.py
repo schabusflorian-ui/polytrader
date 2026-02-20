@@ -78,7 +78,7 @@ def auto_register_strategies(
                         # Only include simple types (not methods, classes, etc.)
                         if isinstance(attr_value, (int, float, str, bool, type(None))):
                             default_config[attr_name] = attr_value
-                    except Exception:
+                    except (AttributeError, TypeError, ValueError):
                         pass
             
             # Register strategy
@@ -145,7 +145,7 @@ def register_strategy_from_class(
                         attr_value = getattr(instance, attr_name)
                         if isinstance(attr_value, (int, float, str, bool, type(None))):
                             default_config[attr_name] = attr_value
-                    except Exception:
+                    except (AttributeError, TypeError, ValueError):
                         pass
         
         registry.register(

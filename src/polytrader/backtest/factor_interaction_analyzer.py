@@ -311,7 +311,7 @@ class FactorInteractionAnalyzer:
                 factor_b_value = self._get_factor_value(factors_obj, factor_b)
                 if factor_b_value is not None:
                     factor_b_scores.append((market, factor_b_value))
-            except Exception:
+            except (ValueError, KeyError, AttributeError, TypeError):
                 continue
         
         if len(factor_b_scores) < min_markets:

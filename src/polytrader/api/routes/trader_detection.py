@@ -46,7 +46,8 @@ class AlertConnectionManager:
         for connection in self.active_connections:
             try:
                 await connection.send_json(message)
-            except Exception:
+            except (ConnectionError, RuntimeError) as e:
+                logger.debug("websocket_broadcast_failed", error=str(e))
                 disconnected.append(connection)
         
         # Clean up disconnected
@@ -549,7 +550,8 @@ async def trader_alerts_websocket(websocket: WebSocket):
                 # Send keepalive
                 try:
                     await websocket.send_json({"type": "keepalive"})
-                except Exception:
+                except (ConnectionError, RuntimeError) as e:
+                    logger.debug("websocket_keepalive_failed", error=str(e))
                     break
                     
     except WebSocketDisconnect:

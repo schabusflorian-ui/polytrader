@@ -604,7 +604,7 @@ class InsiderSignalStrategy(BaseStrategy):
             # with "current transaction is aborted, commands ignored"
             try:
                 await self.session.rollback()
-            except Exception:
+            except (RuntimeError, AttributeError, ConnectionError):
                 pass  # Session may already be closed or invalid
             logger.error("refresh_signal_cache_failed", error=str(e))
     

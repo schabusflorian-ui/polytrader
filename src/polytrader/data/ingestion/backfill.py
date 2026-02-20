@@ -931,8 +931,12 @@ class BackfillService:
                             try:
                                 market_data = self.gamma_client.get_market(market_id)
                                 condition_id_for_market = market_data.get("conditionId")
-                            except:
-                                pass
+                            except (httpx.HTTPError, KeyError, ValueError) as e:
+                                logger.debug(
+                                    "gamma_api_condition_id_fetch_failed",
+                                    market_id=market_id,
+                                    error=str(e)
+                                )
             
             # Use conditionId if we found it, otherwise use market_id as-is
             effective_condition_id = condition_id_for_market or market_id

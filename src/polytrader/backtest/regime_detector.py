@@ -310,11 +310,11 @@ class RegimeDetector:
             
             # Slope is the Hurst exponent
             slope = np.polyfit(log_n, log_rs, 1)[0]
-            
+
             # Bound between 0 and 1
             return max(0.0, min(1.0, slope))
-            
-        except Exception:
+
+        except (ValueError, TypeError, np.linalg.LinAlgError, ZeroDivisionError):
             return 0.5
     
     def _calculate_regime_stability(

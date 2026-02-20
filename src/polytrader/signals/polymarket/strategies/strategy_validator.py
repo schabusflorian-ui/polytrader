@@ -287,7 +287,7 @@ class StrategyValidator:
             result = strategy.analyze(market, MarketData(market=market), context)
             if result is None:
                 warnings.append("Strategy should return StrategyResult even with missing data")
-        except Exception:
+        except (ValueError, TypeError, AttributeError, KeyError):
             # Strategy should handle missing data gracefully
             pass
 
@@ -297,7 +297,7 @@ class StrategyValidator:
             result = strategy.analyze(market, empty_data, context)
             if result is None:
                 warnings.append("Strategy should return StrategyResult even with empty data")
-        except Exception:
+        except (ValueError, TypeError, AttributeError, KeyError):
             # Strategy should handle empty data gracefully
             pass
 
@@ -329,7 +329,7 @@ class StrategyValidator:
             start_time = time.time()
             try:
                 strategy.analyze(market, market_data, context)
-            except Exception:
+            except (ValueError, TypeError, AttributeError, KeyError, RuntimeError):
                 pass  # Ignore errors during benchmark
             end_time = time.time()
             latencies.append((end_time - start_time) * 1000)

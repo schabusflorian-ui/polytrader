@@ -136,7 +136,10 @@ async def broadcast_risk_update():
         for connection in _active_connections:
             try:
                 await connection.send_json(update)
-            except Exception:
+            except (ConnectionError, RuntimeError) as e:
+                from polytrader.core.logging import get_logger
+                logger = get_logger(__name__)
+                logger.debug("risk_dashboard_ws_send_failed", error=str(e))
                 disconnected.add(connection)
 
         # Remove disconnected connections

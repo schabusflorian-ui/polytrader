@@ -410,15 +410,32 @@ When Orchestration agent completes, evaluate:
 
 ---
 
+## Current System Components
+
+The system has evolved beyond the original core modules. Current components:
+
+| Module | Purpose |
+|--------|---------|
+| `agents/` | Multi-agent trading system (20+ specialized agents for market analysis, signals, risk) |
+| `orchestration/` | Trading loop coordination, system lifecycle management |
+| `analytics/` | Factor calculation, market regime detection, performance analysis |
+| `portfolio/` | HRP optimization, position management, rebalancing |
+| `ml/` | Machine learning models for signal generation |
+| `observability/` | Metrics collection, distributed tracing, monitoring |
+| `safety/` | Circuit breakers, kill switches, emergency risk controls |
+| `monitoring/` | Alerting rules, dashboards, health checks |
+
+---
+
 ## Future Considerations
 
 Things we've explicitly deferred but should revisit:
 
 - [ ] Multi-asset class support
 - [ ] Distributed deployment
-- [ ] Real-time risk dashboard
+- [x] Real-time risk dashboard (implemented in `api/routes/`)
 - [ ] Strategy marketplace
-- [ ] ML-based signals
+- [x] ML-based signals (implemented in `ml/`)
 
 ---
 
@@ -434,4 +451,4 @@ Things we've explicitly deferred but should revisit:
 
 ---
 
-*Last updated: 2025-01-16*
+*Last updated: 2026-02-20*

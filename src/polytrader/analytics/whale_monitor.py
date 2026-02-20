@@ -495,7 +495,12 @@ class WhalePositionMonitor:
                 )
                 row = result.fetchone()
                 return row[0] if row else "unknown"
-        except Exception:
+        except (RuntimeError, AttributeError, TypeError) as e:
+            logger.debug(
+                "trader_tier_fetch_failed",
+                address=address[:10],
+                error=str(e)
+            )
             return "unknown"
     
     def _get_trader_quality_score(self, address: str) -> Optional[float]:
@@ -515,7 +520,12 @@ class WhalePositionMonitor:
                 )
                 row = result.fetchone()
                 return float(row[0]) if row and row[0] is not None else None
-        except Exception:
+        except (RuntimeError, AttributeError, TypeError) as e:
+            logger.debug(
+                "quality_score_fetch_failed",
+                address=address[:10],
+                error=str(e)
+            )
             return None
     
     async def __aenter__(self) -> "WhalePositionMonitor":

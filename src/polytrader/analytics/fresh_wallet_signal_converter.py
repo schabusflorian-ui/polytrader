@@ -486,7 +486,7 @@ class FreshWalletSignalConverter:
                 # with "current transaction is aborted, commands ignored"
                 try:
                     await self.session.rollback()
-                except Exception:
+                except (RuntimeError, AttributeError):
                     pass  # Session may already be closed or invalid
                 self.logger.error("conversion_cycle_failed", error=str(e))
                 self.stats["errors"] += 1

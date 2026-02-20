@@ -154,8 +154,8 @@ class HeartbeatManager:
             # Try to clean up temp file
             try:
                 temp_file.unlink(missing_ok=True)
-            except Exception:
-                pass
+            except (OSError, PermissionError) as cleanup_err:
+                logger.debug("temp_file_cleanup_failed", error=str(cleanup_err))
     
     def record_error(self, error: str) -> None:
         """Record an error (but service is still running).
@@ -286,7 +286,8 @@ class HeartbeatManager:
             
             return True
         
-        except (json.JSONDecodeError, IOError, KeyError):
+        except (json.JSONDecodeError, IOError, OSError, KeyError) as e:
+            logger.debug("heartbeat_check_failed", heartbeat_file=heartbeat_file, error=str(e))
             return False
     
     @staticmethod

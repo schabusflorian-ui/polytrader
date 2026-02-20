@@ -22,15 +22,20 @@ from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerC
 logger = get_logger(__name__)
 
 # Default pool sizes - tuned for Railway PostgreSQL performance
-# Railway Pro: ~50 max connections shared across ALL services
-# With 11 services, each service can use ~5 connections (50/11 ≈ 4-5)
-# Pool: 8 base + 5 overflow = 13 max connections per service
-# Reduced overflow from 7→5 to lower total potential connections (143 vs 165)
-# Override via DB_SYNC_POOL_SIZE / DB_SYNC_MAX_OVERFLOW env vars if needed
-DEFAULT_SYNC_POOL_SIZE = 8
-DEFAULT_SYNC_MAX_OVERFLOW = 5
-DEFAULT_ASYNC_POOL_SIZE = 8
-DEFAULT_ASYNC_MAX_OVERFLOW = 5
+# Railway Pro: ~50-100 max connections shared across ALL services
+# With 11 services, each service can use ~4-5 connections safely
+# Pool: 3 base + 2 overflow = 5 max connections per service (default)
+# Total: 11 services × 5 = 55 connections max (within Railway limits)
+#
+# Override via environment variables for critical services:
+#   - trading-loop: DB_SYNC_POOL_SIZE=6, DB_SYNC_MAX_OVERFLOW=2 (8 total)
+#   - api: DB_SYNC_POOL_SIZE=4, DB_SYNC_MAX_OVERFLOW=2 (6 total)
+#   - data-collection: DB_SYNC_POOL_SIZE=3, DB_SYNC_MAX_OVERFLOW=2 (5 total)
+#   - background services: use defaults (5 total)
+DEFAULT_SYNC_POOL_SIZE = 3
+DEFAULT_SYNC_MAX_OVERFLOW = 2
+DEFAULT_ASYNC_POOL_SIZE = 3
+DEFAULT_ASYNC_MAX_OVERFLOW = 2
 
 # Startup retry configuration
 # Increased for Railway's variable startup times (services may start before PostgreSQL is ready)
@@ -233,8 +238,8 @@ class Database:
                 conn.execute(text("SELECT 1"))
             logger.info("database_connection_verified")
             return True
-        except Exception as e:
-            logger.error("database_connection_failed", error=str(e))
+        except OperationalError as e:
+            logger.error("database_connection_failed", error=str(e), exc_info=True)
             return False
 
     @contextmanager
@@ -373,8 +378,8 @@ def get_database(verify: bool = True, retry: bool = True, jitter: bool = True) -
                     try:
                         if "@" in settings.database_url:
                             db_host = settings.database_url.split("@")[-1].split("/")[0]
-                    except Exception:
-                        pass
+                    except (IndexError, AttributeError):
+                        pass  # URL parsing failed, keep default "unknown"
 
                     logger.error(
                         "database_connection_failed_final",

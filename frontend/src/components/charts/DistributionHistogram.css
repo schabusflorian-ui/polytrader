@@ -1,0 +1,115 @@
+.distribution-histogram {
+  background: var(--card-bg, #1e1e1e);
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.distribution-histogram.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
+  color: #888;
+}
+
+.histogram-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.histogram-header h4 {
+  margin: 0;
+  font-size: 1.1rem;
+  color: var(--text-primary, #fff);
+}
+
+.histogram-stats {
+  display: flex;
+  gap: 12px;
+}
+
+.histogram-stats .stat {
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.histogram-stats .stat.positive-rate.good {
+  background: rgba(76, 175, 80, 0.2);
+  color: #4caf50;
+}
+
+.histogram-stats .stat.positive-rate.warning {
+  background: rgba(255, 152, 0, 0.2);
+  color: #ff9800;
+}
+
+.histogram-tooltip {
+  background: rgba(30, 30, 30, 0.95);
+  border: 1px solid #444;
+  border-radius: 8px;
+  padding: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.histogram-tooltip .tooltip-range {
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: #fff;
+  border-bottom: 1px solid #444;
+  padding-bottom: 6px;
+}
+
+.histogram-tooltip p {
+  margin: 4px 0;
+  font-size: 0.9rem;
+}
+
+.histogram-tooltip .tooltip-label {
+  color: #888;
+}
+
+.histogram-tooltip .tooltip-value {
+  color: #fff;
+  font-weight: 500;
+}
+
+.histogram-summary {
+  display: flex;
+  gap: 24px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #333;
+  flex-wrap: wrap;
+}
+
+.histogram-summary .summary-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.histogram-summary .summary-label {
+  font-size: 0.8rem;
+  color: #888;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.histogram-summary .summary-value {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: #fff;
+}
+
+.histogram-summary .summary-value.positive {
+  color: #4caf50;
+}
+
+.histogram-summary .summary-value.negative {
+  color: #f44336;
+}

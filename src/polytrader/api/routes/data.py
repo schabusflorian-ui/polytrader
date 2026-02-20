@@ -31,6 +31,18 @@ from polytrader.data.storage import (
 router = APIRouter()
 
 
+def _calculate_unrealized_pnl(position) -> Optional[float]:
+    """Calculate unrealized P&L from position data."""
+    if position.entry_price is None or position.current_price is None:
+        return None
+    if position.quantity is None or position.quantity == 0:
+        return None
+
+    # Use outcome_token_quantity if available, otherwise use quantity
+    qty = position.outcome_token_quantity if position.outcome_token_quantity else position.quantity
+    return float(qty) * (float(position.current_price) - float(position.entry_price))
+
+
 def _get_db() -> Database:
     """Get database instance (deferred to avoid import-time initialization)."""
     return get_database()
@@ -154,8 +166,9 @@ def _list_signals_sync(
             if signal.signal_metadata:
                 try:
                     metadata = json.loads(signal.signal_metadata)
-                except Exception:
-                    pass
+                except (json.JSONDecodeError, TypeError) as e:
+                    # Malformed or non-JSON metadata - log and continue with None
+                    pass  # Debug logging avoided to reduce noise in high-frequency path
 
             results.append(
                 SignalResponse(
@@ -282,15 +295,15 @@ def _list_positions_sync(limit: int = 1000) -> list[PositionResponse]:
 
         return [
             PositionResponse(
-                id=position.id,
+                id=str(position.id),
                 market_id=position.market_id,
                 outcome_id=position.outcome_id,
-                quantity=position.quantity,
-                entry_price=position.entry_price,
+                quantity=position.quantity or 0,
+                entry_price=position.entry_price or 0,
                 current_price=position.current_price,
-                unrealized_pnl=position.unrealized_pnl,
-                realized_pnl=position.realized_pnl,
-                timestamp=position.created_at,
+                unrealized_pnl=_calculate_unrealized_pnl(position),
+                realized_pnl=None,  # Not tracked in current model
+                timestamp=position.updated_at,
                 updated_at=position.updated_at,
             )
             for position in positions
@@ -317,15 +330,15 @@ def _get_position_sync(position_id: str) -> Optional[PositionResponse]:
             return None
 
         return PositionResponse(
-            id=position.id,
+            id=str(position.id),
             market_id=position.market_id,
             outcome_id=position.outcome_id,
-            quantity=position.quantity,
-            entry_price=position.entry_price,
+            quantity=position.quantity or 0,
+            entry_price=position.entry_price or 0,
             current_price=position.current_price,
-            unrealized_pnl=position.unrealized_pnl,
-            realized_pnl=position.realized_pnl,
-            timestamp=position.created_at,
+            unrealized_pnl=_calculate_unrealized_pnl(position),
+            realized_pnl=None,  # Not tracked in current model
+            timestamp=position.updated_at,
             updated_at=position.updated_at,
         )
 

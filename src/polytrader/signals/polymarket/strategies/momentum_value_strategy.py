@@ -459,7 +459,7 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                     category=market_data.market.category,
                     alpha=0.8,  # 80% weight to momentum estimate
                 )
-            except Exception:
+            except (ValueError, TypeError, KeyError, AttributeError):
                 pass
         
         # FIX 2: Apply market fundamentals adjustments

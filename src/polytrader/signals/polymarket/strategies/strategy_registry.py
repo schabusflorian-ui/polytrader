@@ -23,7 +23,7 @@ def _get_lifecycle_tracker():
     try:
         from polytrader.signals.polymarket.strategy_lifecycle import get_lifecycle_tracker
         return get_lifecycle_tracker()
-    except Exception:
+    except (ImportError, RuntimeError, AttributeError):
         return None
 
 
@@ -90,7 +90,7 @@ class StrategyMetadata:
                 temp_instance = strategy_class()
                 self.name = name or temp_instance.name
                 self.version = version or temp_instance.version
-            except Exception:
+            except (TypeError, ValueError, AttributeError, RuntimeError):
                 # Fallback if instantiation fails
                 self.name = name or strategy_class.__name__
                 self.version = version or "1.0.0"
@@ -201,7 +201,7 @@ class StrategyRegistry:
             temp_instance = strategy_class()
             extracted_name = name or temp_instance.name
             extracted_version = temp_instance.version
-        except Exception:
+        except (TypeError, ValueError, AttributeError, RuntimeError):
             extracted_name = name or strategy_class.__name__
             extracted_version = "1.0.0"
         

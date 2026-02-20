@@ -64,7 +64,7 @@ def _recent_volatility(market_data: Optional[Any]) -> Optional[float]:
             df = market_data.ohlcv
             if isinstance(df, pd.DataFrame) and "close" in df.columns and len(df) >= 3:
                 closes = df["close"].astype(float).tolist()
-        except Exception:
+        except (ImportError, ValueError, TypeError, AttributeError):
             pass
     if len(closes) < 3:
         return None

@@ -117,12 +117,13 @@ class RealtimeArbitrageDetector:
         # Convert price to Decimal
         try:
             price_decimal = Decimal(str(price))
-        except Exception:
+        except (ValueError, TypeError, ArithmeticError) as e:
             logger.warning(
                 "invalid_price_format",
                 market_id=market_id,
                 outcome_id=outcome_id,
                 price=price,
+                error=str(e),
             )
             return None
 

@@ -877,5 +877,5 @@ class ResultsCalculator:
             if np.isnan(corr):
                 return 0.0
             return float(max(0.0, corr))  # Return 0 for negative correlation
-        except Exception:
+        except (ValueError, TypeError, IndexError, FloatingPointError):
             return 0.0

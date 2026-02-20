@@ -274,7 +274,12 @@ class IntelligenceCollector:
                             bar = self.gamma_client.parse_ohlcv_bar(bar_data)
                             ohlcv_repo.upsert(bar)
                             self._stats["ohlcv_bars_collected"] += 1
-                        except Exception:
+                        except (ValueError, KeyError, TypeError) as e:
+                            logger.debug(
+                                "ohlcv_bar_parse_failed",
+                                market_id=market_id,
+                                error=str(e)
+                            )
                             continue
 
             except Exception as e:

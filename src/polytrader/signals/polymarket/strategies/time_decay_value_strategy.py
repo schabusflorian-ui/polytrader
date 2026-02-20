@@ -608,9 +608,9 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                     category=market_data.market.category,
                     alpha=alpha,
                 )
-            except Exception:
+            except (ValueError, TypeError, KeyError, AttributeError):
                 pass
-        
+
         # FIX 2: Apply market fundamentals adjustments
         # Very low prices tend to regress upward, very high prices downward
         # This helps convergence estimates be more realistic near expiry

@@ -510,7 +510,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
                     market_volatility = float(np.std(returns) * np.sqrt(24 * 365))
                     # Clamp to reasonable range
                     market_volatility = max(0.01, min(market_volatility, 2.0))
-            except Exception:
+            except (ValueError, TypeError, KeyError, ZeroDivisionError):
                 pass  # Keep default on error
         
         # Calculate time to resolution from market end_date

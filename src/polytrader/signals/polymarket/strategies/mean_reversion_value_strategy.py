@@ -408,7 +408,7 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 prior = self.prior_calculator.get_prior(market_data.market.category)
                 fair_values.append(prior.prior_probability)
                 weights.append(0.3 * prior.confidence)  # Weight by prior confidence
-            except Exception:
+            except (ValueError, TypeError, KeyError, AttributeError):
                 pass
         
         # 3. Longer-term mean (30% weight)

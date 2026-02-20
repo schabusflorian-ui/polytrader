@@ -355,7 +355,8 @@ class WhaleTracker:
                 avg_ret = statistics.mean(returns)
                 std_ret = statistics.stdev(returns)
                 profile.sharpe = (avg_ret / std_ret) * (252 ** 0.5) if std_ret > 0 else 0.0
-            except Exception:
+            except (ValueError, ZeroDivisionError, TypeError) as e:
+                logger.debug(f"Sharpe calculation skipped: {e}")
                 profile.sharpe = 0.0
         
         # Average trade size

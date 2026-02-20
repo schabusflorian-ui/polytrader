@@ -218,6 +218,7 @@ docs(readme): add local development setup
 2. Check for uncommitted changes: `git status`
 3. Review recent work: `git log --oneline -5`
 4. Understand current state before making changes
+5. Check `.cursor/audit/` for known issues and technical debt
 
 ## Before Ending Any Session
 
@@ -225,6 +226,26 @@ docs(readme): add local development setup
 2. Summarize what was accomplished
 3. Note any pending items or blockers
 4. Leave the codebase in a working state
+
+---
+
+## Agent Types and Authority
+
+This file (CLAUDE.md) applies to **development agents** (AI assistants like you working on the codebase).
+
+### Development Agents (You)
+- Follow this file's decision authority
+- ASK before architecture, trading logic, or design changes
+- EXECUTE autonomously for implementation, testing, refactoring
+
+### Autonomous Trading Agents (Agent 01-19)
+- These are **quantitative trading systems**, not AI assistants
+- Configured via `AgentConfig` parameters, not prompted
+- Follow their own lifecycle: TRAINING → PAPER → CANARY → LIVE
+- See: `docs/AUTONOMOUS_AGENTS_FAQ.md` for details
+- See: `docs/AGENT_DEPLOYMENT_STATUS.md` for current status
+
+The two systems are separate. Don't confuse instructions for trading agents with your execution authority.
 
 ---
 
@@ -259,3 +280,21 @@ When starting a new feature or component:
 This is a trading system. Bugs can lose money. Be paranoid. Be precise. Be excellent.
 
 When in doubt, ask. When confident, execute. Always verify.
+
+---
+
+## See Also
+
+### Navigation
+- **Strategy development**: `PROMPTS/README.md`
+- **System architecture**: `ARCHITECTURE.md`
+- **All documentation**: `docs/README.md`
+
+### Technical Debt
+- **Known issues**: `.cursor/audit/000_AUDIT_INDEX.md`
+- **P0/P1 bugs**: Check audit index before working on affected components
+
+### Trading Agents
+- **How agents work**: `docs/AUTONOMOUS_AGENTS_FAQ.md`
+- **Current status**: `docs/AGENT_DEPLOYMENT_STATUS.md`
+- **Agent prompts**: `PROMPTS/AGENTS/`

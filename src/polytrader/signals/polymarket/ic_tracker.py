@@ -337,7 +337,8 @@ class ICTracker:
             if np.isnan(ic):
                 ic = 0.0
                 pvalue = 1.0
-        except Exception:
+        except (ValueError, TypeError, ZeroDivisionError) as e:
+            logger.debug(f"IC calculation skipped: {e}")
             ic = 0.0
             pvalue = 1.0
         
@@ -362,7 +363,8 @@ class ICTracker:
                 metrics.ic_30d, _ = stats.spearmanr(strengths_30d, returns_30d)
                 if np.isnan(metrics.ic_30d):
                     metrics.ic_30d = 0.0
-            except Exception:
+            except (ValueError, TypeError, ZeroDivisionError) as e:
+                logger.debug(f"IC 30d calculation skipped: {e}")
                 metrics.ic_30d = 0.0
         
         resolved_90d = [r for r in resolved if (now - r.timestamp) <= timedelta(days=90)]
@@ -373,7 +375,8 @@ class ICTracker:
                 metrics.ic_90d, _ = stats.spearmanr(strengths_90d, returns_90d)
                 if np.isnan(metrics.ic_90d):
                     metrics.ic_90d = 0.0
-            except Exception:
+            except (ValueError, TypeError, ZeroDivisionError) as e:
+                logger.debug(f"IC 90d calculation skipped: {e}")
                 metrics.ic_90d = 0.0
         
         # Hit rate
@@ -390,7 +393,8 @@ class ICTracker:
                 avg_ret = statistics.mean(returns)
                 std_ret = statistics.stdev(returns)
                 metrics.sharpe = (avg_ret / std_ret) * np.sqrt(252) if std_ret > 0 else 0.0
-            except Exception:
+            except (ValueError, TypeError, ZeroDivisionError) as e:
+                logger.debug(f"Sharpe calculation skipped: {e}")
                 metrics.sharpe = 0.0
         
         # Determine validity
@@ -432,7 +436,7 @@ class ICTracker:
                 ic, _ = stats.spearmanr(strengths, returns)
                 if not np.isnan(ic):
                     rolling_ics.append(ic)
-            except Exception:
+            except (ValueError, TypeError, ZeroDivisionError):
                 pass
         
         return rolling_ics

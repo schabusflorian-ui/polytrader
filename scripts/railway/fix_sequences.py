@@ -58,7 +58,7 @@ def fix_sequences():
     skipped_count = 0
     error_count = 0
 
-    with db.get_session() as session:
+    with db.session() as session:
         for table_name in TABLES_WITH_SEQUENCES:
             try:
                 # Check if table exists

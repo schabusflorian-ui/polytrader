@@ -8,11 +8,13 @@ from fastapi import APIRouter
 from fastapi.responses import PlainTextResponse
 
 from polytrader.core.latency_tracker import get_latency_tracker
+from polytrader.core.logging import get_logger
 from polytrader.execution.polymarket.slippage_tracker import get_slippage_tracker
 from polytrader.execution.polymarket.execution_quality import get_execution_quality_tracker
 from polytrader.observability.metrics import get_metrics_registry
 from polytrader.risk.polymarket.drawdown_protection import DrawdownProtection
 
+logger = get_logger(__name__)
 router = APIRouter()
 
 
@@ -150,9 +152,9 @@ async def prometheus_metrics():
                 lines.append(f'polytrader_strategy_success_count{{strategy="{health.strategy_name}"}} {health.success_count}')
                 lines.append(f'polytrader_strategy_avg_latency_ms{{strategy="{health.strategy_name}"}} {float(health.average_latency_ms) if health.average_latency_ms else 0.0}')
                 lines.append(f'polytrader_strategy_circuit_breaker_open{{strategy="{health.strategy_name}"}} {1 if health.circuit_open else 0}')
-    except Exception:
-        # Silently fail if database not available
-        pass
+    except (ConnectionError, AttributeError, RuntimeError) as e:
+        # Database not available - metrics collection continues without strategy metrics
+        logger.debug("metrics_db_strategy_collection_failed", error=str(e))
     
     # Export metrics from metrics registry (new services)
     try:
@@ -186,8 +188,8 @@ async def prometheus_metrics():
             avg_rate = sum(signal_rate.values()) / len(signal_rate) if signal_rate else 0.0
             lines.append(f'# TYPE polytrader_signal_generation_rate gauge')
             lines.append(f'polytrader_signal_generation_rate {avg_rate}')
-    except Exception:
-        # Silently fail if metrics registry not available
-        pass
+    except (AttributeError, KeyError, RuntimeError) as e:
+        # Metrics registry not available - continues without registry metrics
+        logger.debug("metrics_registry_collection_failed", error=str(e))
     
     return "\n".join(lines) + "\n"

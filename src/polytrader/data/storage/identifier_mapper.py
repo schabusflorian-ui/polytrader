@@ -62,9 +62,13 @@ class IdentifierMapper:
                         market_id=market.id
                     )
                     return market.id
-            except Exception:
+            except AttributeError:
                 # condition_id column may not exist yet
-                pass
+                logger.debug(
+                    "condition_id_column_not_found",
+                    condition_id=condition_id,
+                    note="Column may not exist in database schema"
+                )
 
             # If not found, return condition_id as-is
             # The calling code should handle the case where mapping fails

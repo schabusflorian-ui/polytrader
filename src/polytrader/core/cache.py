@@ -289,8 +289,8 @@ class RedisCache(Cache):
                 if value is not None:
                     try:
                         result[key] = pickle.loads(value)
-                    except Exception:
-                        pass
+                    except (pickle.UnpicklingError, TypeError, ValueError) as e:
+                        logger.debug("redis_pickle_load_failed", key=key, error=str(e))
             return result
         except Exception as e:
             logger.warning("redis_get_many_error", error=str(e))
@@ -360,7 +360,8 @@ class RedisCache(Cache):
             self.client.ping()
             self._healthy = True
             return True
-        except Exception:
+        except (ConnectionError, TimeoutError, OSError) as e:
+            logger.debug("redis_health_check_failed", error=str(e))
             self._healthy = False
             return False
 
@@ -424,16 +425,16 @@ class RedisLock:
         """Exit context and release lock."""
         try:
             self._lock.release()
-        except Exception:
-            pass
+        except (RuntimeError, ConnectionError) as e:
+            logger.debug("redis_lock_release_failed_exit", error=str(e))
         return False
     
     def release(self):
         """Manually release the lock."""
         try:
             self._lock.release()
-        except Exception:
-            pass
+        except (RuntimeError, ConnectionError) as e:
+            logger.debug("redis_lock_manual_release_failed", error=str(e))
 
 
 # Global cache instance
@@ -545,7 +546,8 @@ class CacheHealthCheck:
                 return cache.is_healthy()
             # In-memory cache is always "healthy"
             return True
-        except Exception:
+        except (AttributeError, RuntimeError) as e:
+            logger.warning("cache_health_check_failed", error=str(e))
             return False
     
     def get_status(self) -> dict:

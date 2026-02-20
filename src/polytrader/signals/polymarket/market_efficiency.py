@@ -159,7 +159,8 @@ class MarketEfficiencyAnalyzer:
                 
                 # For now, return None (would need more complex query)
                 return None
-        except Exception:
+        except (ValueError, KeyError, AttributeError) as e:
+            logger.debug(f"Historical accuracy calculation skipped: {e}")
             return None
 
     def identify_mispricing(

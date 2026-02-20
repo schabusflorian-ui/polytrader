@@ -172,8 +172,8 @@ class WhaleTradeDeriver:
                     # Rollback to clear aborted transaction state
                     try:
                         await self.session.rollback()
-                    except Exception:
-                        pass
+                    except (RuntimeError, AttributeError):
+                        pass  # Session may already be closed or invalid
                     stats["errors"] += 1
                     self.logger.error(
                         "trade_derivation_whale_failed",
@@ -257,8 +257,8 @@ class WhaleTradeDeriver:
                 # Rollback to clear aborted transaction state
                 try:
                     await self.session.rollback()
-                except Exception:
-                    pass
+                except (RuntimeError, AttributeError):
+                    pass  # Session may already be closed or invalid
                 self.logger.error(
                     "trade_derivation_position_failed",
                     address=whale_address[:10],
@@ -741,8 +741,8 @@ class WhaleTradeDeriver:
                 # Rollback to clear aborted transaction state
                 try:
                     await self.session.rollback()
-                except Exception:
-                    pass
+                except (RuntimeError, AttributeError):
+                    pass  # Session may already be closed or invalid
                 stats["errors"] += 1
                 self.logger.error(
                     "trade_backfill_whale_failed",
@@ -850,8 +850,8 @@ class WhaleTradeDeriver:
             # Rollback to clear aborted transaction state
             try:
                 await self.session.rollback()
-            except Exception:
-                pass
+            except (RuntimeError, AttributeError):
+                pass  # Session may already be closed or invalid
             stats["errors"] += 1
             self.logger.error(
                 "trader_profiles_sync_failed",

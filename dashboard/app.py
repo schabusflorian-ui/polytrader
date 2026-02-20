@@ -105,7 +105,7 @@ def load_ohlcv_stats(db):
         repo = OHLCVBarRepository(db)
         
         # Get total bar count
-        with db.get_session() as session:
+        with db.session() as session:
             from polytrader.data.storage.models import OHLCVBar as OHLCVBarModel
             total_bars = session.query(OHLCVBarModel).count()
             
@@ -129,7 +129,7 @@ def load_ohlcv_stats(db):
 def load_market_data(db):
     """Load market data."""
     try:
-        with db.get_session() as session:
+        with db.session() as session:
             from polytrader.data.storage.models import Market as MarketModel
             
             markets = session.query(MarketModel).all()

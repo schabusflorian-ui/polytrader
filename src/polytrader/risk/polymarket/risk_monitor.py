@@ -108,7 +108,8 @@ class RiskMonitor:
         try:
             account = self.account_service.get_account(self.account_id)
             equity = account.equity
-        except Exception:
+        except (ValueError, KeyError, AttributeError) as e:
+            logger.warning("account_equity_retrieval_failed", account_id=self.account_id, error=str(e))
             equity = Decimal("0")
 
         # Calculate portfolio exposure

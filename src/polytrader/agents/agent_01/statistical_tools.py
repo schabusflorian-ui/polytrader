@@ -208,7 +208,7 @@ def calculate_ic(
         try:
             ic_rank, _ = stats.spearmanr(predictions, actuals)
             ic_rank = float(ic_rank) if not np.isnan(ic_rank) else None
-        except Exception:
+        except (ValueError, TypeError, FloatingPointError):
             ic_rank = None
     else:
         ic_rank = None

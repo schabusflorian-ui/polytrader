@@ -363,7 +363,7 @@ class SignalDecayTracker:
             if np.isnan(ic):
                 return 0.0, 1.0
             return float(ic), float(p_value)
-        except Exception:
+        except (ValueError, TypeError, FloatingPointError):
             return 0.0, 1.0
     
     def calculate_ic_by_horizon(

@@ -577,7 +577,7 @@ class AutonomousLearner:
                     auto_register_all_strategies,
                 )
                 auto_register_all_strategies(registry)
-            except Exception:
+            except (ImportError, RuntimeError, AttributeError):
                 pass
 
             metadata = registry.get_metadata(strategy_name)

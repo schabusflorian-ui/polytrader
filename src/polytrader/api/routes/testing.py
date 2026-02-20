@@ -8,6 +8,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 
+from polytrader.core.logging import get_logger
 from polytrader.api.models import (
     OrderResponse,
     SignalResponse,
@@ -26,6 +27,7 @@ from polytrader.signals.polymarket.strategies.strategy_context import RiskLimits
 from polytrader.signals.polymarket.strategies.strategy_registry import StrategyRegistry
 from polytrader.signals.polymarket.trade_planner import TradePlanner
 
+logger = get_logger(__name__)
 router = APIRouter()
 database: Database = get_database()
 
@@ -207,7 +209,8 @@ async def test_signal_generation(request: TestSignalGenerationRequest):
                 strategy_name, config=request.config
             )
             strategies.append(strategy)
-        except Exception:
+        except (ValueError, TypeError, KeyError) as e:
+            logger.debug("strategy_instance_creation_failed", strategy_name=strategy_name, error=str(e))
             continue
 
     if not strategies:

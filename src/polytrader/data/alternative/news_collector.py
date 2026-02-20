@@ -226,7 +226,8 @@ class RSSFeedParser:
         try:
             from email.utils import parsedate_to_datetime
             return parsedate_to_datetime(date_str)
-        except:
+        except (ValueError, TypeError) as e:
+            logger.debug("date_parse_failed", date_str=date_str, error=str(e))
             return None
     
     def _extract_source(self, source_dict: dict) -> str:
@@ -453,7 +454,8 @@ class NewsCollector:
             if published_at and isinstance(published_at, str):
                 try:
                     published_at = datetime.fromisoformat(published_at.replace('Z', '+00:00'))
-                except:
+                except ValueError as e:
+                    logger.debug("article_date_parse_failed", date_str=published_at, error=str(e))
                     published_at = datetime.utcnow()
             elif not published_at:
                 published_at = datetime.utcnow()

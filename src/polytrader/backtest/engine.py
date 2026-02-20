@@ -399,7 +399,7 @@ class BacktestEngine:
                 elapsed_minutes = (current_wall_time - backtest_start_time) / 60
                 try:
                     memory_mb = psutil.Process().memory_info().rss / 1024 / 1024
-                except Exception:
+                except (ImportError, AttributeError, OSError):
                     memory_mb = 0  # If psutil fails, don't crash the backtest
 
                 # Calculate rough progress (timeline steps)
