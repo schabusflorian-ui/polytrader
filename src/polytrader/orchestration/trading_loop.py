@@ -1723,6 +1723,14 @@ class TradingOrchestrator:
     async def _sync_positions_task(self) -> None:
         """Scheduled task for position synchronization with broker."""
         try:
+            # Skip position sync in paper trading mode without broker credentials
+            # This avoids spamming error logs when POLYMARKET_USERNAME is not set
+            if self.settings.paper_trading:
+                polymarket_username = getattr(self.settings, "polymarket_username", None)
+                if not polymarket_username:
+                    logger.debug("position_sync_skipped_paper_mode", reason="no_polymarket_username")
+                    return
+
             from polytrader.execution.polymarket.position_sync import PositionSyncService
 
             service = PositionSyncService(database=self.database)
@@ -1742,7 +1750,7 @@ class TradingOrchestrator:
             from polytrader.core.account_reconciliation import AccountReconciliationService
 
             service = AccountReconciliationService(database=self.database)
-            report = await asyncio.to_thread(service.reconcile, "default")
+            report = await asyncio.to_thread(service.reconcile_account, "default")
 
             if not report.is_balanced:
                 logger.warning(
@@ -1812,7 +1820,7 @@ class TradingOrchestrator:
             from polytrader.core.account_reconciliation import AccountReconciliationService
 
             account_service = AccountReconciliationService(database=self.database)
-            account_report = await asyncio.to_thread(account_service.reconcile, "default")
+            account_report = await asyncio.to_thread(account_service.reconcile_account, "default")
 
             # Step 3: CRITICAL - Position reconciliation with broker
             # This checks if our internal position records match what broker reports
