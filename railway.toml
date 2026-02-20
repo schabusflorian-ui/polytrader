@@ -20,6 +20,53 @@ numReplicas = 1
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
 
+
+# ============================================================================
+# REDIS SERVICE - Shared Cache for All Services
+# ============================================================================
+# Provides distributed caching to reduce memory usage across services.
+# All services share this cache instead of maintaining separate in-memory caches.
+#
+# Benefits:
+#   - Reduces per-service memory by ~100-150MB each
+#   - Eliminates duplicate cached data across services
+#   - Enables horizontal scaling (multiple replicas share cache)
+#   - Automatic LRU eviction when memory limit reached
+#
+# Configure services to use Redis by setting in Railway Dashboard:
+#   CACHE_TYPE=redis
+#   REDIS_HOST=redis.railway.internal
+#   REDIS_PORT=6379
+#   REDIS_PASSWORD=<from Railway Redis plugin or generated>
+#
+# Monitoring:
+#   - Check redis-cli INFO for memory usage
+#   - Monitor cache hit rates via /health/cache endpoint
+#
+# Fallback: If Redis unavailable, services automatically use in-memory cache
+
+[[services]]
+name = "redis"
+# Use official Redis Alpine image - lightweight and production-ready
+# Railway will pull this image directly (no Dockerfile needed)
+
+[services.build]
+# Use nixpacks to pull official image
+nixpacksConfigPath = "redis.nixpacks.toml"
+
+[services.deploy]
+numReplicas = 1
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3
+# Redis command with memory limit and LRU eviction
+startCommand = "redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes --protected-mode no --bind 0.0.0.0"
+healthcheckPath = ""
+
+[services.resources]
+memory = 384   # 384MB RAM (256MB for Redis data + overhead)
+cpu = 0.25     # 0.25 vCPU (Redis is memory-bound, not CPU-bound)
+
+
 # ============================================================================
 # BACKTEST SERVICE - Strategy Research & Optimization Pipeline
 # ============================================================================

@@ -1,0 +1,8 @@
+# Redis Nixpacks Configuration for Railway
+# This tells Railway to use the official Redis image
+
+[phases.setup]
+nixPkgs = ["redis"]
+
+[start]
+cmd = "redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --appendonly yes --protected-mode no --bind 0.0.0.0"

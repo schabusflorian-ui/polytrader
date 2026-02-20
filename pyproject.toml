@@ -43,6 +43,7 @@ dependencies = [
     "apscheduler>=3.10.0",  # Task scheduling for orchestration
     "schedule>=1.2.0",  # Simple scheduling for whale tracking service
     "cachetools>=5.3.0",  # TTL cache for data caching
+    "redis>=5.0.0",  # Redis client for distributed caching
     "psutil>=5.9.0",  # System and process monitoring for backtests
     "opentelemetry-api>=1.21.0",
     "opentelemetry-sdk>=1.21.0",
