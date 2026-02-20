@@ -8,6 +8,7 @@ and Redis implementations, enabling easy migration as the system scales.
 from __future__ import annotations
 
 import json
+import pickle
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta
 from typing import Any, Optional
@@ -214,8 +215,8 @@ class RedisCache(Cache):
             value = self.client.get(self._make_key(key))
             if value is None:
                 return default
-            # Deserialize JSON
-            decoded = json.loads(value.decode("utf-8"))
+            # Deserialize with pickle (supports complex Python objects like MarketData)
+            decoded = pickle.loads(value)
             # NOTE: cache_hit/miss logs removed to reduce log volume (Railway 500/sec limit)
             self._healthy = True
             return decoded
@@ -227,8 +228,8 @@ class RedisCache(Cache):
     def set(self, key: str, value: Any, ttl: Optional[int] = None) -> None:
         """Set value in cache."""
         try:
-            # Serialize to JSON
-            serialized = json.dumps(value, default=str).encode("utf-8")
+            # Serialize with pickle (supports complex Python objects like MarketData)
+            serialized = pickle.dumps(value)
             ttl_seconds = ttl if ttl is not None else self.default_ttl
             self.client.setex(self._make_key(key), ttl_seconds, serialized)
             # NOTE: cache_set log removed to reduce log volume
@@ -272,23 +273,23 @@ class RedisCache(Cache):
 
     def get_many(self, keys: list[str]) -> dict[str, Any]:
         """Get multiple values from cache efficiently.
-        
+
         Args:
             keys: List of cache keys
-            
+
         Returns:
             Dictionary of key -> value for found keys
         """
         try:
             prefixed_keys = [self._make_key(k) for k in keys]
             values = self.client.mget(prefixed_keys)
-            
+
             result = {}
             for key, value in zip(keys, values):
                 if value is not None:
                     try:
-                        result[key] = json.loads(value.decode("utf-8"))
-                    except (json.JSONDecodeError, AttributeError):
+                        result[key] = pickle.loads(value)
+                    except Exception:
                         pass
             return result
         except Exception as e:
@@ -297,7 +298,7 @@ class RedisCache(Cache):
 
     def set_many(self, items: dict[str, Any], ttl: Optional[int] = None) -> None:
         """Set multiple values in cache efficiently.
-        
+
         Args:
             items: Dictionary of key -> value to cache
             ttl: Time to live in seconds
@@ -305,11 +306,11 @@ class RedisCache(Cache):
         try:
             ttl_seconds = ttl if ttl is not None else self.default_ttl
             pipe = self.client.pipeline()
-            
+
             for key, value in items.items():
-                serialized = json.dumps(value, default=str).encode("utf-8")
+                serialized = pickle.dumps(value)
                 pipe.setex(self._make_key(key), ttl_seconds, serialized)
-            
+
             pipe.execute()
             logger.debug("cache_set_many", count=len(items))
         except Exception as e:
