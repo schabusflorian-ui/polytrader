@@ -245,7 +245,7 @@ class RiskDashboard:
         }
 
         await self.event_bus.publish(
-            EventType.RISK_ALERT,  # Using RISK_ALERT for now, could add RISK_DASHBOARD event type
+            EventType.RISK_DASHBOARD_UPDATE,
             {
                 "type": "dashboard_update",
                 "metrics": metrics_dict,

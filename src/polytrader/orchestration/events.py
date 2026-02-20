@@ -52,6 +52,9 @@ class EventType(str, Enum):
     MARKET_QUALITY_CHANGED = "market_quality_changed"
     ANOMALY_DETECTED = "anomaly_detected"
 
+    # Risk events
+    RISK_DASHBOARD_UPDATE = "risk_dashboard_update"
+
 
 @dataclass
 class Event:
