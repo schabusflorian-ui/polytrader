@@ -362,6 +362,19 @@ class TradingOrchestrator:
                     continuing_without_resolution_path=True,
                 )
 
+        # Initialize SignalPipeline (hot path for signal generation)
+        self.signal_pipeline: Optional[SignalPipeline] = None
+        if self.trade_planner:
+            self.signal_pipeline = SignalPipeline(
+                database=self.database,
+                trade_planner=self.trade_planner,
+                account_service=self.account_service,
+                event_bus=self.event_bus,
+                resolution_path_service=self.resolution_path_service,
+                autonomous_system=self.autonomous_system,
+            )
+            logger.info("signal_pipeline_initialized")
+
         # State tracking
         self.running = False
         self.loop_interval = self.settings.trading_loop_interval_seconds
@@ -1273,199 +1286,18 @@ class TradingOrchestrator:
         await self._discover_markets()
 
     async def _generate_signals_and_execute(self) -> None:
-        """Generate signals and execute trades."""
-        logger.debug("signal_generation_started")
+        """Generate signals and execute trades (delegates to SignalPipeline).
 
-        try:
-            # Get account equity from account service
-            try:
-                account = self.account_service.get_account("default")
-                account_equity = account.equity
-            except Exception as e:
-                logger.warning("failed_to_get_account_equity", error=str(e), using_default=True)
-                # Fallback to default if account not found
-                account_equity = Decimal("10000")
-
-            # Plan trades (async call with unified signals support)
-            # NOTE: min_signal_strength lowered to 0.05 for paper trading phase
-            # to allow statistical arbitrage signals through (strength = deviation * 10)
-            orders = await self.trade_planner.plan_trades(
-                account_equity=account_equity,
-                max_trades=10,
-                min_signal_strength=0.05,
-            )
-
-            # Phase 3.4: Removed self.last_signal_generation tracking - scheduler handles timing
-
-            # Filter orders by resolution path analysis (avoid near-resolution markets)
-            if orders and self.resolution_path_service:
-                orders = await self._filter_orders_by_resolution_path(orders)
-
-            if orders:
-                logger.info("orders_planned", count=len(orders))
-
-                # Get markets for execution
-                markets = {}
-                with self.database.session() as session:
-                    market_repo = MarketRepository(session)
-                    for order in orders:
-                        if order.market_id:
-                            db_market = market_repo.get(order.market_id)
-                            if db_market:
-                                # Convert to Market model
-                                from polytrader.core.models_polymarket import Market, MarketStatus, MarketType
-                                market = Market(
-                                    id=db_market.id,
-                                    slug=db_market.slug,
-                                    question=db_market.question,
-                                    description=db_market.description,
-                                    category=db_market.category,
-                                    status=MarketStatus(db_market.status),
-                                    market_type=MarketType(db_market.market_type) if db_market.market_type else None,
-                                    start_date=db_market.start_date,
-                                    end_date=db_market.end_date,
-                                    resolution_date=db_market.resolution_date,
-                                    resolved_outcome_id=db_market.resolved_outcome_id,
-                                    volume_total=db_market.volume_total,
-                                    volume_24h=db_market.volume_24h,
-                                    liquidity=db_market.liquidity,
-                                )
-                                markets[order.market_id] = market
-
-                # Execute orders
-                executed_orders = await asyncio.to_thread(
-                    self.trade_planner.execute_planned_trades,
-                    orders=orders,
-                    markets=markets,
-                )
-
-                logger.info("orders_executed", count=len(executed_orders))
-
-                # PHASE 1: Track trade outcomes with autonomous monitoring
-                await self._track_trade_outcomes(executed_orders)
-
-                # Publish events
-                for order in executed_orders:
-                    await self.event_bus.publish(
-                        EventType.ORDER_SUBMITTED,
-                        {
-                            "order_id": str(order.id) if order.id else None,
-                            "market_id": order.market_id,
-                            "outcome_id": order.outcome_id,
-                        },
-                        source="orchestrator",
-                    )
-
-            await self.event_bus.publish(
-                EventType.SIGNAL_GENERATED,
-                {"count": len(orders), "timestamp": datetime.now(timezone.utc).isoformat()},
-                source="orchestrator",
-            )
-
-            logger.debug("signal_generation_completed", orders_planned=len(orders))
-
-        except Exception as e:
-            logger.error("signal_generation_failed", error=str(e), exc_info=True)
-            await self.event_bus.publish(
-                EventType.ERROR,
-                {"error": str(e), "source": "signal_generation"},
-                source="orchestrator",
-            )
+        DEPRECATED: Use self.signal_pipeline.generate_signals_and_execute() directly.
+        """
+        if self.signal_pipeline:
+            await self.signal_pipeline.generate_signals_and_execute()
+        else:
+            logger.warning("signal_pipeline_not_initialized")
 
     async def _generate_signals_task(self) -> None:
         """Scheduled task for signal generation."""
         await self._generate_signals_and_execute()
-
-    async def _filter_orders_by_resolution_path(self, orders: list) -> list:
-        """Filter orders using resolution path analysis.
-        
-        Removes orders for markets in extreme states (near resolution)
-        or with poor time-to-resolution characteristics.
-        
-        Args:
-            orders: List of planned orders.
-            
-        Returns:
-            Filtered list of orders suitable for execution.
-        """
-        if not self.resolution_path_service:
-            return orders
-        
-        filtered_orders = []
-        
-        for order in orders:
-            try:
-                # Get market info for resolution analysis
-                market_price = 0.5  # Default
-                category = None
-                
-                # Try to get market details
-                with self.database.session() as session:
-                    market_repo = MarketRepository(session)
-                    db_market = market_repo.get(order.market_id)
-                    if db_market:
-                        # Use last known price or default
-                        if hasattr(db_market, 'last_price') and db_market.last_price:
-                            market_price = float(db_market.last_price)
-                        category = db_market.category
-                
-                # Analyze resolution path
-                analysis = self.resolution_path_service.analyze_market(
-                    market_id=order.market_id,
-                    current_price=market_price,
-                    category=category,
-                )
-                
-                if analysis.should_enter:
-                    # Add resolution info to order metadata
-                    if not hasattr(order, 'metadata') or order.metadata is None:
-                        order.metadata = {}
-                    order.metadata['resolution_state'] = analysis.current_state.value
-                    order.metadata['time_to_resolution_hours'] = analysis.time_to_resolution_hours
-                    order.metadata['position_size_multiplier'] = analysis.position_size_multiplier
-                    
-                    # Apply position size adjustment
-                    if analysis.position_size_multiplier < 1.0:
-                        original_quantity = order.quantity
-                        order.quantity = order.quantity * Decimal(str(analysis.position_size_multiplier))
-                        logger.info(
-                            "order_quantity_adjusted_by_resolution_path",
-                            market_id=order.market_id,
-                            original_quantity=str(original_quantity),
-                            adjusted_quantity=str(order.quantity),
-                            multiplier=analysis.position_size_multiplier,
-                            resolution_state=analysis.current_state.value,
-                        )
-                    
-                    filtered_orders.append(order)
-                else:
-                    logger.info(
-                        "order_filtered_by_resolution_path",
-                        market_id=order.market_id,
-                        reason=analysis.reasoning,
-                        resolution_state=analysis.current_state.value,
-                        time_to_resolution_hours=analysis.time_to_resolution_hours,
-                    )
-                    
-            except Exception as e:
-                logger.warning(
-                    "resolution_path_analysis_failed",
-                    market_id=order.market_id,
-                    error=str(e),
-                    including_order=True,
-                )
-                # Include order if analysis fails (fail open for resilience)
-                filtered_orders.append(order)
-        
-        if len(filtered_orders) < len(orders):
-            logger.info(
-                "orders_filtered_by_resolution_path",
-                original_count=len(orders),
-                filtered_count=len(filtered_orders),
-                removed_count=len(orders) - len(filtered_orders),
-            )
-        
-        return filtered_orders
 
     async def _monitor_resolutions(self) -> None:
         """Monitor market resolutions."""
@@ -1934,86 +1766,6 @@ class TradingOrchestrator:
         except Exception as e:
             logger.error("drawdown_protection_check_failed", error=str(e), exc_info=True)
 
-    async def _track_trade_outcomes(self, executed_orders: list) -> None:
-        """Track trade outcomes with autonomous monitoring system.
-        
-        Converts executed orders to TradeOutcome format and tracks them
-        with the autonomous monitoring system for performance analysis.
-        
-        Args:
-            executed_orders: List of executed Order objects.
-        """
-        if not executed_orders or not self.autonomous_system:
-            return
-        
-        try:
-            # Import TradeOutcome
-            from polytrader.signals.polymarket.strategies.base_strategy import TradeOutcome
-            from polytrader.core.models import Signal
-            from polytrader.core.types import SignalDirection, OrderStatus
-            
-            # Process each executed order
-            for order in executed_orders:
-                # Only track filled or partially filled orders
-                if order.status not in [OrderStatus.FILLED, OrderStatus.PARTIALLY_FILLED]:
-                    continue
-                
-                # Get strategy name from signal or metadata
-                strategy_name = "unknown"
-                signal = None
-                
-                # Try to extract strategy from order metadata or signal
-                if hasattr(order, 'metadata') and order.metadata:
-                    strategy_name = order.metadata.get('strategy', 'unknown')
-                
-                # Try to get signal from order
-                if hasattr(order, 'signal') and order.signal:
-                    signal = order.signal
-                    if hasattr(signal, 'source'):
-                        strategy_name = signal.source or strategy_name
-                else:
-                    # Create a dummy signal for tracking
-                    signal = Signal(
-                        market_id=order.market_id or "unknown",
-                        outcome_id=order.outcome_id or "unknown",
-                        direction=SignalDirection.LONG if order.side.name == "BUY" else SignalDirection.SHORT,
-                        strength=0.7,  # Default strength
-                        source=strategy_name,
-                    )
-                
-                # Calculate PnL (will be updated later when position closes)
-                # For now, use filled quantity * price as a proxy
-                filled_qty = order.filled_quantity or order.quantity
-                pnl = 0.0  # Will be calculated when position is closed
-                
-                # Create TradeOutcome
-                outcome = TradeOutcome(
-                    market_id=order.market_id or "unknown",
-                    outcome_id=order.outcome_id or "unknown",
-                    signal=signal,
-                    entry_price=float(order.price or 0.5),
-                    exit_price=float(order.price or 0.5),  # Same for now
-                    pnl=pnl,
-                    was_profitable=True,  # Assume profitable for now (will update later)
-                )
-                
-                # Track with autonomous system
-                self.autonomous_system.on_trade_completed(strategy_name, outcome)
-                
-                logger.debug(
-                    "trade_outcome_tracked",
-                    strategy=strategy_name,
-                    order_id=order.id,
-                    market_id=order.market_id,
-                )
-        
-        except Exception as e:
-            logger.warning(
-                "trade_outcome_tracking_failed",
-                error=str(e),
-                exc_info=True,
-            )
-    
     async def _check_tail_positions_task(self) -> None:
         """Scheduled task for tail position monitoring (Taleb-style optionality exits).
         
