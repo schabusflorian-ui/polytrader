@@ -827,6 +827,125 @@ async def trading_diagnostic():
                 "note": "Markets with MEDIUM+ liquidity, valid time range - should be evaluated by strategies"
             }
 
+            # Why aren't markets getting signals? Analyze outcome prices for edge potential
+            # Edge exists when price deviates significantly from 0.5 (binary markets)
+            # min_edge_threshold is typically 2-5%, so prices need to be < 0.48 or > 0.52
+            row = conn.execute(text("""
+                WITH market_outcomes AS (
+                    SELECT
+                        m.id as market_id,
+                        m.category,
+                        o.price,
+                        ABS(o.price - 0.5) as deviation_from_fair
+                    FROM markets m
+                    JOIN outcomes o ON o.market_id = m.id
+                    WHERE m.status = 'open'
+                    AND m.end_date > NOW()
+                    AND m.liquidity IS NOT NULL
+                    AND m.liquidity >= 100  -- MEDIUM+ tier
+                    AND EXTRACT(EPOCH FROM (m.end_date - NOW())) / 3600 >= 0.5
+                    AND EXTRACT(EPOCH FROM (m.end_date - NOW())) / 3600 <= 4320
+                    AND o.price IS NOT NULL
+                    AND o.price > 0 AND o.price < 1
+                ),
+                market_edge_potential AS (
+                    SELECT
+                        market_id,
+                        category,
+                        MAX(deviation_from_fair) as max_deviation,
+                        -- Edge potential: how much the best outcome deviates from 0.5
+                        CASE
+                            WHEN MAX(deviation_from_fair) >= 0.40 THEN 'extreme_edge'    -- 90%+ or 10%- prices
+                            WHEN MAX(deviation_from_fair) >= 0.30 THEN 'high_edge'       -- 80%+ or 20%- prices
+                            WHEN MAX(deviation_from_fair) >= 0.20 THEN 'medium_edge'     -- 70%+ or 30%- prices
+                            WHEN MAX(deviation_from_fair) >= 0.10 THEN 'low_edge'        -- 60%+ or 40%- prices
+                            WHEN MAX(deviation_from_fair) >= 0.02 THEN 'minimal_edge'    -- 52%+ or 48%- prices
+                            ELSE 'no_edge'                                               -- ~50/50 prices
+                        END as edge_category
+                    FROM market_outcomes
+                    GROUP BY market_id, category
+                )
+                SELECT
+                    edge_category,
+                    COUNT(*) as count,
+                    COUNT(*) FILTER (
+                        WHERE EXISTS (
+                            SELECT 1 FROM signals s
+                            WHERE s.market_id = market_edge_potential.market_id
+                            AND s.timestamp > NOW() - INTERVAL '12 hours'
+                        )
+                    ) as with_signals
+                FROM market_edge_potential
+                GROUP BY edge_category
+                ORDER BY
+                    CASE edge_category
+                        WHEN 'extreme_edge' THEN 1
+                        WHEN 'high_edge' THEN 2
+                        WHEN 'medium_edge' THEN 3
+                        WHEN 'low_edge' THEN 4
+                        WHEN 'minimal_edge' THEN 5
+                        WHEN 'no_edge' THEN 6
+                    END
+            """)).fetchall()
+
+            result["filter_breakdown"]["edge_potential_analysis"] = {
+                r[0]: {"markets": r[1], "with_signals": r[2], "signal_rate": f"{r[2]/r[1]*100:.1f}%" if r[1] > 0 else "0%"}
+                for r in row
+            }
+
+            # Signal generation by strategy - which strategies are producing?
+            rows = conn.execute(text("""
+                SELECT
+                    source as strategy,
+                    COUNT(DISTINCT market_id) as unique_markets,
+                    COUNT(*) as total_signals
+                FROM signals
+                WHERE timestamp > NOW() - INTERVAL '12 hours'
+                GROUP BY source
+                ORDER BY unique_markets DESC
+            """)).fetchall()
+
+            result["filter_breakdown"]["signals_by_strategy"] = [
+                {"strategy": r[0], "unique_markets": r[1], "total_signals": r[2]}
+                for r in rows
+            ]
+
+            # Category breakdown - where are signals concentrated?
+            rows = conn.execute(text("""
+                WITH category_stats AS (
+                    SELECT
+                        m.category,
+                        COUNT(DISTINCT m.id) as total_markets,
+                        COUNT(DISTINCT m.id) FILTER (
+                            WHERE EXISTS (
+                                SELECT 1 FROM signals s
+                                WHERE s.market_id = m.id
+                                AND s.timestamp > NOW() - INTERVAL '12 hours'
+                            )
+                        ) as markets_with_signals
+                    FROM markets m
+                    WHERE m.status = 'open'
+                    AND m.end_date > NOW()
+                    AND m.liquidity IS NOT NULL
+                    AND m.liquidity >= 100
+                    GROUP BY m.category
+                    HAVING COUNT(*) > 10  -- Only categories with 10+ markets
+                )
+                SELECT
+                    category,
+                    total_markets,
+                    markets_with_signals,
+                    ROUND(markets_with_signals::numeric / total_markets * 100, 1) as signal_rate_pct
+                FROM category_stats
+                ORDER BY markets_with_signals DESC
+                LIMIT 10
+            """)).fetchall()
+
+            result["filter_breakdown"]["signals_by_category"] = [
+                {"category": r[0], "total_markets": r[1], "with_signals": r[2], "signal_rate": f"{r[3]}%"}
+                for r in rows
+            ]
+
         return {"ok": True, **result}
     except Exception as e:
         logger.error("diagnostic_failed", error=str(e), exc_info=True)
