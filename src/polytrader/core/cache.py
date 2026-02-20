@@ -462,11 +462,13 @@ def get_cache() -> Cache:
         # Use Redis if configured, otherwise in-memory
         if settings.cache_type == "redis" and settings.redis_host:
             try:
+                # Extract password from SecretStr (empty string means no password)
+                password = settings.redis_password.get_secret_value() if settings.redis_password else None
                 _cache = RedisCache(
                     host=settings.redis_host,
                     port=settings.redis_port,
                     db=settings.redis_db,
-                    password=settings.redis_password if settings.redis_password else None,
+                    password=password if password else None,
                     default_ttl=settings.cache_default_ttl,
                     key_prefix=f"polytrader:{settings.environment}:",
                 )
