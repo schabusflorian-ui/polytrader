@@ -215,63 +215,139 @@ def ensure_affinity_table_exists(db) -> None:
 
 
 # =============================================================================
-# Checkpointing
+# Checkpointing (Database-backed for persistence across restarts)
 # =============================================================================
 
 
 class Checkpoint:
-    """Manages research progress checkpointing."""
+    """Manages research progress checkpointing via database.
 
-    def __init__(self, checkpoint_path: Path):
-        self.path = checkpoint_path
+    Uses PostgreSQL for checkpoint storage, ensuring progress survives
+    container restarts, redeploys, and crashes.
+    """
+
+    # Unique run identifier to distinguish different research runs
+    RUN_ID = os.environ.get("RESEARCH_RUN_ID", "default")
+
+    def __init__(self, db, checkpoint_path: Path = None):
+        """Initialize checkpoint with database connection.
+
+        Args:
+            db: Database instance for checkpoint storage.
+            checkpoint_path: Legacy path (unused, kept for compatibility).
+        """
+        self.db = db
         self.completed_strategies: set[str] = set()
         self.results: list[dict] = []
-        self.last_save = datetime.utcnow()
+        self._ensure_table()
         self._load()
 
+    def _ensure_table(self):
+        """Ensure checkpoint table exists."""
+        from sqlalchemy import text
+
+        create_sql = """
+        CREATE TABLE IF NOT EXISTS research_checkpoint (
+            id SERIAL PRIMARY KEY,
+            run_id VARCHAR(255) NOT NULL,
+            strategy_name VARCHAR(255) NOT NULL,
+            result_json JSONB,
+            completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_checkpoint_run_strategy UNIQUE (run_id, strategy_name)
+        )
+        """
+        try:
+            with self.db.session() as session:
+                session.execute(text(create_sql))
+                session.commit()
+        except Exception as e:
+            logger.warning("checkpoint_table_create_failed", error=str(e))
+
     def _load(self):
-        """Load checkpoint from disk."""
-        if self.path.exists():
-            try:
-                with open(self.path) as f:
-                    data = json.load(f)
-                    self.completed_strategies = set(data.get("completed", []))
-                    self.results = data.get("results", [])
+        """Load checkpoint from database."""
+        from sqlalchemy import text
+
+        try:
+            with self.db.session() as session:
+                result = session.execute(
+                    text("""
+                        SELECT strategy_name, result_json
+                        FROM research_checkpoint
+                        WHERE run_id = :run_id
+                    """),
+                    {"run_id": self.RUN_ID}
+                )
+                rows = result.fetchall()
+
+                for row in rows:
+                    self.completed_strategies.add(row[0])
+                    if row[1]:
+                        self.results.append(row[1])
+
+                if self.completed_strategies:
                     logger.info(
-                        "checkpoint_loaded",
+                        "checkpoint_loaded_from_db",
+                        run_id=self.RUN_ID,
                         completed_count=len(self.completed_strategies),
                     )
-            except Exception as e:
-                logger.warning("checkpoint_load_failed", error=str(e))
+        except Exception as e:
+            logger.warning("checkpoint_load_failed", error=str(e))
 
     def save(self, force: bool = False):
-        """Save checkpoint to disk."""
-        if not force:
-            # Only save periodically
-            elapsed = (datetime.utcnow() - self.last_save).seconds / 60
-            if elapsed < 5:  # Save at most every 5 minutes
-                return
-
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        data = {
-            "completed": list(self.completed_strategies),
-            "results": self.results,
-            "last_updated": datetime.utcnow().isoformat(),
-        }
-        with open(self.path, "w") as f:
-            json.dump(data, f, indent=2)
-        self.last_save = datetime.utcnow()
-        logger.info("checkpoint_saved", completed_count=len(self.completed_strategies))
+        """No-op for database checkpoint (saved immediately on mark_completed)."""
+        pass
 
     def mark_completed(self, strategy_name: str, result_summary: dict):
-        """Mark a strategy as completed."""
+        """Mark a strategy as completed and persist to database."""
+        from sqlalchemy import text
+
         self.completed_strategies.add(strategy_name)
         self.results.append(result_summary)
-        self.save()
+
+        try:
+            with self.db.session() as session:
+                session.execute(
+                    text("""
+                        INSERT INTO research_checkpoint (run_id, strategy_name, result_json)
+                        VALUES (:run_id, :strategy_name, :result_json)
+                        ON CONFLICT (run_id, strategy_name)
+                        DO UPDATE SET result_json = :result_json, completed_at = NOW()
+                    """),
+                    {
+                        "run_id": self.RUN_ID,
+                        "strategy_name": strategy_name,
+                        "result_json": json.dumps(result_summary),
+                    }
+                )
+                session.commit()
+                logger.info(
+                    "checkpoint_saved_to_db",
+                    strategy_name=strategy_name,
+                    completed_count=len(self.completed_strategies),
+                )
+        except Exception as e:
+            logger.error("checkpoint_save_failed", error=str(e))
 
     def is_completed(self, strategy_name: str) -> bool:
         """Check if strategy research is already completed."""
         return strategy_name in self.completed_strategies
+
+    @classmethod
+    def clear_run(cls, db, run_id: str = None):
+        """Clear checkpoint for a specific run (useful for fresh starts)."""
+        from sqlalchemy import text
+
+        run_id = run_id or cls.RUN_ID
+        try:
+            with db.session() as session:
+                session.execute(
+                    text("DELETE FROM research_checkpoint WHERE run_id = :run_id"),
+                    {"run_id": run_id}
+                )
+                session.commit()
+                logger.info("checkpoint_cleared", run_id=run_id)
+        except Exception as e:
+            logger.error("checkpoint_clear_failed", error=str(e))
 
 
 # =============================================================================
@@ -343,8 +419,8 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
         logger.error("no_strategies_found", spec=config.strategies_spec)
         return []
 
-    # Initialize checkpoint
-    checkpoint = Checkpoint(config.output_dir / ".checkpoint.json")
+    # Initialize checkpoint (database-backed for persistence across restarts)
+    checkpoint = Checkpoint(db)
 
     # Filter out already completed strategies
     remaining = [s for s in strategy_names if not checkpoint.is_completed(s)]

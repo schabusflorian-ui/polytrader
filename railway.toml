@@ -96,15 +96,9 @@ cpu = 0.25     # 0.25 vCPU (Redis is memory-bound, not CPU-bound)
 [[services]]
 name = "backtest"
 source = "."
-# Only redeploy when backtest-related code changes
-watchPatterns = [
-  "src/polytrader/backtest/**",
-  "src/polytrader/signals/**",
-  "scripts/research/**",
-  "Dockerfile",
-  "requirements.txt",
-  "pyproject.toml"
-]
+# IMPORTANT: No watchPatterns - backtest is a long-running batch job that should
+# NOT auto-redeploy on code changes. Deploy manually via Railway dashboard or CLI
+# when you want to run research. This prevents losing hours of progress on redeploys.
 
 [services.build]
 builder = "dockerfile"
