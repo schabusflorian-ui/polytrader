@@ -10,7 +10,9 @@ to minimize latency and avoid blocking by scheduled tasks.
 """
 
 from polytrader.orchestration.hot_paths.arbitrage_handler import ArbitrageHandler
+from polytrader.orchestration.hot_paths.signal_pipeline import SignalPipeline
 
 __all__ = [
     "ArbitrageHandler",
+    "SignalPipeline",
 ]
