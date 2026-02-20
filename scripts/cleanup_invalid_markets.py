@@ -178,7 +178,8 @@ async def get_invalid_markets(
             text("""
                 SELECT id, condition_id, slug
                 FROM markets
-                WHERE id LIKE '0x%' OR id LIKE '%-%'
+                WHERE (id LIKE '0x%' OR id LIKE '%-%')
+                AND (resolved_outcome_id IS NULL OR resolved_outcome_id != 'LEGACY_UNMIGRATEABLE')
                 ORDER BY created_at
                 LIMIT :limit OFFSET :offset
             """),
@@ -359,10 +360,20 @@ async def process_single_market(
                         "api_id": numeric_id,
                     }
 
-                # Check for duplicates
+                # Check for duplicates - if numeric ID already exists, delete the invalid one
                 if await check_numeric_id_exists(db, numeric_id):
+                    if dry_run:
+                        return {
+                            "status": "would_delete",
+                            "reason": "duplicate",
+                            "old_id": old_id,
+                            "numeric_id": numeric_id,
+                            "slug": slug,
+                        }
+                    # Delete the market with invalid ID since we already have the canonical version
+                    await delete_market(db, old_id)
                     return {
-                        "status": "skipped",
+                        "status": "deleted",
                         "reason": "duplicate",
                         "old_id": old_id,
                         "numeric_id": numeric_id,
