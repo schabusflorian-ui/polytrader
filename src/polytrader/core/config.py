@@ -223,8 +223,8 @@ class Settings(BaseSettings):
         description="Maximum fraction of bankroll per bet (15% for paper trading - raised from 7%)",
     )
     kelly_max_total_exposure: float = Field(
-        default=0.30,
-        description="Maximum total exposure across all active bets (30% for paper trading - raised from 20%)",
+        default=0.50,  # Raised to 50% for paper trading to test portfolio effects
+        description="Maximum total exposure across all active bets (50% for paper trading)",
     )
     kelly_min_edge_threshold: float = Field(
         default=0.01,
@@ -269,6 +269,16 @@ class Settings(BaseSettings):
     kelly_round_lot_size: Decimal = Field(
         default=Decimal("0.01"),
         description="Round lot size for Kelly position sizing",
+    )
+
+    # Drawdown Protection Settings
+    drawdown_protection_enabled: bool = Field(
+        default=False,  # DISABLED for paper trading
+        description="Enable drawdown protection (disabled for paper trading to maximize signal capture)",
+    )
+    drawdown_cooldown_hours: int = Field(
+        default=4,  # Reduced from 24 hours for paper trading
+        description="Cooldown hours after drawdown breach (4h for paper trading, 24h for live)",
     )
 
     # Trading Settings

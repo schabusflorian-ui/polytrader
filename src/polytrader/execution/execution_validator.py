@@ -335,7 +335,7 @@ class ExecutionValidator:
     def __init__(
         self,
         database: Optional[Database] = None,
-        min_net_edge_pct: float = 3.0,
+        min_net_edge_pct: float = 1.5,  # Lowered from 3.0 for paper trading
         max_spread_pct: float = 10.0,
         max_orderbook_age_seconds: float = 30.0,
         fee_rate: float = 0.025,
@@ -773,7 +773,7 @@ class ExecutionValidator:
             slippage_cost_pct = estimate.slippage.slippage_pct
 
             if slippage_cost_pct > self.max_slippage_pct:
-                logger.debug(
+                logger.warning(
                     "slippage_too_high",
                     market_id=signal.market_id,
                     outcome_id=signal.outcome_id,

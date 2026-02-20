@@ -27,6 +27,10 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+# Trusted single sources that can generate signals without requiring consensus
+# These are market microstructure signals that have strong directional value on their own
+TRUSTED_SINGLE_SOURCES = {"whale_net_flow", "insider_risk", "orderbook_imbalance"}
+
 
 class SignalFusionEngine:
     """Combines multiple signal sources into unified signals.
@@ -105,15 +109,37 @@ class SignalFusionEngine:
                 timeout=timeout_ms / 1000
             )
             
-            # Check minimum sources
+            # Check minimum sources (allow single source for trusted market microstructure signals)
             if len(signals) < self.min_sources:
-                self.logger.warning(
-                    "insufficient_signal_sources",
-                    market_id=market_id,
-                    sources=len(signals),
-                    required=self.min_sources,
-                )
-                return None
+                # Check if single source is a trusted source (whale, insider, orderbook)
+                if len(signals) == 1:
+                    source_name = list(signals.keys())[0]
+                    if source_name in TRUSTED_SINGLE_SOURCES:
+                        self.logger.info(
+                            "single_trusted_source_allowed",
+                            market_id=market_id,
+                            source=source_name,
+                            reason="Trusted market microstructure signal",
+                        )
+                        # Continue processing - don't return None
+                    else:
+                        self.logger.warning(
+                            "insufficient_signal_sources",
+                            market_id=market_id,
+                            sources=len(signals),
+                            source_names=list(signals.keys()),
+                            required=self.min_sources,
+                            trusted_sources=list(TRUSTED_SINGLE_SOURCES),
+                        )
+                        return None
+                else:
+                    self.logger.warning(
+                        "insufficient_signal_sources",
+                        market_id=market_id,
+                        sources=len(signals),
+                        required=self.min_sources,
+                    )
+                    return None
             
             # Check staleness
             max_age = max(

@@ -29,11 +29,11 @@ class KellyConfig:
     High enough for significant edge, conservative enough for risk management.
     """
 
-    max_total_exposure: float = 0.30
-    """Maximum total exposure across all active bets (30% for paper trading).
+    max_total_exposure: float = 0.50
+    """Maximum total exposure across all active bets (50% for paper trading).
 
     Limits total capital at risk across the entire portfolio.
-    Raised from 0.20 to 0.30 for paper trading.
+    Raised from 0.30 to 0.50 for paper trading to test portfolio effects.
     """
     
     min_edge_threshold: float = 0.01

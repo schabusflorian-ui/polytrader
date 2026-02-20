@@ -48,15 +48,25 @@ class PolymarketRiskManager:
         from polytrader.core.config import get_settings
 
         self.settings = get_settings()
-        
-        # Initialize drawdown protection
+
+        # Check if drawdown protection is enabled
+        self.drawdown_protection_enabled = self.settings.drawdown_protection_enabled
+
+        # Initialize drawdown protection (use config for cooldown hours)
         self.drawdown_protection = drawdown_protection or DrawdownProtection(
             max_drawdown_threshold=float(self.settings.max_drawdown),
             hard_stop_threshold=float(self.settings.max_drawdown) * 1.25,  # 25% above max
-            cooldown_hours=24,
+            cooldown_hours=self.settings.drawdown_cooldown_hours,  # Use config (4h for paper, 24h for live)
             recovery_threshold=float(self.settings.max_drawdown) * 0.75,  # 75% of max
         )
-        
+
+        if not self.drawdown_protection_enabled:
+            logger.info(
+                "drawdown_protection_disabled",
+                cooldown_hours=self.settings.drawdown_cooldown_hours,
+                reason="Paper trading mode - drawdown protection disabled for maximum signal capture",
+            )
+
         # Initialize liquidity model
         self.liquidity_model = liquidity_model
 
@@ -370,18 +380,18 @@ class PolymarketRiskManager:
             RiskLimitExceededError: If order fails risk checks.
         """
         adjusted_quantity: Optional[Decimal] = None
-        
-        # Check drawdown protection (if equity provided)
-        if current_equity is not None:
+
+        # Check drawdown protection (if equity provided AND protection enabled)
+        if current_equity is not None and self.drawdown_protection_enabled:
             drawdown_state = self.drawdown_protection.update_equity(current_equity)
-            
+
             if not self.drawdown_protection.should_allow_new_positions(drawdown_state):
                 raise RiskLimitExceededError(
                     f"Drawdown protection active: {drawdown_state.status.value}. "
                     f"Current drawdown: {drawdown_state.current_drawdown:.2%}. "
                     f"New positions not allowed."
                 )
-            
+
             # Calculate adjusted quantity if in warning (don't mutate order)
             if self.drawdown_protection.should_reduce_positions(drawdown_state):
                 multiplier = self.drawdown_protection.get_position_size_multiplier(drawdown_state)
@@ -395,6 +405,16 @@ class PolymarketRiskManager:
                         multiplier=multiplier,
                         drawdown=drawdown_state.current_drawdown,
                     )
+        elif current_equity is not None and not self.drawdown_protection_enabled:
+            # Track drawdown for logging purposes but don't block trades
+            drawdown_state = self.drawdown_protection.update_equity(current_equity)
+            if drawdown_state.current_drawdown > 0.15:  # Log warning above 15%
+                logger.warning(
+                    "drawdown_tracking_only",
+                    current_drawdown=f"{drawdown_state.current_drawdown:.2%}",
+                    status=drawdown_state.status.value,
+                    reason="Drawdown protection disabled - logging only",
+                )
 
         # Check time decay risk
         self.check_time_decay_risk(market, reference_time=reference_time)

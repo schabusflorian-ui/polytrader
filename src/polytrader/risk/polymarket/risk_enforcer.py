@@ -129,7 +129,21 @@ class RiskEnforcer:
                         regime=policy.policy_id.split("_")[-1] if "_" in policy.policy_id else "unknown",
                     )
             except Exception as e:
-                logger.error("failed_to_apply_dynamic_limits", error=str(e), exc_info=True)
+                # Enhanced logging with full context for debugging
+                logger.error(
+                    "failed_to_apply_dynamic_limits",
+                    error_type=type(e).__name__,
+                    error_message=str(e),
+                    base_policy_id=base_policy.policy_id,
+                    volatility_input="auto-detect",
+                    max_position_size_original=str(base_policy.max_position_size),
+                    max_position_size_fallback=str(base_policy.max_position_size * Decimal("0.5")),
+                    max_portfolio_exposure_original=str(base_policy.max_portfolio_exposure),
+                    max_portfolio_exposure_fallback=str(base_policy.max_portfolio_exposure * Decimal("0.5")),
+                    order_market_id=order.market_id,
+                    order_outcome_id=order.outcome_id,
+                    exc_info=True,
+                )
                 # During stress/crisis conditions, failing to apply dynamic limits is dangerous
                 # Use conservative fallback: assume we're in stress regime (50% of limits)
                 from polytrader.risk.polymarket.risk_policy import RiskPolicy

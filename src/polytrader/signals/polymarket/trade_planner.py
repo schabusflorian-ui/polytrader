@@ -143,7 +143,7 @@ class TradePlanner:
         # Orderbook staleness: 180s threshold matches 60s collection interval + 2x buffer
         self.execution_validator = ExecutionValidator(
             database=self.database,
-            min_net_edge_pct=3.0,         # Require 3% net edge after costs
+            min_net_edge_pct=1.5,         # Require 1.5% net edge after costs (lowered for paper trading)
             max_spread_pct=10.0,          # Reject if spread > 10%
             max_orderbook_age_seconds=180.0,  # 3 min - matches 60s collection + buffer
             fee_rate=0.025,               # 2.5% trading fee
@@ -155,7 +155,7 @@ class TradePlanner:
         )
         logger.info(
             "execution_validator_initialized",
-            min_net_edge_pct=3.0,
+            min_net_edge_pct=1.5,
             max_spread_pct=10.0,
             max_orderbook_age_seconds=180.0,
             min_liquidity_ratio=1.0,

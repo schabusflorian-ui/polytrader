@@ -84,7 +84,7 @@ def _recent_volatility(market_data: Optional[Any]) -> Optional[float]:
 
 # Default thresholds (configurable via constructor or config)
 STRONG_SIGNAL_EARLY_ENTER_THRESHOLD = 0.85
-WEAK_SIGNAL_THRESHOLD = 0.5
+WEAK_SIGNAL_THRESHOLD = 0.3  # Lowered from 0.5 for paper trading
 NEAR_EXPIRY_HOURS = 2.0
 ACCELERATION_MIN_SIGNAL = 0.4
 STRONG_WAIT_THRESHOLD = 0.7
