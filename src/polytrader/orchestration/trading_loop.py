@@ -42,6 +42,16 @@ from polytrader.orchestration.hot_paths.arbitrage_handler import ArbitrageHandle
 from polytrader.orchestration.hot_paths.signal_pipeline import SignalPipeline
 from polytrader.core.latency_tracker import get_e2e_latency_tracker
 
+# Scheduled tasks (grouped by function)
+from polytrader.orchestration.scheduled_tasks import (
+    MarketTasks,
+    MonitoringTasks,
+    ReconciliationTasks,
+)
+
+# Initialization module
+from polytrader.orchestration.initialization import OrchestratorInitializer
+
 # PHASE 1: Autonomous optimization system (monitoring only)
 from polytrader.orchestration.autonomous_system import (
     AutonomousSystem,
@@ -374,6 +384,39 @@ class TradingOrchestrator:
                 autonomous_system=self.autonomous_system,
             )
             logger.info("signal_pipeline_initialized")
+
+        # Initialize scheduled task modules
+        self.monitoring_tasks = MonitoringTasks(
+            database=self.database,
+            event_bus=self.event_bus,
+            lifecycle=self.lifecycle,
+            account_service=self.account_service,
+            execution_service=self.execution_service,
+            alert_delivery_service=self.alert_delivery_service,
+            tail_position_monitor=self.tail_position_monitor,
+            position_lifecycle_manager=self.position_lifecycle_manager,
+            ic_service=self.ic_service,
+        )
+        logger.info("monitoring_tasks_initialized")
+
+        self.market_tasks = MarketTasks(
+            database=self.database,
+            event_bus=self.event_bus,
+            market_discovery=self.market_discovery,
+            settings=self.settings,
+            orderbook_streaming=self.orderbook_streaming,
+            market_context_service=self.market_context_service,
+        )
+        logger.info("market_tasks_initialized")
+
+        self.reconciliation_tasks = ReconciliationTasks(
+            database=self.database,
+            event_bus=self.event_bus,
+            account_service=self.account_service,
+            settings=self.settings,
+            trade_planner=self.trade_planner,
+        )
+        logger.info("reconciliation_tasks_initialized")
 
         # State tracking
         self.running = False
@@ -746,142 +789,107 @@ class TradingOrchestrator:
             logger.error("shutdown_final_reconciliation_error", error=str(e), exc_info=True)
 
     async def _setup_scheduled_tasks(self) -> None:
-        """Setup scheduled tasks.
+        """Setup scheduled tasks using modular task classes.
 
-        Phase 3.4: All task timing is now controlled exclusively by the scheduler.
-        The main loop no longer performs manual time checks or conditionally
-        runs tasks - scheduler handles all timing logic.
+        Phase 4: Tasks are now delegated to specialized task classes:
+        - MarketTasks: Market discovery, context calculation
+        - MonitoringTasks: Health checks, drawdown, OHLCV health
+        - ReconciliationTasks: Position sync, account reconciliation
 
         Benefits:
-        - No duplicate work (main loop + scheduler)
-        - Easier to adjust intervals (config only)
         - Cleaner separation of concerns
-        - Standard pattern for scheduled tasks
+        - Easier testing of individual task modules
+        - Reduced trading_loop.py complexity
         """
-        # Market discovery task (scheduler-only timing)
-        # Timeout: 2 minutes (task interval is typically 5 minutes)
+        # === MARKET TASKS ===
         self.scheduler.add_periodic_task(
             task_id="market_discovery",
-            func=self._discover_markets_task,
+            func=self.market_tasks.discover_markets_task,
             interval_seconds=self.settings.market_discovery_interval_minutes * 60,
-            timeout_seconds=120,  # 2 minutes max
+            timeout_seconds=120,
         )
 
-        # Signal generation task (scheduler-only timing)
-        # Timeout: 45 seconds (task interval is typically 1 minute)
+        # === SIGNAL GENERATION (Hot Path - SignalPipeline) ===
         self.scheduler.add_periodic_task(
             task_id="signal_generation",
             func=self._generate_signals_task,
             interval_seconds=self.settings.signal_generation_interval_minutes * 60,
-            timeout_seconds=45,  # 45 seconds max
+            timeout_seconds=45,
         )
 
-        # Resolution monitoring task (scheduler-only timing)
-        # Timeout: 5 minutes (task interval is typically 10 minutes)
+        # === RECONCILIATION TASKS ===
         self.scheduler.add_periodic_task(
             task_id="resolution_monitoring",
-            func=self._monitor_resolutions_task,
+            func=self.reconciliation_tasks.monitor_resolutions_task,
             interval_seconds=self.settings.resolution_monitoring_interval_minutes * 60,
-            timeout_seconds=300,  # 5 minutes max
+            timeout_seconds=300,
         )
 
-        # Health check task
-        # Timeout: 30 seconds (should be fast)
+        self.scheduler.add_periodic_task(
+            task_id="position_valuation",
+            func=self.reconciliation_tasks.position_valuation_task,
+            interval_seconds=120,
+            timeout_seconds=60,
+        )
+
+        self.scheduler.add_periodic_task(
+            task_id="reconciliation",
+            func=self.reconciliation_tasks.reconciliation_task,
+            interval_seconds=300,
+            timeout_seconds=120,
+        )
+
+        self.scheduler.add_periodic_task(
+            task_id="position_sync",
+            func=self.reconciliation_tasks.sync_positions_task,
+            interval_seconds=300,
+            timeout_seconds=120,
+        )
+
+        # === MONITORING TASKS ===
         self.scheduler.add_periodic_task(
             task_id="health_check",
-            func=self._health_check_task,
+            func=self.monitoring_tasks.health_check_task,
             interval_seconds=self.settings.health_check_interval_seconds,
-            timeout_seconds=30,  # 30 seconds max
+            timeout_seconds=30,
         )
 
-        # Alert delivery task (deliver pending alerts to Slack/Email/PagerDuty)
-        # Runs every 30 seconds to ensure timely notification delivery
-        # Timeout: 15 seconds (should be very fast)
         self.scheduler.add_periodic_task(
             task_id="alert_delivery",
-            func=self._deliver_alerts_task,
-            interval_seconds=30,  # Check for pending alerts every 30 seconds
-            timeout_seconds=15,  # 15 seconds max
+            func=self.monitoring_tasks.deliver_alerts_task,
+            interval_seconds=30,
+            timeout_seconds=15,
         )
         logger.info("alert_delivery_task_scheduled", interval_seconds=30)
 
-        # CONSOLIDATED: Position valuation (combines price updates + equity refresh)
-        # Runs every 2 minutes for better performance (was 30s + 5min = 2 separate tasks)
-        # Timeout: 60 seconds
-        self.scheduler.add_periodic_task(
-            task_id="position_valuation",
-            func=self._position_valuation_task,
-            interval_seconds=120,  # 2 minutes
-            timeout_seconds=60,  # 1 minute max
-        )
-
-        # CONSOLIDATED: Reconciliation (combines order + account reconciliation)
-        # Runs every 5 minutes for better efficiency (was 60s + daily = 2 separate tasks)
-        # Timeout: 2 minutes
-        self.scheduler.add_periodic_task(
-            task_id="reconciliation",
-            func=self._reconciliation_task,
-            interval_seconds=300,  # 5 minutes
-            timeout_seconds=120,  # 2 minutes max
-        )
-
-        # Position synchronization (every 5 minutes)
-        # Timeout: 2 minutes
-        self.scheduler.add_periodic_task(
-            task_id="position_sync",
-            func=self._sync_positions_task,
-            interval_seconds=300,
-            timeout_seconds=120,  # 2 minutes max
-        )
-
-        # Drawdown protection monitoring (every 30 seconds)
-        # Timeout: 15 seconds (CRITICAL - must be fast)
         self.scheduler.add_periodic_task(
             task_id="drawdown_protection",
-            func=self._check_drawdown_protection_task,
+            func=self.monitoring_tasks.check_drawdown_protection_task,
             interval_seconds=30,
-            timeout_seconds=15,  # 15 seconds max - this is critical
+            timeout_seconds=15,
         )
-        
-        # Whale monitoring is now handled by standalone whale-monitoring service
-        # See: scripts/core/start/start_whale_monitoring_service.py
-        # Deploy via: deployment/railway/start-whale-monitoring.sh
-        #
-        # The whale-monitoring service handles:
-        # - Tiered monitoring (HOT/WARM/COLD at 2/5/15 min intervals)
-        # - Trade derivation from position snapshots
-        # - Tier promotion/demotion based on activity
-        # - Leaderboard discovery for new whales
-        # - Lifecycle management (validation/removal)
-        # - Trader profile updates
-        #
-        # Trading loop only consumes whale data from:
-        # - whale_derived_trades table
-        # - trader_profiles table
-        # - whale_activity_tiers table
+
+        self.scheduler.add_periodic_task(
+            task_id="ohlcv_health_check",
+            func=self.monitoring_tasks.check_ohlcv_health,
+            interval_seconds=1800,
+        )
+
+        # Tail position monitoring (Taleb-style optionality exits)
+        if self.tail_position_monitor:
+            self.scheduler.add_periodic_task(
+                task_id="tail_position_monitoring",
+                func=self.monitoring_tasks.check_tail_positions_task,
+                interval_seconds=1800,
+            )
+            logger.info("tail_position_monitoring_scheduled")
+
+        # Whale monitoring delegated to standalone service
         if self.settings.whale_tracking_enabled:
             logger.info(
                 "whale_monitoring_delegated_to_service",
                 message="Whale monitoring handled by standalone whale-monitoring service",
             )
-
-        # OHLCV health monitoring (every 30 minutes)
-        # NOTE: Real-time OHLCV collection should run as separate process via start_realtime_collection.py
-        # This task monitors that OHLCV data is being collected
-        self.scheduler.add_periodic_task(
-            task_id="ohlcv_health_check",
-            func=self._check_ohlcv_health,
-            interval_seconds=1800,  # 30 minutes
-        )
-
-        # Tail position monitoring (Taleb-style optionality exits) - every 30 minutes
-        if self.tail_position_monitor:
-            self.scheduler.add_periodic_task(
-                task_id="tail_position_monitoring",
-                func=self._check_tail_positions_task,
-                interval_seconds=1800,  # 30 minutes
-            )
-            logger.info("tail_position_monitoring_scheduled")
 
         # Dynamic recalibration pipeline (Bill Benter concept)
         if self.recalibration_orchestrator:
@@ -920,21 +928,21 @@ class TradingOrchestrator:
             # Tier 1: Top 100 markets (by volume) every 15 minutes
             self.scheduler.add_periodic_task(
                 task_id="market_context_tier1",
-                func=self._calculate_market_context_tier1_task,
+                func=self.market_tasks.calculate_market_context_tier1_task,
                 interval_seconds=900,  # 15 minutes
             )
-            
+
             # Tier 2: All active markets every 60 minutes
             self.scheduler.add_periodic_task(
                 task_id="market_context_tier2",
-                func=self._calculate_market_context_tier2_task,
+                func=self.market_tasks.calculate_market_context_tier2_task,
                 interval_seconds=3600,  # 60 minutes
             )
-            
+
             # Daily cleanup of old context records (90 day retention)
             self.scheduler.add_periodic_task(
                 task_id="market_context_cleanup",
-                func=self._cleanup_market_context_task,
+                func=self.market_tasks.cleanup_market_context_task,
                 interval_seconds=86400,  # 24 hours
             )
             
@@ -949,7 +957,7 @@ class TradingOrchestrator:
         if self.ic_service:
             self.scheduler.add_periodic_task(
                 task_id="ic_computation_daily",
-                func=self._compute_daily_ic_task,
+                func=self.monitoring_tasks.compute_daily_ic_task,
                 interval_seconds=86400,  # 24 hours
             )
             logger.info("ic_computation_scheduled")
@@ -1213,78 +1221,6 @@ class TradingOrchestrator:
     # Phase 3.4: Removed _should_* time-check methods
     # Scheduler handles all timing - no manual interval checks needed
 
-    async def _discover_markets(self) -> None:
-        """Discover new markets."""
-        logger.debug("market_discovery_started")
-        try:
-            # Run in thread since it's sync
-            count = await asyncio.to_thread(
-                self.market_discovery.discover_markets,
-                status="open",
-                limit=100,
-                incremental=True,
-            )
-
-            # Phase 3.4: Removed self.last_market_discovery tracking - scheduler handles timing
-
-            # Subscribe to orderbook updates for discovered markets
-            if self.orderbook_streaming and count > 0:
-                await self._subscribe_to_active_markets()
-
-            await self.event_bus.publish(
-                EventType.MARKET_DISCOVERED,
-                {"count": count, "timestamp": datetime.now(timezone.utc).isoformat()},
-                source="orchestrator",
-            )
-
-            logger.debug("market_discovery_completed", count=count)
-
-        except Exception as e:
-            logger.error("market_discovery_failed", error=str(e), exc_info=True)
-            await self.event_bus.publish(
-                EventType.ERROR,
-                {"error": str(e), "source": "market_discovery"},
-                source="orchestrator",
-            )
-
-    async def _subscribe_to_active_markets(self) -> None:
-        """Subscribe to orderbook updates for active markets."""
-        if not self.orderbook_streaming:
-            return
-
-        try:
-            # Get active markets from database
-            with self.database.session() as session:
-                market_repo = MarketRepository(session)
-                # Get open markets (limit to avoid overwhelming the system)
-                from polytrader.data.storage.models import MarketModel
-                active_markets = session.query(MarketModel).filter(
-                    MarketModel.status == "open"
-                ).limit(50).all()
-
-                subscribed_count = 0
-                for market in active_markets:
-                    # Get outcomes for this market
-                    from polytrader.data.storage.repositories import OutcomeRepository
-                    outcome_repo = OutcomeRepository(session)
-                    outcomes = outcome_repo.get_by_market(market.id)
-
-                    # Subscribe to each outcome's orderbook
-                    for outcome in outcomes:
-                        key = (market.id, outcome.id)
-                        if key not in self.orderbook_streaming.subscribed_markets:
-                            self.orderbook_streaming.subscribe_orderbook(market.id, outcome.id)
-                            subscribed_count += 1
-
-                logger.info("orderbook_markets_subscribed", count=subscribed_count)
-
-        except Exception as e:
-            logger.error("orderbook_subscription_failed", error=str(e), exc_info=True)
-
-    async def _discover_markets_task(self) -> None:
-        """Scheduled task for market discovery."""
-        await self._discover_markets()
-
     async def _generate_signals_and_execute(self) -> None:
         """Generate signals and execute trades (delegates to SignalPipeline).
 
@@ -1298,562 +1234,6 @@ class TradingOrchestrator:
     async def _generate_signals_task(self) -> None:
         """Scheduled task for signal generation."""
         await self._generate_signals_and_execute()
-
-    async def _monitor_resolutions(self) -> None:
-        """Monitor market resolutions."""
-        logger.debug("resolution_monitoring_started")
-
-        try:
-            # Initialize resolution monitor if not already initialized
-            if self.resolution_monitor is None:
-                # Get kelly_engine from trade_planner if available
-                kelly_engine = None
-                if hasattr(self, 'trade_planner') and self.trade_planner and hasattr(self.trade_planner, 'kelly_engine'):
-                    kelly_engine = self.trade_planner.kelly_engine
-                
-                self.resolution_monitor = ResolutionMonitor(
-                    database=self.database,
-                    kelly_engine=kelly_engine,
-                )
-                logger.info("resolution_monitor_initialized")
-            
-            # Get markets that are pending resolution
-            pending_market_ids = await asyncio.to_thread(
-                self.resolution_monitor.get_pending_resolutions
-            ) if self.resolution_monitor else []
-
-            # Also check some open markets (in case status changed)
-            with self.database.session() as session:
-                market_repo = MarketRepository(session)
-                open_markets = market_repo.list_open(limit=50)
-                open_market_ids = [m.id for m in open_markets]
-
-            # Combine and deduplicate
-            market_ids = list(set(pending_market_ids + open_market_ids))
-
-            if market_ids:
-                # Run in thread since it's sync
-                resolved_count = await asyncio.to_thread(
-                    self.resolution_monitor.monitor_resolutions if self.resolution_monitor else lambda x: 0,
-                    market_ids=market_ids,
-                )
-
-                # Phase 3.4: Removed self.last_resolution_check tracking - scheduler handles timing
-
-                if resolved_count > 0:
-                    logger.info("markets_resolved", count=resolved_count)
-                    await self.event_bus.publish(
-                        EventType.MARKET_RESOLVED,
-                        {"count": resolved_count, "timestamp": datetime.now(timezone.utc).isoformat()},
-                        source="orchestrator",
-                    )
-
-            logger.debug("resolution_monitoring_completed", checked=len(market_ids))
-
-        except asyncio.CancelledError:
-            # Graceful cancellation - log and re-raise for proper cleanup
-            logger.warning(
-                "resolution_monitoring_cancelled",
-                message="Task cancelled mid-operation - unsettled markets will be retried",
-            )
-            raise  # Re-raise to propagate cancellation properly
-        except Exception as e:
-            logger.error("resolution_monitoring_failed", error=str(e), exc_info=True)
-            await self.event_bus.publish(
-                EventType.ERROR,
-                {"error": str(e), "source": "resolution_monitoring"},
-                source="orchestrator",
-            )
-
-    async def _monitor_resolutions_task(self) -> None:
-        """Scheduled task for resolution monitoring with timeout protection."""
-        timeout_seconds = 300  # 5 minute timeout
-        try:
-            await asyncio.wait_for(self._monitor_resolutions(), timeout=timeout_seconds)
-        except asyncio.TimeoutError:
-            logger.warning(
-                "resolution_monitoring_timeout",
-                timeout_seconds=timeout_seconds,
-                message="Task timed out - unsettled markets will be retried next run",
-            )
-        except asyncio.CancelledError:
-            logger.info("resolution_monitoring_cancelled_gracefully")
-            raise  # Re-raise to let scheduler handle cleanup properly
-
-    async def _health_check_task(self) -> None:
-        """Scheduled task for health checks."""
-        health = await self.lifecycle.check_health()
-        await self.event_bus.publish(
-            EventType.HEALTH_CHECK,
-            health,
-            source="orchestrator",
-        )
-
-    async def _deliver_alerts_task(self) -> None:
-        """Scheduled task for delivering pending alerts to external channels.
-
-        Delivers alerts from the database to:
-        - Slack webhooks
-        - Email (SendGrid/AWS SES)
-        - PagerDuty/Opsgenie (if configured)
-
-        Runs every 30 seconds to ensure timely notification delivery.
-        """
-        try:
-            stats = await self.alert_delivery_service.deliver_pending_alerts()
-
-            if stats["delivered"] > 0 or stats["failed"] > 0:
-                logger.info(
-                    "alert_delivery_completed",
-                    delivered=stats["delivered"],
-                    failed=stats["failed"],
-                    skipped=stats["skipped"],
-                )
-
-            # Log errors if any failed
-            if stats["failed"] > 0:
-                logger.warning(
-                    "alert_delivery_failures",
-                    failed_count=stats["failed"],
-                    message="Some alerts failed to deliver - check alert_delivery logs for details",
-                )
-
-        except Exception as e:
-            logger.error("alert_delivery_task_failed", error=str(e), exc_info=True)
-
-    async def _update_position_prices_task(self) -> None:
-        """Scheduled task for updating position prices."""
-        try:
-            from polytrader.execution.polymarket.position_price_update import PositionPriceUpdateService
-
-            service = PositionPriceUpdateService(database=self.database)
-            updated = await asyncio.to_thread(service.update_all_positions)
-
-            if updated > 0:
-                # Trigger equity recalculation after price updates
-                await self._refresh_equity_task()
-
-            logger.debug("position_prices_updated", count=updated)
-
-        except Exception as e:
-            logger.error("position_price_update_failed", error=str(e), exc_info=True)
-
-    async def _reconcile_orders_task(self) -> None:
-        """Scheduled task for order reconciliation."""
-        try:
-            from polytrader.execution.polymarket.order_reconciliation import OrderReconciliationService
-
-            service = OrderReconciliationService(database=self.database)
-            reconciled = await asyncio.to_thread(service.reconcile_pending_orders)
-
-            if reconciled > 0:
-                logger.info("orders_reconciled", count=reconciled)
-
-        except Exception as e:
-            logger.error("order_reconciliation_failed", error=str(e), exc_info=True)
-
-    async def _refresh_equity_task(self) -> None:
-        """Scheduled task for refreshing account equity."""
-        try:
-            equity = await asyncio.to_thread(self.account_service.calculate_equity, "default")
-
-            # Update account equity
-            await asyncio.to_thread(
-                self.account_service.update_equity,
-                "default",
-                equity,
-                reason="Periodic equity refresh",
-            )
-
-            logger.debug("equity_refreshed", equity=str(equity))
-
-        except Exception as e:
-            logger.error("equity_refresh_failed", error=str(e), exc_info=True)
-
-    async def _sync_positions_task(self) -> None:
-        """Scheduled task for position synchronization with broker."""
-        try:
-            # Skip position sync in paper trading mode without broker credentials
-            # This avoids spamming error logs when POLYMARKET_USERNAME is not set
-            if self.settings.paper_trading:
-                polymarket_username = getattr(self.settings, "polymarket_username", None)
-                if not polymarket_username:
-                    logger.debug("position_sync_skipped_paper_mode", reason="no_polymarket_username")
-                    return
-
-            from polytrader.execution.polymarket.position_sync import PositionSyncService
-
-            service = PositionSyncService(database=self.database)
-            stats = await asyncio.to_thread(service.sync_positions_from_broker)
-
-            if stats.get("synced", 0) > 0:
-                logger.info("positions_synced", **stats)
-                # Refresh equity after sync
-                await self._refresh_equity_task()
-
-        except Exception as e:
-            logger.error("position_sync_failed", error=str(e), exc_info=True)
-
-    async def _reconcile_account_task(self) -> None:
-        """Scheduled task for account reconciliation."""
-        try:
-            from polytrader.core.account_reconciliation import AccountReconciliationService
-
-            service = AccountReconciliationService(database=self.database)
-            report = await asyncio.to_thread(service.reconcile_account, "default")
-
-            if not report.is_balanced:
-                logger.warning(
-                    "account_reconciliation_discrepancy",
-                    account_id=report.account_id,
-                    balance_discrepancy=str(report.balance_discrepancy),
-                    equity_discrepancy=str(report.equity_discrepancy),
-                )
-            else:
-                logger.info("account_reconciliation_passed", account_id=report.account_id)
-
-        except Exception as e:
-            logger.error("account_reconciliation_failed", error=str(e), exc_info=True)
-
-    async def _position_valuation_task(self) -> None:
-        """CONSOLIDATED: Position prices + equity refresh (runs every 2 minutes).
-        
-        Combines:
-        - Position price updates (was: every 30s)
-        - Equity refresh (was: every 5min)
-        
-        Performance improvement: 2 tasks → 1 task, reduced DB connection pressure.
-        """
-        try:
-            # Step 1: Update position prices
-            from polytrader.execution.polymarket.position_price_update import PositionPriceUpdateService
-            
-            price_service = PositionPriceUpdateService(database=self.database)
-            updated = await asyncio.to_thread(price_service.update_all_positions)
-            
-            # Step 2: Refresh equity (always run after price updates)
-            equity = await asyncio.to_thread(self.account_service.calculate_equity, "default")
-            await asyncio.to_thread(
-                self.account_service.update_equity,
-                "default",
-                equity,
-                reason="Periodic position valuation",
-            )
-            
-            logger.debug(
-                "position_valuation_complete",
-                positions_updated=updated,
-                equity=str(equity),
-            )
-            
-        except Exception as e:
-            logger.error("position_valuation_failed", error=str(e), exc_info=True)
-    
-    async def _reconciliation_task(self) -> None:
-        """CONSOLIDATED: Order + account + position reconciliation (runs every 5 minutes).
-
-        Combines:
-        - Order reconciliation (pending orders with broker)
-        - Account reconciliation (balance check)
-        - Position reconciliation (internal vs broker positions - CRITICAL)
-
-        Position reconciliation triggers kill switch on critical mismatch.
-        """
-        try:
-            # Step 1: Reconcile pending orders
-            from polytrader.execution.polymarket.order_reconciliation import OrderReconciliationService
-
-            order_service = OrderReconciliationService(database=self.database)
-            reconciled = await asyncio.to_thread(order_service.reconcile_pending_orders)
-
-            # Step 2: Full account reconciliation
-            from polytrader.core.account_reconciliation import AccountReconciliationService
-
-            account_service = AccountReconciliationService(database=self.database)
-            account_report = await asyncio.to_thread(account_service.reconcile_account, "default")
-
-            # Step 3: CRITICAL - Position reconciliation with broker
-            # This checks if our internal position records match what broker reports
-            # Triggers kill switch if there's a critical mismatch
-            # In paper trading mode without broker credentials, we still do internal
-            # consistency checks but skip the broker comparison
-
-            from polytrader.execution.reconciliation_service import (
-                get_reconciliation_service,
-                get_kill_switch,
-                KillSwitchTrigger,
-            )
-
-            skip_broker_reconciliation = False
-            if self.settings.paper_trading:
-                polymarket_username = getattr(self.settings, "polymarket_username", None)
-                if not polymarket_username:
-                    skip_broker_reconciliation = True
-                    logger.info(
-                        "broker_reconciliation_limited_paper_mode",
-                        reason="no_polymarket_username",
-                        message="Running internal reconciliation only - broker position check skipped",
-                    )
-
-            position_service = get_reconciliation_service()
-
-            if skip_broker_reconciliation:
-                # In paper mode without credentials, still log reconciliation status
-                # but don't attempt broker API calls that would fail
-                logger.info(
-                    "reconciliation_completed_paper_mode",
-                    orders_reconciled=reconciled,
-                    account_balanced=account_report.is_balanced,
-                    broker_check="skipped",
-                )
-                return
-
-            position_report = position_service.reconcile_positions()
-
-            if position_report.has_critical_mismatch:
-                logger.critical(
-                    "position_mismatch_detected",
-                    total_positions=position_report.total_positions,
-                    mismatch_count=position_report.mismatch_count,
-                    mismatches=[
-                        {
-                            "market_id": m.market_id[:16],
-                            "difference_pct": f"{m.difference_pct:.2f}%",
-                        }
-                        for m in position_report.mismatches[:5]
-                    ],
-                )
-
-                # Trigger kill switch immediately - this is a CRITICAL safety mechanism
-                kill_switch = get_kill_switch()
-                mismatch_details = ", ".join(
-                    [
-                        f"{m.market_id[:8]}... ({m.difference_pct:.2f}%)"
-                        for m in position_report.mismatches[:3]
-                    ]
-                )
-                kill_switch.activate(
-                    reason=f"Position mismatch detected: {position_report.mismatch_count} positions differ. Details: {mismatch_details}",
-                    triggered_by=KillSwitchTrigger.RECONCILIATION,
-                )
-
-                # Emit event for alerting
-                await self.event_bus.publish(
-                    EventType.ERROR,
-                    {
-                        "type": "position_mismatch",
-                        "severity": "CRITICAL",
-                        "mismatch_count": position_report.mismatch_count,
-                        "total_positions": position_report.total_positions,
-                        "action": "kill_switch_activated",
-                    },
-                    source="reconciliation_service",
-                )
-
-            # Log results
-            if reconciled > 0 or not account_report.is_balanced or position_report.total_positions > 0:
-                logger.info(
-                    "reconciliation_complete",
-                    orders_reconciled=reconciled,
-                    account_balanced=account_report.is_balanced,
-                    positions_checked=position_report.total_positions,
-                    positions_matched=position_report.total_positions - position_report.mismatch_count,
-                    balance_discrepancy=str(account_report.balance_discrepancy) if not account_report.is_balanced else None,
-                )
-
-            if not account_report.is_balanced:
-                logger.warning(
-                    "account_reconciliation_discrepancy",
-                    account_id=account_report.account_id,
-                    balance_discrepancy=str(account_report.balance_discrepancy),
-                    equity_discrepancy=str(account_report.equity_discrepancy),
-                )
-
-        except Exception as e:
-            logger.error("reconciliation_failed", error=str(e), exc_info=True)
-
-    async def _check_ohlcv_health(self) -> None:
-        """Monitor OHLCV data collection health (scheduled task - every 30 minutes).
-        
-        This task verifies that OHLCV data is being collected for Agent 05 (Timing Master).
-        Real-time collection should run via scripts/start_realtime_collection.py.
-        """
-        try:
-            from polytrader.data.storage.repositories.ohlcv_repository import OHLCVBarRepository
-            from datetime import datetime, timedelta, timezone
-            
-            with self.database.session() as session:
-                ohlcv_repo = OHLCVBarRepository(session)
-                
-                # Check for recent OHLCV bars (last 15 minutes)
-                since = datetime.now(timezone.utc) - timedelta(minutes=15)
-                
-                # Sample a few markets to check (use same session)
-                from polytrader.data.storage.repositories import MarketRepository
-                market_repo = MarketRepository(session)
-                sample_markets = market_repo.list_open(limit=5)
-                
-                if not sample_markets:
-                    logger.warning("ohlcv_health_check_no_markets")
-                    return
-                
-                markets_with_recent_data = 0
-                total_recent_bars = 0
-                
-                for market in sample_markets:
-                    recent_bars = ohlcv_repo.get_recent(
-                        market_id=market.id,
-                        since=since,
-                        limit=10
-                    )
-                    if recent_bars:
-                        markets_with_recent_data += 1
-                        total_recent_bars += len(recent_bars)
-                
-                if markets_with_recent_data == 0:
-                    logger.warning(
-                        "ohlcv_collection_stalled",
-                        message="No OHLCV bars in last 15 minutes. Check if start_realtime_collection.py is running."
-                    )
-                else:
-                    logger.info(
-                        "ohlcv_collection_healthy",
-                        markets_with_data=markets_with_recent_data,
-                        total_markets_checked=len(sample_markets),
-                        recent_bars=total_recent_bars
-                    )
-                        
-        except Exception as e:
-            logger.error("ohlcv_health_check_failed", error=str(e), exc_info=True)
-    
-    async def _check_drawdown_protection_task(self) -> None:
-        """Scheduled task for drawdown protection monitoring."""
-        try:
-            from polytrader.risk.polymarket.max_drawdown_protector import MaximumDrawdownProtector
-
-            drawdown_protector = MaximumDrawdownProtector(
-                account_service=self.account_service,
-                execution_service=self.execution_service,
-                database=self.database,
-                account_id="default",
-                lifecycle_manager=self.position_lifecycle_manager,
-            )
-
-            # Check and protect
-            drawdown_state = await asyncio.to_thread(drawdown_protector.check_and_protect)
-
-            # Log if in warning or breach state
-            if drawdown_state.status.value in ["warning", "breached", "cooldown"]:
-                logger.warning(
-                    "drawdown_protection_active",
-                    status=drawdown_state.status.value,
-                    current_drawdown=drawdown_state.current_drawdown,
-                    threshold=drawdown_state.max_drawdown_threshold,
-                )
-
-                # Emit event
-                await self.event_bus.publish(
-                    EventType.ERROR,
-                    {
-                        "type": "drawdown_protection",
-                        "status": drawdown_state.status.value,
-                        "current_drawdown": drawdown_state.current_drawdown,
-                        "threshold": drawdown_state.max_drawdown_threshold,
-                    },
-                    source="drawdown_protector",
-                )
-
-        except Exception as e:
-            logger.error("drawdown_protection_check_failed", error=str(e), exc_info=True)
-
-    async def _check_tail_positions_task(self) -> None:
-        """Scheduled task for tail position monitoring (Taleb-style optionality exits).
-        
-        This implements Taleb/Spitznagel's principle:
-        - NO price-based exits (stop-loss defeats the purpose of tail positions)
-        - Exit based on optionality exhaustion
-        - Monitor portfolio-level theta bleed
-        """
-        if not self.tail_position_monitor:
-            return
-        
-        try:
-            logger.debug("tail_position_check_starting")
-            
-            # Get account equity for bleed calculations
-            try:
-                account = self.account_service.get_account("default")
-                total_capital = float(account.equity)
-            except Exception as e:
-                logger.warning("failed_to_get_account_equity", error=str(e), using_default=True)
-                total_capital = 10000.0  # Fallback
-            
-            # Run the check
-            status = await self.tail_position_monitor.check_tail_positions(
-                total_capital=total_capital
-            )
-            
-            # Log high-priority exit triggers
-            for trigger in status.exit_triggers:
-                if trigger.urgency == "HIGH":
-                    logger.warning(
-                        "tail_position_exit_recommended",
-                        market_id=trigger.market_id,
-                        exit_reason=trigger.exit_reason,
-                        trigger_type=trigger.trigger_type,
-                        optionality_theta_ratio=trigger.optionality_theta_ratio,
-                        days_to_resolution=trigger.days_to_resolution,
-                    )
-            
-            # Log bleed alerts
-            if status.bleed_alert:
-                logger.warning(
-                    "tail_portfolio_bleed_alert",
-                    daily_bleed_pct=f"{status.daily_bleed_pct:.4%}",
-                    message=status.bleed_alert_message,
-                    positions_affected=status.total_tail_positions,
-                )
-            
-            logger.debug(
-                "tail_position_check_completed",
-                total_positions=status.total_tail_positions,
-                positions_to_exit=status.positions_to_exit,
-                daily_bleed_pct=f"{status.daily_bleed_pct:.4%}",
-            )
-            
-        except Exception as e:
-            logger.error("tail_position_check_failed", error=str(e), exc_info=True)
-
-    # =========================================================================
-    # IC COMPUTATION TASK (Agent 12 — Signal Quality Measurement)
-    # =========================================================================
-
-    async def _compute_daily_ic_task(self) -> None:
-        """Scheduled task for daily IC (Information Coefficient) computation.
-
-        Measures signal quality per strategy by comparing predicted vs realized
-        outcomes. Results feed into strategy weighting and recalibration.
-        """
-        if not self.ic_service:
-            return
-
-        try:
-            logger.debug("ic_computation_daily_starting")
-
-            results = await self.ic_service.compute_all_strategy_ic(
-                lookback_days=90,
-                min_samples=80,
-            )
-
-            logger.debug(
-                "ic_computation_daily_completed",
-                strategies_computed=results.get("strategies_computed", 0),
-                strategies_skipped=results.get("strategies_skipped", 0),
-                errors=results.get("errors", 0),
-            )
-
-        except Exception as e:
-            logger.error("ic_computation_daily_failed", error=str(e), exc_info=True)
 
     # =========================================================================
     # RECALIBRATION TASKS (Bill Benter Dynamic Recalibration)
@@ -2020,102 +1400,6 @@ class TradingOrchestrator:
             
         except Exception as e:
             logger.error("recalibration_category_failed", error=str(e), exc_info=True)
-
-    # =========================================
-    # Market Context Service Scheduled Tasks
-    # =========================================
-
-    async def _calculate_market_context_tier1_task(self) -> None:
-        """Scheduled task for Tier 1 market context calculation (every 15 min).
-        
-        Calculates unified context (factors + metrics + exploitability) for top 100 markets by volume.
-        """
-        if not self.market_context_service:
-            return
-        
-        try:
-            # Ensure service is initialized
-            if not self.market_context_service.is_initialized():
-                await self.market_context_service.initialize()
-            
-            logger.debug("market_context_tier1_calculation_starting")
-            
-            count = await self.market_context_service.calculate_tier1_markets()
-            
-            logger.debug(
-                "market_context_tier1_calculation_completed",
-                markets_processed=count,
-            )
-            
-        except Exception as e:
-            logger.error("market_context_tier1_calculation_failed", error=str(e), exc_info=True)
-
-    async def _calculate_market_context_tier2(self) -> None:
-        """Inner implementation for Tier 2 market context calculation."""
-        if not self.market_context_service:
-            return
-
-        # Ensure service is initialized
-        if not self.market_context_service.is_initialized():
-            await self.market_context_service.initialize()
-
-        logger.debug("market_context_tier2_calculation_starting")
-
-        count = await self.market_context_service.calculate_tier2_markets()
-
-        logger.debug(
-            "market_context_tier2_calculation_completed",
-            markets_processed=count,
-        )
-
-    async def _calculate_market_context_tier2_task(self) -> None:
-        """Scheduled task for Tier 2 market context calculation with timeout protection.
-
-        Calculates unified context for all active markets (every 60 min).
-        """
-        timeout_seconds = 600  # 10 minute timeout for Tier2 (more markets than Tier1)
-        try:
-            await asyncio.wait_for(
-                self._calculate_market_context_tier2(),
-                timeout=timeout_seconds
-            )
-        except asyncio.TimeoutError:
-            logger.warning(
-                "market_context_tier2_timeout",
-                timeout_seconds=timeout_seconds,
-                message="Task timed out - will retry next scheduled run",
-            )
-        except asyncio.CancelledError:
-            logger.info("market_context_tier2_cancelled_gracefully")
-            raise  # Re-raise to let scheduler handle cleanup properly
-        except Exception as e:
-            logger.error("market_context_tier2_calculation_failed", error=str(e), exc_info=True)
-
-    async def _cleanup_market_context_task(self) -> None:
-        """Scheduled task for daily cleanup of old market context records.
-        
-        Removes context records older than 90 days to manage database size.
-        """
-        if not self.market_context_service:
-            return
-        
-        try:
-            logger.debug("market_context_cleanup_starting")
-            
-            # Default retention of 90 days
-            retention_days = getattr(self.settings, 'market_context_retention_days', 90)
-            
-            count = await self.market_context_service.cleanup_old_records(retention_days)
-            
-            logger.debug(
-                "market_context_cleanup_completed",
-                records_deleted=count,
-                retention_days=retention_days,
-            )
-            
-        except Exception as e:
-            logger.error("market_context_cleanup_failed", error=str(e), exc_info=True)
-
     async def stop(self) -> None:
         """Stop the orchestrator."""
         logger.info("trading_orchestrator_stopping")

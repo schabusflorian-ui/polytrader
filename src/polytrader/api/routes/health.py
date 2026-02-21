@@ -715,6 +715,178 @@ async def cache_debug():
         }
 
 
+@router.get("/cache/impact")
+async def cache_impact_analysis():
+    """Quantitative analysis of Redis cache impact.
+
+    Shows:
+    - Cache hit/miss rates
+    - What's being cached
+    - API call savings
+    - Database query patterns
+    - Cost reduction estimates
+
+    Returns:
+        Detailed cache impact metrics and recommendations.
+    """
+    try:
+        from polytrader.core.cache import get_cache
+
+        result = {
+            "cache_enabled": is_redis_cache(),
+        }
+
+        if not is_redis_cache():
+            result["error"] = "Redis not enabled - using in-memory cache"
+            result["recommendation"] = "Set CACHE_TYPE=redis to enable Redis caching"
+            return result
+
+        cache = get_cache()
+        redis_client = cache._redis
+
+        # Get Redis stats
+        info = redis_client.info()
+        hits = info.get('keyspace_hits', 0)
+        misses = info.get('keyspace_misses', 0)
+        total_lookups = hits + misses
+        hit_rate = (hits / total_lookups * 100) if total_lookups > 0 else 0
+
+        result["redis_stats"] = {
+            "redis_version": info.get('redis_version'),
+            "uptime_days": info.get('uptime_in_days', 0),
+            "connected_clients": info.get('connected_clients'),
+            "total_commands_processed": info.get('total_commands_processed', 0),
+            "memory_used": info.get('used_memory_human'),
+            "memory_peak": info.get('used_memory_peak_human'),
+        }
+
+        result["cache_performance"] = {
+            "total_lookups": total_lookups,
+            "hits": hits,
+            "misses": misses,
+            "hit_rate_pct": round(hit_rate, 2),
+            "miss_rate_pct": round(100 - hit_rate, 2),
+        }
+
+        # Analyze cached data
+        keys = redis_client.keys("*")
+        key_prefixes = {}
+        for key in keys:
+            key_str = key.decode() if isinstance(key, bytes) else key
+            prefix = key_str.split(":")[0] if ":" in key_str else "other"
+            key_prefixes[prefix] = key_prefixes.get(prefix, 0) + 1
+
+        total_keys = len(keys)
+        result["cached_data"] = {
+            "total_keys": total_keys,
+            "by_type": {
+                prefix: {
+                    "count": count,
+                    "percentage": round(count / total_keys * 100, 1) if total_keys > 0 else 0
+                }
+                for prefix, count in sorted(key_prefixes.items(), key=lambda x: x[1], reverse=True)
+            }
+        }
+
+        # Calculate savings
+        saved_api_calls = hits
+        estimated_time_saved_sec = saved_api_calls * 0.1  # 100ms per API call
+
+        result["cost_savings"] = {
+            "api_calls_avoided": saved_api_calls,
+            "time_saved_seconds": round(estimated_time_saved_sec, 1),
+            "time_saved_hours": round(estimated_time_saved_sec / 3600, 2),
+            "rate_limit_slots_saved": saved_api_calls,
+            "estimated_api_cost_saved_usd": round(saved_api_calls * 0.0001, 2),  # Rough estimate
+        }
+
+        # Check database query patterns
+        db = get_database()
+        result["database_analysis"] = {}
+
+        with db.engine.connect() as conn:
+            # Try to get pg_stat_statements data
+            try:
+                check = conn.execute(text("SELECT COUNT(*) FROM pg_stat_statements LIMIT 1")).fetchone()
+                if check:
+                    # Get most frequent queries
+                    rows = conn.execute(text("""
+                        SELECT
+                            substring(query, 1, 80) as query_short,
+                            calls,
+                            total_exec_time::numeric(10,2) as total_ms,
+                            mean_exec_time::numeric(10,2) as mean_ms
+                        FROM pg_stat_statements
+                        WHERE query NOT LIKE '%pg_stat_statements%'
+                          AND query NOT LIKE '%pg_catalog%'
+                        ORDER BY calls DESC
+                        LIMIT 10
+                    """)).fetchall()
+
+                    result["database_analysis"]["most_frequent_queries"] = [
+                        {
+                            "query": row[0],
+                            "calls": row[1],
+                            "total_time_ms": float(row[2]),
+                            "mean_time_ms": float(row[3]),
+                        }
+                        for row in rows
+                    ]
+            except Exception as e:
+                result["database_analysis"]["pg_stat_statements"] = "not_enabled"
+                result["database_analysis"]["note"] = "Cannot analyze query patterns without pg_stat_statements extension"
+
+        # Recommendations
+        recommendations = []
+
+        if hit_rate < 50:
+            recommendations.append({
+                "severity": "warning",
+                "issue": "Low cache hit rate (<50%)",
+                "action": "Add more data to cache or increase TTLs"
+            })
+        elif hit_rate > 80:
+            recommendations.append({
+                "severity": "success",
+                "issue": "Excellent cache hit rate (>80%)",
+                "action": "Cache is performing well"
+            })
+
+        if 'gamma' in key_prefixes and key_prefixes['gamma'] > 50:
+            recommendations.append({
+                "severity": "success",
+                "issue": "API response caching working",
+                "action": f"Caching {key_prefixes['gamma']} Polymarket API responses"
+            })
+        else:
+            recommendations.append({
+                "severity": "warning",
+                "issue": "Few API responses cached",
+                "action": "Verify gamma_client is using cache correctly"
+            })
+
+        # Check for database query caching
+        db_related = sum(v for k, v in key_prefixes.items()
+                        if k in ['intelligence', 'market', 'factor', 'trader'])
+        if db_related < 10:
+            recommendations.append({
+                "severity": "info",
+                "issue": "Limited database query caching",
+                "action": "Consider caching: market factor scores, trader profiles, intelligence reports"
+            })
+
+        result["recommendations"] = recommendations
+
+        return result
+
+    except Exception as e:
+        logger.error("cache_impact_analysis_failed", error=str(e), exc_info=True)
+        return {
+            "ok": False,
+            "error": str(e),
+        }
+
+
 @router.get("/diagnostic")
 async def trading_diagnostic():
     """Quick diagnostic of signal generation and trading activity.

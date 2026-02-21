@@ -21,7 +21,7 @@ from polytrader.core.exceptions import BrokerConnectionError, BrokerTimeoutError
 from polytrader.core.logging import get_logger, log_external_api_call
 from polytrader.core.models import Order, OrderSide, OrderType
 from polytrader.core.models_polymarket import OrderbookSnapshot
-from polytrader.core.rate_limiter import TokenBucketRateLimiter
+from polytrader.core.rate_limiter import get_rate_limiter
 from polytrader.core.retry import retry_api_call
 
 logger = get_logger(__name__)
@@ -78,11 +78,8 @@ class CLOBClient:
         self._async_limits = limits
 
         self.cache = get_cache()
-        self.rate_limiter = TokenBucketRateLimiter(
-            rate=15.0,  # 15 requests per second (more permissive than Gamma)
-            capacity=30,  # Burst capacity
-            name="clob_api"
-        )
+        # Use shared rate limiter to coordinate across all CLOBClient instances
+        self.rate_limiter = get_rate_limiter("clob_api", rate=15.0, capacity=30)
         
         # Initialize circuit breaker for CLOB API
         # Reduced threshold from 10 to 3 to fail fast on API issues

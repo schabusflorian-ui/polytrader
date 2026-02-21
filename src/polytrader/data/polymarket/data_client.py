@@ -15,7 +15,7 @@ from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerC
 from polytrader.core.config import get_settings
 from polytrader.core.exceptions import BrokerConnectionError, DataError, DataNotFoundError
 from polytrader.core.logging import get_logger, log_external_api_call
-from polytrader.core.rate_limiter import TokenBucketRateLimiter
+from polytrader.core.rate_limiter import get_rate_limiter
 
 logger = get_logger(__name__)
 
@@ -44,11 +44,8 @@ class DataClient:
             headers=headers,
         )
         self.cache = get_cache()
-        self.rate_limiter = TokenBucketRateLimiter(
-            rate=10.0,  # 10 requests per second
-            capacity=20,  # Burst capacity
-            name="data_api"
-        )
+        # Use shared rate limiter to coordinate across all DataClient instances
+        self.rate_limiter = get_rate_limiter("data_api", rate=10.0, capacity=20)
         
         # Initialize circuit breaker for Data API
         self.circuit_breaker = get_circuit_breaker(
@@ -190,6 +187,9 @@ class DataClient:
 
     def _get_positions_impl(self, user: Optional[str] = None) -> list[dict[str, Any]]:
         """Internal implementation of get_positions."""
+        # Rate limit before API call
+        self.rate_limiter.acquire(tokens=1, blocking=True)
+
         # Use provided user or default from settings
         user_param = user or getattr(self.settings, "polymarket_username", None)
         if not user_param:
@@ -239,6 +239,9 @@ class DataClient:
         title: Optional[str],
     ) -> list[dict[str, Any]]:
         """Internal implementation of get_user_positions."""
+        # Rate limit before API call
+        self.rate_limiter.acquire(tokens=1, blocking=True)
+
         # Validate user address format
         if not user or not user.startswith("0x") or len(user) != 42:
             raise DataError(f"Invalid user address format: {user}. Expected 0x-prefixed 40 hex chars.")
@@ -319,6 +322,9 @@ class DataClient:
         Raises:
             DataError: If API request fails.
         """
+        # Rate limit before API call
+        self.rate_limiter.acquire(tokens=1, blocking=True)
+
         params: dict[str, Any] = {
             "limit": limit,
             "offset": offset,
@@ -357,6 +363,9 @@ class DataClient:
         Raises:
             DataError: If API request fails.
         """
+        # Rate limit before API call
+        self.rate_limiter.acquire(tokens=1, blocking=True)
+
         try:
             response = self.client.get(f"{self.base_url}/portfolio")
 
@@ -389,6 +398,9 @@ class DataClient:
         Raises:
             DataError: If API request fails.
         """
+        # Rate limit before API call
+        self.rate_limiter.acquire(tokens=1, blocking=True)
+
         params = {
             "limit": limit,
             "offset": offset,
@@ -449,6 +461,9 @@ class DataClient:
         limit: int,
     ) -> list[dict[str, Any]]:
         """Internal implementation of get_leaderboard."""
+        # Rate limit before API call
+        self.rate_limiter.acquire(tokens=1, blocking=True)
+
         # Map period to API format
         period_map = {
             "7d": "weekly",

@@ -17,7 +17,7 @@ from polytrader.core.config import get_settings
 from polytrader.core.exceptions import BrokerConnectionError, DataError, DataNotFoundError
 from polytrader.core.logging import get_logger, log_external_api_call
 from polytrader.core.models_polymarket import Market, MarketStatus, MarketType, Outcome
-from polytrader.core.rate_limiter import TokenBucketRateLimiter
+from polytrader.core.rate_limiter import get_rate_limiter
 from polytrader.core.retry import retry_api_call
 
 logger = get_logger(__name__)
@@ -39,11 +39,8 @@ class GammaClient:
         self.timeout = timeout
         self.client = httpx.Client(timeout=timeout)
         self.cache = get_cache()
-        self.rate_limiter = TokenBucketRateLimiter(
-            rate=10.0,  # 10 requests per second
-            capacity=20,  # Burst capacity
-            name="gamma_api"
-        )
+        # Use shared rate limiter to coordinate across all GammaClient instances
+        self.rate_limiter = get_rate_limiter("gamma_api", rate=10.0, capacity=20)
         
         # Initialize circuit breaker for Gamma API
         self.circuit_breaker = get_circuit_breaker(
@@ -97,6 +94,9 @@ class GammaClient:
         offset: int = 0,
     ) -> list[dict[str, Any]]:
         """Internal implementation of get_markets (with retry logic)."""
+        # Rate limit before API call
+        self.rate_limiter.acquire(tokens=1, blocking=True)
+
         params: dict[str, Any] = {
             "limit": limit,
             "offset": offset,
@@ -174,6 +174,9 @@ class GammaClient:
         offset: int = 0,
     ) -> list[dict[str, Any]]:
         """Internal implementation of get_active_markets."""
+        # Rate limit before API call
+        self.rate_limiter.acquire(tokens=1, blocking=True)
+
         params: dict[str, Any] = {
             "active": "true",
             "closed": "false",
@@ -290,6 +293,9 @@ class GammaClient:
             DataNotFoundError: If market not found.
             DataError: If API request fails.
         """
+        # Rate limit before API call
+        self.rate_limiter.acquire(tokens=1, blocking=True)
+
         try:
             # Get market details (outcomes are embedded)
             response = self.client.get(f"{self.base_url}/markets/{market_id}")
@@ -475,6 +481,9 @@ class GammaClient:
         Raises:
             DataError: If API request fails.
         """
+        # Rate limit before API call
+        self.rate_limiter.acquire(tokens=1, blocking=True)
+
         try:
             response = self.client.get(f"{self.base_url}/categories")
             log_external_api_call(

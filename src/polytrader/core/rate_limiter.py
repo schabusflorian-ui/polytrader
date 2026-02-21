@@ -298,9 +298,66 @@ class SlidingWindowRateLimiter:
         with self.lock:
             now = time.time()
             cutoff = now - self.window_seconds
-            
+
             # Remove old requests
             while self.requests and self.requests[0] < cutoff:
                 self.requests.popleft()
-            
+
             return len(self.requests)
+
+
+# =============================================================================
+# Global Rate Limiter Registry
+# =============================================================================
+# Ensures all client instances share the same rate limiter per API.
+# This prevents multiple instances from collectively exceeding rate limits.
+
+_RATE_LIMITER_REGISTRY: dict[str, TokenBucketRateLimiter] = {}
+_REGISTRY_LOCK = Lock()
+
+
+def get_rate_limiter(
+    name: str,
+    rate: float,
+    capacity: int,
+) -> TokenBucketRateLimiter:
+    """Get or create a shared rate limiter by name.
+
+    This ensures all client instances (CLOBClient, GammaClient, etc.) share
+    the same rate limiter, preventing collective rate limit violations.
+
+    Args:
+        name: Unique identifier for the rate limiter (e.g., "clob_api", "gamma_api").
+        rate: Token refill rate (tokens per second).
+        capacity: Maximum token capacity (burst size).
+
+    Returns:
+        Shared TokenBucketRateLimiter instance.
+
+    Example:
+        ```python
+        # Multiple CLOBClient instances will share the same limiter
+        limiter = get_rate_limiter("clob_api", rate=15.0, capacity=30)
+        ```
+    """
+    with _REGISTRY_LOCK:
+        if name not in _RATE_LIMITER_REGISTRY:
+            _RATE_LIMITER_REGISTRY[name] = TokenBucketRateLimiter(
+                rate=rate,
+                capacity=capacity,
+                name=name,
+            )
+            logger.info(
+                "rate_limiter_registry_created",
+                name=name,
+                rate=rate,
+                capacity=capacity,
+            )
+        return _RATE_LIMITER_REGISTRY[name]
+
+
+def clear_rate_limiter_registry() -> None:
+    """Clear all registered rate limiters (for testing)."""
+    with _REGISTRY_LOCK:
+        _RATE_LIMITER_REGISTRY.clear()
+        logger.info("rate_limiter_registry_cleared")
