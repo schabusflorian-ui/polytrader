@@ -37,20 +37,49 @@ class MarketRepository:
 
     @staticmethod
     def _validate_market_id(market_id: str) -> None:
-        """Validate that market ID is in correct format (numeric, not condition_id).
+        """Validate that market ID is in correct format (numeric, not slug or condition_id).
 
         Args:
             market_id: Market ID to validate.
 
         Raises:
-            ValueError: If market ID is in condition_id format (0x...).
+            ValueError: If market ID is in invalid format.
         """
-        if str(market_id).startswith("0x"):
+        if not market_id:
+            raise ValueError("Market ID cannot be empty")
+
+        market_id_str = str(market_id)
+
+        # Reject condition IDs (hex strings starting with 0x)
+        if market_id_str.startswith("0x"):
             raise ValueError(
                 f"Invalid market ID format: {market_id}. "
                 f"Condition IDs (0x...) cannot be used as primary keys. "
                 f"Use numeric Polymarket ID instead."
             )
+
+        # Reject slugs (contain hyphens)
+        if "-" in market_id_str:
+            raise ValueError(
+                f"Invalid market ID format: {market_id}. "
+                f"Market slugs (e.g., 'will-khabib-win-his-ufc-254-fight') cannot be used as IDs. "
+                f"Use numeric Polymarket ID instead."
+            )
+
+        # Verify it's a valid numeric or alphanumeric ID
+        # Valid: "123456789", "abc123"
+        # Invalid: "will-khabib-win" (already caught by hyphen check)
+        try:
+            # Must be convertible to int for numeric IDs
+            int(market_id)
+        except ValueError:
+            # If not pure numeric, it might be alphanumeric (rare but possible)
+            # Already checked for hyphens and 0x above
+            if not market_id_str.isalnum():
+                raise ValueError(
+                    f"Invalid market ID format: {market_id}. "
+                    f"Market ID must be numeric or alphanumeric without special characters."
+                )
 
     def create(self, market: Market) -> MarketModel:
         """Create a new market.
