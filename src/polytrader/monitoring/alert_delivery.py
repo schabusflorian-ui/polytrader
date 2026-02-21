@@ -85,16 +85,16 @@ class AlertDeliveryService:
 
     def __init__(
         self,
-        database: "Database",
+        database: Optional["Database"] = None,
         config: Optional[AlertDeliveryConfig] = None,
     ):
         """Initialize alert delivery service.
 
         Args:
-            database: Database instance.
+            database: Database instance (uses global if None).
             config: Alert delivery configuration.
         """
-        self.database = database
+        self._database = database  # Store without initializing
         self.config = config or self._load_config_from_settings()
 
         # Rate limiting state
@@ -103,6 +103,14 @@ class AlertDeliveryService:
 
         # Delivery statistics
         self._stats = defaultdict(int)
+
+    @property
+    def database(self) -> "Database":
+        """Get database instance (lazy initialization)."""
+        if self._database is None:
+            from polytrader.data.storage import get_database
+            self._database = get_database()
+        return self._database
 
         logger.info(
             "alert_delivery_service_initialized",
@@ -620,8 +628,6 @@ def get_alert_delivery_service(database: Optional["Database"] = None) -> AlertDe
     """
     global _alert_delivery_service
     if _alert_delivery_service is None:
-        if database is None:
-            from polytrader.data.storage import get_database
-            database = get_database()
+        # Database will be lazily initialized when the service is used
         _alert_delivery_service = AlertDeliveryService(database=database)
     return _alert_delivery_service

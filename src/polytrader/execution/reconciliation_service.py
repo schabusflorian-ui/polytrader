@@ -57,9 +57,17 @@ class BrokerReconciliationService:
         Args:
             mismatch_threshold_pct: Percentage threshold for critical mismatch.
         """
-        self.engine = get_engine()
+        self._engine = None  # Lazy initialization
         self.mismatch_threshold_pct = mismatch_threshold_pct
         self._last_reconciliation_time: Optional[datetime] = None
+
+    @property
+    def engine(self):
+        """Get SQLAlchemy engine (lazy initialization)."""
+        if self._engine is None:
+            from polytrader.data.storage import get_engine
+            self._engine = get_engine()
+        return self._engine
 
         # Initialize data client for broker position queries
         try:

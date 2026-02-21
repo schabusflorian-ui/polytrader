@@ -40,26 +40,40 @@ class CorrelationMonitorService:
         update_interval_seconds: Optional[int] = None,
     ):
         """Initialize correlation monitor service.
-        
+
         Args:
             config: Kelly configuration.
             database: Database instance (uses global if None).
             update_interval_seconds: Override for update interval.
         """
         self.config = config
-        self.database = database or get_database()
+        self._database = database  # Store without initializing
+        self._correlation_estimator: Optional[CorrelationEstimator] = None
         self.update_interval = (
             update_interval_seconds
             or config.correlation_update_interval_seconds
         )
-        
-        self.correlation_estimator = CorrelationEstimator(config, database=self.database)
-        
+
         # Cached correlation matrix
         self._correlation_cache: Optional[CorrelationMatrix] = None
         self._last_update: Optional[datetime] = None
         self._is_running = False
         self._task: Optional[asyncio.Task] = None
+
+    @property
+    def database(self) -> Database:
+        """Get database instance (lazy initialization)."""
+        if self._database is None:
+            from polytrader.data.storage import get_database
+            self._database = get_database()
+        return self._database
+
+    @property
+    def correlation_estimator(self) -> CorrelationEstimator:
+        """Get correlation estimator (lazy initialization)."""
+        if self._correlation_estimator is None:
+            self._correlation_estimator = CorrelationEstimator(self.config, database=self.database)
+        return self._correlation_estimator
 
     async def start(self) -> None:
         """Start the background correlation monitor.

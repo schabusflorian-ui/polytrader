@@ -547,10 +547,10 @@ def get_correlation_monitor():
     if _correlation_monitor is None:
         from polytrader.risk.polymarket.kelly.config import KellyConfig
         from polytrader.risk.polymarket.kelly.correlation_monitor import CorrelationMonitorService
-        
+
         config = KellyConfig()
-        database = get_database()
-        _correlation_monitor = CorrelationMonitorService(config, database)
+        # Database will be lazily initialized when the service starts
+        _correlation_monitor = CorrelationMonitorService(config, database=None)
     return _correlation_monitor
 
 
