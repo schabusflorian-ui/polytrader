@@ -1050,12 +1050,25 @@ class TradePlanner:
         )
 
         planned_orders = []
-        
+
         # Track which markets we've already processed to avoid duplicates
         processed_markets = set()
 
+        # OPTIMIZATION: Batch pre-load market data for ALL markets upfront
+        # This reduces DB queries from N per-market queries to 1 batch query
+        markets_to_process = markets[:max_trades * 2]
+        t0_batch = time.time()
+        market_data_cache = self.signal_engine._batch_load_market_data(markets_to_process)
+        timings["batch_market_data_load"] = time.time() - t0_batch
+        logger.info(
+            "batch_market_data_preloaded",
+            markets_requested=len(markets_to_process),
+            markets_loaded=len(market_data_cache),
+            latency_ms=(time.time() - t0_batch) * 1000,
+        )
+
         # Process each market
-        for market in markets[:max_trades * 2]:  # Check more markets than needed
+        for market in markets_to_process:
             if len(planned_orders) >= max_trades:
                 break
             
@@ -1212,10 +1225,13 @@ class TradePlanner:
                     continue
 
                 t0 = time.time()
+                # Use pre-loaded market data from batch cache for performance
+                market_data_for_signal = {market.id: market_data_cache.get(market.id)} if market.id in market_data_cache else None
                 results = self.signal_engine.generate_signals_sync(
                     markets=[market],
                     strategies=selected_strategies,
                     context=context,
+                    market_data_override=market_data_for_signal,
                 )
                 timings["signal_generation"] += time.time() - t0
 
