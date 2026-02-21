@@ -217,78 +217,53 @@ class FactorCalculator:
         steam_move = None
         reverse_line = None
         
-        # Calculate Phase 2 factors if requested - PARALLELIZED for performance
+        # Calculate Phase 2 factors if requested - SEQUENTIAL to avoid session conflicts
+        # NOTE: asyncpg does NOT support concurrent operations on the same session.
+        # Using asyncio.gather() with shared self.session causes "current transaction
+        # is aborted" cascading errors when any query fails. We serialize factor
+        # calculations here and rely on market-level parallelism in factor_calculation_service.py.
         if include_phase2_factors:
             try:
-                # Run all factor calculations in PARALLEL using asyncio.gather
-                # This significantly reduces latency vs sequential awaits
-                factor_tasks = [
-                    # Trading behavior factors (3)
-                    self._calculate_smart_money_factor(market.id),
-                    self._calculate_whale_activity_factor(market.id),
-                    self._calculate_market_profitability_factor(market.id),
-                    # Quality factors (2)
-                    self._calculate_quality_factor(market.id),
-                    self._calculate_manipulation_risk_factor(market.id),
-                    # Flow factors (2)
-                    self._calculate_flow_imbalance_factor(market.id, outcome_id),
-                    self._calculate_orderbook_pressure_factor(market.id, outcome_id),
-                    # Cross-market factors (2)
-                    self._calculate_correlation_factor(market.id),
-                    self._calculate_category_momentum_factor(market.category) if market.category else asyncio.sleep(0, result=None),
-                    # Phase 3 professional whale factors (4)
-                    self._calculate_sentiment_divergence_factor(market.id),
-                    self._calculate_crowding_risk_factor(market.id),
-                    self._calculate_smart_money_momentum_factor(market.id),
-                    self._calculate_tier_performance_factor(market.id, market.category),
-                    # Phase 4 microstructure factors (3)
-                    self._calculate_price_impact_asymmetry(market.id, outcome_id),
-                    self._calculate_liquidity_score_microstructure(market.id, outcome_id),
-                    self._calculate_toxicity_score_microstructure(market.id, outcome_id),
-                    # Phase 5 Sharp Money Intelligence factors (2)
-                    self._calculate_steam_move_factor(market.id, outcome_id),
-                    self._calculate_reverse_line_factor(market.id, outcome_id),
-                ]
+                # Helper to safely await factor calculation
+                async def safe_calc(coro) -> Optional[float]:
+                    try:
+                        return await coro
+                    except Exception:
+                        return None
 
-                # Execute all factor calculations in parallel
-                results = await asyncio.gather(*factor_tasks, return_exceptions=True)
+                # Trading behavior factors (3)
+                smart_money = await safe_calc(self._calculate_smart_money_factor(market.id))
+                whale_activity = await safe_calc(self._calculate_whale_activity_factor(market.id))
+                market_profitability = await safe_calc(self._calculate_market_profitability_factor(market.id))
 
-                # Unpack results (None for exceptions)
-                def safe_result(idx: int) -> Optional[float]:
-                    r = results[idx]
-                    return None if isinstance(r, Exception) else r
+                # Quality factors (2)
+                quality = await safe_calc(self._calculate_quality_factor(market.id))
+                manipulation_risk = await safe_calc(self._calculate_manipulation_risk_factor(market.id))
 
-                # Trading behavior factors
-                smart_money = safe_result(0)
-                whale_activity = safe_result(1)
-                market_profitability = safe_result(2)
+                # Flow factors (2)
+                flow_imbalance = await safe_calc(self._calculate_flow_imbalance_factor(market.id, outcome_id))
+                orderbook_pressure = await safe_calc(self._calculate_orderbook_pressure_factor(market.id, outcome_id))
 
-                # Quality factors
-                quality = safe_result(3)
-                manipulation_risk = safe_result(4)
+                # Cross-market factors (2)
+                correlation = await safe_calc(self._calculate_correlation_factor(market.id))
+                category_momentum = await safe_calc(
+                    self._calculate_category_momentum_factor(market.category)
+                ) if market.category else None
 
-                # Flow factors
-                flow_imbalance = safe_result(5)
-                orderbook_pressure = safe_result(6)
+                # Phase 3 professional whale factors (4)
+                sentiment_divergence = await safe_calc(self._calculate_sentiment_divergence_factor(market.id))
+                crowding_risk = await safe_calc(self._calculate_crowding_risk_factor(market.id))
+                smart_money_momentum = await safe_calc(self._calculate_smart_money_momentum_factor(market.id))
+                tier_performance = await safe_calc(self._calculate_tier_performance_factor(market.id, market.category))
 
-                # Cross-market factors
-                correlation = safe_result(7)
-                category_momentum = safe_result(8)
+                # Phase 4 microstructure factors (3)
+                price_impact_asym = await safe_calc(self._calculate_price_impact_asymmetry(market.id, outcome_id))
+                liquidity_score_micro = await safe_calc(self._calculate_liquidity_score_microstructure(market.id, outcome_id))
+                toxicity_score_micro = await safe_calc(self._calculate_toxicity_score_microstructure(market.id, outcome_id))
 
-                # Phase 3 professional whale factors
-                sentiment_divergence = safe_result(9)
-                crowding_risk = safe_result(10)
-                smart_money_momentum = safe_result(11)
-                tier_performance = safe_result(12)
-
-                # Phase 4 microstructure factors
-                price_impact_asym = safe_result(13)
-                liquidity_score_micro = safe_result(14)
-                toxicity_score_micro = safe_result(15)
-
-                # Phase 5 Sharp Money Intelligence factors
-                steam_move = safe_result(16)
-                reverse_line = safe_result(17)
+                # Phase 5 Sharp Money Intelligence factors (2)
+                steam_move = await safe_calc(self._calculate_steam_move_factor(market.id, outcome_id))
+                reverse_line = await safe_calc(self._calculate_reverse_line_factor(market.id, outcome_id))
 
             except Exception as e:
                 self.logger.warning(
@@ -296,7 +271,7 @@ class FactorCalculator:
                     market_id=market.id,
                     error=str(e)
                 )
-                # Set all factors to None if parallel execution failed
+                # Set all factors to None if execution failed
                 smart_money = whale_activity = market_profitability = None
                 quality = manipulation_risk = None
                 flow_imbalance = orderbook_pressure = None
