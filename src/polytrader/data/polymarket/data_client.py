@@ -19,6 +19,10 @@ from polytrader.core.rate_limiter import get_rate_limiter
 
 logger = get_logger(__name__)
 
+# Browser-like User-Agent to avoid Cloudflare bot detection
+# Using realistic Chrome on Windows User-Agent
+BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
 
 class DataClient:
     """Client for Polymarket Data API (user data)."""
@@ -36,7 +40,7 @@ class DataClient:
         self.timeout = timeout
         self.settings = get_settings()
         # Data API may require different authentication - try with builder credentials
-        headers = {}
+        headers = {"User-Agent": BROWSER_USER_AGENT}
         if self.settings.broker_api_key:
             headers["Authorization"] = f"Bearer {self.settings.broker_api_key}"
         self.client = httpx.Client(

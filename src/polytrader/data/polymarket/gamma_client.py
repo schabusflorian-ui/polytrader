@@ -22,6 +22,10 @@ from polytrader.core.retry import retry_api_call
 
 logger = get_logger(__name__)
 
+# Browser-like User-Agent to avoid Cloudflare bot detection
+# Using realistic Chrome on Windows User-Agent
+BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
 
 class GammaClient:
     """Client for Polymarket Gamma API (market discovery)."""
@@ -37,7 +41,10 @@ class GammaClient:
         """
         self.base_url = base_url or self.BASE_URL
         self.timeout = timeout
-        self.client = httpx.Client(timeout=timeout)
+        self.client = httpx.Client(
+            timeout=timeout,
+            headers={"User-Agent": BROWSER_USER_AGENT}
+        )
         self.cache = get_cache()
         # Use shared rate limiter to coordinate across all GammaClient instances
         self.rate_limiter = get_rate_limiter("gamma_api", rate=10.0, capacity=20)

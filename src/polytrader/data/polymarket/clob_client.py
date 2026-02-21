@@ -32,6 +32,10 @@ logger = get_logger(__name__)
 EXPECTED_API_VERSION = "v1"
 CLIENT_VERSION = f"polytrader/{polytrader.__version__}"
 
+# Browser-like User-Agent to avoid Cloudflare bot detection
+# Using realistic Chrome on Windows User-Agent
+BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
 
 class CLOBClient:
     """Client for Polymarket CLOB API (trading and orderbook)."""
@@ -130,7 +134,7 @@ class CLOBClient:
         return {
             "Accept-Version": EXPECTED_API_VERSION,
             "X-Client-Version": CLIENT_VERSION,
-            "User-Agent": CLIENT_VERSION,
+            "User-Agent": BROWSER_USER_AGENT,
         }
 
     def _check_api_version(self, response: httpx.Response, endpoint: str) -> None:
