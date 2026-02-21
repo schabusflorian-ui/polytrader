@@ -159,7 +159,7 @@ class SignalRepository:
             for limit in [100, 50, 200]:  # Common limit values
                 cache_key = f"signal:recent:{signal.market_id}:{signal.outcome_id}:{limit}"
                 cache.delete(cache_key)
-            logger.debug(
+            logger.info(
                 "signal_cache_invalidated",
                 market_id=signal.market_id[:16] if signal.market_id else None,
                 outcome_id=signal.outcome_id[:16] if signal.outcome_id else None,
@@ -235,7 +235,7 @@ class SignalRepository:
             cache = get_cache()
             cached = cache.get(cache_key)
             if cached is not None:
-                logger.debug(
+                logger.info(
                     "signal_cache_hit",
                     market_id=market_id[:16] if market_id else None,
                     outcome_id=outcome_id[:16] if outcome_id else None,
@@ -268,7 +268,7 @@ class SignalRepository:
         if cache_key:
             cache = get_cache()
             cache.set(cache_key, results, ttl=20)
-            logger.debug(
+            logger.info(
                 "signal_cache_miss",
                 market_id=market_id[:16] if market_id else None,
                 outcome_id=outcome_id[:16] if outcome_id else None,
