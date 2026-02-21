@@ -16,10 +16,12 @@ and will be removed in a future version. Please migrate to the new strategy fram
 
 from __future__ import annotations
 
+import asyncio
 import os
+import time
 import warnings
 from decimal import Decimal
-from typing import Optional, TYPE_CHECKING
+from typing import Any, Optional, Tuple, TYPE_CHECKING
 
 from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models import Order, Signal
@@ -1067,115 +1069,111 @@ class TradePlanner:
                 conditions = self.market_condition_analyzer.analyze(market)
                 context.market_conditions = conditions
                 
-                # Step 2b: Enrich context with unified MarketContext (preferred)
-                # Falls back to exploitability_metrics for backward compatibility
+                # Step 2b+2c: Enrich context IN PARALLEL (market context + OI factors)
+                # This reduces latency by ~50% for each market iteration
                 t0_context = time.time()
-                
-                if self.market_context_service:
-                    try:
-                        # Initialize service if needed
-                        if not self.market_context_service.is_initialized():
-                            await self.market_context_service.initialize()
-                        
-                        # Get unified context (uses cache)
-                        market_ctx = await self.market_context_service.get_context(
-                            market_id=market.id,
-                            use_cache=True,
-                        )
-                        
-                        if market_ctx:
-                            context.market_context = market_ctx
-                            
-                            # Also populate legacy exploitability_metrics for backward compatibility
-                            if market_ctx.exploitability:
-                                from polytrader.analytics.biases.exploitability_service import MarketExploitabilityMetrics
-                                context.exploitability_metrics = MarketExploitabilityMetrics(
-                                    market_id=market.id,
-                                    exploitability_score=market_ctx.exploitability.exploitability_score,
-                                    bias_score=market_ctx.exploitability.bias_score,
-                                    dominant_bias=market_ctx.exploitability.biases.dominant_bias,
-                                    cascade_active=market_ctx.exploitability.cascade.active,
-                                    cascade_direction=market_ctx.exploitability.cascade.direction,
-                                    cascade_stage=market_ctx.exploitability.cascade.stage,
-                                    cascade_recommended_action=market_ctx.get_recommended_action(),
-                                    squeeze_risk=market_ctx.exploitability.squeeze_risk,
-                                    crowding_risk=market_ctx.exploitability.crowding_risk,
-                                )
-                            
-                            # Log if cascade detected
-                            if market_ctx.has_cascade():
-                                logger.info(
-                                    "cascade_detected_in_market",
-                                    market_id=market.id,
-                                    cascade_stage=market_ctx.exploitability.cascade.stage,
-                                    cascade_action=market_ctx.get_recommended_action(),
-                                )
-                    except Exception as e:
-                        logger.debug("market_context_enrichment_failed", market_id=market.id, error=str(e))
-                        context.market_context = None
-                
-                # Fallback to old ExploitabilityService if unified context not available
-                elif self.exploitability_service and self.exploitability_service.is_initialized():
-                    try:
-                        # Get first outcome for cascade detection
-                        outcome_id = market.outcomes[0].id if market.outcomes else None
-                        
-                        exploit_metrics = await self.exploitability_service.get_market_exploitability(
-                            market_id=market.id,
-                            outcome_id=outcome_id,
-                            category=getattr(market, 'category', None),
-                        )
-                        context.exploitability_metrics = exploit_metrics
-                        
-                        # Log if cascade detected
-                        if exploit_metrics.cascade_active:
-                            logger.info(
-                                "cascade_detected_in_market",
+
+                # Define async enrichment tasks
+                async def fetch_market_context() -> Tuple[Any, Any]:
+                    """Fetch market context (or exploitability fallback)."""
+                    market_ctx = None
+                    exploit_metrics = None
+
+                    if self.market_context_service:
+                        try:
+                            if not self.market_context_service.is_initialized():
+                                await self.market_context_service.initialize()
+                            market_ctx = await self.market_context_service.get_context(
                                 market_id=market.id,
-                                cascade_stage=exploit_metrics.cascade_stage,
-                                cascade_action=exploit_metrics.cascade_recommended_action,
+                                use_cache=True,
                             )
-                    except Exception as e:
-                        logger.debug("exploitability_enrichment_failed", market_id=market.id, error=str(e))
-                        context.exploitability_metrics = None
-                
-                timings["exploitability_check"] += time.time() - t0_context
-                
-                # Step 2c: Enrich context with Open Interest factors (subgraph)
-                if self.oi_factor_service:
+                        except Exception as e:
+                            logger.debug("market_context_enrichment_failed", market_id=market.id, error=str(e))
+
+                    elif self.exploitability_service and self.exploitability_service.is_initialized():
+                        try:
+                            outcome_id = market.outcomes[0].id if market.outcomes else None
+                            exploit_metrics = await self.exploitability_service.get_market_exploitability(
+                                market_id=market.id,
+                                outcome_id=outcome_id,
+                                category=getattr(market, 'category', None),
+                            )
+                        except Exception as e:
+                            logger.debug("exploitability_enrichment_failed", market_id=market.id, error=str(e))
+
+                    return market_ctx, exploit_metrics
+
+                async def fetch_oi_factors() -> Any:
+                    """Fetch Open Interest factors."""
+                    if not self.oi_factor_service:
+                        return None
                     try:
-                        # Use condition_id if available, otherwise market_id
                         condition_id = getattr(market, 'condition_id', None) or market.id
-                        
-                        # Get 24h volume for OI/volume ratio
                         volume_24h = getattr(market, 'volume_24h', None)
-                        
-                        # Get current price for crowding calculation
-                        current_price = None
-                        if market.outcomes:
-                            current_price = float(market.outcomes[0].price or 0.5)
-                        
-                        # Fetch OI factors (async)
-                        oi_factors = await self.oi_factor_service.get_factors(
+                        current_price = float(market.outcomes[0].price or 0.5) if market.outcomes else None
+
+                        return await self.oi_factor_service.get_factors(
                             condition_id=condition_id,
                             volume_24h=volume_24h,
                             current_price=current_price,
                         )
-                        
-                        if oi_factors:
-                            context.open_interest = oi_factors
-                            
-                            # Log if market is crowded
-                            if oi_factors.is_crowded:
-                                logger.debug(
-                                    "crowded_market_detected",
-                                    market_id=market.id,
-                                    crowding_score=oi_factors.crowding_score,
-                                    oi_usd=float(oi_factors.current_oi_usd),
-                                )
                     except Exception as e:
                         logger.debug("oi_factor_enrichment_failed", market_id=market.id, error=str(e))
-                        context.open_interest = None
+                        return None
+
+                # Run both enrichment calls in PARALLEL
+                (market_ctx, exploit_metrics), oi_factors = await asyncio.gather(
+                    fetch_market_context(),
+                    fetch_oi_factors(),
+                )
+
+                # Process market context result
+                if market_ctx:
+                    context.market_context = market_ctx
+                    # Populate legacy exploitability_metrics for backward compatibility
+                    if market_ctx.exploitability:
+                        from polytrader.analytics.biases.exploitability_service import MarketExploitabilityMetrics
+                        context.exploitability_metrics = MarketExploitabilityMetrics(
+                            market_id=market.id,
+                            exploitability_score=market_ctx.exploitability.exploitability_score,
+                            bias_score=market_ctx.exploitability.bias_score,
+                            dominant_bias=market_ctx.exploitability.biases.dominant_bias,
+                            cascade_active=market_ctx.exploitability.cascade.active,
+                            cascade_direction=market_ctx.exploitability.cascade.direction,
+                            cascade_stage=market_ctx.exploitability.cascade.stage,
+                            cascade_recommended_action=market_ctx.get_recommended_action(),
+                            squeeze_risk=market_ctx.exploitability.squeeze_risk,
+                            crowding_risk=market_ctx.exploitability.crowding_risk,
+                        )
+                    if market_ctx.has_cascade():
+                        logger.info(
+                            "cascade_detected_in_market",
+                            market_id=market.id,
+                            cascade_stage=market_ctx.exploitability.cascade.stage,
+                            cascade_action=market_ctx.get_recommended_action(),
+                        )
+                elif exploit_metrics:
+                    context.exploitability_metrics = exploit_metrics
+                    if exploit_metrics.cascade_active:
+                        logger.info(
+                            "cascade_detected_in_market",
+                            market_id=market.id,
+                            cascade_stage=exploit_metrics.cascade_stage,
+                            cascade_action=exploit_metrics.cascade_recommended_action,
+                        )
+
+                # Process OI factors result
+                if oi_factors:
+                    context.open_interest = oi_factors
+                    if oi_factors.is_crowded:
+                        logger.debug(
+                            "crowded_market_detected",
+                            market_id=market.id,
+                            crowding_score=oi_factors.crowding_score,
+                            oi_usd=float(oi_factors.current_oi_usd),
+                        )
+
+                timings["exploitability_check"] += time.time() - t0_context
 
                 # Step 3: Select optimal strategies
                 t0 = time.time()

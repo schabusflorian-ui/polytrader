@@ -212,8 +212,9 @@ class FactorCalculationService:
         return market_outcome_pairs
     
     async def _calculate_tier1_markets(self):
-        """Calculate factors for top 100 markets (Tier 1)."""
+        """Calculate factors for top 100 markets (Tier 1) - PARALLELIZED."""
         start_time = datetime.utcnow()
+        max_concurrent = 10  # Limit concurrent DB sessions
 
         try:
             # First, get the list of markets using one session
@@ -222,40 +223,50 @@ class FactorCalculationService:
 
             logger.info(
                 "tier1_calculation_started",
-                market_count=len(market_pairs)
+                market_count=len(market_pairs),
+                max_concurrent=max_concurrent,
             )
 
-            # Calculate factors for each market using SEPARATE sessions
-            # This isolates errors - a failure in one market won't poison the session
+            # Calculate factors for markets IN PARALLEL with semaphore
+            semaphore = asyncio.Semaphore(max_concurrent)
             factors_dict = {}
             failed_count = 0
-            for market, outcome_id in market_pairs:
-                try:
-                    # Use a fresh session for each market to isolate transaction errors
-                    async with self.database.async_session() as market_session:
-                        calc = FactorCalculator(market_session)
-                        factors = await calc.calculate_factors(
-                            market=market,
-                            outcome_id=outcome_id,
-                            include_phase2_factors=True
-                        )
-                        factors_dict[market.id] = factors
-                except Exception as e:
+
+            async def calc_single_market(market, outcome_id):
+                """Calculate factors for a single market with concurrency limit."""
+                async with semaphore:
+                    try:
+                        async with self.database.async_session() as market_session:
+                            calc = FactorCalculator(market_session)
+                            factors = await calc.calculate_factors(
+                                market=market,
+                                outcome_id=outcome_id,
+                                include_phase2_factors=True
+                            )
+                            return (market.id, factors, None)
+                    except Exception as e:
+                        return (market.id, None, e)
+
+            # Run all calculations in parallel
+            tasks = [calc_single_market(m, oid) for m, oid in market_pairs]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+
+            # Collect results
+            for result in results:
+                if isinstance(result, Exception):
+                    failed_count += 1
+                    continue
+                market_id, factors, error = result
+                if error:
                     failed_count += 1
                     logger.warning(
                         "tier1_factor_calculation_failed",
-                        market_id=market.id,
-                        error=str(e),
-                        error_type=type(e).__name__
+                        market_id=market_id,
+                        error=str(error),
+                        error_type=type(error).__name__
                     )
-                    # If too many failures, abort early
-                    if failed_count > len(market_pairs) * 0.5:
-                        logger.error(
-                            "tier1_calculation_aborted_too_many_failures",
-                            failed=failed_count,
-                            total=len(market_pairs)
-                        )
-                        break
+                elif factors:
+                    factors_dict[market_id] = factors
 
             # Calculate percentile rankings (in memory, no DB needed)
             calc_for_ranking = FactorCalculator(None)  # No session needed for ranking
@@ -274,7 +285,8 @@ class FactorCalculationService:
                 market_count=len(market_pairs),
                 factors_calculated=len(factors_dict),
                 failed_count=failed_count,
-                duration_seconds=duration
+                duration_seconds=duration,
+                parallelized=True,
             )
 
         except Exception as e:
@@ -285,8 +297,9 @@ class FactorCalculationService:
             )
     
     async def _calculate_all_markets(self):
-        """Calculate factors for all active markets (Tier 2)."""
+        """Calculate factors for all active markets (Tier 2) - PARALLELIZED."""
         start_time = datetime.utcnow()
+        max_concurrent = 15  # Higher limit for tier2 since it runs less frequently
 
         try:
             # First, get the list of markets using one session
@@ -295,40 +308,50 @@ class FactorCalculationService:
 
             logger.info(
                 "tier2_calculation_started",
-                market_count=len(market_pairs)
+                market_count=len(market_pairs),
+                max_concurrent=max_concurrent,
             )
 
-            # Calculate factors for each market using SEPARATE sessions
-            # This isolates errors - a failure in one market won't poison the session
+            # Calculate factors for markets IN PARALLEL with semaphore
+            semaphore = asyncio.Semaphore(max_concurrent)
             factors_dict = {}
             failed_count = 0
-            for market, outcome_id in market_pairs:
-                try:
-                    # Use a fresh session for each market to isolate transaction errors
-                    async with self.database.async_session() as market_session:
-                        calc = FactorCalculator(market_session)
-                        factors = await calc.calculate_factors(
-                            market=market,
-                            outcome_id=outcome_id,
-                            include_phase2_factors=True
-                        )
-                        factors_dict[market.id] = factors
-                except Exception as e:
+
+            async def calc_single_market(market, outcome_id):
+                """Calculate factors for a single market with concurrency limit."""
+                async with semaphore:
+                    try:
+                        async with self.database.async_session() as market_session:
+                            calc = FactorCalculator(market_session)
+                            factors = await calc.calculate_factors(
+                                market=market,
+                                outcome_id=outcome_id,
+                                include_phase2_factors=True
+                            )
+                            return (market.id, factors, None)
+                    except Exception as e:
+                        return (market.id, None, e)
+
+            # Run all calculations in parallel
+            tasks = [calc_single_market(m, oid) for m, oid in market_pairs]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+
+            # Collect results
+            for result in results:
+                if isinstance(result, Exception):
+                    failed_count += 1
+                    continue
+                market_id, factors, error = result
+                if error:
                     failed_count += 1
                     logger.warning(
                         "tier2_factor_calculation_failed",
-                        market_id=market.id,
-                        error=str(e),
-                        error_type=type(e).__name__
+                        market_id=market_id,
+                        error=str(error),
+                        error_type=type(error).__name__
                     )
-                    # If too many failures, abort early
-                    if failed_count > len(market_pairs) * 0.5:
-                        logger.error(
-                            "tier2_calculation_aborted_too_many_failures",
-                            failed=failed_count,
-                            total=len(market_pairs)
-                        )
-                        break
+                elif factors:
+                    factors_dict[market_id] = factors
 
             # Calculate percentile rankings (in memory, no DB needed)
             calc_for_ranking = FactorCalculator(None)  # No session needed for ranking
@@ -339,16 +362,18 @@ class FactorCalculationService:
                 async with self.database.async_session() as store_session:
                     store_calc = FactorCalculator(store_session)
                     await store_calc.store_factors(factors_dict, start_time)
-                
-                duration = (datetime.utcnow() - start_time).total_seconds()
-                
-                logger.info(
-                    "tier2_calculation_completed",
-                    market_count=len(market_pairs),
-                    factors_calculated=len(factors_dict),
-                    duration_seconds=duration
-                )
-                
+
+            duration = (datetime.utcnow() - start_time).total_seconds()
+
+            logger.info(
+                "tier2_calculation_completed",
+                market_count=len(market_pairs),
+                factors_calculated=len(factors_dict),
+                failed_count=failed_count,
+                duration_seconds=duration,
+                parallelized=True,
+            )
+
         except Exception as e:
             logger.error(
                 "tier2_calculation_error",
