@@ -223,17 +223,18 @@ class OrderbookIntegrationMixin:
     
     def _get_latest_orderbook(self, market_id: str, outcome_id: str):
         """Get latest orderbook snapshot.
-        
+
         Args:
             market_id: Market ID.
             outcome_id: Outcome ID.
-        
+
         Returns:
-            OrderbookSnapshot or None.
+            OrderbookSnapshot domain object or None.
         """
         try:
             with self.orderbook_analyzer.database.session() as session:
                 from polytrader.data.storage.models import OrderbookSnapshotModel
+                from polytrader.core.models_polymarket import OrderbookSnapshot
                 from sqlalchemy import desc
 
                 snapshot = session.query(OrderbookSnapshotModel).filter(
@@ -244,12 +245,22 @@ class OrderbookIntegrationMixin:
                 ).first()
 
                 if snapshot:
-                    # Eagerly load all attributes before session closes
-                    # to prevent DetachedInstanceError
-                    session.refresh(snapshot)
-                    session.expunge(snapshot)
+                    # Convert ORM model to domain object to prevent
+                    # DetachedInstanceError after session closes
+                    return OrderbookSnapshot(
+                        id=snapshot.id,
+                        market_id=snapshot.market_id,
+                        outcome_id=snapshot.outcome_id,
+                        timestamp=snapshot.timestamp,
+                        best_bid_price=snapshot.best_bid_price,
+                        best_bid_size=snapshot.best_bid_size,
+                        best_ask_price=snapshot.best_ask_price,
+                        best_ask_size=snapshot.best_ask_size,
+                        midpoint=snapshot.midpoint,
+                        spread=snapshot.spread,
+                    )
 
-                return snapshot
+                return None
 
         except Exception as e:
             logger.warning(
