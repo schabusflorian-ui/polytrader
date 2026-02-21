@@ -390,13 +390,33 @@ async def process_single_market(
 
                 # Perform migration
                 api_condition_id = market_data.get("conditionId", condition_id or "")
-                await migrate_market_id(db, old_id, numeric_id, api_condition_id, slug)
-                return {
-                    "status": "migrated",
-                    "old_id": old_id,
-                    "new_id": numeric_id,
-                    "slug": slug,
-                }
+                try:
+                    await migrate_market_id(db, old_id, numeric_id, api_condition_id, slug)
+                    return {
+                        "status": "migrated",
+                        "old_id": old_id,
+                        "new_id": numeric_id,
+                        "slug": slug,
+                    }
+                except Exception as migrate_error:
+                    # Handle race condition: numeric ID was inserted between check and migrate
+                    if "duplicate key" in str(migrate_error).lower() or "UniqueViolation" in str(migrate_error):
+                        logger.info(
+                            "duplicate_detected_during_migration",
+                            old_id=old_id[:30],
+                            numeric_id=numeric_id,
+                            slug=slug,
+                        )
+                        # Delete the hex-ID market since the canonical version now exists
+                        await delete_market(db, old_id)
+                        return {
+                            "status": "deleted",
+                            "reason": "duplicate_race",
+                            "old_id": old_id,
+                            "numeric_id": numeric_id,
+                            "slug": slug,
+                        }
+                    raise  # Re-raise if not a duplicate key error
 
         except (DataError, DataNotFoundError):
             pass  # Market not found on API, handle below

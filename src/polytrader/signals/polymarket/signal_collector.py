@@ -276,15 +276,28 @@ class SignalCollector:
             def _query_factors():
                 with self.database.session() as session:
                     factor_repo = FactorRepository(session)
-                    return factor_repo.get_latest_market_factors(
+                    factors = factor_repo.get_latest_market_factors(
                         market_id=market_id,
                         max_age_hours=PRECOMPUTED_FACTOR_MAX_AGE_HOURS,
                     )
 
-            # Run in thread to avoid blocking
-            factors = await asyncio.to_thread(_query_factors)
+                    if not factors:
+                        return None
 
-            if not factors:
+                    # Extract all data within session context to avoid detached instance errors
+                    # SQLAlchemy model objects become inaccessible after session closes
+                    return {
+                        "whale_activity_factor": factors.whale_activity_factor,
+                        "smart_money_factor": factors.smart_money_factor,
+                        "sentiment_divergence_factor": factors.sentiment_divergence_factor,
+                        "score_date": factors.score_date,
+                        "market_id": factors.market_id,
+                    }
+
+            # Run in thread to avoid blocking
+            factor_data = await asyncio.to_thread(_query_factors)
+
+            if not factor_data:
                 self.logger.debug(
                     "no_precomputed_factors",
                     market_id=market_id,
@@ -292,14 +305,25 @@ class SignalCollector:
                 )
                 return None
 
-            # Validate staleness
-            if not self._validate_factor_freshness(factors):
+            # Validate staleness using extracted data
+            score_date = factor_data.get("score_date")
+            if not score_date:
+                return None
+
+            age_seconds = (datetime.utcnow() - score_date).total_seconds()
+            if age_seconds > MAX_FACTOR_AGE_SECONDS:
+                self.logger.warning(
+                    "stale_precomputed_factors",
+                    market_id=market_id,
+                    age_seconds=age_seconds,
+                    max_allowed=MAX_FACTOR_AGE_SECONDS,
+                )
                 return None
 
             # Extract whale-related factors
-            whale_activity = factors.whale_activity_factor or 0.0
-            smart_money = factors.smart_money_factor or 0.0
-            sentiment_divergence = factors.sentiment_divergence_factor or 0.0
+            whale_activity = factor_data.get("whale_activity_factor") or 0.0
+            smart_money = factor_data.get("smart_money_factor") or 0.0
+            sentiment_divergence = factor_data.get("sentiment_divergence_factor") or 0.0
 
             # Weighted combination: activity is primary, others support
             combined_score = (
@@ -307,9 +331,6 @@ class SignalCollector:
                 smart_money * 0.3 +
                 sentiment_divergence * 0.2
             )
-
-            # Calculate actual age from score_date
-            age_seconds = (datetime.utcnow() - factors.score_date).total_seconds()
 
             return {
                 "score": combined_score,
@@ -319,7 +340,7 @@ class SignalCollector:
                     "sentiment_divergence": sentiment_divergence,
                 },
                 "age_seconds": age_seconds,
-                "timestamp": factors.score_date,
+                "timestamp": score_date,
                 "source": "precomputed",  # Track that this came from pre-computed factors
             }
 
