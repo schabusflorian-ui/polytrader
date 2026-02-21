@@ -110,10 +110,10 @@ class BatchMarketDataLoader:
             for market in markets:
                 outcomes = outcomes_by_market.get(market.id, [])
                 ohlcv_df = ohlcv_by_market.get(market.id)
-                orderbook = orderbook_by_market.get(market.id)
-                
+                orderbook_model = orderbook_by_market.get(market.id)
+
                 # Convert DB models to domain objects
-                from polytrader.core.models_polymarket import Outcome
+                from polytrader.core.models_polymarket import Outcome, OrderbookSnapshot as OrderbookSnapshotDomain
                 outcome_objects = [
                     Outcome(
                         id=o.id,
@@ -126,12 +126,28 @@ class BatchMarketDataLoader:
                     )
                     for o in outcomes
                 ]
-                
+
+                # Convert OrderbookSnapshotModel to OrderbookSnapshot domain object
+                orderbook_domain = None
+                if orderbook_model is not None:
+                    orderbook_domain = OrderbookSnapshotDomain(
+                        id=orderbook_model.id,
+                        market_id=orderbook_model.market_id,
+                        outcome_id=orderbook_model.outcome_id,
+                        timestamp=orderbook_model.timestamp,
+                        best_bid_price=orderbook_model.best_bid_price,
+                        best_bid_size=orderbook_model.best_bid_size,
+                        best_ask_price=orderbook_model.best_ask_price,
+                        best_ask_size=orderbook_model.best_ask_size,
+                        midpoint=orderbook_model.midpoint,
+                        spread=orderbook_model.spread,
+                    )
+
                 market_data = MarketData(
                     market=market,
                     all_outcomes=outcome_objects if outcome_objects else None,
                     ohlcv=ohlcv_df,  # Now a DataFrame, not a list
-                    orderbook=orderbook,
+                    orderbook=orderbook_domain,
                 )
                 
                 result[market.id] = market_data
