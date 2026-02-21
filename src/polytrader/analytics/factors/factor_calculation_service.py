@@ -101,12 +101,14 @@ class FactorCalculationService:
         )
         
         # Tier 2: All markets (moderate frequency)
+        # Run immediately on start to build factor coverage quickly
         self.scheduler.add_job(
             self._calculate_all_markets,
             'interval',
             minutes=self.tier2_interval,
             id='factor_calc_tier2',
-            replace_existing=True
+            replace_existing=True,
+            next_run_time=datetime.now()  # Run immediately on start
         )
         
         # Tier 3: Category aggregates (hourly)
