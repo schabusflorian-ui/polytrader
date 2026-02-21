@@ -15,9 +15,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from polytrader.analytics.factors.factor_calculator import FactorCalculator
-from polytrader.analytics.factors.regression_engine import FactorRegressionEngine
 from polytrader.data.storage import get_database
+
+# Lazy imports for heavy ML libraries (numpy, scipy)
+# These are deferred to reduce API startup memory
+# FactorCalculator -> numpy, pandas
+# FactorRegressionEngine -> numpy, scipy
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -305,9 +308,12 @@ async def calculate_factors(
 ):
     """
     Calculate factors for all active markets.
-    
+
     This is a background task that can take several seconds.
     """
+    # Lazy import to reduce startup memory
+    from polytrader.analytics.factors.factor_calculator import FactorCalculator
+
     calculator = FactorCalculator(session)
     
     reference_date = datetime.utcnow()

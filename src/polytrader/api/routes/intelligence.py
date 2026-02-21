@@ -10,25 +10,32 @@ from fastapi import APIRouter, HTTPException, Query, Depends
 
 from polytrader.core.logging import get_logger
 from polytrader.core.types import Timeframe
-from polytrader.data.exploration import DataExplorationAgent
+
+# Lazy imports for heavy ML libraries (numpy, pandas, scipy)
+# DataExplorationAgent -> numpy, pandas, scipy
+# Deferred to reduce API startup memory
 
 if TYPE_CHECKING:
+    from polytrader.data.exploration import DataExplorationAgent
     from polytrader.data.intelligence import IntelligenceAPI
 
 logger = get_logger(__name__)
 router = APIRouter()
 
 # Global exploration agent instance (legacy)
-_exploration_agent: Optional[DataExplorationAgent] = None
+_exploration_agent: Optional["DataExplorationAgent"] = None
 
 # Global intelligence API instance (new continuous service)
 _intelligence_api: Optional["IntelligenceAPI"] = None
 
 
-def get_exploration_agent() -> DataExplorationAgent:
+def get_exploration_agent() -> "DataExplorationAgent":
     """Get or create exploration agent instance."""
     global _exploration_agent
     if _exploration_agent is None:
+        # Lazy import to reduce startup memory
+        from polytrader.data.exploration import DataExplorationAgent
+
         _exploration_agent = DataExplorationAgent()
     return _exploration_agent
 

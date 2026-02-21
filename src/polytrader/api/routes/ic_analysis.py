@@ -18,10 +18,13 @@ from polytrader.api.models import (
     ICStrategySummaryResponse,
     RollingICDataPoint,
 )
-from polytrader.analytics.ic_calculator import ICCalculator, SignalOutcomePair, TradeOutcome
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Signal
 from polytrader.data.storage import get_database
+
+# Lazy imports for heavy ML libraries (numpy, scipy)
+# ICCalculator -> numpy, scipy
+# Deferred to reduce API startup memory
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/analytics/ic", tags=["ic-analysis"])
@@ -39,9 +42,12 @@ async def get_strategy_ic(
     and realized returns over the specified period.
     """
     try:
+        # Lazy import to reduce startup memory
+        from polytrader.analytics.ic_calculator import ICCalculator
+
         database = get_database()
         calculator = ICCalculator()
-        
+
         # Get recent signals and their outcomes
         signal_outcome_pairs = await _fetch_signal_outcomes(
             database, strategy_name, days_back
@@ -94,9 +100,12 @@ async def get_ic_summary(
     in the specified period, ranked by IC value.
     """
     try:
+        # Lazy import to reduce startup memory
+        from polytrader.analytics.ic_calculator import ICCalculator
+
         database = get_database()
         calculator = ICCalculator()
-        
+
         # Get all strategies with recent activity
         from polytrader.data.storage import SignalRepository
         from polytrader.data.storage.models import SignalModel
@@ -184,9 +193,12 @@ async def get_rolling_ic(
     has evolved over time.
     """
     try:
+        # Lazy import to reduce startup memory
+        from polytrader.analytics.ic_calculator import ICCalculator
+
         database = get_database()
         calculator = ICCalculator()
-        
+
         # Calculate rolling IC for each window
         rolling_data = []
         
@@ -234,7 +246,7 @@ async def _fetch_signal_outcomes(
     strategy_name: str,
     days_back: int,
     end_date: Optional[datetime] = None,
-) -> list[SignalOutcomePair]:
+) -> list:
     """
     Fetch signals and match them with trade outcomes.
     
@@ -243,6 +255,8 @@ async def _fetch_signal_outcomes(
     2. Track entry/exit prices accurately
     3. Handle partial fills and rejections
     """
+    # Lazy imports
+    from polytrader.analytics.ic_calculator import SignalOutcomePair, TradeOutcome
     from polytrader.data.storage import SignalRepository, TradeRepository
     from polytrader.data.storage.models import SignalModel, TradeModel
     

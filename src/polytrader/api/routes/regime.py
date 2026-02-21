@@ -11,10 +11,12 @@ from fastapi import APIRouter, HTTPException, Query
 
 from polytrader.core.logging import get_logger
 from polytrader.core.types import Timeframe
-from polytrader.data.exploration.statistical_analyzer import StatisticalAnalyzer
 from polytrader.data.storage import get_database
-from polytrader.risk.polymarket.dynamic_limits import RegimeDetector, RegimeMetrics
-from polytrader.signals.polymarket.market_conditions import MarketRegime
+
+# Lazy imports for heavy ML libraries (numpy, pandas, scipy)
+# These are deferred to reduce API startup memory:
+# StatisticalAnalyzer -> numpy, pandas, scipy
+# RegimeDetector -> numpy
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/analytics/regime", tags=["regime"])
@@ -32,19 +34,23 @@ async def get_current_regime():
     - crisis: Extreme conditions
     """
     try:
+        # Lazy imports to reduce startup memory
+        from polytrader.data.exploration.statistical_analyzer import StatisticalAnalyzer
+        from polytrader.risk.polymarket.dynamic_limits import RegimeDetector
+
         database = get_database()
         analyzer = StatisticalAnalyzer(database=database)
-        
+
         # Get recent volatility data
         volatility_data = analyzer.analyze_distributions(
             timeframe=Timeframe.HOUR_1,
             days_back=7,
             min_bars=20,
         )
-        
+
         current_vol = volatility_data.get("volatility_stats", {}).get("mean", 0.2)
         historical_vol = volatility_data.get("volatility_stats", {}).get("history", [])
-        
+
         # Detect regime (using risk regime method for volatility-based detection)
         detector = RegimeDetector()
         regime_metrics = detector.get_risk_regime(
@@ -89,9 +95,13 @@ async def get_regime_history(
     Returns a time series of regime changes for understanding market dynamics.
     """
     try:
+        # Lazy imports to reduce startup memory
+        from polytrader.data.exploration.statistical_analyzer import StatisticalAnalyzer
+        from polytrader.risk.polymarket.dynamic_limits import RegimeDetector
+
         database = get_database()
         analyzer = StatisticalAnalyzer(database=database)
-        
+
         # Calculate regime for rolling windows
         regime_history = []
         detector = RegimeDetector()

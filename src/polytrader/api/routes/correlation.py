@@ -16,10 +16,13 @@ from fastapi import APIRouter, HTTPException, Query
 
 from polytrader.core.logging import get_logger
 from polytrader.core.types import Timeframe
-from polytrader.data.exploration.statistical_analyzer import StatisticalAnalyzer
 from polytrader.data.storage import get_database
-from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEstimator
-from polytrader.risk.polymarket.kelly.config import KellyConfig
+
+# Lazy imports for heavy ML libraries (numpy, pandas, scipy)
+# These are deferred to reduce API startup memory:
+# StatisticalAnalyzer -> numpy, pandas, scipy
+# CorrelationEstimator -> numpy, scipy
+# KellyConfig -> numpy
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/analytics/correlation", tags=["correlation"])
@@ -37,6 +40,9 @@ async def get_correlation_matrix(
     Returns correlation coefficients between all market pairs based on price movements.
     """
     try:
+        # Lazy import to reduce startup memory
+        from polytrader.data.exploration.statistical_analyzer import StatisticalAnalyzer
+
         # Parse timeframe
         tf_map = {
             "1h": Timeframe.HOUR_1,
@@ -44,10 +50,10 @@ async def get_correlation_matrix(
             "1d": Timeframe.DAY_1,
         }
         tf = tf_map.get(timeframe, Timeframe.HOUR_1)
-        
+
         database = get_database()
         analyzer = StatisticalAnalyzer(database=database)
-        
+
         correlation_data = analyzer.analyze_correlation(
             timeframe=tf,
             days_back=days_back,
@@ -76,22 +82,25 @@ async def get_highly_correlated_pairs(
     Useful for identifying portfolio concentration risk and diversification opportunities.
     """
     try:
+        # Lazy import to reduce startup memory
+        from polytrader.data.exploration.statistical_analyzer import StatisticalAnalyzer
+
         tf_map = {
             "1h": Timeframe.HOUR_1,
             "4h": Timeframe.HOUR_4,
             "1d": Timeframe.DAY_1,
         }
         tf = tf_map.get(timeframe, Timeframe.HOUR_1)
-        
+
         database = get_database()
         analyzer = StatisticalAnalyzer(database=database)
-        
+
         correlation_data = analyzer.analyze_correlation(
             timeframe=tf,
             days_back=days_back,
             min_bars=20,
         )
-        
+
         # Filter to highly correlated pairs
         highly_correlated = [
             pair for pair in correlation_data.get("highly_correlated_pairs", [])
@@ -123,22 +132,25 @@ async def get_correlation_clusters(
     Uses hierarchical clustering to identify market groups for diversification analysis.
     """
     try:
+        # Lazy import to reduce startup memory
+        from polytrader.data.exploration.statistical_analyzer import StatisticalAnalyzer
+
         tf_map = {
             "1h": Timeframe.HOUR_1,
             "4h": Timeframe.HOUR_4,
             "1d": Timeframe.DAY_1,
         }
         tf = tf_map.get(timeframe, Timeframe.HOUR_1)
-        
+
         database = get_database()
         analyzer = StatisticalAnalyzer(database=database)
-        
+
         correlation_data = analyzer.analyze_correlation(
             timeframe=tf,
             days_back=days_back,
             min_bars=20,
         )
-        
+
         return {
             "clusters": correlation_data.get("correlation_clusters", []),
             "count": len(correlation_data.get("correlation_clusters", [])),
@@ -162,14 +174,18 @@ async def get_portfolio_correlation_risk(
     Returns aggregate portfolio correlation and risk concentration metrics.
     """
     try:
+        # Lazy imports to reduce startup memory
+        from polytrader.risk.polymarket.kelly.config import KellyConfig
+        from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEstimator
+
         market_id_list = [mid.strip() for mid in market_ids.split(',') if mid.strip()]
-        
+
         if len(market_id_list) < 2:
             raise HTTPException(
                 status_code=400,
                 detail="At least 2 markets required for portfolio correlation"
             )
-        
+
         database = get_database()
         config = KellyConfig()
         estimator = CorrelationEstimator(config=config, database=database)
