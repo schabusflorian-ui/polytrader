@@ -43,9 +43,11 @@ class DataClient:
         headers = {"User-Agent": BROWSER_USER_AGENT}
         if self.settings.broker_api_key:
             headers["Authorization"] = f"Bearer {self.settings.broker_api_key}"
+        # Enable HTTP/2 to appear more browser-like
         self.client = httpx.Client(
             timeout=timeout,
             headers=headers,
+            http2=True,
         )
         self.cache = get_cache()
         # Use shared rate limiter to coordinate across all DataClient instances

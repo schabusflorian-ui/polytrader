@@ -29,7 +29,7 @@ def get_rate_limiter(name: str, rate: float, capacity: int) -> TokenBucketRateLi
 | Name | Rate | Capacity | Purpose |
 |------|------|----------|---------|
 | `clob_api` | 15.0 req/s | 30 tokens | CLOB API (trading, orderbook) |
-| `gamma_api` | 10.0 req/s | 20 tokens | Gamma API (market discovery) |
+| `gamma_api` | 5.0 req/s | 10 tokens | Gamma API (market discovery) - Reduced to avoid Cloudflare blocking |
 | `data_api` | 10.0 req/s | 20 tokens | Data API (user data) |
 
 ### Sharing Behavior

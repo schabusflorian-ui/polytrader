@@ -7,6 +7,8 @@ The Gamma API provides market metadata, categories, outcomes, and resolution inf
 from __future__ import annotations
 
 import logging
+import random
+import time
 from typing import Any, Optional
 
 import httpx
@@ -22,9 +24,33 @@ from polytrader.core.retry import retry_api_call
 
 logger = get_logger(__name__)
 
-# Browser-like User-Agent to avoid Cloudflare bot detection
-# Using realistic Chrome on Windows User-Agent
-BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+# Pool of realistic browser User-Agents to rotate between
+# Helps avoid bot detection by varying request fingerprints
+BROWSER_USER_AGENTS = [
+    # Chrome on Windows
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+    # Chrome on macOS
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    # Firefox on Windows
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0",
+    # Firefox on macOS
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:121.0) Gecko/20100101 Firefox/121.0",
+    # Safari on macOS
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15",
+    # Edge on Windows
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0",
+]
+
+# Request delay range (seconds) to avoid bot detection patterns
+# Adding jitter makes traffic patterns less predictable
+REQUEST_DELAY_MIN = 0.1  # 100ms
+REQUEST_DELAY_MAX = 0.3  # 300ms
+
+
+def _get_random_user_agent() -> str:
+    """Get a random User-Agent from the pool."""
+    return random.choice(BROWSER_USER_AGENTS)
 
 
 class GammaClient:
@@ -41,13 +67,14 @@ class GammaClient:
         """
         self.base_url = base_url or self.BASE_URL
         self.timeout = timeout
-        self.client = httpx.Client(
-            timeout=timeout,
-            headers={"User-Agent": BROWSER_USER_AGENT}
-        )
+        # Enable HTTP/2 to appear more browser-like
+        # Note: Requires httpx[http2] dependency installed
+        self.client = httpx.Client(timeout=timeout, http2=True)
         self.cache = get_cache()
         # Use shared rate limiter to coordinate across all GammaClient instances
-        self.rate_limiter = get_rate_limiter("gamma_api", rate=10.0, capacity=20)
+        # Reduced from 10 req/s to 5 req/s sustained to avoid bot detection patterns
+        # Lower capacity (10 vs 20) prevents bursts that trigger Cloudflare blocking
+        self.rate_limiter = get_rate_limiter("gamma_api", rate=5.0, capacity=10)
         
         # Initialize circuit breaker for Gamma API
         self.circuit_breaker = get_circuit_breaker(
@@ -104,6 +131,9 @@ class GammaClient:
         # Rate limit before API call
         self.rate_limiter.acquire(tokens=1, blocking=True)
 
+        # Add random delay to avoid bot detection patterns
+        time.sleep(random.uniform(REQUEST_DELAY_MIN, REQUEST_DELAY_MAX))
+
         params: dict[str, Any] = {
             "limit": limit,
             "offset": offset,
@@ -115,7 +145,9 @@ class GammaClient:
             params["category"] = category
 
         try:
-            response = self.client.get(f"{self.base_url}/events", params=params)
+            # Use random User-Agent for each request
+            headers = {"User-Agent": _get_random_user_agent()}
+            response = self.client.get(f"{self.base_url}/events", params=params, headers=headers)
             log_external_api_call(
                 logger,
                 method="GET",
@@ -184,6 +216,9 @@ class GammaClient:
         # Rate limit before API call
         self.rate_limiter.acquire(tokens=1, blocking=True)
 
+        # Add random delay to avoid bot detection patterns
+        time.sleep(random.uniform(REQUEST_DELAY_MIN, REQUEST_DELAY_MAX))
+
         params: dict[str, Any] = {
             "active": "true",
             "closed": "false",
@@ -192,7 +227,9 @@ class GammaClient:
         }
 
         try:
-            response = self.client.get(f"{self.base_url}/markets", params=params)
+            # Use random User-Agent for each request
+            headers = {"User-Agent": _get_random_user_agent()}
+            response = self.client.get(f"{self.base_url}/markets", params=params, headers=headers)
             log_external_api_call(
                 logger,
                 method="GET",
@@ -239,7 +276,10 @@ class GammaClient:
         # Rate limit before API call
         if not self.rate_limiter.acquire(blocking=True):
             logger.warning("rate_limiter_blocked", endpoint="get_market")
-        
+
+        # Add random delay to avoid bot detection patterns
+        time.sleep(random.uniform(REQUEST_DELAY_MIN, REQUEST_DELAY_MAX))
+
         # Fetch from API
         result = self._get_market_from_api(market_id)
         
@@ -265,7 +305,9 @@ class GammaClient:
             DataError: If API request fails.
         """
         try:
-            response = self.client.get(f"{self.base_url}/markets/{market_id}")
+            # Use random User-Agent for each request
+            headers = {"User-Agent": _get_random_user_agent()}
+            response = self.client.get(f"{self.base_url}/markets/{market_id}", headers=headers)
             log_external_api_call(
                 logger,
                 method="GET",
@@ -303,9 +345,14 @@ class GammaClient:
         # Rate limit before API call
         self.rate_limiter.acquire(tokens=1, blocking=True)
 
+        # Add random delay to avoid bot detection patterns
+        time.sleep(random.uniform(REQUEST_DELAY_MIN, REQUEST_DELAY_MAX))
+
         try:
             # Get market details (outcomes are embedded)
-            response = self.client.get(f"{self.base_url}/markets/{market_id}")
+            # Use random User-Agent for each request
+            headers = {"User-Agent": _get_random_user_agent()}
+            response = self.client.get(f"{self.base_url}/markets/{market_id}", headers=headers)
             log_external_api_call(
                 logger,
                 method="GET",
@@ -436,6 +483,9 @@ class GammaClient:
         if not self.rate_limiter.acquire(blocking=True):
             logger.warning("rate_limiter_blocked", endpoint="get_market_by_slug")
 
+        # Add random delay to avoid bot detection patterns
+        time.sleep(random.uniform(REQUEST_DELAY_MIN, REQUEST_DELAY_MAX))
+
         # Fetch from API
         result = self._get_market_by_slug_impl(slug)
 
@@ -451,7 +501,9 @@ class GammaClient:
         """Internal implementation of get_market_by_slug."""
         try:
             params = {"slug": slug, "limit": 1}
-            response = self.client.get(f"{self.base_url}/markets", params=params)
+            # Use random User-Agent for each request
+            headers = {"User-Agent": _get_random_user_agent()}
+            response = self.client.get(f"{self.base_url}/markets", params=params, headers=headers)
             log_external_api_call(
                 logger,
                 method="GET",
@@ -491,8 +543,13 @@ class GammaClient:
         # Rate limit before API call
         self.rate_limiter.acquire(tokens=1, blocking=True)
 
+        # Add random delay to avoid bot detection patterns
+        time.sleep(random.uniform(REQUEST_DELAY_MIN, REQUEST_DELAY_MAX))
+
         try:
-            response = self.client.get(f"{self.base_url}/categories")
+            # Use random User-Agent for each request
+            headers = {"User-Agent": _get_random_user_agent()}
+            response = self.client.get(f"{self.base_url}/categories", headers=headers)
             log_external_api_call(
                 logger,
                 method="GET",

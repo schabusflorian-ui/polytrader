@@ -71,9 +71,11 @@ class CLOBClient:
             keepalive_expiry=60.0           # Keep-alive TTL in seconds
         )
 
+        # Enable HTTP/2 to appear more browser-like
         self.client = httpx.Client(
             timeout=timeout,
-            limits=limits
+            limits=limits,
+            http2=True
         )
 
         # Async client for high-performance async operations
@@ -1099,9 +1101,11 @@ class CLOBClient:
     async def _get_async_client(self) -> httpx.AsyncClient:
         """Get or create the async HTTP client (lazy initialization)."""
         if self._async_client is None:
+            # Enable HTTP/2 to appear more browser-like
             self._async_client = httpx.AsyncClient(
                 timeout=self.timeout,
                 limits=self._async_limits,
+                http2=True,
             )
         return self._async_client
 
