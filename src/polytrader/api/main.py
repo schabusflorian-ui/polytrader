@@ -144,25 +144,25 @@ async def lifespan(app: FastAPI):
 
         try:
             # Wait for healthcheck to pass (Railway healthcheck timeout is 120s)
-            logger.info("background_services_delay_starting", delay_seconds=10)
+            logger.warning("background_services_delay_starting", delay_seconds=10)
             await asyncio.sleep(10)
-            logger.info("starting_background_services_delayed", delay_seconds=10)
+            logger.warning("starting_background_services_delayed", delay_seconds=10)
         except Exception as e:
             logger.error("background_services_delay_failed", error=str(e), exc_info=True)
 
         # Start correlation monitor service (Agent 11)
         try:
-            logger.info("starting_correlation_monitor")
+            logger.warning("starting_correlation_monitor")
             from polytrader.api.routes.risk import get_correlation_monitor
             monitor = get_correlation_monitor()
             correlation_task = asyncio.create_task(monitor.start())
-            logger.info("correlation_monitor_started", update_interval_seconds=monitor.update_interval)
+            logger.warning("correlation_monitor_started", update_interval_seconds=monitor.update_interval)
         except Exception as e:
             logger.error("correlation_monitor_startup_failed", error=str(e), exc_info=True)
 
         # Start alert delivery background task
         try:
-            logger.info("starting_alert_delivery")
+            logger.warning("starting_alert_delivery")
             from polytrader.monitoring.alert_delivery import get_alert_delivery_service
 
             async def alert_delivery_loop():
@@ -182,27 +182,27 @@ async def lifespan(app: FastAPI):
                         await asyncio.sleep(60)  # Back off on error
 
             alert_delivery_task = asyncio.create_task(alert_delivery_loop())
-            logger.info("alert_delivery_task_started")
+            logger.warning("alert_delivery_task_started")
         except Exception as e:
             logger.error("alert_delivery_startup_failed", error=str(e), exc_info=True)
 
         # Start position reconciliation background task
         try:
-            logger.info("starting_reconciliation")
+            logger.warning("starting_reconciliation")
             from polytrader.execution.reconciliation_service import reconciliation_monitor_loop
 
             reconciliation_task = asyncio.create_task(reconciliation_monitor_loop(check_interval=300))
-            logger.info("reconciliation_task_started", interval_seconds=300)
+            logger.warning("reconciliation_task_started", interval_seconds=300)
         except Exception as e:
             logger.error("reconciliation_startup_failed", error=str(e), exc_info=True)
 
-        logger.info("background_services_startup_complete")
+        logger.warning("background_services_startup_complete")
 
     # Start background services in a separate task (non-blocking)
     background_starter = asyncio.create_task(start_background_services_delayed())
-    logger.info("background_starter_task_created", task_name="start_background_services_delayed")
+    logger.warning("background_starter_task_created", task_name="start_background_services_delayed")
 
-    logger.info("api_startup_complete")
+    logger.warning("api_startup_complete")
 
     yield  # Application runs here
 
