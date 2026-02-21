@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_ERROR, EVENT_JOB_MISSED
 
 from polytrader.core.config import get_settings
 from polytrader.core.logging import get_logger
@@ -51,6 +52,17 @@ class IntelligenceOrchestrator:
         # Initialize scheduler for periodic tasks
         self.scheduler = AsyncIOScheduler()
 
+        # Add event listeners for debugging
+        self.scheduler.add_listener(
+            self._job_executed_listener, EVENT_JOB_EXECUTED
+        )
+        self.scheduler.add_listener(
+            self._job_error_listener, EVENT_JOB_ERROR
+        )
+        self.scheduler.add_listener(
+            self._job_missed_listener, EVENT_JOB_MISSED
+        )
+
         self.running = False
         self._tasks: list[asyncio.Task] = []
 
@@ -70,42 +82,74 @@ class IntelligenceOrchestrator:
         logger.info("intelligence_orchestrator_starting")
 
         # Schedule market discovery (default: every 15 minutes)
+        discovery_next_run = datetime.now()
         self.scheduler.add_job(
             self.discover_markets,
             "interval",
             minutes=self.settings.intelligence_discovery_interval_minutes,
             id="intelligence_discovery",
             replace_existing=True,
-            next_run_time=datetime.now(),  # Run immediately on start
+            next_run_time=discovery_next_run,  # Run immediately on start
+        )
+        logger.info(
+            "job_scheduled",
+            job_id="intelligence_discovery",
+            interval_minutes=self.settings.intelligence_discovery_interval_minutes,
+            next_run_time=discovery_next_run.isoformat(),
         )
 
         # Schedule data collection (default: every 5 minutes)
+        collection_next_run = datetime.now()
         self.scheduler.add_job(
             self.collect_data,
             "interval",
             minutes=self.settings.intelligence_collection_interval_minutes,
             id="intelligence_collection",
             replace_existing=True,
-            next_run_time=datetime.now(),  # Run immediately on start
+            next_run_time=collection_next_run,  # Run immediately on start
+        )
+        logger.info(
+            "job_scheduled",
+            job_id="intelligence_collection",
+            interval_minutes=self.settings.intelligence_collection_interval_minutes,
+            next_run_time=collection_next_run.isoformat(),
         )
 
         # Schedule market analysis (default: every 60 minutes)
+        analysis_next_run = datetime.now()
         self.scheduler.add_job(
             self.analyze_markets,
             "interval",
             minutes=self.settings.intelligence_analysis_interval_minutes,
             id="intelligence_analysis",
             replace_existing=True,
-            next_run_time=datetime.now(),  # Run immediately on start for DB persistence
+            next_run_time=analysis_next_run,  # Run immediately on start for DB persistence
+        )
+        logger.info(
+            "job_scheduled",
+            job_id="intelligence_analysis",
+            interval_minutes=self.settings.intelligence_analysis_interval_minutes,
+            next_run_time=analysis_next_run.isoformat(),
         )
 
         self.scheduler.start()
         self.running = True
 
+        # Log detailed scheduler status
+        jobs = self.scheduler.get_jobs()
         logger.info(
             "intelligence_orchestrator_started",
-            jobs_scheduled=len(self.scheduler.get_jobs()),
+            jobs_scheduled=len(jobs),
         )
+
+        # Log each job's details
+        for job in jobs:
+            logger.info(
+                "scheduled_job_status",
+                job_id=job.id,
+                next_run_time=job.next_run_time.isoformat() if job.next_run_time else None,
+                trigger=str(job.trigger),
+            )
 
     async def stop(self) -> None:
         """Stop the intelligence orchestrator."""
@@ -182,6 +226,8 @@ class IntelligenceOrchestrator:
 
     async def analyze_markets(self) -> None:
         """Run market analysis cycle."""
+        logger.info("analyze_markets_called")  # DEBUG: Confirm method is invoked
+
         if not self.settings.intelligence_enabled:
             logger.debug("intelligence_service_disabled")
             return
@@ -204,6 +250,31 @@ class IntelligenceOrchestrator:
 
         except Exception as e:
             logger.error("intelligence_analysis_failed", error=str(e), exc_info=True)
+
+    def _job_executed_listener(self, event):
+        """Log when a job is executed successfully."""
+        logger.info(
+            "scheduler_job_executed",
+            job_id=event.job_id,
+            scheduled_run_time=event.scheduled_run_time.isoformat() if event.scheduled_run_time else None,
+        )
+
+    def _job_error_listener(self, event):
+        """Log when a job execution fails."""
+        logger.error(
+            "scheduler_job_error",
+            job_id=event.job_id,
+            exception=str(event.exception),
+            traceback=event.traceback,
+        )
+
+    def _job_missed_listener(self, event):
+        """Log when a job execution is missed."""
+        logger.warning(
+            "scheduler_job_missed",
+            job_id=event.job_id,
+            scheduled_run_time=event.scheduled_run_time.isoformat() if event.scheduled_run_time else None,
+        )
 
     def get_stats(self) -> dict:
         """Get orchestrator statistics.
