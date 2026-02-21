@@ -128,19 +128,71 @@ async def lifespan(app: FastAPI):
     init_strategy_registry()
     logger.info("strategies_initialized")
 
-    # TEMPORARILY DISABLED: Background services cause startup hangs on Railway
-    # due to database initialization during startup. Need to refactor these
-    # services to defer database access until first use.
-    # TODO: Re-enable after fixing database initialization in:
-    #   - polytrader.api.routes.risk.get_correlation_monitor()
-    #   - polytrader.monitoring.alert_delivery.get_alert_delivery_service()
-    #   - polytrader.execution.reconciliation_service.BrokerReconciliationService
-
+    # Background service tasks - started with delay to allow healthcheck to pass first
     correlation_task = None
     alert_delivery_task = None
     reconciliation_task = None
 
-    logger.info("background_services_disabled", reason="preventing_startup_database_initialization_hang")
+    async def start_background_services_delayed():
+        """Start background services after a delay.
+
+        This allows the API healthcheck to pass first, preventing Railway
+        from marking the deployment as failed while waiting for database
+        connections during startup.
+        """
+        nonlocal correlation_task, alert_delivery_task, reconciliation_task
+
+        # Wait for healthcheck to pass (Railway healthcheck timeout is 120s)
+        await asyncio.sleep(10)
+        logger.info("starting_background_services_delayed", delay_seconds=10)
+
+        # Start correlation monitor service (Agent 11)
+        try:
+            from polytrader.api.routes.risk import get_correlation_monitor
+            monitor = get_correlation_monitor()
+            correlation_task = asyncio.create_task(monitor.start())
+            logger.info("correlation_monitor_started", update_interval_seconds=monitor.update_interval)
+        except Exception as e:
+            logger.error("correlation_monitor_startup_failed", error=str(e))
+
+        # Start alert delivery background task
+        try:
+            from polytrader.monitoring.alert_delivery import get_alert_delivery_service
+
+            async def alert_delivery_loop():
+                """Background task to deliver pending alerts."""
+                alert_service = get_alert_delivery_service()
+                while True:
+                    try:
+                        delivered = await alert_service.deliver_pending_alerts()
+                        if delivered.get("total", 0) > 0:
+                            logger.info("alerts_delivered", count=delivered.get("delivered", 0))
+                        await asyncio.sleep(30)  # Check every 30 seconds
+                    except asyncio.CancelledError:
+                        logger.info("alert_delivery_loop_cancelled")
+                        break
+                    except Exception as e:
+                        logger.error("alert_delivery_failed", error=str(e))
+                        await asyncio.sleep(60)  # Back off on error
+
+            alert_delivery_task = asyncio.create_task(alert_delivery_loop())
+            logger.info("alert_delivery_task_started")
+        except Exception as e:
+            logger.error("alert_delivery_startup_failed", error=str(e))
+
+        # Start position reconciliation background task
+        try:
+            from polytrader.execution.reconciliation_service import reconciliation_monitor_loop
+
+            reconciliation_task = asyncio.create_task(reconciliation_monitor_loop(check_interval=300))
+            logger.info("reconciliation_task_started", interval_seconds=300)
+        except Exception as e:
+            logger.error("reconciliation_startup_failed", error=str(e))
+
+        logger.info("background_services_started")
+
+    # Start background services in a separate task (non-blocking)
+    background_starter = asyncio.create_task(start_background_services_delayed())
 
     logger.info("api_startup_complete")
 
@@ -149,6 +201,15 @@ async def lifespan(app: FastAPI):
     # --- SHUTDOWN ---
     logger.info("api_shutdown_starting")
 
+    # Cancel background starter if still running
+    if background_starter is not None and not background_starter.done():
+        logger.info("cancelling_background_starter")
+        background_starter.cancel()
+        try:
+            await asyncio.wait_for(background_starter, timeout=2.0)
+        except (asyncio.CancelledError, asyncio.TimeoutError):
+            pass
+
     # Cancel all background tasks
     for task_name, task in [
         ("correlation_monitor", correlation_task),
@@ -156,7 +217,7 @@ async def lifespan(app: FastAPI):
         ("reconciliation", reconciliation_task),
     ]:
         if task is not None and not task.done():
-            logger.info(f"cancelling_background_task", task=task_name)
+            logger.info("cancelling_background_task", task=task_name)
             task.cancel()
             try:
                 await asyncio.wait_for(task, timeout=5.0)
