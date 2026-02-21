@@ -268,55 +268,51 @@ class ICComputationService:
         try:
             with self.database.session() as session:
                 signal_repo = SignalRepository(session)
-                
+
+                # Query per-outcome to enable signal cache (requires market_id + outcome_id)
                 for market_id, market_outcomes in outcomes_by_market.items():
-                    # Get time range for this market's outcomes
-                    timestamps = [o.signal_timestamp for o in market_outcomes if o.signal_timestamp]
-                    if not timestamps:
-                        continue
-                    
-                    min_time = min(timestamps) - timedelta(hours=1)  # Buffer for matching
-                    
-                    # Fetch signals for this market
-                    signal_models = signal_repo.get_recent(
-                        market_id=market_id,
-                        since=min_time,
-                        limit=500,  # Reasonable limit per market
-                    )
-                    
-                    if not signal_models:
-                        continue
-                    
-                    # Create index for faster lookup
-                    signal_index = {}
-                    for sig in signal_models:
-                        # Index by timestamp (rounded to minute)
-                        key = (sig.market_id, sig.timestamp.replace(second=0, microsecond=0))
-                        if key not in signal_index:
-                            signal_index[key] = sig
-                    
-                    # Match outcomes to signals
                     for outcome in market_outcomes:
                         if not outcome.signal_timestamp:
                             continue
-                        
-                        # Try exact match first
-                        lookup_key = (outcome.market_id, outcome.signal_timestamp.replace(second=0, microsecond=0))
-                        sig_model = signal_index.get(lookup_key)
-                        
+
+                        # Calculate time range for this specific outcome
+                        min_time = outcome.signal_timestamp - timedelta(hours=1)  # Buffer for matching
+
+                        # Fetch signals for this specific outcome (enables cache)
+                        # Cache requires market_id + outcome_id, so querying per-outcome
+                        signal_models = signal_repo.get_recent(
+                            market_id=outcome.market_id,
+                            outcome_id=outcome.id,  # ✅ Now includes outcome_id for cache
+                            since=min_time,
+                            limit=100,  # Reduced limit since querying per-outcome
+                        )
+
+                        if not signal_models:
+                            continue
+
+                        # Find best matching signal by timestamp
+                        sig_model = None
+
+                        # Try exact match first (rounded to minute)
+                        exact_match_time = outcome.signal_timestamp.replace(second=0, microsecond=0)
+                        for sig in signal_models:
+                            if sig.timestamp.replace(second=0, microsecond=0) == exact_match_time:
+                                sig_model = sig
+                                break
+
                         # If no exact match, find closest signal
                         if sig_model is None:
                             closest_sig = None
                             closest_diff = timedelta(hours=1)  # Max tolerance
-                            
+
                             for sig in signal_models:
                                 diff = abs(sig.timestamp - outcome.signal_timestamp)
                                 if diff < closest_diff:
                                     closest_diff = diff
                                     closest_sig = sig
-                            
+
                             sig_model = closest_sig
-                        
+
                         if sig_model:
                             # Convert to Signal object
                             try:
@@ -332,7 +328,8 @@ class ICComputationService:
                             except Exception as e:
                                 logger.debug(
                                     "signal_conversion_failed",
-                                    market_id=market_id,
+                                    market_id=outcome.market_id,
+                                    outcome_id=outcome.id,
                                     error=str(e),
                                 )
             
