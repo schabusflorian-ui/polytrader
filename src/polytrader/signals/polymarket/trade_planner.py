@@ -1054,17 +1054,41 @@ class TradePlanner:
         # Track which markets we've already processed to avoid duplicates
         processed_markets = set()
 
-        # OPTIMIZATION: Batch pre-load market data for ALL markets upfront
-        # This reduces DB queries from N per-market queries to 1 batch query
+        # OPTIMIZATION: Batch pre-load market data AND factors for ALL markets upfront
+        # This reduces DB queries from N per-market queries to 2 batch queries
         markets_to_process = markets[:max_trades * 2]
+        market_ids = [m.id for m in markets_to_process]
+
+        # Pre-load market data
         t0_batch = time.time()
         market_data_cache = self.signal_engine._batch_load_market_data(markets_to_process)
         timings["batch_market_data_load"] = time.time() - t0_batch
+
+        # Pre-load factors (CRITICAL: eliminates per-market DB queries in _enrich_context)
+        t0_factors = time.time()
+        factor_cache = {}
+        try:
+            from polytrader.data.storage.repositories import FactorRepository
+            with self.database.session() as session:
+                factor_repo = FactorRepository(session)
+                factor_cache = factor_repo.get_latest_market_factors_batch(
+                    market_ids=market_ids,
+                    max_age_hours=2.0,
+                )
+                # Detach from session
+                for fid in factor_cache:
+                    session.expunge(factor_cache[fid])
+        except Exception as e:
+            logger.warning("batch_factor_preload_failed", error=str(e))
+        timings["batch_factor_load"] = time.time() - t0_factors
+
         logger.info(
-            "batch_market_data_preloaded",
+            "batch_preload_completed",
             markets_requested=len(markets_to_process),
             markets_loaded=len(market_data_cache),
-            latency_ms=(time.time() - t0_batch) * 1000,
+            factors_loaded=len(factor_cache),
+            data_latency_ms=(timings["batch_market_data_load"]) * 1000,
+            factor_latency_ms=(timings["batch_factor_load"]) * 1000,
         )
 
         # Process each market
@@ -1225,13 +1249,15 @@ class TradePlanner:
                     continue
 
                 t0 = time.time()
-                # Use pre-loaded market data from batch cache for performance
+                # Use pre-loaded market data AND factors from batch cache for performance
                 market_data_for_signal = {market.id: market_data_cache.get(market.id)} if market.id in market_data_cache else None
+                factor_for_signal = {market.id: factor_cache.get(market.id)} if market.id in factor_cache else None
                 results = self.signal_engine.generate_signals_sync(
                     markets=[market],
                     strategies=selected_strategies,
                     context=context,
                     market_data_override=market_data_for_signal,
+                    factor_cache=factor_for_signal,
                 )
                 timings["signal_generation"] += time.time() - t0
 

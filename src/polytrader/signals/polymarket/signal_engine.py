@@ -172,6 +172,7 @@ class SignalEngine:
         strategies: list[BaseStrategy],
         context: StrategyContext,
         market_data_override: Optional[dict[str, MarketData]] = None,
+        factor_cache: Optional[dict[str, Any]] = None,
     ) -> list[StrategyResult]:
         """Synchronous version for backtesting.
 
@@ -182,6 +183,8 @@ class SignalEngine:
             market_data_override: Optional dict of {market_id: MarketData} for backtesting.
                 When provided, this point-in-time data is used instead of loading from DB.
                 CRITICAL for backtest correctness - prevents look-ahead bias.
+            factor_cache: Optional dict of {market_id: MarketFactorScoreModel} for pre-loaded factors.
+                When provided, skips per-market DB queries in _enrich_context.
 
         Returns:
             List of strategy results.
@@ -193,7 +196,7 @@ class SignalEngine:
                 market_count=len(markets),
                 strategy_count=len(strategies),
             )
-            
+
             results = []
 
             # Get market_data override for this market (if provided)
@@ -206,6 +209,9 @@ class SignalEngine:
                 else:
                     override_data_for_market = None
 
+                # Extract factor override for this market
+                factor_override = factor_cache.get(market.id) if factor_cache else None
+
                 with self.latency_tracker.measure_component("market_analysis", metadata={"market_id": market.id}):
                     for strategy in strategies:
                         try:
@@ -214,7 +220,8 @@ class SignalEngine:
                                     market,
                                     strategy,
                                     context,
-                                    market_data_override=override_data_for_market
+                                    market_data_override=override_data_for_market,
+                                    factor_override=factor_override,
                                 )
                                 if result:
                                     results.append(result)
@@ -276,6 +283,7 @@ class SignalEngine:
         strategy: BaseStrategy,
         context: StrategyContext,
         market_data_override: Optional[MarketData] = None,
+        factor_override: Optional[Any] = None,
     ) -> Optional[StrategyResult]:
         """Generate signal synchronously.
 
@@ -285,6 +293,8 @@ class SignalEngine:
             context: Strategy context.
             market_data_override: Optional point-in-time MarketData for backtesting.
                 When provided, this data is used instead of loading from DB (prevents look-ahead bias).
+            factor_override: Optional pre-loaded MarketFactorScoreModel.
+                When provided, skips per-market DB query in _enrich_context.
 
         Returns:
             Strategy result or None if failed.
@@ -304,9 +314,9 @@ class SignalEngine:
             else:
                 # Get or load market data from DB (latency tracked by caller)
                 market_data = self._get_market_data(market)
-            
+
             # Enrich context with factor scores if available
-            enriched_context = self._enrich_context(market, market_data, context)
+            enriched_context = self._enrich_context(market, market_data, context, factor_override=factor_override)
 
             # Generate signal (latency tracked by caller)
             result = strategy.analyze(market, market_data, enriched_context)
@@ -424,6 +434,7 @@ class SignalEngine:
         market: Market,
         market_data: MarketData,
         context: StrategyContext,
+        factor_override: Optional[Any] = None,
     ) -> StrategyContext:
         """Enrich strategy context with pre-computed factor scores and intelligence.
 
@@ -434,6 +445,8 @@ class SignalEngine:
             market: Market being analyzed.
             market_data: Market data.
             context: Base strategy context.
+            factor_override: Optional pre-loaded MarketFactorScoreModel.
+                When provided, skips per-market DB query (FAST).
 
         Returns:
             Enriched context with factor_scores and market_intelligence populated.
@@ -442,20 +455,21 @@ class SignalEngine:
         enriched_context = context
 
         try:
-            # Primary path: Use pre-computed factors from database (FAST)
-            from polytrader.data.storage.repositories import FactorRepository
             from polytrader.analytics.factors.factor_calculator import MarketFactors
 
-            with self.database.session() as session:
-                factor_repo = FactorRepository(session)
+            # Use pre-loaded factor if available, otherwise query DB
+            factor_score_model = factor_override
+            if factor_score_model is None:
+                # Fallback: Query DB (slower path)
+                from polytrader.data.storage.repositories import FactorRepository
+                with self.database.session() as session:
+                    factor_repo = FactorRepository(session)
+                    factor_score_model = factor_repo.get_latest_market_factors(
+                        market_id=market.id,
+                        max_age_hours=2.0,
+                    )
 
-                # Get pre-computed factors (< 2 hours old)
-                factor_score_model = factor_repo.get_latest_market_factors(
-                    market_id=market.id,
-                    max_age_hours=2.0,
-                )
-
-                if factor_score_model is not None:
+            if factor_score_model is not None:
                     # Convert MarketFactorScoreModel to MarketFactors
                     factor_scores = MarketFactors(
                         market_id=market.id,
