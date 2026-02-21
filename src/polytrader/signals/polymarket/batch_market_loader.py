@@ -131,7 +131,7 @@ class BatchMarketDataLoader:
                     market=market,
                     all_outcomes=outcome_objects if outcome_objects else None,
                     ohlcv=ohlcv_df,  # Now a DataFrame, not a list
-                    latest_orderbook=orderbook,
+                    orderbook=orderbook,
                 )
                 
                 result[market.id] = market_data
