@@ -488,6 +488,32 @@ class LogSampler:
             count = self._counters[event]
             logger.info(event, _sample_count=count, **kwargs)
 
+    def warning(
+        self,
+        logger: structlog.stdlib.BoundLogger,
+        event: str,
+        **kwargs: Any,
+    ) -> None:
+        """Sampled warning log."""
+        if self._should_log(event):
+            count = self._counters[event]
+            logger.warning(event, _sample_count=count, **kwargs)
+
+    def error(
+        self,
+        logger: structlog.stdlib.BoundLogger,
+        event: str,
+        **kwargs: Any,
+    ) -> None:
+        """Sampled error log.
+
+        Use for high-frequency errors (like cascading DB errors) to prevent
+        log storms while still maintaining visibility.
+        """
+        if self._should_log(event):
+            count = self._counters[event]
+            logger.error(event, _sample_count=count, **kwargs)
+
     def get_counts(self) -> dict[str, int]:
         """Get event counts for diagnostics."""
         return self._counters.copy()
@@ -512,3 +538,35 @@ def sampled_debug(
     log aggregators. Logs the first occurrence and then every 100th.
     """
     _global_sampler.debug(logger, event, **kwargs)
+
+
+# Error sampler uses 10x lower rate - log every 10th error
+# This prevents log storms while maintaining better visibility for errors
+_error_sampler = LogSampler(sample_rate=10)
+
+
+def sampled_warning(
+    logger: structlog.stdlib.BoundLogger,
+    event: str,
+    **kwargs: Any,
+) -> None:
+    """Log warning message with 10% sampling (every 10th).
+
+    Use for cascading warnings (like retries or transient failures)
+    that would otherwise overwhelm log aggregators.
+    """
+    _error_sampler.warning(logger, event, **kwargs)
+
+
+def sampled_error(
+    logger: structlog.stdlib.BoundLogger,
+    event: str,
+    **kwargs: Any,
+) -> None:
+    """Log error message with 10% sampling (every 10th).
+
+    Use for cascading errors (like DB transaction aborted errors)
+    that would otherwise overwhelm log aggregators (Railway: 500/sec limit).
+    Logs the first occurrence and then every 10th.
+    """
+    _error_sampler.error(logger, event, **kwargs)

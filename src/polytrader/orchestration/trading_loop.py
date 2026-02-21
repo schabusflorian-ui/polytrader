@@ -637,11 +637,15 @@ class TradingOrchestrator:
         - Reduced trading_loop.py complexity
         """
         # === MARKET TASKS ===
+        # Market discovery needs longer timeout (300s) because:
+        # 1. Cold cache startup requires loading thousands of market IDs
+        # 2. Gamma API pagination can be slow
+        # 3. Processing markets with outcomes is I/O heavy
         self.scheduler.add_periodic_task(
             task_id="market_discovery",
             func=self.market_tasks.discover_markets_task,
             interval_seconds=self.settings.market_discovery_interval_minutes * 60,
-            timeout_seconds=120,
+            timeout_seconds=300,
         )
 
         # === SIGNAL GENERATION (Hot Path - SignalPipeline) ===
