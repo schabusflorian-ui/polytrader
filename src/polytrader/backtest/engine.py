@@ -922,9 +922,11 @@ class BacktestEngine:
                     )
 
                     if resolution_result:
-                        new_account_equity, cash_from_resolution, resolution_pnl_delta = resolution_result
-                        account_equity = new_account_equity
+                        _, cash_from_resolution, resolution_pnl_delta = resolution_result
+                        # BUGFIX: Add cash FIRST, then recalculate equity correctly
+                        # Previously: account_equity = new_account_equity (which excluded existing cash!)
                         cash += cash_from_resolution  # Add cash from closing position
+                        account_equity = cash + self._calculate_final_positions_value(positions)
                         resolution_pnl += resolution_pnl_delta
                         resolutions_processed += 1
                         resolved_markets.add(market.id)
