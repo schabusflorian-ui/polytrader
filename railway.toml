@@ -464,7 +464,7 @@ healthcheckPath = "/health/live"
 healthcheckTimeout = 120
 
 [services.resources]
-memory = 384   # 384MB RAM (reduced from 512MB - cost optimization)
+memory = 1024  # 1GB RAM (needed for ML library imports during strategy registration)
 cpu = 0.5      # 0.5 vCPU
 
 
