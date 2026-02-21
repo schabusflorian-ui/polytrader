@@ -9,6 +9,7 @@ Provides control mechanisms for strategies including:
 - View activity logs
 """
 
+import asyncio
 from datetime import datetime
 from typing import Optional, Any
 
@@ -16,14 +17,18 @@ from fastapi import APIRouter, HTTPException, Body
 from pydantic import BaseModel, Field
 
 from polytrader.data.storage import (
-    Database,
     StrategyHealthRepository,
     get_database,
 )
 from polytrader.signals.polymarket.strategies.strategy_registry import StrategyRegistry
 
 router = APIRouter()
-database: Database = get_database()
+
+
+def _get_db():
+    """Get database instance (deferred to avoid import-time initialization)."""
+    return get_database()
+
 
 # Create global registry reference (use default registry so all strategies are available)
 _registry: Optional[StrategyRegistry] = None
@@ -75,6 +80,152 @@ class RiskLimitsResponse(BaseModel):
     active: bool
 
 
+def _enable_strategy_sync(name: str, reason: Optional[str]) -> ControlActionResponse:
+    """Synchronous helper for enabling strategy (runs in thread pool)."""
+    database = _get_db()
+    with database.session() as session:
+        health_repo = StrategyHealthRepository(session)
+        health = health_repo.get_or_create(name)
+
+        previous_state = {
+            "status": health.status,
+            "circuit_breaker_active": bool(health.circuit_breaker_opened_at),
+        }
+
+        # Enable strategy
+        health.status = "healthy"
+        health.circuit_breaker_opened_at = None
+        health.updated_at = datetime.utcnow()
+
+        session.commit()
+
+        new_state = {
+            "status": health.status,
+            "circuit_breaker_active": False,
+        }
+
+        return ControlActionResponse(
+            success=True,
+            strategy_name=name,
+            action="enable",
+            timestamp=datetime.utcnow().isoformat(),
+            message=f"Strategy '{name}' enabled successfully. {reason or ''}",
+            previous_state=previous_state,
+            new_state=new_state,
+        )
+
+
+def _disable_strategy_sync(name: str, reason: str) -> ControlActionResponse:
+    """Synchronous helper for disabling strategy (runs in thread pool)."""
+    database = _get_db()
+    with database.session() as session:
+        health_repo = StrategyHealthRepository(session)
+        health = health_repo.get_or_create(name)
+
+        previous_state = {
+            "status": health.status,
+            "circuit_breaker_active": bool(health.circuit_breaker_opened_at),
+        }
+
+        # Disable strategy
+        health.status = "circuit_open"
+        health.circuit_breaker_opened_at = datetime.utcnow()
+        health.updated_at = datetime.utcnow()
+
+        session.commit()
+
+        new_state = {
+            "status": health.status,
+            "circuit_breaker_active": True,
+            "reason": reason,
+        }
+
+        return ControlActionResponse(
+            success=True,
+            strategy_name=name,
+            action="disable",
+            timestamp=datetime.utcnow().isoformat(),
+            message=f"Strategy '{name}' disabled. Reason: {reason}",
+            previous_state=previous_state,
+            new_state=new_state,
+        )
+
+
+def _reset_circuit_breaker_sync(name: str) -> ControlActionResponse:
+    """Synchronous helper for resetting circuit breaker (runs in thread pool)."""
+    database = _get_db()
+    with database.session() as session:
+        health_repo = StrategyHealthRepository(session)
+        health = health_repo.get(name)
+
+        if not health:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No health data for strategy '{name}'",
+            )
+
+        if not health.circuit_breaker_opened_at:
+            return ControlActionResponse(
+                success=True,
+                strategy_name=name,
+                action="reset_circuit_breaker",
+                timestamp=datetime.utcnow().isoformat(),
+                message=f"Circuit breaker was not active for strategy '{name}'",
+            )
+
+        previous_state = {
+            "status": health.status,
+            "circuit_breaker_opened_at": health.circuit_breaker_opened_at.isoformat(),
+        }
+
+        # Reset circuit breaker
+        health.circuit_breaker_opened_at = None
+        health.status = "healthy"
+        health.updated_at = datetime.utcnow()
+
+        session.commit()
+
+        return ControlActionResponse(
+            success=True,
+            strategy_name=name,
+            action="reset_circuit_breaker",
+            timestamp=datetime.utcnow().isoformat(),
+            message=f"Circuit breaker reset for strategy '{name}'",
+            previous_state=previous_state,
+            new_state={"status": "healthy", "circuit_breaker_active": False},
+        )
+
+
+def _get_control_status_sync(name: str, tags: list[str], description: str) -> dict:
+    """Synchronous helper for getting control status (runs in thread pool)."""
+    database = _get_db()
+    with database.session() as session:
+        health_repo = StrategyHealthRepository(session)
+        health = health_repo.get(name)
+
+        if not health:
+            return {
+                "strategy_name": name,
+                "enabled": True,
+                "status": "unknown",
+                "circuit_breaker_active": False,
+                "tags": tags,
+                "description": description,
+            }
+
+        enabled = health.status not in ["circuit_open", "unhealthy"]
+
+        return {
+            "strategy_name": name,
+            "enabled": enabled,
+            "status": health.status,
+            "circuit_breaker_active": bool(health.circuit_breaker_opened_at),
+            "last_update": health.updated_at.isoformat() if health.updated_at else None,
+            "tags": tags,
+            "description": description,
+        }
+
+
 @router.post("/{name}/enable", response_model=ControlActionResponse)
 async def enable_strategy(
     name: str,
@@ -82,48 +233,19 @@ async def enable_strategy(
 ):
     """
     Enable a strategy that was previously disabled.
-    
+
     This will:
     - Set health status to 'healthy'
     - Clear circuit breaker if active
     - Log the enable action
     """
     registry = get_registry()
-    
+
     # Check if strategy exists
     if not registry.get_metadata(name):
         raise HTTPException(status_code=404, detail=f"Strategy '{name}' not found in registry")
-    
-    with database.session() as session:
-        health_repo = StrategyHealthRepository(session)
-        health = health_repo.get_or_create(name)
-        
-        previous_state = {
-            "status": health.status,
-            "circuit_breaker_active": bool(health.circuit_breaker_opened_at),
-        }
-        
-        # Enable strategy
-        health.status = "healthy"
-        health.circuit_breaker_opened_at = None
-        health.updated_at = datetime.utcnow()
-        
-        session.commit()
-        
-        new_state = {
-            "status": health.status,
-            "circuit_breaker_active": False,
-        }
-        
-        return ControlActionResponse(
-            success=True,
-            strategy_name=name,
-            action="enable",
-            timestamp=datetime.utcnow().isoformat(),
-            message=f"Strategy '{name}' enabled successfully. {request.reason or ''}",
-            previous_state=previous_state,
-            new_state=new_state,
-        )
+
+    return await asyncio.to_thread(_enable_strategy_sync, name, request.reason)
 
 
 @router.post("/{name}/disable", response_model=ControlActionResponse)
@@ -133,51 +255,21 @@ async def disable_strategy(
 ):
     """
     Disable a strategy to prevent it from generating new signals.
-    
+
     This will:
     - Set health status to 'circuit_open'
     - Record disable timestamp
     - Log the disable action with reason
-    
+
     Requires a reason to be provided.
     """
     registry = get_registry()
-    
+
     # Check if strategy exists
     if not registry.get_metadata(name):
         raise HTTPException(status_code=404, detail=f"Strategy '{name}' not found in registry")
-    
-    with database.session() as session:
-        health_repo = StrategyHealthRepository(session)
-        health = health_repo.get_or_create(name)
-        
-        previous_state = {
-            "status": health.status,
-            "circuit_breaker_active": bool(health.circuit_breaker_opened_at),
-        }
-        
-        # Disable strategy
-        health.status = "circuit_open"
-        health.circuit_breaker_opened_at = datetime.utcnow()
-        health.updated_at = datetime.utcnow()
-        
-        session.commit()
-        
-        new_state = {
-            "status": health.status,
-            "circuit_breaker_active": True,
-            "reason": request.reason,
-        }
-        
-        return ControlActionResponse(
-            success=True,
-            strategy_name=name,
-            action="disable",
-            timestamp=datetime.utcnow().isoformat(),
-            message=f"Strategy '{name}' disabled. Reason: {request.reason}",
-            previous_state=previous_state,
-            new_state=new_state,
-        )
+
+    return await asyncio.to_thread(_disable_strategy_sync, name, request.reason)
 
 
 @router.put("/{name}/parameters", response_model=ControlActionResponse)
@@ -293,94 +385,36 @@ async def get_risk_limits(name: str):
 async def reset_circuit_breaker(name: str):
     """
     Reset the circuit breaker for a strategy.
-    
+
     This allows a strategy to resume operation after automatic circuit breaker activation.
     Use with caution - ensure the underlying issue has been resolved.
     """
     registry = get_registry()
-    
+
     # Check if strategy exists
     if not registry.get_metadata(name):
         raise HTTPException(status_code=404, detail=f"Strategy '{name}' not found in registry")
-    
-    with database.session() as session:
-        health_repo = StrategyHealthRepository(session)
-        health = health_repo.get(name)
-        
-        if not health:
-            raise HTTPException(
-                status_code=404,
-                detail=f"No health data for strategy '{name}'",
-            )
-        
-        if not health.circuit_breaker_opened_at:
-            return ControlActionResponse(
-                success=True,
-                strategy_name=name,
-                action="reset_circuit_breaker",
-                timestamp=datetime.utcnow().isoformat(),
-                message=f"Circuit breaker was not active for strategy '{name}'",
-            )
-        
-        previous_state = {
-            "status": health.status,
-            "circuit_breaker_opened_at": health.circuit_breaker_opened_at.isoformat(),
-        }
-        
-        # Reset circuit breaker
-        health.circuit_breaker_opened_at = None
-        health.status = "healthy"
-        health.updated_at = datetime.utcnow()
-        
-        session.commit()
-        
-        return ControlActionResponse(
-            success=True,
-            strategy_name=name,
-            action="reset_circuit_breaker",
-            timestamp=datetime.utcnow().isoformat(),
-            message=f"Circuit breaker reset for strategy '{name}'",
-            previous_state=previous_state,
-            new_state={"status": "healthy", "circuit_breaker_active": False},
-        )
+
+    return await asyncio.to_thread(_reset_circuit_breaker_sync, name)
 
 
 @router.get("/{name}/status")
 async def get_control_status(name: str):
     """
     Get current control status of a strategy.
-    
+
     Returns whether strategy is enabled, disabled, or in error state.
     """
     registry = get_registry()
-    
+
     # Check if strategy exists
     metadata = registry.get_metadata(name)
     if not metadata:
         raise HTTPException(status_code=404, detail=f"Strategy '{name}' not found in registry")
-    
-    with database.session() as session:
-        health_repo = StrategyHealthRepository(session)
-        health = health_repo.get(name)
-        
-        if not health:
-            return {
-                "strategy_name": name,
-                "enabled": True,
-                "status": "unknown",
-                "circuit_breaker_active": False,
-                "tags": metadata.tags,
-                "description": metadata.description,
-            }
-        
-        enabled = health.status not in ["circuit_open", "unhealthy"]
-        
-        return {
-            "strategy_name": name,
-            "enabled": enabled,
-            "status": health.status,
-            "circuit_breaker_active": bool(health.circuit_breaker_opened_at),
-            "last_update": health.updated_at.isoformat() if health.updated_at else None,
-            "tags": metadata.tags,
-            "description": metadata.description,
-        }
+
+    return await asyncio.to_thread(
+        _get_control_status_sync,
+        name,
+        metadata.tags,
+        metadata.description
+    )

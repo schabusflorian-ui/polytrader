@@ -2,6 +2,7 @@
 Strategy API endpoints.
 """
 
+import asyncio
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
@@ -13,7 +14,6 @@ from polytrader.api.models import (
     StrategyResponse,
 )
 from polytrader.data.storage import (
-    Database,
     StrategyHealthRepository,
     StrategyPerformanceRepository,
     get_database,
@@ -21,7 +21,12 @@ from polytrader.data.storage import (
 from polytrader.signals.polymarket.strategies.strategy_registry import StrategyRegistry
 
 router = APIRouter()
-database: Database = get_database()
+
+
+def _get_db():
+    """Get database instance (deferred to avoid import-time initialization)."""
+    return get_database()
+
 
 # Use the default registry so API list matches paper trading and TradePlanner
 _registry: Optional[StrategyRegistry] = None
@@ -34,6 +39,95 @@ def get_registry() -> StrategyRegistry:
         from polytrader.signals.polymarket.strategies.auto_register import get_default_registry
         _registry = get_default_registry()
     return _registry
+
+
+def _get_strategy_details_sync(name: str) -> tuple[Optional[PerformanceMetrics], Optional[HealthMetrics]]:
+    """Synchronous helper for getting strategy details (runs in thread pool)."""
+    database = _get_db()
+
+    # Get performance metrics
+    performance: Optional[PerformanceMetrics] = None
+    with database.session() as session:
+        perf_repo = StrategyPerformanceRepository(session)
+        perf_model = perf_repo.get(name)
+        if perf_model:
+            performance = PerformanceMetrics(
+                total_signals=perf_model.total_signals,
+                total_trades=perf_model.total_trades,
+                profitable_trades=perf_model.profitable_trades,
+                total_pnl=perf_model.total_pnl,
+                win_rate=float(perf_model.win_rate) if perf_model.win_rate else 0.0,
+                average_pnl=perf_model.average_pnl,
+                last_signal_time=perf_model.last_signal_time,
+                last_trade_time=perf_model.last_trade_time,
+            )
+
+    # Get health metrics
+    health: Optional[HealthMetrics] = None
+    with database.session() as session:
+        health_repo = StrategyHealthRepository(session)
+        health_model = health_repo.get(name)
+        if health_model:
+            health = HealthMetrics(
+                status=health_model.status,
+                total_executions=health_model.total_executions,
+                error_count=health_model.error_count,
+                success_count=health_model.success_count,
+                average_latency_ms=float(health_model.average_latency_ms)
+                if health_model.average_latency_ms
+                else 0.0,
+                last_error_time=health_model.last_error_time,
+                last_success_time=health_model.last_success_time,
+                circuit_breaker_opened_at=health_model.circuit_breaker_opened_at,
+            )
+
+    return performance, health
+
+
+def _get_strategy_performance_sync(name: str) -> Optional[PerformanceMetrics]:
+    """Synchronous helper for getting strategy performance (runs in thread pool)."""
+    database = _get_db()
+    with database.session() as session:
+        perf_repo = StrategyPerformanceRepository(session)
+        perf_model = perf_repo.get(name)
+
+        if not perf_model:
+            return None
+
+        return PerformanceMetrics(
+            total_signals=perf_model.total_signals,
+            total_trades=perf_model.total_trades,
+            profitable_trades=perf_model.profitable_trades,
+            total_pnl=perf_model.total_pnl,
+            win_rate=float(perf_model.win_rate) if perf_model.win_rate else 0.0,
+            average_pnl=perf_model.average_pnl,
+            last_signal_time=perf_model.last_signal_time,
+            last_trade_time=perf_model.last_trade_time,
+        )
+
+
+def _get_strategy_health_sync(name: str) -> Optional[HealthMetrics]:
+    """Synchronous helper for getting strategy health (runs in thread pool)."""
+    database = _get_db()
+    with database.session() as session:
+        health_repo = StrategyHealthRepository(session)
+        health_model = health_repo.get(name)
+
+        if not health_model:
+            return None
+
+        return HealthMetrics(
+            status=health_model.status,
+            total_executions=health_model.total_executions,
+            error_count=health_model.error_count,
+            success_count=health_model.success_count,
+            average_latency_ms=float(health_model.average_latency_ms)
+            if health_model.average_latency_ms
+            else 0.0,
+            last_error_time=health_model.last_error_time,
+            last_success_time=health_model.last_success_time,
+            circuit_breaker_opened_at=health_model.circuit_breaker_opened_at,
+        )
 
 
 @router.get("", response_model=list[StrategyResponse])
@@ -80,41 +174,8 @@ async def get_strategy(name: str):
             status_code=500, detail=f"Cannot instantiate strategy: {str(e)}"
         )
 
-    # Get performance metrics
-    performance: Optional[PerformanceMetrics] = None
-    with database.session() as session:
-        perf_repo = StrategyPerformanceRepository(session)
-        perf_model = perf_repo.get(name)
-        if perf_model:
-            performance = PerformanceMetrics(
-                total_signals=perf_model.total_signals,
-                total_trades=perf_model.total_trades,
-                profitable_trades=perf_model.profitable_trades,
-                total_pnl=perf_model.total_pnl,
-                win_rate=float(perf_model.win_rate) if perf_model.win_rate else 0.0,
-                average_pnl=perf_model.average_pnl,
-                last_signal_time=perf_model.last_signal_time,
-                last_trade_time=perf_model.last_trade_time,
-            )
-
-    # Get health metrics
-    health: Optional[HealthMetrics] = None
-    with database.session() as session:
-        health_repo = StrategyHealthRepository(session)
-        health_model = health_repo.get(name)
-        if health_model:
-            health = HealthMetrics(
-                status=health_model.status,
-                total_executions=health_model.total_executions,
-                error_count=health_model.error_count,
-                success_count=health_model.success_count,
-                average_latency_ms=float(health_model.average_latency_ms)
-                if health_model.average_latency_ms
-                else 0.0,
-                last_error_time=health_model.last_error_time,
-                last_success_time=health_model.last_success_time,
-                circuit_breaker_opened_at=health_model.circuit_breaker_opened_at,
-            )
+    # Get performance and health metrics (runs in thread pool)
+    performance, health = await asyncio.to_thread(_get_strategy_details_sync, name)
 
     return StrategyDetailResponse(
         name=name,
@@ -166,25 +227,14 @@ async def get_strategy_performance(name: str):
     if not registry.get_metadata(name):
         raise HTTPException(status_code=404, detail=f"Strategy '{name}' not found")
 
-    with database.session() as session:
-        perf_repo = StrategyPerformanceRepository(session)
-        perf_model = perf_repo.get(name)
+    perf = await asyncio.to_thread(_get_strategy_performance_sync, name)
 
-        if not perf_model:
-            raise HTTPException(
-                status_code=404, detail=f"No performance data for strategy '{name}'"
-            )
-
-        return PerformanceMetrics(
-            total_signals=perf_model.total_signals,
-            total_trades=perf_model.total_trades,
-            profitable_trades=perf_model.profitable_trades,
-            total_pnl=perf_model.total_pnl,
-            win_rate=float(perf_model.win_rate) if perf_model.win_rate else 0.0,
-            average_pnl=perf_model.average_pnl,
-            last_signal_time=perf_model.last_signal_time,
-            last_trade_time=perf_model.last_trade_time,
+    if not perf:
+        raise HTTPException(
+            status_code=404, detail=f"No performance data for strategy '{name}'"
         )
+
+    return perf
 
 
 @router.get("/{name}/health", response_model=HealthMetrics)
@@ -194,24 +244,11 @@ async def get_strategy_health(name: str):
     if not registry.get_metadata(name):
         raise HTTPException(status_code=404, detail=f"Strategy '{name}' not found")
 
-    with database.session() as session:
-        health_repo = StrategyHealthRepository(session)
-        health_model = health_repo.get(name)
+    health = await asyncio.to_thread(_get_strategy_health_sync, name)
 
-        if not health_model:
-            raise HTTPException(
-                status_code=404, detail=f"No health data for strategy '{name}'"
-            )
-
-        return HealthMetrics(
-            status=health_model.status,
-            total_executions=health_model.total_executions,
-            error_count=health_model.error_count,
-            success_count=health_model.success_count,
-            average_latency_ms=float(health_model.average_latency_ms)
-            if health_model.average_latency_ms
-            else 0.0,
-            last_error_time=health_model.last_error_time,
-            last_success_time=health_model.last_success_time,
-            circuit_breaker_opened_at=health_model.circuit_breaker_opened_at,
+    if not health:
+        raise HTTPException(
+            status_code=404, detail=f"No health data for strategy '{name}'"
         )
+
+    return health

@@ -2,6 +2,7 @@
 Testing API endpoints for strategy and signal testing.
 """
 
+import asyncio
 import time
 from decimal import Decimal
 from typing import Optional
@@ -21,7 +22,7 @@ from polytrader.api.models import (
     TestTradePlanningResponse,
 )
 from polytrader.core.types import SignalDirection
-from polytrader.data.storage import Database, MarketRepository, get_database
+from polytrader.data.storage import MarketRepository, get_database
 from polytrader.signals.polymarket.signal_engine import SignalEngine
 from polytrader.signals.polymarket.strategies.strategy_context import RiskLimits, StrategyContext
 from polytrader.signals.polymarket.strategies.strategy_registry import StrategyRegistry
@@ -29,7 +30,11 @@ from polytrader.signals.polymarket.trade_planner import TradePlanner
 
 logger = get_logger(__name__)
 router = APIRouter()
-database: Database = get_database()
+
+
+def _get_db():
+    """Get database instance (deferred to avoid import-time initialization)."""
+    return get_database()
 
 # Create a global registry instance (use default registry so all strategies are available)
 _registry: Optional[StrategyRegistry] = None
@@ -44,9 +49,8 @@ def get_registry() -> StrategyRegistry:
     return _registry
 
 
-@router.post("/strategy", response_model=TestStrategyResponse)
-async def test_strategy(request: TestStrategyRequest):
-    """Test a strategy on a specific market."""
+def _test_strategy_sync(request: TestStrategyRequest) -> TestStrategyResponse:
+    """Synchronous helper for testing strategy (runs in thread pool)."""
     start_time = time.time()
 
     registry = get_registry()
@@ -57,6 +61,7 @@ async def test_strategy(request: TestStrategyRequest):
             status_code=404, detail=f"Strategy '{request.strategy_name}' not found"
         )
 
+    database = _get_db()
     # Get market
     with database.session() as session:
         market_repo = MarketRepository(session)
@@ -158,12 +163,18 @@ async def test_strategy(request: TestStrategyRequest):
     )
 
 
-@router.post("/signal-generation", response_model=TestSignalGenerationResponse)
-async def test_signal_generation(request: TestSignalGenerationRequest):
-    """Test signal generation for multiple markets and strategies."""
+@router.post("/strategy", response_model=TestStrategyResponse)
+async def test_strategy(request: TestStrategyRequest):
+    """Test a strategy on a specific market."""
+    return await asyncio.to_thread(_test_strategy_sync, request)
+
+
+def _test_signal_generation_sync(request: TestSignalGenerationRequest) -> TestSignalGenerationResponse:
+    """Synchronous helper for testing signal generation (runs in thread pool)."""
     start_time = time.time()
 
     registry = get_registry()
+    database = _get_db()
 
     # Get markets
     markets = []
@@ -264,11 +275,18 @@ async def test_signal_generation(request: TestSignalGenerationRequest):
     )
 
 
+@router.post("/signal-generation", response_model=TestSignalGenerationResponse)
+async def test_signal_generation(request: TestSignalGenerationRequest):
+    """Test signal generation for multiple markets and strategies."""
+    return await asyncio.to_thread(_test_signal_generation_sync, request)
+
+
 @router.post("/trade-planning", response_model=TestTradePlanningResponse)
 async def test_trade_planning(request: TestTradePlanningRequest):
     """Test trade planning workflow."""
     start_time = time.time()
 
+    database = await asyncio.to_thread(_get_db)
     planner = TradePlanner(database=database, use_new_framework=True)
 
     # Plan trades
