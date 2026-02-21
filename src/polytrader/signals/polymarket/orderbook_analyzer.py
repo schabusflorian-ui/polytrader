@@ -324,7 +324,10 @@ class OrderbookAnalyzer:
     # Helper methods
 
     def _get_latest_snapshot(self, market_id: str, outcome_id: str) -> Optional[OrderbookSnapshot]:
-        """Get latest orderbook snapshot."""
+        """Get latest orderbook snapshot.
+
+        Returns domain OrderbookSnapshot, not ORM model, to avoid DetachedInstanceError.
+        """
         # Try streaming service first (in-memory, faster)
         if self.streaming_service:
             snapshot = self.streaming_service.get_latest_snapshot(market_id, outcome_id)
@@ -334,13 +337,25 @@ class OrderbookAnalyzer:
         # Fall back to database
         with self.database.session() as session:
             repo = OrderbookSnapshotRepository(session)
-            snapshot = repo.get_latest(market_id, outcome_id)
-            if snapshot:
-                # Eagerly load all attributes before session closes
-                # to prevent DetachedInstanceError
-                session.refresh(snapshot)
-                session.expunge(snapshot)
-            return snapshot
+            orm_snapshot = repo.get_latest(market_id, outcome_id)
+            if orm_snapshot:
+                # Convert ORM model to domain object within session context
+                # to prevent DetachedInstanceError when accessing attributes later
+                return OrderbookSnapshot(
+                    id=orm_snapshot.id,
+                    market_id=orm_snapshot.market_id,
+                    outcome_id=orm_snapshot.outcome_id,
+                    timestamp=orm_snapshot.timestamp,
+                    best_bid_price=orm_snapshot.best_bid_price,
+                    best_bid_size=orm_snapshot.best_bid_size,
+                    best_ask_price=orm_snapshot.best_ask_price,
+                    best_ask_size=orm_snapshot.best_ask_size,
+                    midpoint=orm_snapshot.midpoint,
+                    spread=orm_snapshot.spread,
+                    bids=orm_snapshot.bids,
+                    asks=orm_snapshot.asks,
+                )
+            return None
 
     def _calculate_spread_pct(self, snapshot: OrderbookSnapshot) -> float:
         """Calculate spread as percentage of mid price."""
@@ -364,11 +379,14 @@ class OrderbookAnalyzer:
             if len(historical) < 10:
                 return None
 
+            # Extract spreads within session context to avoid DetachedInstanceError
+            # ORM model attributes cannot be accessed after session closes
             spreads = [s.spread for s in historical if s.spread]
+
             if not spreads:
                 return None
 
-            # Calculate percentile
+            # Calculate percentile (using extracted values, safe after session closes)
             below_count = sum(1 for s in spreads if s < current_spread)
             percentile = below_count / len(spreads)
 
@@ -727,46 +745,70 @@ class OrderbookAnalyzer:
         threshold_pct: float = 0.10
     ) -> list[LiquidityEvent]:
         """Detect sudden liquidity changes (additions/removals >threshold%).
-        
+
         Identifies:
         - Large liquidity additions (potential support/resistance)
         - Sudden liquidity removals (potential stop hunts or manipulation)
         - Liquidity spikes (temporary or sustained)
-        
+
         Args:
             market_id: Market ID.
             outcome_id: Outcome ID.
             lookback_window: Number of recent snapshots to analyze.
             threshold_pct: Minimum percentage change to trigger event (default 10%).
-            
+
         Returns:
             List of detected liquidity events, sorted by timestamp (most recent first).
         """
         events = []
-        
+
         try:
-            # Get recent snapshots from database
+            # Get recent snapshots from database and convert to domain objects
+            # within session context to avoid DetachedInstanceError
             with self.database.session() as session:
                 repo = OrderbookSnapshotRepository(session)
-                snapshots = repo.get_recent(
+                orm_snapshots = repo.get_recent(
                     market_id=market_id,
                     outcome_id=outcome_id,
                     limit=lookback_window
                 )
-            
+
+                # Convert ORM models to domain objects within session context
+                snapshots = [
+                    OrderbookSnapshot(
+                        id=s.id,
+                        market_id=s.market_id,
+                        outcome_id=s.outcome_id,
+                        timestamp=s.timestamp,
+                        best_bid_price=s.best_bid_price,
+                        best_bid_size=s.best_bid_size,
+                        best_ask_price=s.best_ask_price,
+                        best_ask_size=s.best_ask_size,
+                        midpoint=s.midpoint,
+                        spread=s.spread,
+                        bids=s.bids,
+                        asks=s.asks,
+                        bid_depth=s.bid_depth,
+                        ask_depth=s.ask_depth,
+                        total_depth=s.total_depth,
+                        imbalance_ratio=s.imbalance_ratio,
+                    )
+                    for s in orm_snapshots
+                ]
+
             if len(snapshots) < 2:
                 return events
-            
+
             # Analyze consecutive snapshot pairs for significant changes
             for i in range(len(snapshots) - 1):
                 current = snapshots[i]
                 previous = snapshots[i + 1]
-                
+
                 # Check bid side
                 bid_change_pct = self._calculate_depth_change_pct(
                     previous.bid_depth, current.bid_depth
                 )
-                
+
                 if abs(bid_change_pct) >= threshold_pct:
                     event = LiquidityEvent(
                         market_id=market_id,
@@ -774,19 +816,19 @@ class OrderbookAnalyzer:
                         timestamp=current.timestamp,
                         event_type="ADD" if bid_change_pct > 0 else "REMOVE",
                         side="BID",
-                        size_change=current.bid_depth - previous.bid_depth,
+                        size_change=current.bid_depth - previous.bid_depth if current.bid_depth and previous.bid_depth else Decimal("0"),
                         pct_change=bid_change_pct,
-                        price_level=current.best_bid or Decimal("0"),
+                        price_level=current.best_bid_price or Decimal("0"),
                         duration_seconds=int((current.timestamp - previous.timestamp).total_seconds()),
                         is_sustained=self._is_event_sustained(snapshots, i, "BID")
                     )
                     events.append(event)
-                
+
                 # Check ask side
                 ask_change_pct = self._calculate_depth_change_pct(
                     previous.ask_depth, current.ask_depth
                 )
-                
+
                 if abs(ask_change_pct) >= threshold_pct:
                     event = LiquidityEvent(
                         market_id=market_id,
@@ -794,20 +836,20 @@ class OrderbookAnalyzer:
                         timestamp=current.timestamp,
                         event_type="ADD" if ask_change_pct > 0 else "REMOVE",
                         side="ASK",
-                        size_change=current.ask_depth - previous.ask_depth,
+                        size_change=current.ask_depth - previous.ask_depth if current.ask_depth and previous.ask_depth else Decimal("0"),
                         pct_change=ask_change_pct,
-                        price_level=current.best_ask or Decimal("0"),
+                        price_level=current.best_ask_price or Decimal("0"),
                         duration_seconds=int((current.timestamp - previous.timestamp).total_seconds()),
                         is_sustained=self._is_event_sustained(snapshots, i, "ASK")
                     )
                     events.append(event)
-                
+
                 # Check for symmetric spikes (both sides)
                 if abs(bid_change_pct) >= threshold_pct and abs(ask_change_pct) >= threshold_pct:
                     if (bid_change_pct > 0) == (ask_change_pct > 0):  # Same direction
                         events[-1].side = "BOTH"  # Update last event
                         events[-1].event_type = "SPIKE"
-            
+
             logger.debug(
                 "liquidity_events_detected",
                 market_id=market_id,
