@@ -464,7 +464,7 @@ healthcheckPath = "/health/live"
 healthcheckTimeout = 120
 
 [services.resources]
-memory = 1024  # 1GB RAM (needed for ML library imports during strategy registration)
+memory = 2048  # 2GB RAM (needed for ML library imports: torch ~1GB, transformers ~500MB, spacy ~200MB)
 cpu = 0.5      # 0.5 vCPU
 
 
