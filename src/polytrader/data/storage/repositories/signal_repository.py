@@ -13,6 +13,7 @@ from sqlalchemy import and_, desc
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from polytrader.core.cache import get_cache
 from polytrader.core.config import Settings, get_settings
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Signal
@@ -151,6 +152,19 @@ class SignalRepository:
 
         self.session.execute(stmt)
 
+        # Invalidate cache for this market + outcome combination
+        # Note: We invalidate for common limit values (100 is most common from get_recent default)
+        if signal.market_id and signal.outcome_id:
+            cache = get_cache()
+            for limit in [100, 50, 200]:  # Common limit values
+                cache_key = f"signal:recent:{signal.market_id}:{signal.outcome_id}:{limit}"
+                cache.delete(cache_key)
+            logger.debug(
+                "signal_cache_invalidated",
+                market_id=signal.market_id[:16] if signal.market_id else None,
+                outcome_id=signal.outcome_id[:16] if signal.outcome_id else None,
+            )
+
         # Return the updated/created signal
         return self._get_current_bucket_signal(
             market_id=signal.market_id,
@@ -196,8 +210,12 @@ class SignalRepository:
         source: Optional[str] = None,
         limit: int = 100,
         since: Optional[datetime] = None,
+        use_cache: bool = True,
     ) -> list[SignalModel]:
-        """Get recent signals.
+        """Get recent signals with Redis caching.
+
+        Cache is only used for common hot-path queries (market_id + outcome_id, no source/since filters).
+        Cache TTL: 20 seconds (signals are time-sensitive but 20s staleness is acceptable).
 
         Args:
             market_id: Market ID (optional).
@@ -205,10 +223,27 @@ class SignalRepository:
             source: Signal source/strategy name (optional).
             limit: Maximum number of results.
             since: Get signals since this time (optional).
+            use_cache: Whether to use Redis cache (default: True).
 
         Returns:
             List of signal models.
         """
+        # Cache only for common hot-path queries (market + outcome, no filters)
+        cache_key = None
+        if use_cache and market_id and outcome_id and not source and not since:
+            cache_key = f"signal:recent:{market_id}:{outcome_id}:{limit}"
+            cache = get_cache()
+            cached = cache.get(cache_key)
+            if cached is not None:
+                logger.debug(
+                    "signal_cache_hit",
+                    market_id=market_id[:16] if market_id else None,
+                    outcome_id=outcome_id[:16] if outcome_id else None,
+                    limit=limit,
+                )
+                return cached
+
+        # Execute query
         query = self.session.query(SignalModel)
 
         if market_id and outcome_id:
@@ -227,4 +262,17 @@ class SignalRepository:
         if since:
             query = query.filter(SignalModel.timestamp >= since)
 
-        return query.order_by(desc(SignalModel.timestamp)).limit(limit).all()
+        results = query.order_by(desc(SignalModel.timestamp)).limit(limit).all()
+
+        # Cache result (20-second TTL for time-sensitive data)
+        if cache_key:
+            cache = get_cache()
+            cache.set(cache_key, results, ttl=20)
+            logger.debug(
+                "signal_cache_miss",
+                market_id=market_id[:16] if market_id else None,
+                outcome_id=outcome_id[:16] if outcome_id else None,
+                limit=limit,
+            )
+
+        return results
