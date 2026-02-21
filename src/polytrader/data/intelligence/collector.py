@@ -177,15 +177,8 @@ class IntelligenceCollector:
 
                 for outcome_data in outcomes_data:
                     outcome = self.gamma_client.parse_outcome(outcome_data, market_id)
-                    db_outcome = outcome_repo.get(outcome.id)
-
-                    if db_outcome:
-                        # Update price if changed
-                        if db_outcome.price != outcome.price:
-                            outcome_repo.update_price(outcome.id, outcome.price)
-                    else:
-                        # Create new outcome
-                        outcome_repo.create(outcome)
+                    # Use atomic upsert to avoid race conditions
+                    outcome_repo.upsert(outcome)
 
         except Exception as e:
             logger.debug("outcome_price_collection_failed", market_id=market_id)

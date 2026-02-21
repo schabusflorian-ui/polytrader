@@ -564,6 +564,57 @@ class OutcomeRepository:
                 return db_outcome
             raise
 
+    def upsert(self, outcome: Outcome) -> OutcomeModel:
+        """Insert or update outcome atomically using ON CONFLICT.
+
+        This is the production-grade solution for high-concurrency scenarios.
+        Uses PostgreSQL's ON CONFLICT to avoid race conditions entirely.
+
+        Args:
+            outcome: Outcome model.
+
+        Returns:
+            Outcome model (created or updated).
+        """
+        from sqlalchemy import text
+
+        # Use raw SQL with ON CONFLICT for atomic upsert
+        query = text("""
+            INSERT INTO outcomes (
+                id, market_id, name, clob_token_id, price, resolved_price, is_winning, created_at, updated_at
+            ) VALUES (
+                :id, :market_id, :name, :clob_token_id, :price, :resolved_price, :is_winning, :created_at, :updated_at
+            )
+            ON CONFLICT (market_id, name)
+            DO UPDATE SET
+                id = EXCLUDED.id,
+                clob_token_id = EXCLUDED.clob_token_id,
+                price = EXCLUDED.price,
+                resolved_price = EXCLUDED.resolved_price,
+                is_winning = EXCLUDED.is_winning,
+                updated_at = EXCLUDED.updated_at
+            RETURNING id
+        """)
+
+        now = datetime.utcnow()
+        params = {
+            "id": outcome.id,
+            "market_id": outcome.market_id,
+            "name": outcome.name,
+            "clob_token_id": outcome.clob_token_id,
+            "price": outcome.price,
+            "resolved_price": outcome.resolved_price,
+            "is_winning": outcome.is_winning,
+            "created_at": now,
+            "updated_at": now,
+        }
+
+        result = self.session.execute(query, params)
+        outcome_id = result.scalar()
+
+        # Fetch and return the outcome model
+        return self.get(outcome_id)
+
     def update_price(self, outcome_id: str, price: Decimal) -> OutcomeModel:
         """Update outcome price.
 

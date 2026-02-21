@@ -678,16 +678,11 @@ class MarketDiscoveryService:
                 else:
                     market_repo.create(market)
 
-                # Sync outcomes
+                # Sync outcomes - use atomic upsert to avoid race conditions
                 for outcome_data in outcomes_data:
                     outcome = self.gamma_client.parse_outcome(outcome_data, market_id)
-                    db_outcome = outcome_repo.get(outcome.id)
-                    if not db_outcome:
-                        outcome_repo.create(outcome)
-                    else:
-                        # Update price if changed
-                        if db_outcome.price != outcome.price:
-                            outcome_repo.update_price(outcome.id, outcome.price)
+                    # Atomic upsert handles both insert and update in one operation
+                    outcome_repo.upsert(outcome)
 
             logger.info("market_sync_completed", market_id=market_id)
             return True
