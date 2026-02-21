@@ -19,6 +19,7 @@ from polytrader.core.database_circuit_breaker import (
     get_db_circuit_breaker,
 )
 from polytrader.core.logging import get_logger
+from polytrader.core.rate_limiter import _RATE_LIMITER_REGISTRY
 from polytrader.data.storage import get_database
 
 logger = get_logger(__name__)
@@ -1291,4 +1292,65 @@ async def trading_diagnostic():
         return {"ok": True, **result}
     except Exception as e:
         logger.error("diagnostic_failed", error=str(e), exc_info=True)
+        return {"ok": False, "error": str(e)}
+
+
+@router.get("/rate-limiters")
+async def get_rate_limiter_health():
+    """Get rate limiter token availability and health status.
+
+    Returns token availability for all active rate limiters.
+    Helps detect token starvation before it causes API failures.
+
+    Returns:
+        dict: Rate limiter statistics including:
+            - name: Rate limiter name (e.g., "clob_api", "gamma_api")
+            - available_tokens: Current available tokens
+            - rate: Tokens per second refill rate
+            - capacity: Maximum token capacity
+            - utilization_pct: Current utilization percentage
+            - status: Health status ("healthy", "degraded", "critical")
+    """
+    try:
+        rate_limiter_stats = {}
+
+        for name, limiter in _RATE_LIMITER_REGISTRY.items():
+            available = limiter.available_tokens
+            capacity = limiter.capacity
+            utilization_pct = ((capacity - available) / capacity) * 100 if capacity > 0 else 0
+
+            # Determine health status based on available tokens
+            if available >= capacity * 0.5:  # >= 50% available
+                status = "healthy"
+            elif available >= capacity * 0.2:  # 20-50% available
+                status = "degraded"
+            else:  # < 20% available
+                status = "critical"
+
+            rate_limiter_stats[name] = {
+                "available_tokens": round(available, 2),
+                "rate": limiter.rate,
+                "capacity": limiter.capacity,
+                "utilization_pct": round(utilization_pct, 1),
+                "status": status
+            }
+
+        # Overall status
+        if not rate_limiter_stats:
+            overall_status = "no_limiters"
+        elif any(stats["status"] == "critical" for stats in rate_limiter_stats.values()):
+            overall_status = "critical"
+        elif any(stats["status"] == "degraded" for stats in rate_limiter_stats.values()):
+            overall_status = "degraded"
+        else:
+            overall_status = "healthy"
+
+        return {
+            "ok": True,
+            "status": overall_status,
+            "limiters": rate_limiter_stats,
+            "total_limiters": len(rate_limiter_stats)
+        }
+    except Exception as e:
+        logger.error("rate_limiter_health_check_failed", error=str(e), exc_info=True)
         return {"ok": False, "error": str(e)}

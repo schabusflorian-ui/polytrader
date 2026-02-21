@@ -50,7 +50,11 @@ class IntelligenceOrchestrator:
         )
 
         # Initialize scheduler for periodic tasks
-        self.scheduler = AsyncIOScheduler()
+        # Set high misfire_grace_time to allow jobs to run even if delayed
+        # (e.g., when discovery job takes 4 minutes, analysis can still run)
+        self.scheduler = AsyncIOScheduler(
+            job_defaults={'misfire_grace_time': 900}  # 15 minutes
+        )
 
         # Add event listeners for debugging
         self.scheduler.add_listener(

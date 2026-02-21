@@ -53,11 +53,7 @@ from polytrader.orchestration.scheduled_tasks import (
 from polytrader.orchestration.initialization import OrchestratorInitializer
 
 # PHASE 1: Autonomous optimization system (monitoring only)
-from polytrader.orchestration.autonomous_system import (
-    AutonomousSystem,
-    AutonomousSystemConfig,
-)
-from polytrader.orchestration.live_performance_monitor import AlertThresholds
+from polytrader.orchestration.autonomous_system import AutonomousSystem
 
 # Risk monitoring system
 from polytrader.execution.risk_monitoring import PositionMonitoringService
@@ -74,12 +70,6 @@ from polytrader.orchestration.recalibration_orchestrator import (
     RecalibrationConfig,
     create_recalibration_orchestrator,
 )
-
-# Agent 10 & 12 integration
-from polytrader.orchestration.outcome_tracker import OutcomeTracker, initialize_outcome_tracker
-from polytrader.orchestration.ic_computation_service import ICComputationService, initialize_ic_service
-from polytrader.data.storage.outcome_store import OutcomeStore, initialize_outcome_store
-from polytrader.analytics.ic_calculator import ICCalculator
 
 # Health check / heartbeat for container orchestration
 from polytrader.orchestration.health import HeartbeatManager
@@ -269,8 +259,15 @@ class TradingOrchestrator:
         # Initialize risk dashboard (lazy-load)
         self.risk_dashboard: Optional[Any] = None
 
+        # Create orchestrator initializer for shared initialization logic
+        self.orchestrator_initializer = OrchestratorInitializer(
+            database=self.database,
+            trade_planner=self.trade_planner,
+            market_discovery=self.market_discovery,
+        )
+
         # PHASE 1: Initialize autonomous optimization system (monitoring only)
-        self.autonomous_system = self._initialize_autonomous_system()
+        self.autonomous_system = self.orchestrator_initializer.initialize_autonomous_system()
 
         # Initialize risk monitoring service
         self.risk_monitoring = None
@@ -297,8 +294,13 @@ class TradingOrchestrator:
         self.alert_delivery_service = get_alert_delivery_service(database=self.database)
         logger.info("alert_delivery_service_initialized")
 
-        # Initialize Agent 10 & 12 infrastructure
-        self._initialize_agent_infrastructure()
+        # Initialize Agent 10 & 12 infrastructure via OrchestratorInitializer
+        self.orchestrator_initializer.initialize_agent_infrastructure()
+        # Copy results to self for backwards compatibility
+        self.outcome_store = self.orchestrator_initializer.outcome_store
+        self.outcome_tracker = self.orchestrator_initializer.outcome_tracker
+        self.ic_calculator = self.orchestrator_initializer.ic_calculator
+        self.ic_service = self.orchestrator_initializer.ic_service
 
         # Initialize tail position monitor (Taleb-style optionality exits)
         self.tail_position_monitor = None
@@ -396,6 +398,7 @@ class TradingOrchestrator:
             tail_position_monitor=self.tail_position_monitor,
             position_lifecycle_manager=self.position_lifecycle_manager,
             ic_service=self.ic_service,
+            recalibration_orchestrator=self.recalibration_orchestrator,
         )
         logger.info("monitoring_tasks_initialized")
 
@@ -441,150 +444,6 @@ class TradingOrchestrator:
         # Register lifecycle callbacks
         self.lifecycle.register_startup_callback(self._on_startup)
         self.lifecycle.register_shutdown_callback(self._on_shutdown)
-
-    def _initialize_autonomous_system(self) -> AutonomousSystem:
-        """Initialize autonomous optimization system for Phase 1.
-        
-        Phase 1 enables monitoring only - no automated actions.
-        """
-        # Get list of active strategies from trade planner
-        strategy_names = []
-        try:
-            # Extract strategy names from registered strategies
-            if hasattr(self.trade_planner, 'signal_engine') and self.trade_planner.signal_engine:
-                strategy_names = [
-                    strategy.name 
-                    for strategy in self.trade_planner.signal_engine.strategies
-                ]
-            
-            if not strategy_names:
-                # Fallback: Use common strategy names
-                strategy_names = ["mean_reversion", "trend_following", "learning_strategy"]
-                logger.info(
-                    "using_default_strategy_names",
-                    strategies=strategy_names,
-                )
-        except Exception as e:
-            logger.warning(
-                "failed_to_get_strategy_names",
-                error=str(e),
-                using_defaults=True,
-            )
-            strategy_names = ["mean_reversion", "trend_following", "learning_strategy"]
-        
-        # Phase 3 configuration: Autonomous optimization enabled
-        # Now that signal generation and trade planning are working,
-        # enable optimization features to learn from trade outcomes.
-        config = AutonomousSystemConfig(
-            # Enable monitoring
-            live_monitoring_enabled=True,
-
-            # Observational components
-            ranking_loop_enabled=True,      # Track strategy rankings
-            regime_detection_enabled=True,  # Detect market regime changes
-
-            # Enable autonomous optimization (Phase 3)
-            ab_testing_enabled=True,        # 3 concurrent tests, 20% allocation
-            bandit_allocation_enabled=True, # Thompson Sampling for strategy selection
-            feedback_control_enabled=True,  # Auto-pause on drawdown
-
-            # Keep online learning disabled until more trade history
-            online_learning_enabled=False,  # Enable after 100+ trades
-
-            # A/B testing settings
-            max_concurrent_ab_tests=3,
-            ab_test_allocation=0.20,        # 20% of capital to test variants
-            ab_test_min_samples=50,         # Lower for paper trading
-
-            # Alert thresholds (will trigger feedback actions)
-            alert_thresholds=AlertThresholds(
-                min_sharpe=0.3,
-                max_drawdown=0.40,
-                min_win_rate=0.35,
-                max_loss_streak=10,
-                min_trades_for_alert=20,
-            ),
-        )
-        
-        system = AutonomousSystem(
-            strategies=strategy_names,
-            database=self.database,
-            config=config,
-        )
-        
-        logger.info(
-            "autonomous_system_initialized_phase3",
-            ranking_loop=True,
-            regime_detection=True,
-            ab_testing=True,
-            bandit_allocation=True,
-            feedback_control=True,
-            online_learning=False,
-            strategies=strategy_names,
-        )
-        
-        return system
-    
-    def _initialize_agent_infrastructure(self) -> None:
-        """Initialize Agent 10 (Edge Estimation) & Agent 12 (IC Analysis) infrastructure.
-        
-        Sets up:
-        - Outcome store for recording trade results
-        - Outcome tracker for both agents
-        - IC computation service for Agent 12
-        """
-        try:
-            # Initialize outcome store (Agent 12)
-            self.outcome_store = initialize_outcome_store(self.database)
-            logger.info("outcome_store_initialized")
-            
-            # Initialize IC calculator (Agent 12)
-            self.ic_calculator = ICCalculator(
-                min_samples=80,
-                strong_ic_threshold=0.08,
-                weak_ic_threshold=0.03,
-            )
-            logger.info("ic_calculator_initialized")
-            
-            # Initialize IC computation service (Agent 12)
-            self.ic_service = initialize_ic_service(
-                database=self.database,
-                ic_calculator=self.ic_calculator,
-                outcome_store=self.outcome_store,
-            )
-            logger.info("ic_computation_service_initialized")
-            
-            # Initialize outcome tracker (Agent 10 & 12)
-            # Get Kelly engine from trade planner
-            kelly_engine = None
-            if hasattr(self.trade_planner, 'kelly_engine'):
-                kelly_engine = self.trade_planner.kelly_engine
-            
-            self.outcome_tracker = initialize_outcome_tracker(
-                kelly_engine=kelly_engine,
-                ic_outcome_store=self.outcome_store,
-            )
-            logger.info(
-                "outcome_tracker_initialized",
-                edge_tracking=kelly_engine is not None,
-                ic_tracking=True,
-            )
-            
-            # IC computation is scheduled in _setup_scheduled_tasks()
-            logger.info("ic_computation_service_ready")
-            
-            logger.info("agent_infrastructure_initialized", agents=["Agent 10", "Agent 12"])
-            
-        except Exception as e:
-            logger.error(
-                "agent_infrastructure_initialization_failed",
-                error=str(e),
-                hint="Agents 10 & 12 will not function correctly",
-            )
-            # Set to None so we don't try to use them
-            self.outcome_store = None
-            self.outcome_tracker = None
-            self.ic_service = None
 
     async def _on_startup(self) -> None:
         """Startup callback."""
@@ -645,31 +504,7 @@ class TradingOrchestrator:
 
     async def _initialize_database(self) -> None:
         """Populate database with markets if empty (first run)."""
-        try:
-            with self.database.session() as session:
-                from polytrader.data.storage.models import MarketModel
-
-                # Check if markets table is empty
-                count = session.query(MarketModel).count()
-                
-                if count == 0:
-                    logger.info("database_empty_running_initial_discovery")
-                    
-                    # Run initial market discovery
-                    synced = await asyncio.to_thread(
-                        self.market_discovery.discover_markets,
-                        status="open",
-                        limit=500,
-                        incremental=False
-                    )
-                    
-                    logger.info("initial_discovery_completed", markets=synced)
-                else:
-                    logger.info("database_already_populated", market_count=count)
-                    
-        except Exception as e:
-            logger.error("database_initialization_failed", error=str(e), exc_info=True)
-            # Continue startup even if initialization fails
+        await self.orchestrator_initializer.initialize_database()
 
     async def _on_shutdown(self) -> None:
         """Shutdown callback.
@@ -896,28 +731,28 @@ class TradingOrchestrator:
             # Hourly IC check (global)
             self.scheduler.add_periodic_task(
                 task_id="recalibration_ic_check",
-                func=self._run_ic_check_task,
+                func=self.monitoring_tasks.run_ic_check_task,
                 interval_seconds=3600,  # 1 hour
             )
-            
+
             # Daily weight optimization (global)
             self.scheduler.add_periodic_task(
                 task_id="recalibration_daily",
-                func=self._run_daily_recalibration_task,
+                func=self.monitoring_tasks.run_daily_recalibration_task,
                 interval_seconds=86400,  # 24 hours
             )
-            
+
             # Daily category-specific recalibration (runs after global)
             self.scheduler.add_periodic_task(
                 task_id="recalibration_categories",
-                func=self._run_category_recalibration_task,
+                func=self.monitoring_tasks.run_category_recalibration_task,
                 interval_seconds=86400,  # 24 hours
             )
-            
+
             # Weekly factor retirement check
             self.scheduler.add_periodic_task(
                 task_id="recalibration_retirement",
-                func=self._run_retirement_check_task,
+                func=self.monitoring_tasks.run_retirement_check_task,
                 interval_seconds=604800,  # 7 days
             )
             
@@ -1235,171 +1070,6 @@ class TradingOrchestrator:
         """Scheduled task for signal generation."""
         await self._generate_signals_and_execute()
 
-    # =========================================================================
-    # RECALIBRATION TASKS (Bill Benter Dynamic Recalibration)
-    # =========================================================================
-
-    async def _run_ic_check_task(self) -> None:
-        """Scheduled task for hourly IC check (recalibration pipeline).
-        
-        Monitors factor IC performance and triggers weight adjustments
-        when drift exceeds threshold.
-        """
-        if not self.recalibration_orchestrator:
-            return
-        
-        try:
-            logger.debug("recalibration_ic_check_starting")
-            
-            event = await self.recalibration_orchestrator.run_hourly_ic_check()
-            
-            if event.changes_made:
-                logger.info(
-                    "recalibration_ic_check_changes",
-                    changes=event.changes_made,
-                )
-            
-            # Publish event if significant drift detected
-            if event.details.get("should_update_weights"):
-                await self.event_bus.publish(
-                    EventType.ANOMALY_DETECTED,
-                    data={
-                        "type": "ic_drift_detected",
-                        "drift": event.details.get("ic_drift", {}),
-                        "update_reason": event.details.get("update_reason"),
-                    },
-                    source="recalibration_orchestrator",
-                )
-            
-            logger.debug(
-                "recalibration_ic_check_completed",
-                success=event.success,
-            )
-            
-        except Exception as e:
-            logger.error("recalibration_ic_check_failed", error=str(e), exc_info=True)
-
-    async def _run_daily_recalibration_task(self) -> None:
-        """Scheduled task for daily recalibration (weight optimization).
-        
-        Runs full IC analysis and optimizes factor weights.
-        """
-        if not self.recalibration_orchestrator:
-            return
-        
-        try:
-            logger.debug("recalibration_daily_starting")
-            
-            event = await self.recalibration_orchestrator.run_daily_recalibration()
-            
-            if event.changes_made:
-                logger.info(
-                    "recalibration_daily_changes",
-                    changes=event.changes_made,
-                )
-                
-                # Publish event for weight updates
-                await self.event_bus.publish(
-                    EventType.SIGNAL_GENERATED,
-                    data={
-                        "type": "factor_weights_updated",
-                        "new_weights": event.details.get("optimized_weights", {}),
-                        "recent_ics": event.details.get("recent_ics", {}),
-                    },
-                    source="recalibration_orchestrator",
-                )
-            
-            logger.debug(
-                "recalibration_daily_completed",
-                success=event.success,
-            )
-            
-        except Exception as e:
-            logger.error("recalibration_daily_failed", error=str(e), exc_info=True)
-
-    async def _run_retirement_check_task(self) -> None:
-        """Scheduled task for weekly factor retirement check.
-        
-        Retires factors with consistently low IC.
-        """
-        if not self.recalibration_orchestrator:
-            return
-        
-        try:
-            logger.debug("recalibration_retirement_check_starting")
-            
-            event = await self.recalibration_orchestrator.run_weekly_retirement_check()
-            
-            if event.changes_made:
-                logger.warning(
-                    "recalibration_factor_retirement",
-                    changes=event.changes_made,
-                )
-                
-                # Publish event for factor retirement
-                await self.event_bus.publish(
-                    EventType.ANOMALY_DETECTED,
-                    data={
-                        "type": "factor_retirement",
-                        "retired_factors": event.details.get("retired_this_check", []),
-                        "at_risk_factors": event.details.get("at_risk_factors", []),
-                    },
-                    source="recalibration_orchestrator",
-                )
-            
-            logger.debug(
-                "recalibration_retirement_check_completed",
-                success=event.success,
-            )
-            
-        except Exception as e:
-            logger.error("recalibration_retirement_check_failed", error=str(e), exc_info=True)
-
-    async def _run_category_recalibration_task(self) -> None:
-        """Scheduled task for category-specific recalibration.
-        
-        Runs IC analysis and weight optimization for each market category
-        (crypto, politics, sports, etc.) separately.
-        """
-        if not self.recalibration_orchestrator:
-            return
-        
-        try:
-            logger.debug("recalibration_category_starting")
-            
-            results = await self.recalibration_orchestrator.run_all_category_recalibration()
-            
-            # Aggregate results
-            categories_updated = []
-            for category, event in results.items():
-                if event.changes_made:
-                    categories_updated.append(category)
-                    logger.debug(
-                        "category_weights_updated",
-                        category=category,
-                        changes=event.changes_made,
-                    )
-            
-            if categories_updated:
-                # Publish event for category weight updates
-                await self.event_bus.publish(
-                    EventType.SIGNAL_GENERATED,
-                    data={
-                        "type": "category_weights_updated",
-                        "categories_updated": categories_updated,
-                        "all_weights": self.recalibration_orchestrator.get_all_category_weights(),
-                    },
-                    source="recalibration_orchestrator",
-                )
-            
-            logger.debug(
-                "recalibration_category_completed",
-                total_categories=len(results),
-                categories_updated=len(categories_updated),
-            )
-            
-        except Exception as e:
-            logger.error("recalibration_category_failed", error=str(e), exc_info=True)
     async def stop(self) -> None:
         """Stop the orchestrator."""
         logger.info("trading_orchestrator_stopping")

@@ -16,6 +16,7 @@ from polytrader.orchestration.events import EventBus, EventType
 
 if TYPE_CHECKING:
     from polytrader.orchestration.lifecycle import LifecycleManager
+    from polytrader.orchestration.recalibration_orchestrator import RecalibrationOrchestrator
     from polytrader.orchestration.tail_position_monitor import TailPositionMonitorService
     from polytrader.risk.polymarket.resolution_path_service import PositionLifecycleManager
     from polytrader.signals.polymarket.ic_service import ICService
@@ -45,6 +46,7 @@ class MonitoringTasks:
         tail_position_monitor: Optional["TailPositionMonitorService"] = None,
         position_lifecycle_manager: Optional["PositionLifecycleManager"] = None,
         ic_service: Optional["ICService"] = None,
+        recalibration_orchestrator: Optional["RecalibrationOrchestrator"] = None,
     ) -> None:
         """Initialize monitoring tasks.
 
@@ -58,6 +60,7 @@ class MonitoringTasks:
             tail_position_monitor: Optional tail position monitor.
             position_lifecycle_manager: Optional position lifecycle manager.
             ic_service: Optional IC computation service.
+            recalibration_orchestrator: Optional recalibration orchestrator.
         """
         self.database = database
         self.event_bus = event_bus
@@ -68,6 +71,7 @@ class MonitoringTasks:
         self.tail_position_monitor = tail_position_monitor
         self.position_lifecycle_manager = position_lifecycle_manager
         self.ic_service = ic_service
+        self.recalibration_orchestrator = recalibration_orchestrator
 
         logger.info("monitoring_tasks_initialized")
 
@@ -291,3 +295,165 @@ class MonitoringTasks:
 
         except Exception as e:
             logger.error("ic_computation_daily_failed", error=str(e), exc_info=True)
+
+    async def run_ic_check_task(self) -> None:
+        """Scheduled task for hourly IC check (recalibration pipeline).
+
+        Monitors factor IC performance and triggers weight adjustments
+        when drift exceeds threshold.
+        """
+        if not self.recalibration_orchestrator:
+            return
+
+        try:
+            logger.debug("recalibration_ic_check_starting")
+
+            event = await self.recalibration_orchestrator.run_hourly_ic_check()
+
+            if event.changes_made:
+                logger.info(
+                    "recalibration_ic_check_changes",
+                    changes=event.changes_made,
+                )
+
+            # Publish event if significant drift detected
+            if event.details.get("should_update_weights"):
+                await self.event_bus.publish(
+                    EventType.ANOMALY_DETECTED,
+                    data={
+                        "type": "ic_drift_detected",
+                        "drift": event.details.get("ic_drift", {}),
+                        "update_reason": event.details.get("update_reason"),
+                    },
+                    source="recalibration_orchestrator",
+                )
+
+            logger.debug(
+                "recalibration_ic_check_completed",
+                success=event.success,
+            )
+
+        except Exception as e:
+            logger.error("recalibration_ic_check_failed", error=str(e), exc_info=True)
+
+    async def run_daily_recalibration_task(self) -> None:
+        """Scheduled task for daily recalibration (weight optimization).
+
+        Runs full IC analysis and optimizes factor weights.
+        """
+        if not self.recalibration_orchestrator:
+            return
+
+        try:
+            logger.debug("recalibration_daily_starting")
+
+            event = await self.recalibration_orchestrator.run_daily_recalibration()
+
+            if event.changes_made:
+                logger.info(
+                    "recalibration_daily_changes",
+                    changes=event.changes_made,
+                )
+
+                # Publish event for weight updates
+                await self.event_bus.publish(
+                    EventType.SIGNAL_GENERATED,
+                    data={
+                        "type": "factor_weights_updated",
+                        "new_weights": event.details.get("optimized_weights", {}),
+                        "recent_ics": event.details.get("recent_ics", {}),
+                    },
+                    source="recalibration_orchestrator",
+                )
+
+            logger.debug(
+                "recalibration_daily_completed",
+                success=event.success,
+            )
+
+        except Exception as e:
+            logger.error("recalibration_daily_failed", error=str(e), exc_info=True)
+
+    async def run_retirement_check_task(self) -> None:
+        """Scheduled task for weekly factor retirement check.
+
+        Retires factors with consistently low IC.
+        """
+        if not self.recalibration_orchestrator:
+            return
+
+        try:
+            logger.debug("recalibration_retirement_check_starting")
+
+            event = await self.recalibration_orchestrator.run_weekly_retirement_check()
+
+            if event.changes_made:
+                logger.warning(
+                    "recalibration_factor_retirement",
+                    changes=event.changes_made,
+                )
+
+                # Publish event for factor retirement
+                await self.event_bus.publish(
+                    EventType.ANOMALY_DETECTED,
+                    data={
+                        "type": "factor_retirement",
+                        "retired_factors": event.details.get("retired_this_check", []),
+                        "at_risk_factors": event.details.get("at_risk_factors", []),
+                    },
+                    source="recalibration_orchestrator",
+                )
+
+            logger.debug(
+                "recalibration_retirement_check_completed",
+                success=event.success,
+            )
+
+        except Exception as e:
+            logger.error("recalibration_retirement_check_failed", error=str(e), exc_info=True)
+
+    async def run_category_recalibration_task(self) -> None:
+        """Scheduled task for category-specific recalibration.
+
+        Runs IC analysis and weight optimization for each market category
+        (crypto, politics, sports, etc.) separately.
+        """
+        if not self.recalibration_orchestrator:
+            return
+
+        try:
+            logger.debug("recalibration_category_starting")
+
+            results = await self.recalibration_orchestrator.run_all_category_recalibration()
+
+            # Aggregate results
+            categories_updated = []
+            for category, event in results.items():
+                if event.changes_made:
+                    categories_updated.append(category)
+                    logger.debug(
+                        "category_weights_updated",
+                        category=category,
+                        changes=event.changes_made,
+                    )
+
+            if categories_updated:
+                # Publish event for category weight updates
+                await self.event_bus.publish(
+                    EventType.SIGNAL_GENERATED,
+                    data={
+                        "type": "category_weights_updated",
+                        "categories_updated": categories_updated,
+                        "all_weights": self.recalibration_orchestrator.get_all_category_weights(),
+                    },
+                    source="recalibration_orchestrator",
+                )
+
+            logger.debug(
+                "recalibration_category_completed",
+                total_categories=len(results),
+                categories_updated=len(categories_updated),
+            )
+
+        except Exception as e:
+            logger.error("recalibration_category_failed", error=str(e), exc_info=True)

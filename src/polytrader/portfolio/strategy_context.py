@@ -318,15 +318,16 @@ def get_portfolio_state_from_positions(
         )
     
     # Calculate total value
-    total_value = sum(float(p.size) for p in positions)
-    
+    # Note: PositionModel uses 'quantity' not 'size'
+    total_value = sum(float(getattr(p, 'quantity', 0) or 0) for p in positions)
+
     # Calculate category exposures
     category_exposure = {}
     category_sizes = defaultdict(float)
-    
+
     for p in positions:
         cat = getattr(p, 'category', 'unknown')
-        category_sizes[cat] += float(p.size)
+        category_sizes[cat] += float(getattr(p, 'quantity', 0) or 0)
     
     if total_value > 0:
         category_exposure = {

@@ -12,6 +12,7 @@ import pytest
 
 from polytrader.core.config import Settings, reload_settings
 from polytrader.core.models import OHLCVBar, Order, Position, Signal, Trade
+from polytrader.core.rate_limiter import clear_rate_limiter_registry
 from polytrader.core.types import OrderSide, OrderType, OrderStatus, Timeframe
 
 
@@ -98,6 +99,24 @@ def test_settings() -> Generator[Settings, None, None]:
     os.environ.clear()
     os.environ.update(original_env)
     reload_settings()
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiters() -> Generator[None, None, None]:
+    """Reset rate limiter registry before and after each test.
+
+    This prevents test failures caused by shared global state in the
+    rate limiter registry. Each test gets a clean slate.
+
+    autouse=True means this runs automatically for every test.
+    """
+    # Clear registry before test
+    clear_rate_limiter_registry()
+
+    yield
+
+    # Clear registry after test
+    clear_rate_limiter_registry()
 
 
 def pytest_configure(config):

@@ -20,6 +20,36 @@ from polytrader.data.storage import Database, MarketRepository, OutcomeRepositor
 logger = get_logger(__name__)
 
 
+def _truncate_error_message(error_msg: str, max_length: int = 500) -> str:
+    """Truncate long error messages to prevent log bloat.
+
+    Args:
+        error_msg: The error message to truncate.
+        max_length: Maximum length to allow (default 500 chars).
+
+    Returns:
+        Truncated error message with indicator if truncated.
+    """
+    if len(error_msg) <= max_length:
+        return error_msg
+
+    # For HTML responses, extract just the title and first line
+    if "<!DOCTYPE html>" in error_msg or "<html" in error_msg:
+        # Extract Cloudflare error type if present
+        if "Cloudflare" in error_msg:
+            if "Sorry, you have been blocked" in error_msg:
+                return "Cloudflare blocked request (bot detection)"
+            elif "Attention Required" in error_msg:
+                return "Cloudflare attention required (challenge page)"
+            else:
+                return "Cloudflare error (HTML response)"
+        else:
+            return "HTML error response (truncated)"
+
+    # For other long messages, truncate with ellipsis
+    return error_msg[:max_length] + f"... (truncated, full length: {len(error_msg)} chars)"
+
+
 class MarketDiscoveryService:
     """Service for discovering and syncing markets from Gamma API."""
 
@@ -580,8 +610,8 @@ class MarketDiscoveryService:
                                 logger.error(
                                     "market_sync_failed",
                                     market_id=market_id,
-                                    error=str(e),
-                                    exc_info=True,
+                                    error=_truncate_error_message(str(e)),
+                                    exc_info=False  # Disable traceback to reduce log volume
                                 )
                                 continue
                     
@@ -663,7 +693,12 @@ class MarketDiscoveryService:
             return True
 
         except Exception as e:
-            logger.error("market_sync_failed", market_id=market_id, error=str(e), exc_info=True)
+            logger.error(
+                "market_sync_failed",
+                market_id=market_id,
+                error=_truncate_error_message(str(e)),
+                exc_info=False  # Disable traceback to reduce log volume
+            )
             return False
 
     def update_market_prices(self, market_id: str) -> bool:
