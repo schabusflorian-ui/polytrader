@@ -153,16 +153,47 @@ class SignalRepository:
         self.session.execute(stmt)
 
         # Invalidate cache for this market + outcome combination
-        # Note: We invalidate for common limit values (100 is most common from get_recent default)
+        # Must delete ALL cache entries for this market+outcome (all limits and time buckets)
         if signal.market_id and signal.outcome_id:
             cache = get_cache()
-            for limit in [100, 50, 200]:  # Common limit values
-                cache_key = f"signal:recent:{signal.market_id}:{signal.outcome_id}:{limit}"
-                cache.delete(cache_key)
+
+            # Pattern matches: signal:recent:{market_id}:{outcome_id}:*
+            # This covers all limits and time buckets
+            cache_pattern = f"signal:recent:{signal.market_id}:{signal.outcome_id}:*"
+
+            # For Redis, use pattern-based deletion (SCAN + DEL)
+            from polytrader.core.cache import is_redis_cache
+
+            invalidated_count = 0
+            if is_redis_cache():
+                try:
+                    # Get Redis client (access internal client)
+                    redis_client = cache.client
+                    # Build full pattern with prefix
+                    full_pattern = cache._make_key(cache_pattern)
+                    # Use SCAN to find matching keys (safe for production)
+                    cursor = 0
+                    while True:
+                        cursor, keys = redis_client.scan(cursor=cursor, match=full_pattern, count=100)
+                        if keys:
+                            redis_client.delete(*keys)
+                            invalidated_count += len(keys)
+                        if cursor == 0:
+                            break
+                except Exception as e:
+                    logger.warning("cache_invalidation_error", error=str(e))
+            else:
+                # For in-memory cache, manually check each key (less efficient but works)
+                # This is fine since in-memory cache is only used in dev/test
+                for limit in [100, 50, 200, 20, 500]:  # Common limit values
+                    cache.delete(f"signal:recent:{signal.market_id}:{signal.outcome_id}:{limit}")
+                    invalidated_count += 1
+
             logger.info(
                 "signal_cache_invalidated",
                 market_id=signal.market_id[:16] if signal.market_id else None,
                 outcome_id=signal.outcome_id[:16] if signal.outcome_id else None,
+                invalidated_count=invalidated_count,
             )
 
         # Return the updated/created signal
@@ -214,7 +245,8 @@ class SignalRepository:
     ) -> list[SignalModel]:
         """Get recent signals with Redis caching.
 
-        Cache is only used for common hot-path queries (market_id + outcome_id, no source/since filters).
+        Cache is only used for queries with market_id + outcome_id (source filter bypasses cache).
+        The 'since' parameter is bucketed to 5-minute intervals to improve cache hit rates.
         Cache TTL: 20 seconds (signals are time-sensitive but 20s staleness is acceptable).
 
         Args:
@@ -222,16 +254,31 @@ class SignalRepository:
             outcome_id: Outcome ID (optional).
             source: Signal source/strategy name (optional).
             limit: Maximum number of results.
-            since: Get signals since this time (optional).
+            since: Get signals since this time (optional, bucketed to 5-min intervals for caching).
             use_cache: Whether to use Redis cache (default: True).
 
         Returns:
             List of signal models.
         """
-        # Cache only for common hot-path queries (market + outcome, no filters)
+        # Cache for queries with market_id + outcome_id (source filter excluded - too many permutations)
         cache_key = None
-        if use_cache and market_id and outcome_id and not source and not since:
-            cache_key = f"signal:recent:{market_id}:{outcome_id}:{limit}"
+        if use_cache and market_id and outcome_id and not source:
+            # Bucket 'since' to 5-minute intervals to improve cache hit rate
+            # This means queries within the same 5-minute window share the same cache
+            since_bucket = None
+            if since:
+                # Round down to nearest 5-minute bucket
+                bucket_minutes = 5
+                epoch = int(since.timestamp())
+                bucket_epoch = (epoch // (bucket_minutes * 60)) * (bucket_minutes * 60)
+                since_bucket = bucket_epoch
+
+            # Build cache key with bucketed since timestamp
+            if since_bucket:
+                cache_key = f"signal:recent:{market_id}:{outcome_id}:{limit}:since_{since_bucket}"
+            else:
+                cache_key = f"signal:recent:{market_id}:{outcome_id}:{limit}"
+
             cache = get_cache()
             cached = cache.get(cache_key)
             if cached is not None:
@@ -240,6 +287,7 @@ class SignalRepository:
                     market_id=market_id[:16] if market_id else None,
                     outcome_id=outcome_id[:16] if outcome_id else None,
                     limit=limit,
+                    since_bucket=since_bucket,
                 )
                 return cached
 
@@ -268,11 +316,18 @@ class SignalRepository:
         if cache_key:
             cache = get_cache()
             cache.set(cache_key, results, ttl=20)
+
+            # Extract since_bucket from cache_key for logging
+            since_bucket_log = None
+            if ":since_" in cache_key:
+                since_bucket_log = cache_key.split(":since_")[1]
+
             logger.info(
                 "signal_cache_miss",
                 market_id=market_id[:16] if market_id else None,
                 outcome_id=outcome_id[:16] if outcome_id else None,
                 limit=limit,
+                since_bucket=since_bucket_log,
             )
 
         return results
