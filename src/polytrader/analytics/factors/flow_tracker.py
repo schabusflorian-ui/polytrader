@@ -475,7 +475,9 @@ class FlowTracker:
         row = result.fetchone()
         
         if not row:
-            self.logger.warning("no_orderbook_data", market_id=market_id, outcome_id=outcome_id)
+            # DEBUG level: Expected for most markets since orderbook collection
+            # is limited to ~100 high-value markets per cycle (IntelligenceCollector)
+            self.logger.debug("no_orderbook_data", market_id=market_id, outcome_id=outcome_id)
             return OrderbookPressure(
                 market_id=market_id,
                 outcome_id=outcome_id,
