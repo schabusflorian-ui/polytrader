@@ -19,7 +19,7 @@ from polytrader.data.storage import Database, MarketRepository
 from polytrader.orchestration.events import EventBus, EventType
 
 if TYPE_CHECKING:
-    from polytrader.signals.polymarket.resolution_monitor import ResolutionMonitor
+    from polytrader.execution.polymarket.resolution_monitor import ResolutionMonitor
     from polytrader.signals.polymarket.trade_planner import TradePlanner
 
 logger = get_logger(__name__)
@@ -72,7 +72,7 @@ class ReconciliationTasks:
         try:
             # Initialize resolution monitor if not already initialized
             if self.resolution_monitor is None:
-                from polytrader.signals.polymarket.resolution_monitor import (
+                from polytrader.execution.polymarket.resolution_monitor import (
                     ResolutionMonitor,
                 )
 
