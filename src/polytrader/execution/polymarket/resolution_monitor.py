@@ -60,6 +60,40 @@ class ResolutionMonitor:
         self.kelly_engine = kelly_engine
         self.clv_service = clv_service or get_clv_service()
 
+    def _is_valid_market_id(self, market_id: str) -> bool:
+        """Validate that market ID is in correct format.
+
+        Polymarket Gamma API expects numeric market IDs, not slugs or condition IDs.
+
+        Args:
+            market_id: Market ID to validate.
+
+        Returns:
+            True if valid numeric ID, False otherwise.
+        """
+        if not market_id:
+            return False
+
+        # Reject condition IDs (hex strings starting with 0x)
+        if str(market_id).startswith("0x"):
+            return False
+
+        # Reject slugs (contain hyphens or lowercase letters with hyphens)
+        if "-" in str(market_id):
+            return False
+
+        # Must be numeric or alphanumeric without hyphens
+        # Valid: "123456789", "abc123"
+        # Invalid: "will-khabib-win-his-ufc-254-fight"
+        try:
+            # If it's all digits, it's definitely valid
+            int(market_id)
+            return True
+        except ValueError:
+            # If not pure numeric, reject slugs and condition IDs
+            # (already checked for 0x and hyphens above)
+            return False
+
     def _get_original_signal(
         self,
         market_id: str,
@@ -150,6 +184,15 @@ class ResolutionMonitor:
         logger.info("checking_market_resolution", market_id=market_id)
 
         try:
+            # Validate market ID format before API call
+            if not self._is_valid_market_id(market_id):
+                logger.warning(
+                    "invalid_market_id_format",
+                    market_id=market_id,
+                    reason="Market ID must be numeric, not slug or condition_id"
+                )
+                return False
+
             # Fetch market from API to get latest status
             market_data = self.gamma_client.get_market(market_id)
             market = self.gamma_client.parse_market(market_data)
