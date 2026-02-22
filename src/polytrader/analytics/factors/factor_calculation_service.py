@@ -135,6 +135,28 @@ class FactorCalculationService:
             next_run_time=datetime.now()  # Run immediately on start
         )
 
+        # Add listeners to catch job events (APScheduler swallows exceptions by default)
+        def job_error_listener(event):
+            if event.exception:
+                logger.error(
+                    "scheduled_job_failed",
+                    job_id=event.job_id,
+                    error=str(event.exception),
+                    error_type=type(event.exception).__name__,
+                    exc_info=True
+                )
+
+        def job_executed_listener(event):
+            logger.info(
+                "scheduled_job_executed",
+                job_id=event.job_id,
+                scheduled_run_time=str(event.scheduled_run_time) if event.scheduled_run_time else None,
+            )
+
+        from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_EXECUTED
+        self.scheduler.add_listener(job_error_listener, EVENT_JOB_ERROR)
+        self.scheduler.add_listener(job_executed_listener, EVENT_JOB_EXECUTED)
+
         self.scheduler.start()
         self.is_running = True
 
@@ -213,6 +235,7 @@ class FactorCalculationService:
     
     async def _calculate_tier1_markets(self):
         """Calculate factors for top 100 markets (Tier 1) - PARALLELIZED."""
+        logger.info("tier1_job_entered")  # Debug: confirm function is called
         start_time = datetime.utcnow()
         max_concurrent = 10  # Limit concurrent DB sessions
 
@@ -298,6 +321,7 @@ class FactorCalculationService:
     
     async def _calculate_all_markets(self):
         """Calculate factors for all active markets (Tier 2) - PARALLELIZED."""
+        logger.info("tier2_job_entered")  # Debug: confirm function is called
         start_time = datetime.utcnow()
         max_concurrent = 15  # Higher limit for tier2 since it runs less frequently
 
