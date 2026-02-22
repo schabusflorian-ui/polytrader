@@ -1377,11 +1377,11 @@ async def check_migrations():
         result = {}
 
         with engine.connect() as conn:
-            # Check if schema_migrations table exists
+            # Check if _migrations table exists (Railway migration tracking)
             check = conn.execute(text("""
                 SELECT EXISTS (
                     SELECT FROM information_schema.tables
-                    WHERE table_name = 'schema_migrations'
+                    WHERE table_name = '_migrations'
                 )
             """)).fetchone()
 
@@ -1389,21 +1389,23 @@ async def check_migrations():
             result["migrations_table_exists"] = migrations_table_exists
 
             if migrations_table_exists:
-                # Get all applied migrations
+                # Get all migrations with their status
                 rows = conn.execute(text("""
-                    SELECT migration_name, applied_at
-                    FROM schema_migrations
+                    SELECT filename, applied_at, status
+                    FROM _migrations
                     ORDER BY applied_at DESC
                 """)).fetchall()
                 result["applied_migrations"] = [
-                    {"name": r[0], "applied_at": r[1].isoformat() if r[1] else None}
+                    {"name": r[0], "applied_at": r[1].isoformat() if r[1] else None, "status": r[2]}
                     for r in rows
                 ]
                 result["migration_count"] = len(rows)
+                result["applied_count"] = sum(1 for r in rows if r[2] == 'applied')
+                result["skipped_count"] = sum(1 for r in rows if r[2] == 'skipped')
             else:
                 result["applied_migrations"] = []
                 result["migration_count"] = 0
-                result["note"] = "schema_migrations table does not exist - migrations may have been applied differently"
+                result["note"] = "_migrations table does not exist - run run-migrations.py first"
 
             # Check critical tables that might be missing from skipped migrations
             critical_tables = [

@@ -65,9 +65,17 @@ def should_skip_migration(filename: str, sql_content: str) -> tuple[bool, str]:
     if 'autoincrement' in sql_content.lower() and 'serial' not in sql_content.lower():
         return True, "Contains SQLite AUTOINCREMENT syntax"
     
-    # Skip TimescaleDB migrations if they require the extension
+    # Skip TimescaleDB migrations ONLY if they require the extension WITHOUT fallback handling
+    # Migrations with proper exception handling (DO $$ ... EXCEPTION ... END$$) can run safely
     if 'create_hypertable' in sql_content.lower():
-        return True, "Requires TimescaleDB extension (not available)"
+        # Check if migration has proper exception handling
+        has_exception_handling = (
+            'exception' in sql_content.lower() and
+            ('when undefined_function' in sql_content.lower() or 'when others' in sql_content.lower())
+        )
+        if not has_exception_handling:
+            return True, "Requires TimescaleDB extension (no fallback handling)"
+        # Migration has proper fallback - allow it to run
     
     return False, ""
 
