@@ -28,20 +28,17 @@ class ICComputationService:
         database: Database,
         ic_calculator: ICCalculator,
         outcome_store: OutcomeStore,
-        signal_repository: Optional[SignalRepository] = None,
     ):
         """Initialize IC computation service.
-        
+
         Args:
             database: Database connection.
             ic_calculator: IC calculator instance.
             outcome_store: Outcome store for retrieving trade outcomes.
-            signal_repository: Signal repository for retrieving signals.
         """
         self.database = database
         self.ic_calc = ic_calculator
         self.outcome_store = outcome_store
-        self.signal_repo = signal_repository or SignalRepository(database)
         self._last_run: Optional[datetime] = None
         self._computation_count = 0
     
