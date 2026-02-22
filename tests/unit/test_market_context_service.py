@@ -26,8 +26,8 @@ from polytrader.analytics.context.models import (
 )
 from polytrader.analytics.context.market_context_service import (
     MarketContextService,
-    LRUCache,
     create_market_context_service,
+    CACHE_KEY_PREFIX,
 )
 from polytrader.analytics.context.context_storage import ContextStorage
 from polytrader.analytics.context.context_calculator import ContextCalculator
@@ -185,72 +185,6 @@ class TestMarketContextModels:
         assert ctx.get_recommended_action() == "FADE"
 
 
-class TestLRUCache:
-    """Tests for LRU cache."""
-    
-    def test_cache_set_and_get(self):
-        """Test basic cache operations."""
-        cache = LRUCache(max_size=10, ttl_seconds=300)
-        
-        ctx = MarketContext(market_id="test")
-        cache.set("key1", ctx)
-        
-        result = cache.get("key1")
-        assert result is not None
-        assert result.market_id == "test"
-    
-    def test_cache_miss(self):
-        """Test cache miss."""
-        cache = LRUCache(max_size=10, ttl_seconds=300)
-        
-        result = cache.get("nonexistent")
-        assert result is None
-    
-    def test_cache_eviction(self):
-        """Test LRU eviction when max size exceeded."""
-        cache = LRUCache(max_size=2, ttl_seconds=300)
-        
-        cache.set("key1", MarketContext(market_id="1"))
-        cache.set("key2", MarketContext(market_id="2"))
-        cache.set("key3", MarketContext(market_id="3"))  # Should evict key1
-        
-        assert cache.get("key1") is None
-        assert cache.get("key2") is not None
-        assert cache.get("key3") is not None
-    
-    def test_cache_ttl_expiry(self):
-        """Test TTL expiry."""
-        cache = LRUCache(max_size=10, ttl_seconds=0)  # Immediate expiry
-        
-        ctx = MarketContext(market_id="test")
-        cache.set("key1", ctx)
-        
-        # Should be expired immediately
-        import time
-        time.sleep(0.01)
-        result = cache.get("key1")
-        assert result is None
-    
-    def test_cache_invalidate(self):
-        """Test cache invalidation."""
-        cache = LRUCache(max_size=10, ttl_seconds=300)
-        
-        cache.set("key1", MarketContext(market_id="test"))
-        cache.invalidate("key1")
-        
-        assert cache.get("key1") is None
-    
-    def test_cache_clear(self):
-        """Test cache clear."""
-        cache = LRUCache(max_size=10, ttl_seconds=300)
-        
-        cache.set("key1", MarketContext(market_id="1"))
-        cache.set("key2", MarketContext(market_id="2"))
-        cache.clear()
-        
-        assert cache.size() == 0
-
-
 class TestMarketContextService:
     """Tests for MarketContextService."""
     
@@ -271,9 +205,12 @@ class TestMarketContextService:
     @pytest.fixture
     def service(self, mock_database):
         """Create service instance."""
+        # Reset global cache to ensure clean state
+        from polytrader.core.cache import reset_cache
+        reset_cache()
+
         return MarketContextService(
             database=mock_database,
-            cache_max_size=100,
             cache_ttl_seconds=300,
         )
     
@@ -289,22 +226,27 @@ class TestMarketContextService:
     
     def test_factory_function(self, mock_database):
         """Test factory function."""
+        # Reset global cache first
+        from polytrader.core.cache import reset_cache
+        reset_cache()
+
         service = create_market_context_service(
             database=mock_database,
             cache_ttl_seconds=600,
             tier1_market_count=50,
         )
-        
-        assert service.cache.ttl_seconds == 600
+
+        assert service.cache_ttl_seconds == 600
         assert service.tier1_market_count == 50
     
     def test_cache_stats(self, service):
         """Test cache stats."""
         stats = service.get_cache_stats()
-        
-        assert "size" in stats
-        assert "max_size" in stats
+
+        # Stats should include type and ttl
+        assert "type" in stats
         assert "ttl_seconds" in stats
+        assert stats["ttl_seconds"] == 300
     
     def test_get_status(self, service):
         """Test status retrieval."""
@@ -315,10 +257,11 @@ class TestMarketContextService:
     
     def test_invalidate_cache(self, service):
         """Test cache invalidation."""
-        service.cache.set("market1:market", MarketContext(market_id="market1"))
+        cache_key = service._make_cache_key("market1")
+        service._cache.set(cache_key, MarketContext(market_id="market1"), ttl=300)
         service.invalidate_cache("market1")
-        
-        assert service.cache.get("market1:market") is None
+
+        assert service._cache.get(cache_key) is None
 
 
 class TestContextCalculator:

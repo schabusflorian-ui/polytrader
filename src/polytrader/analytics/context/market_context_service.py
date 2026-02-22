@@ -9,18 +9,18 @@ This is the main entry point for all market context operations:
 
 Features:
 - Tiered calculation frequency (15min/60min/daily)
-- In-memory caching with TTL
+- Redis/In-memory caching via global cache infrastructure
 - Database persistence for backtesting
 - Integration with StrategyContext
 """
 
 from __future__ import annotations
 
-from collections import OrderedDict
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, List, Optional, TYPE_CHECKING
 
 from polytrader.core.logging import get_logger
+from polytrader.core.cache import get_cache, Cache, RedisCache, is_redis_cache
 from polytrader.analytics.context.models import (
     MarketContext,
     ContextCalculationTier,
@@ -34,51 +34,8 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-
-class LRUCache:
-    """Simple LRU cache with TTL support."""
-    
-    def __init__(self, max_size: int = 1000, ttl_seconds: int = 300):
-        self.max_size = max_size
-        self.ttl_seconds = ttl_seconds
-        self._cache: OrderedDict[str, tuple[MarketContext, datetime]] = OrderedDict()
-    
-    def get(self, key: str) -> Optional[MarketContext]:
-        """Get item from cache if not expired."""
-        if key not in self._cache:
-            return None
-        
-        ctx, timestamp = self._cache[key]
-        if (datetime.utcnow() - timestamp).total_seconds() > self.ttl_seconds:
-            del self._cache[key]
-            return None
-        
-        # Move to end (most recently used)
-        self._cache.move_to_end(key)
-        return ctx
-    
-    def set(self, key: str, ctx: MarketContext) -> None:
-        """Add item to cache."""
-        if key in self._cache:
-            del self._cache[key]
-        
-        self._cache[key] = (ctx, datetime.utcnow())
-        
-        # Evict oldest if over capacity
-        while len(self._cache) > self.max_size:
-            self._cache.popitem(last=False)
-    
-    def invalidate(self, key: str) -> None:
-        """Remove item from cache."""
-        self._cache.pop(key, None)
-    
-    def clear(self) -> None:
-        """Clear entire cache."""
-        self._cache.clear()
-    
-    def size(self) -> int:
-        """Get cache size."""
-        return len(self._cache)
+# Cache key prefix for market context
+CACHE_KEY_PREFIX = "market_context:"
 
 
 class MarketContextService:
@@ -109,44 +66,60 @@ class MarketContextService:
     def __init__(
         self,
         database: "Database",
-        cache_max_size: int = 1000,
         cache_ttl_seconds: int = 300,
         tier1_market_count: int = 100,
     ):
         """
         Initialize MarketContextService.
-        
+
+        Uses the global cache infrastructure (Redis if configured, else in-memory).
+        This enables shared caching across service instances when using Redis.
+
         Args:
             database: Database instance
-            cache_max_size: Maximum cache entries
             cache_ttl_seconds: Cache TTL in seconds (default 5 min)
             tier1_market_count: Number of top markets for tier 1
         """
         self.database = database
         self.tier1_market_count = tier1_market_count
-        
+        self.cache_ttl_seconds = cache_ttl_seconds
+
         # Components
         self.calculator = ContextCalculator(database)
         self.storage = ContextStorage(database)
-        self.cache = LRUCache(max_size=cache_max_size, ttl_seconds=cache_ttl_seconds)
-        
+
+        # Use global cache infrastructure (Redis if configured, else in-memory)
+        self._cache: Cache = get_cache()
+
         # State
         self._initialized = False
         self._last_tier1_calculation: Optional[datetime] = None
         self._last_tier2_calculation: Optional[datetime] = None
-        
+
         self.logger = logger
     
+    def _make_cache_key(self, market_id: str, outcome_id: Optional[str] = None) -> str:
+        """Generate cache key for market context.
+
+        Args:
+            market_id: Market ID
+            outcome_id: Optional outcome ID
+
+        Returns:
+            Cache key with proper namespace prefix
+        """
+        return f"{CACHE_KEY_PREFIX}{market_id}:{outcome_id or 'market'}"
+
     async def initialize(self) -> None:
         """Initialize the service."""
         if self._initialized:
             return
-        
+
         self._initialized = True
         self.logger.info(
             "market_context_service_initialized",
-            cache_max_size=self.cache.max_size,
-            cache_ttl_seconds=self.cache.ttl_seconds,
+            cache_type="redis" if is_redis_cache() else "memory",
+            cache_ttl_seconds=self.cache_ttl_seconds,
         )
     
     def is_initialized(self) -> bool:
@@ -165,34 +138,34 @@ class MarketContextService:
     ) -> Optional[MarketContext]:
         """
         Get current context for a market.
-        
+
         Lookup order:
-        1. In-memory cache
+        1. Cache (Redis if configured, else in-memory)
         2. Database (latest)
-        
+
         Args:
             market_id: Market ID
             outcome_id: Optional outcome ID
             use_cache: Whether to use cache (default True)
-            
+
         Returns:
             MarketContext or None
         """
-        cache_key = f"{market_id}:{outcome_id or 'market'}"
-        
+        cache_key = self._make_cache_key(market_id, outcome_id)
+
         # Check cache first
         if use_cache:
-            cached = self.cache.get(cache_key)
-            if cached:
+            cached = self._cache.get(cache_key)
+            if cached is not None:
                 return cached
-        
+
         # Fetch from database
         ctx = await self.storage.get_latest(market_id, outcome_id)
-        
+
         if ctx:
-            # Update cache
-            self.cache.set(cache_key, ctx)
-        
+            # Update cache with TTL
+            self._cache.set(cache_key, ctx, ttl=self.cache_ttl_seconds)
+
         return ctx
     
     async def get_context_as_of(
@@ -223,38 +196,66 @@ class MarketContextService:
     ) -> Dict[str, MarketContext]:
         """
         Get context for multiple markets efficiently.
-        
+
+        Uses batch cache operations when Redis is available for better performance.
+
         Args:
             market_ids: List of market IDs
             use_cache: Whether to use cache
-            
+
         Returns:
             Dict of market_id -> MarketContext
         """
-        result = {}
-        missing_ids = []
-        
+        result: Dict[str, MarketContext] = {}
+        missing_ids: List[str] = []
+
         # Check cache first
         if use_cache:
-            for market_id in market_ids:
-                cache_key = f"{market_id}:market"
-                cached = self.cache.get(cache_key)
-                if cached:
-                    result[market_id] = cached
-                else:
-                    missing_ids.append(market_id)
+            cache_keys = [self._make_cache_key(mid) for mid in market_ids]
+
+            # Use batch operations if Redis
+            if isinstance(self._cache, RedisCache):
+                # Batch get from Redis
+                cached_items = self._cache.get_many(cache_keys)
+                for market_id, cache_key in zip(market_ids, cache_keys):
+                    if cache_key in cached_items:
+                        result[market_id] = cached_items[cache_key]
+                    else:
+                        missing_ids.append(market_id)
+            else:
+                # Individual gets for in-memory cache
+                for market_id, cache_key in zip(market_ids, cache_keys):
+                    cached = self._cache.get(cache_key)
+                    if cached is not None:
+                        result[market_id] = cached
+                    else:
+                        missing_ids.append(market_id)
         else:
-            missing_ids = market_ids
-        
+            missing_ids = list(market_ids)
+
         # Fetch missing from database
         if missing_ids:
             db_contexts = await self.storage.get_batch_latest(missing_ids)
-            
-            for market_id, ctx in db_contexts.items():
-                result[market_id] = ctx
-                # Update cache
-                self.cache.set(f"{market_id}:market", ctx)
-        
+
+            # Update cache with fetched contexts
+            if isinstance(self._cache, RedisCache) and db_contexts:
+                # Batch set for Redis
+                cache_items = {
+                    self._make_cache_key(mid): ctx
+                    for mid, ctx in db_contexts.items()
+                }
+                self._cache.set_many(cache_items, ttl=self.cache_ttl_seconds)
+            else:
+                # Individual sets for in-memory cache
+                for market_id, ctx in db_contexts.items():
+                    self._cache.set(
+                        self._make_cache_key(market_id),
+                        ctx,
+                        ttl=self.cache_ttl_seconds,
+                    )
+
+            result.update(db_contexts)
+
         return result
     
     # =========================================
@@ -269,59 +270,66 @@ class MarketContextService:
     ) -> MarketContext:
         """
         Calculate and store context for a single market.
-        
+
         Args:
             market: Market object
             outcome_id: Optional outcome ID
             tier: Calculation tier
-            
+
         Returns:
             Calculated MarketContext
         """
         ctx = await self.calculator.calculate(market, outcome_id, tier=tier)
-        
+
         # Store in database
         await self.storage.save_batch([ctx])
-        
-        # Update cache
-        cache_key = f"{market.id}:{outcome_id or 'market'}"
-        self.cache.set(cache_key, ctx)
-        
+
+        # Update cache with TTL
+        cache_key = self._make_cache_key(market.id, outcome_id)
+        self._cache.set(cache_key, ctx, ttl=self.cache_ttl_seconds)
+
         return ctx
     
     async def calculate_tier1_markets(self) -> int:
         """
         Calculate context for top markets (Tier 1 - every 15 min).
-        
+
         Returns:
             Number of markets processed
         """
         markets = await self._get_tier1_markets()
-        
+
         if not markets:
             self.logger.warning("no_tier1_markets_found")
             return 0
-        
+
         contexts = await self.calculator.calculate_batch(
             markets, tier=ContextCalculationTier.HIGH_FREQ
         )
-        
+
         # Store all
         count = await self.storage.save_batch(contexts)
-        
-        # Update cache
-        for ctx in contexts:
-            cache_key = f"{ctx.market_id}:market"
-            self.cache.set(cache_key, ctx)
-        
+
+        # Update cache (batch if Redis, individual if memory)
+        if isinstance(self._cache, RedisCache) and contexts:
+            cache_items = {
+                self._make_cache_key(ctx.market_id): ctx
+                for ctx in contexts
+            }
+            self._cache.set_many(cache_items, ttl=self.cache_ttl_seconds)
+        else:
+            for ctx in contexts:
+                cache_key = self._make_cache_key(ctx.market_id)
+                self._cache.set(cache_key, ctx, ttl=self.cache_ttl_seconds)
+
         self._last_tier1_calculation = datetime.utcnow()
-        
+
         self.logger.info(
             "tier1_context_calculated",
             markets_processed=len(contexts),
             records_saved=count,
         )
-        
+
         return len(contexts)
     
     # Configuration for Tier2 processing
@@ -399,10 +407,17 @@ class MarketContextService:
                 total_processed += len(contexts)
                 total_saved += count
 
-                # Update cache
-                for ctx in contexts:
-                    cache_key = f"{ctx.market_id}:market"
-                    self.cache.set(cache_key, ctx)
+                # Update cache (batch if Redis, individual if memory)
+                if isinstance(self._cache, RedisCache):
+                    cache_items = {
+                        self._make_cache_key(ctx.market_id): ctx
+                        for ctx in contexts
+                    }
+                    self._cache.set_many(cache_items, ttl=self.cache_ttl_seconds)
+                else:
+                    for ctx in contexts:
+                        cache_key = self._make_cache_key(ctx.market_id)
+                        self._cache.set(cache_key, ctx, ttl=self.cache_ttl_seconds)
 
                 self.logger.info(
                     "tier2_chunk_saved",
@@ -466,24 +481,39 @@ class MarketContextService:
     # =========================================
     # Cache Management
     # =========================================
-    
+
     def invalidate_cache(self, market_id: str, outcome_id: Optional[str] = None) -> None:
         """Invalidate cache for a market."""
-        cache_key = f"{market_id}:{outcome_id or 'market'}"
-        self.cache.invalidate(cache_key)
-    
+        cache_key = self._make_cache_key(market_id, outcome_id)
+        self._cache.delete(cache_key)
+
     def clear_cache(self) -> None:
-        """Clear entire cache."""
-        self.cache.clear()
+        """Clear entire cache.
+
+        Note: For Redis, this clears ALL keys with the market_context: prefix.
+        For in-memory, this clears the entire cache.
+        """
+        self._cache.clear()
         self.logger.info("context_cache_cleared")
-    
+
     def get_cache_stats(self) -> Dict:
         """Get cache statistics."""
-        return {
-            "size": self.cache.size(),
-            "max_size": self.cache.max_size,
-            "ttl_seconds": self.cache.ttl_seconds,
-        }
+        if isinstance(self._cache, RedisCache):
+            stats = self._cache.get_stats()
+            return {
+                "type": "redis",
+                "healthy": stats.get("healthy", False),
+                "used_memory": stats.get("used_memory", "unknown"),
+                "keyspace_hits": stats.get("keyspace_hits", 0),
+                "keyspace_misses": stats.get("keyspace_misses", 0),
+                "ttl_seconds": self.cache_ttl_seconds,
+            }
+        else:
+            # In-memory cache
+            return {
+                "type": "memory",
+                "ttl_seconds": self.cache_ttl_seconds,
+            }
     
     # =========================================
     # Maintenance
@@ -499,6 +529,7 @@ class MarketContextService:
         """Get service status."""
         return {
             "initialized": self._initialized,
+            "cache_type": "redis" if isinstance(self._cache, RedisCache) else "memory",
             "last_tier1_calculation": self._last_tier1_calculation.isoformat() if self._last_tier1_calculation else None,
             "last_tier2_calculation": self._last_tier2_calculation.isoformat() if self._last_tier2_calculation else None,
             "cache_stats": self.get_cache_stats(),
@@ -637,12 +668,15 @@ def create_market_context_service(
 ) -> MarketContextService:
     """
     Factory function to create MarketContextService.
-    
+
+    The service automatically uses Redis caching if CACHE_TYPE=redis is configured,
+    otherwise falls back to in-memory caching.
+
     Args:
         database: Database instance
         cache_ttl_seconds: Cache TTL
         tier1_market_count: Number of top markets
-        
+
     Returns:
         Configured MarketContextService
     """
