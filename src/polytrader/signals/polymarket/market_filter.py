@@ -394,6 +394,7 @@ class MarketFilter:
             volume_total=db_market.volume_total,
             volume_24h=db_market.volume_24h,
             liquidity=db_market.liquidity,
+            condition_id=db_market.condition_id,
         )
 
     def find_arbitrage_opportunities(

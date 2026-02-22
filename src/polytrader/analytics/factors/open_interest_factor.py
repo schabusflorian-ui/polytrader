@@ -340,23 +340,37 @@ class OpenInterestFactor:
         current_price: Optional[float] = None,
     ) -> Optional[OpenInterestFactors]:
         """Get calculated OI factors for a market.
-        
+
         Args:
-            condition_id: Market condition ID.
+            condition_id: Market condition ID (must be 0x-prefixed Ethereum hex).
             volume_24h: Optional 24h volume for OI/volume ratio.
             current_price: Optional current price for crowding calc.
-            
+
         Returns:
             OpenInterestFactors or None if data unavailable.
         """
+        # Validate condition_id format (must be 0x-prefixed hex, typically 66 chars)
+        # This catches cases where market.id (UUID/numeric) was incorrectly passed
+        if not condition_id or not condition_id.startswith('0x'):
+            logger.debug(
+                "invalid_condition_id_format",
+                condition_id=str(condition_id)[:20] if condition_id else "None",
+                reason="must be 0x-prefixed hex",
+            )
+            return None
+
         logger.debug("calculating_oi_factors", condition_id=condition_id[:10] + "...")
-        
+
         # Fetch current OI
         market_oi = await self._get_market_oi(condition_id)
         global_oi = await self._get_global_oi()
-        
+
         if not market_oi:
-            logger.warning("no_market_oi", condition_id=condition_id[:10])
+            logger.warning(
+                "no_market_oi",
+                condition_id=condition_id[:16] if condition_id else "None",
+                condition_id_length=len(condition_id) if condition_id else 0,
+            )
             return None
         
         now = datetime.utcnow()

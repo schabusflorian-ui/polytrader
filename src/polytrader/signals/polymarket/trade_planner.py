@@ -1160,7 +1160,15 @@ class TradePlanner:
                     if not self.oi_factor_service:
                         return None
                     try:
-                        condition_id = getattr(market, 'condition_id', None) or market.id
+                        # Only use condition_id if it's a valid Ethereum hex address
+                        # Never fall back to market.id - wrong format for OI subgraph
+                        # OI subgraph expects 0x-prefixed condition_id, not UUID/numeric market ID
+                        condition_id = getattr(market, 'condition_id', None)
+                        if not condition_id or not condition_id.startswith('0x'):
+                            # Skip OI enrichment - market lacks valid condition_id
+                            # This is expected for some markets where Gamma doesn't provide it
+                            return None
+
                         volume_24h = getattr(market, 'volume_24h', None)
                         current_price = float(market.outcomes[0].price or 0.5) if market.outcomes else None
 
