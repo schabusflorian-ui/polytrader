@@ -46,9 +46,26 @@ ERROR: update or delete on table "outcomes" violates foreign key constraint
 
 ---
 
+## ✅ ROOT CAUSE IDENTIFIED AND FIXED
+
+**Deployment:** Commit `978e37b` pushed at 2026-02-22 12:20 UTC
+
+**Root Cause:** SignalRepository type mismatch in ICComputationService.__init__
+- Line 44 attempted: `SignalRepository(database)` ❌
+- But SignalRepository expects: `SignalRepository(session)` ✅
+- This caused TypeError during initialization
+- Exception was caught and IC service set to None
+
+**The Fix:**
+- Removed incorrect SignalRepository initialization from __init__
+- SignalRepository already correctly created at line 258 inside session context
+- IC service should now initialize successfully
+
+---
+
 ## 🔍 IC Service Validation - NEXT STEPS
 
-The FK fix is confirmed working, but IC service status needs validation:
+The FK fix is confirmed working AND IC initialization bug is fixed. Now validate in production:
 
 ### Option 1: Run Health Check Script (Recommended)
 
@@ -163,6 +180,7 @@ ic_metrics_stored
    - Fixed data structure constructors (Bug 2)
    - Fixed attribute names p_value → ic_pvalue (Bug 3)
    - Fixed database column names (Bug 4)
+   - **NEW (978e37b):** Fixed SignalRepository type mismatch in __init__
 
 2. **`src/polytrader/orchestration/initialization.py`**
    - Added CRITICAL logging for IC failures (Bug 5)
@@ -216,7 +234,16 @@ ic_metrics_stored
 ## ✅ Summary
 
 **Foreign Key Fix:** **PRODUCTION VALIDATED** ✅
-**IC Service:** **PENDING VALIDATION** ⏳
-**Next Action:** **Run health check script** 🎯
+**IC Initialization Fix:** **DEPLOYED (978e37b)** ✅
+**IC Service Status:** **AWAITING VALIDATION** ⏳
+**Next Action:** **Wait for Railway deployment + run health check** 🎯
 
-The critical FK errors are resolved and the system is stable. Now we need to validate IC service initialization and trigger a test run to confirm full end-to-end functionality.
+Both critical fixes are deployed:
+1. FK errors resolved (b013b82) - VALIDATED working
+2. IC initialization bug fixed (978e37b) - DEPLOYED, needs validation
+
+Next steps:
+1. Wait 2-3 minutes for Railway to deploy commit 978e37b
+2. Check Railway logs for "ic_computation_service_initialized"
+3. Run health check: `railway shell` + `python scripts/validate_ic_health.py`
+4. If IC service initialized → Trigger test run to confirm end-to-end functionality
