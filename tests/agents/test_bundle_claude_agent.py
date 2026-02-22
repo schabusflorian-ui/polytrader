@@ -13,7 +13,7 @@ import pytest
 
 from polytrader.agents.autonomous_agent import (
     AgentLifecycleStage,
-    AgentMetrics,
+    AgentPerformanceMetrics,
     AutonomousAgent,
 )
 from polytrader.agents.claude_agents.bundle_agent import BundleClaudeAgent
@@ -41,7 +41,7 @@ def mock_autonomous_agent():
     agent = Mock(spec=AutonomousAgent)
     agent.name = "test_agent"
     agent.lifecycle_stage = AgentLifecycleStage.TRAINING
-    agent.metrics = Mock(spec=AgentMetrics)
+    agent.metrics = Mock(spec=AgentPerformanceMetrics)
     agent.metrics.total_trades = 25
     agent.metrics.sharpe_ratio_7d = Decimal("0.8")
     agent.metrics.current_drawdown_pct = Decimal("0.05")

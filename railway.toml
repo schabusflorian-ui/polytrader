@@ -471,14 +471,19 @@ cpu = 0.5      # 0.5 vCPU
 # ============================================================================
 # DATA COLLECTION SERVICE - Market Data Ingestion
 # ============================================================================
-# Collects market data from Polymarket APIs.
+# Collects market data from Polymarket APIs (OHLCV, orderbook, discovery).
+# Uses deployment/railway/start-data-collection.sh which runs bootstrap,
+# migrations, then start_unified_collection.py with tiered orderbook config.
+# NOTE: scripts/core/start/start_data_collection.py does not exist; the
+# canonical entry is start_unified_collection.py via start-data-collection.sh.
 
 [[services]]
 name = "data-collection"
 source = "."
 watchPatterns = [
   "src/polytrader/data/**",
-  "scripts/core/start/start_data_collection.py",
+  "scripts/core/start/start_unified_collection.py",
+  "deployment/railway/start-data-collection.sh",
   "Dockerfile",
   "requirements.txt",
   "pyproject.toml"
@@ -492,7 +497,7 @@ dockerfilePath = "Dockerfile"
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
-startCommand = "python scripts/core/start/start_data_collection.py"
+startCommand = "bash deployment/railway/start-data-collection.sh"
 healthcheckPath = ""
 
 [services.resources]

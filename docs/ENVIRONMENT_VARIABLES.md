@@ -18,6 +18,14 @@ Complete reference for all environment variables used by Polytrader.
 - **Valid Values**: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`
 - **Example**: `LOG_LEVEL=INFO`
 
+### `RAILWAY_LOG_LEVEL` (Railway only)
+- **Description**: Override effective log level when running on Railway. When Railway env vars are present, the app defaults to `WARNING` to avoid the 500 logs/sec limit; set this to see INFO/DEBUG.
+- **Default**: (none — effective level becomes WARNING on Railway)
+- **Required**: No
+- **Valid Values**: `DEBUG`, `INFO`, `WARNING`
+- **Example**: `RAILWAY_LOG_LEVEL=INFO`
+- **Note**: Use INFO or DEBUG only for short-lived debugging; high-throughput services may hit rate limits.
+
 ### `DATABASE_URL`
 - **Description**: Database connection URL
 - **Default**: `sqlite:///./polytrader.db`

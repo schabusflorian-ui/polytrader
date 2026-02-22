@@ -155,13 +155,20 @@ effective_io_concurrency = 200
 
 ## Connection Pooling
 
-Polytrader uses SQLAlchemy connection pooling optimized for high-frequency writes:
+Polytrader uses SQLAlchemy connection pooling optimized for high-frequency writes. Pool size and recycle are configurable via environment variables (see `src/polytrader/data/storage/database.py`):
+
+| Env var | Default | Description |
+|---------|---------|-------------|
+| `DB_SYNC_POOL_SIZE` | 3 | Base sync connections |
+| `DB_SYNC_MAX_OVERFLOW` | 2 | Extra sync on demand |
+| `DB_ASYNC_POOL_SIZE` | 3 | Base async connections |
+| `DB_ASYNC_MAX_OVERFLOW` | 2 | Extra async on demand |
+| `DB_POOL_RECYCLE_SECONDS` | 1800 | Recycle connections before server idle timeout; reduces "Connection reset by peer" |
+
+**Railway:** Use the internal URL `postgres.railway.internal:5432` and set `DB_SYNC_POOL_SIZE` / `DB_ASYNC_POOL_SIZE` (and optionally `DB_POOL_RECYCLE_SECONDS`, e.g. 1800) so total connections stay under the DB limit; `pool_pre_ping` and `pool_recycle` reduce "Connection reset by peer".
 
 ```python
-pool_size=20          # Base connections
-max_overflow=40       # Additional on demand
 pool_timeout=30       # Wait time for connection
-pool_recycle=3600     # Recycle after 1 hour
 pool_pre_ping=True    # Verify before use
 ```
 

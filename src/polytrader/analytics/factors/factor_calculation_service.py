@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -244,6 +244,12 @@ class FactorCalculationService:
             async with self.database.async_session() as session:
                 market_pairs = await self._get_top_markets(session, self.tier1_count)
 
+            if not market_pairs:
+                logger.warning(
+                    "factor_calculation_no_markets",
+                    tier="tier1",
+                    message="No open markets with outcomes in DB; ensure data-collection or market discovery has run",
+                )
             logger.info(
                 "tier1_calculation_started",
                 market_count=len(market_pairs),
@@ -330,6 +336,12 @@ class FactorCalculationService:
             async with self.database.async_session() as session:
                 market_pairs = await self._get_all_active_markets(session, min_liquidity=100.0)
 
+            if not market_pairs:
+                logger.warning(
+                    "factor_calculation_no_markets",
+                    tier="tier2",
+                    message="No open markets with outcomes in DB; ensure data-collection or market discovery has run",
+                )
             logger.info(
                 "tier2_calculation_started",
                 market_count=len(market_pairs),
@@ -507,13 +519,16 @@ class FactorCalculationService:
                 fresh = row.fresh
                 fresh_pct = fresh / total if total > 0 else 0.0
 
-                # Calculate age of oldest and newest factors
+                # Calculate age of oldest and newest factors (use UTC-aware now for DB timestamp comparison)
+                _now = datetime.now(timezone.utc)
                 oldest_age_hours = None
                 newest_age_hours = None
                 if row.oldest_score:
-                    oldest_age_hours = (datetime.utcnow() - row.oldest_score).total_seconds() / 3600
+                    _oldest = row.oldest_score.replace(tzinfo=timezone.utc) if getattr(row.oldest_score, "tzinfo", None) is None else row.oldest_score
+                    oldest_age_hours = (_now - _oldest).total_seconds() / 3600
                 if row.newest_score:
-                    newest_age_hours = (datetime.utcnow() - row.newest_score).total_seconds() / 3600
+                    _newest = row.newest_score.replace(tzinfo=timezone.utc) if getattr(row.newest_score, "tzinfo", None) is None else row.newest_score
+                    newest_age_hours = (_now - _newest).total_seconds() / 3600
 
                 # Alert if coverage drops below 80%
                 if fresh_pct < 0.8:

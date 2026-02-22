@@ -487,7 +487,17 @@ python -c "from polytrader.core.config import get_settings; print(get_settings()
 - Verify `.env` file exists and has correct values
 - Check file permissions
 
-#### 2. Database Connection Errors
+#### 2. Railway: Safety or INFO logs not visible
+
+**Symptoms:** Log analysis shows no "safety_controls_initialized", "order_submitted", or other INFO-level events.
+
+**Cause:** On Railway the app defaults to **WARNING** level to stay under the 500 logs/sec limit, so INFO/DEBUG are dropped.
+
+**Solutions:**
+- To confirm safety is loaded: look for the **WARNING** event `safety_controls_ready` (emitted once at init).
+- For full audit trail: set `RAILWAY_LOG_LEVEL=INFO` in the service's Railway variables. Use only for short-lived debugging; high-throughput services may hit rate limits. See `docs/ENVIRONMENT_VARIABLES.md` (§ RAILWAY_LOG_LEVEL).
+
+#### 3. Database Connection Errors
 
 **Symptoms:**
 - "Connection refused" errors
@@ -509,7 +519,7 @@ curl http://localhost:8000/health/database
 - Check firewall rules
 - Increase connection pool size if utilization > 90%
 
-#### 3. API Circuit Breakers Open
+#### 4. API Circuit Breakers Open
 
 **Symptoms:**
 - "Circuit breaker is open" errors
@@ -531,7 +541,7 @@ grep "api_error" logs/polytrader.log
 - Verify API credentials are correct
 - Check network connectivity
 
-#### 4. High Memory Usage
+#### 5. High Memory Usage
 
 **Symptoms:**
 - OOM errors
@@ -553,7 +563,7 @@ curl http://localhost:8000/api/metrics | grep cache_size
 - Restart application to clear caches
 - Check for memory leaks in logs
 
-#### 5. Slow Signal Generation
+#### 6. Slow Signal Generation
 
 **Symptoms:**
 - Trade planning takes > 10 seconds
@@ -766,6 +776,16 @@ See `docs/ENVIRONMENT_VARIABLES.md` for complete environment variable reference.
 ### Architecture Reference
 
 See `docs/ARCHITECTURE.md` for system architecture details.
+
+### Insider detection service (3rd party dependencies)
+
+The **insider-detection** service (NewTraderDetector, FreshWalletSignalConverter, InsiderSignalStrategy cache) depends on external services as follows:
+
+- **Trade source (required for detection):** At least one of **Subgraph** (Goldsky or The Graph) for polling, or **Alchemy** (or other Polygon WebSocket via `POLYGON_WSS_URL`) for realtime. Without both, the service cannot fetch on-chain order-fill data. Subgraph is the canonical fallback when Alchemy is unavailable or rate-limited.
+- **Polymarket Data API (optional for detection):** Used for profiling new traders (positions, PnL, “worth tracking”). If Data API is disabled or unavailable, detection and `fresh_wallet_alerts` still run; profiling and adding traders to whale tracking do not.
+- **Alchemy (optional):** Enables realtime mode (~&lt;500ms latency). If `ALCHEMY_API_KEY` / `POLYGON_WSS_URL` are not set or Alchemy returns 429, the pipeline falls back to polling (subgraph); detection still runs with ~5 min latency.
+
+**Operational note:** Disabling Data API or Alchemy only reduces functionality (no profiling or no realtime). Detection can still run on subgraph-only polling. See [docs/audit/F1_INSIDER_DETECTION_3RD_PARTY_AUDIT.md](audit/F1_INSIDER_DETECTION_3RD_PARTY_AUDIT.md) for full audit and alternatives.
 
 ---
 

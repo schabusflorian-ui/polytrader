@@ -11,6 +11,7 @@ This module contains scheduled tasks for market operations:
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime, timezone
 from typing import Any, Optional, TYPE_CHECKING
 
@@ -67,26 +68,42 @@ class MarketTasks:
     async def discover_markets(self) -> None:
         """Discover new markets."""
         logger.debug("market_discovery_started")
+        start = time.perf_counter()
         try:
-            # Run in thread since it's sync
+            # Run in thread since it's sync; cap per run and smaller batch (root cause fix for timeout + connection resets)
+            max_markets = getattr(self.settings, "market_discovery_max_markets_per_run", 400) or None
+            batch_size = getattr(self.settings, "market_discovery_batch_size", 50) or 100
             count = await asyncio.to_thread(
                 self.market_discovery.discover_markets,
                 status="open",
-                limit=100,
+                limit=batch_size,
                 incremental=True,
+                max_markets=max_markets if max_markets and max_markets > 0 else None,
             )
 
             # Subscribe to orderbook updates for discovered markets
             if self.orderbook_streaming and count > 0:
                 await self._subscribe_to_active_markets()
 
+            duration_seconds = time.perf_counter() - start
             await self.event_bus.publish(
                 EventType.MARKET_DISCOVERED,
                 {"count": count, "timestamp": datetime.now(timezone.utc).isoformat()},
                 source="market_tasks",
             )
 
-            logger.debug("market_discovery_completed", count=count)
+            logger.debug(
+                "market_discovery_completed",
+                count=count,
+                duration_seconds=round(duration_seconds, 2),
+            )
+            if duration_seconds > 250:
+                logger.warning(
+                    "market_discovery_slow",
+                    duration_seconds=round(duration_seconds, 2),
+                    count=count,
+                    message="Discovery took >250s; consider increasing timeout or batching",
+                )
 
         except Exception as e:
             logger.error("market_discovery_failed", error=str(e), exc_info=True)

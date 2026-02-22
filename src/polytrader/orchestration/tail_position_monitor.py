@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, TYPE_CHECKING
 
@@ -63,7 +63,7 @@ class TailPositionExitTrigger:
     current_price: float
     unrealized_pnl: float
     
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     
     def to_dict(self) -> Dict:
         return {
@@ -231,7 +231,7 @@ class TailPositionMonitorService:
             
             if not tail_positions:
                 return TailPortfolioStatus(
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     total_tail_positions=0,
                     positions_to_exit=0,
                     positions_healthy=0,
@@ -256,7 +256,7 @@ class TailPositionMonitorService:
             
             # Build status
             status = TailPortfolioStatus(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 total_tail_positions=len(tail_positions),
                 positions_to_exit=len(exit_triggers),
                 positions_healthy=len(tail_positions) - len(exit_triggers),
@@ -269,7 +269,7 @@ class TailPositionMonitorService:
             )
             
             # Store for reference
-            self.last_check = datetime.utcnow()
+            self.last_check = datetime.now(timezone.utc)
             self.last_status = status
             
             # Log results
@@ -298,56 +298,45 @@ class TailPositionMonitorService:
             )
             raise
     
-    async def _get_tail_positions(self) -> List[Position]:
+    def _get_tail_positions_sync(self) -> List[Position]:
         """
-        Get all tail positions from the database.
-        
-        Returns:
-            List of Position objects for tail positions
+        Sync implementation: load tail positions from DB (run in thread to avoid blocking event loop).
         """
-        positions = []
-        
+        positions: List[Position] = []
         try:
             from polytrader.data.storage.repositories import PositionRepository
-            
+
             with self.database.session() as session:
                 position_repo = PositionRepository(session)
-                
-                # Get all open positions
-                db_positions = position_repo.list_open()
-                
+                db_positions = position_repo.get_all_active_positions()
+
                 for db_pos in db_positions:
-                    # Check if this is a tail position (by strategy name in metadata)
                     is_tail = False
-                    
-                    if hasattr(db_pos, 'metadata') and db_pos.metadata:
-                        strategy = db_pos.metadata.get('strategy', '')
+                    if hasattr(db_pos, "metadata") and db_pos.metadata:
+                        strategy = db_pos.metadata.get("strategy", "")
                         is_tail = any(
-                            tail_name in strategy.lower() 
-                            for tail_name in ['tail', 'universa', 'optionality']
+                            tail_name in strategy.lower()
+                            for tail_name in ["tail", "universa", "optionality"]
                         )
-                    
-                    # Also check by price (low-price positions are likely tail positions)
                     if not is_tail and db_pos.current_price:
                         if float(db_pos.current_price) <= 0.15:
                             is_tail = True
-                    
                     if not is_tail:
                         continue
-                    
-                    # Calculate time to resolution
-                    time_to_resolution = 30.0  # Default
-                    if hasattr(db_pos, 'market') and db_pos.market and db_pos.market.end_date:
+
+                    time_to_resolution = 30.0
+                    if hasattr(db_pos, "market") and db_pos.market and db_pos.market.end_date:
                         end_date = db_pos.market.end_date
                         if isinstance(end_date, str):
                             from dateutil.parser import parse
                             end_date = parse(end_date)
+                        if end_date and getattr(end_date, "tzinfo", None) is None:
+                            end_date = end_date.replace(tzinfo=timezone.utc)
                         time_to_resolution = max(
                             1.0,
-                            (end_date - datetime.utcnow()).total_seconds() / 86400
+                            (end_date - datetime.now(timezone.utc)).total_seconds() / 86400,
                         )
-                    
-                    # Convert to Position for ThetaDecayManager
+
                     position = Position(
                         market_id=db_pos.market_id,
                         outcome_id=db_pos.outcome_id,
@@ -355,21 +344,24 @@ class TailPositionMonitorService:
                         size=float(db_pos.quantity * db_pos.entry_price) if db_pos.quantity and db_pos.entry_price else 0.0,
                         entry_price=float(db_pos.entry_price) if db_pos.entry_price else 0.5,
                         current_price=float(db_pos.current_price) if db_pos.current_price else 0.5,
-                        entry_date=db_pos.created_at or datetime.utcnow(),
+                        entry_date=db_pos.created_at or datetime.now(timezone.utc()),
                         time_to_resolution_days=time_to_resolution,
-                        category=db_pos.metadata.get('category', '') if db_pos.metadata else '',
+                        category=db_pos.metadata.get("category", "") if db_pos.metadata else "",
                     )
-                    
                     positions.append(position)
-                    
         except Exception as e:
             logger.warning(
                 "get_tail_positions_failed",
                 error=str(e),
                 using_empty_list=True,
             )
-        
         return positions
+
+    async def _get_tail_positions(self) -> List[Position]:
+        """
+        Get all tail positions from the database (runs DB work in thread pool to avoid blocking).
+        """
+        return await asyncio.to_thread(self._get_tail_positions_sync)
     
     async def _generate_exit_triggers(
         self,
@@ -530,8 +522,10 @@ class TailPositionMonitorService:
         """Check if it's time to check positions again."""
         if self.last_check is None:
             return True
-        
-        elapsed = (datetime.utcnow() - self.last_check).total_seconds() / 60
+        last = self.last_check
+        if getattr(last, "tzinfo", None) is None:
+            last = last.replace(tzinfo=timezone.utc)
+        elapsed = (datetime.now(timezone.utc) - last).total_seconds() / 60
         return elapsed >= check_interval_minutes
 
 

@@ -10,8 +10,8 @@ import asyncio
 import inspect
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
-from typing import Optional
+from datetime import datetime, timezone
+from typing import Any, Optional
 
 from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.latency_tracker import get_latency_tracker
@@ -101,7 +101,8 @@ class SignalEngine:
         Returns:
             List of strategy results.
         """
-        # Track latency for full signal generation (including async work)
+        # Intentional: this block covers full signal generation (batch load + parallel
+        # execution + persist) for accurate latency; do not narrow the scope.
         with self.latency_tracker.measure("signal_generation"):
             logger.info(
                 "signal_generation_started",
@@ -247,7 +248,9 @@ class SignalEngine:
                 self._persist_results(results)
                 # CRITICAL FIX: Also persist individual signals
                 self._persist_signals(results)
-            
+                # Flush any remaining pending results (< 50) so tail is never dropped (root cause fix)
+                self.flush_results()
+
             return results
 
     async def _generate_signal_async(
@@ -457,10 +460,53 @@ class SignalEngine:
         try:
             from polytrader.analytics.factors.factor_calculator import MarketFactors
 
-            # Use pre-loaded factor if available, otherwise query DB
-            factor_score_model = factor_override
-            if factor_score_model is None:
-                # Fallback: Query DB (slower path)
+            # Use pre-loaded factor if available, otherwise query DB.
+            # CRITICAL: Extract all ORM attributes inside session scope to avoid
+            # "Instance <MarketFactorScoreModel> is not bound to a Session" (factor_enrichment_failed).
+            factor_scores: Optional[MarketFactors] = None
+            factor_score_date: Optional[datetime] = None
+
+            if factor_override is not None:
+                # Caller may pass MarketFactors (DTO) or ORM; use getattr so both work (avoids factor_enrichment_failed).
+                _m = factor_override
+                try:
+                    _pol = getattr(_m, "is_politics", None) or getattr(_m, "category_politics", None) or 0.0
+                    _crypto = getattr(_m, "is_crypto", None) or getattr(_m, "category_crypto", None) or 0.0
+                    _sports = getattr(_m, "is_sports", None) or getattr(_m, "category_sports", None) or 0.0
+                    factor_scores = MarketFactors(
+                        market_id=market.id,
+                        liquidity_factor=getattr(_m, "liquidity_factor", None),
+                        volume_factor=getattr(_m, "volume_factor", None),
+                        momentum_factor=getattr(_m, "momentum_factor", None),
+                        volatility_factor=getattr(_m, "volatility_factor", None),
+                        time_to_close_factor=getattr(_m, "time_to_close_factor", None),
+                        liquidity_percentile=getattr(_m, "liquidity_percentile", None),
+                        volume_percentile=getattr(_m, "volume_percentile", None),
+                        momentum_percentile=getattr(_m, "momentum_percentile", None),
+                        volatility_percentile=getattr(_m, "volatility_percentile", None),
+                        is_politics=float(_pol) if _pol is not None else 0.0,
+                        is_crypto=float(_crypto) if _crypto is not None else 0.0,
+                        is_sports=float(_sports) if _sports is not None else 0.0,
+                        composite_score=getattr(_m, "composite_score", None),
+                        smart_money_factor=getattr(_m, "smart_money_factor", None),
+                        whale_activity_factor=getattr(_m, "whale_activity_factor", None),
+                        market_profitability_factor=getattr(_m, "market_profitability_factor", None),
+                        quality_factor=getattr(_m, "quality_factor", None),
+                        manipulation_risk_factor=getattr(_m, "manipulation_risk_factor", None),
+                        flow_imbalance_factor=getattr(_m, "flow_imbalance_factor", None),
+                        orderbook_pressure_factor=getattr(_m, "orderbook_pressure_factor", None),
+                        sentiment_divergence_factor=getattr(_m, "sentiment_divergence_factor", None),
+                        crowding_risk_factor=getattr(_m, "crowding_risk_factor", None),
+                        smart_money_momentum_factor=getattr(_m, "smart_money_momentum_factor", None),
+                        tier_performance_factor=getattr(_m, "tier_performance_factor", None),
+                    )
+                    factor_score_date = getattr(_m, "score_date", None)
+                except Exception:
+                    # Missing attr or detached ORM: fall back to DB query.
+                    factor_scores = None
+                    factor_score_date = None
+            if factor_scores is None:
+                # Fallback: Query DB and extract inside session (no override, or override was detached).
                 from polytrader.data.storage.repositories import FactorRepository
                 with self.database.session() as session:
                     factor_repo = FactorRepository(session)
@@ -468,49 +514,46 @@ class SignalEngine:
                         market_id=market.id,
                         max_age_hours=2.0,
                     )
+                    if factor_score_model is not None:
+                        _m = factor_score_model
+                        factor_scores = MarketFactors(
+                            market_id=market.id,
+                            liquidity_factor=_m.liquidity_factor,
+                            volume_factor=_m.volume_factor,
+                            momentum_factor=_m.momentum_factor,
+                            volatility_factor=_m.volatility_factor,
+                            time_to_close_factor=_m.time_to_close_factor,
+                            liquidity_percentile=_m.liquidity_percentile,
+                            volume_percentile=_m.volume_percentile,
+                            momentum_percentile=_m.momentum_percentile,
+                            volatility_percentile=_m.volatility_percentile,
+                            is_politics=_m.category_politics or 0.0,
+                            is_crypto=_m.category_crypto or 0.0,
+                            is_sports=_m.category_sports or 0.0,
+                            composite_score=_m.composite_score,
+                            smart_money_factor=_m.smart_money_factor,
+                            whale_activity_factor=_m.whale_activity_factor,
+                            market_profitability_factor=_m.market_profitability_factor,
+                            quality_factor=_m.quality_factor,
+                            manipulation_risk_factor=_m.manipulation_risk_factor,
+                            flow_imbalance_factor=_m.flow_imbalance_factor,
+                            orderbook_pressure_factor=_m.orderbook_pressure_factor,
+                            sentiment_divergence_factor=_m.sentiment_divergence_factor,
+                            crowding_risk_factor=_m.crowding_risk_factor,
+                            smart_money_momentum_factor=_m.smart_money_momentum_factor,
+                            tier_performance_factor=_m.tier_performance_factor,
+                        )
+                        factor_score_date = getattr(_m, "score_date", None)
 
-            if factor_score_model is not None:
-                    # Convert MarketFactorScoreModel to MarketFactors
-                    factor_scores = MarketFactors(
-                        market_id=market.id,
-                        # Basic factors (Phase 1)
-                        liquidity_factor=factor_score_model.liquidity_factor,
-                        volume_factor=factor_score_model.volume_factor,
-                        momentum_factor=factor_score_model.momentum_factor,
-                        volatility_factor=factor_score_model.volatility_factor,
-                        time_to_close_factor=factor_score_model.time_to_close_factor,
-                        # Percentiles
-                        liquidity_percentile=factor_score_model.liquidity_percentile,
-                        volume_percentile=factor_score_model.volume_percentile,
-                        momentum_percentile=factor_score_model.momentum_percentile,
-                        volatility_percentile=factor_score_model.volatility_percentile,
-                        # Category factors (map from DB column names to MarketFactors field names)
-                        is_politics=factor_score_model.category_politics or 0.0,
-                        is_crypto=factor_score_model.category_crypto or 0.0,
-                        is_sports=factor_score_model.category_sports or 0.0,
-                        # Composite score
-                        composite_score=factor_score_model.composite_score,
-                        # Phase 2 Trading Behavior Factors (NEW - enables WhaleFollowingStrategy)
-                        smart_money_factor=factor_score_model.smart_money_factor,
-                        whale_activity_factor=factor_score_model.whale_activity_factor,
-                        market_profitability_factor=factor_score_model.market_profitability_factor,
-                        # Phase 2 Quality Factors
-                        quality_factor=factor_score_model.quality_factor,
-                        manipulation_risk_factor=factor_score_model.manipulation_risk_factor,
-                        # Phase 2 Flow Factors
-                        flow_imbalance_factor=factor_score_model.flow_imbalance_factor,
-                        orderbook_pressure_factor=factor_score_model.orderbook_pressure_factor,
-                        # Phase 3 Professional Whale Factors
-                        sentiment_divergence_factor=factor_score_model.sentiment_divergence_factor,
-                        crowding_risk_factor=factor_score_model.crowding_risk_factor,
-                        smart_money_momentum_factor=factor_score_model.smart_money_momentum_factor,
-                        tier_performance_factor=factor_score_model.tier_performance_factor,
-                    )
-
+            if factor_scores is not None:
                     from dataclasses import replace
                     enriched_context = replace(context, factor_scores=factor_scores)
 
-                    age_minutes = (datetime.utcnow() - factor_score_model.score_date).total_seconds() / 60
+                    _now = datetime.now(timezone.utc)
+                    _fd = factor_score_date
+                    if _fd and getattr(_fd, "tzinfo", None) is None:
+                        _fd = _fd.replace(tzinfo=timezone.utc)
+                    age_minutes = ((_now - _fd).total_seconds() / 60.0) if _fd else 0.0
 
                     # Use sampled logging to reduce volume (1% sample rate)
                     sampled_debug(
@@ -999,11 +1042,11 @@ class SignalEngine:
         Args:
             results: List of strategy results containing signals.
         """
+        signals_to_persist: list = []
         if not results:
             return
 
         try:
-            signals_to_persist = []
             for result in results:
                 if result.signals:
                     signals_to_persist.extend(result.signals)
@@ -1011,40 +1054,54 @@ class SignalEngine:
             if not signals_to_persist:
                 return
 
-            # Persist signals with deduplication
+            # Bulk upsert in one round-trip (root cause fix for latency)
             with self.database.session() as session:
                 from polytrader.data.storage.repositories.signal_repository import SignalRepository
 
                 signal_repo = SignalRepository(session)
-                created = 0
-                skipped = 0
-
-                for signal in signals_to_persist:
-                    try:
-                        result = signal_repo.create_or_update(signal)
-                        if result is not None:
-                            created += 1
-                        else:
-                            skipped += 1
-                    except Exception as e:
-                        logger.warning(
-                            "signal_persistence_failed",
-                            signal_id=signal.market_id,
-                            error=str(e),
-                        )
-
-                session.commit()
-                logger.info(
-                    "signals_persisted",
-                    total=len(signals_to_persist),
-                    created=created,
-                    skipped=skipped,
-                )
+                try:
+                    created, skipped = signal_repo.bulk_create_or_update(signals_to_persist)
+                    session.commit()
+                    logger.info(
+                        "signals_persisted",
+                        total=len(signals_to_persist),
+                        created=created,
+                        skipped=skipped,
+                    )
+                except Exception as e:
+                    logger.warning(
+                        "signal_bulk_persist_failed_fallback",
+                        error=str(e),
+                        count=len(signals_to_persist),
+                        message="Falling back to per-signal persist",
+                    )
+                    created = 0
+                    skipped = 0
+                    for signal in signals_to_persist:
+                        try:
+                            result = signal_repo.create_or_update(signal)
+                            if result is not None:
+                                created += 1
+                            else:
+                                skipped += 1
+                        except Exception as per_signal_err:
+                            logger.warning(
+                                "signal_persistence_failed",
+                                signal_id=signal.market_id,
+                                error=str(per_signal_err),
+                            )
+                    session.commit()
+                    logger.info(
+                        "signals_persisted",
+                        total=len(signals_to_persist),
+                        created=created,
+                        skipped=skipped,
+                    )
         except Exception as e:
             logger.error(
                 "signals_persistence_failed",
                 error=str(e),
-                signals_count=len(signals_to_persist) if 'signals_to_persist' in locals() else 0,
+                signals_count=len(signals_to_persist),
             )
 
     def flush_results(self) -> None:
@@ -1147,7 +1204,21 @@ class SignalEngine:
             signal_count=len(result.signals),
         )
 
+    def shutdown(self, wait: bool = True) -> None:
+        """Explicitly shutdown the signal engine.
+
+        Call this when done using the engine (e.g. before process exit or when
+        replacing the engine). Idempotent; safe to call multiple times.
+        """
+        if hasattr(self, "_executor") and self._executor is not None:
+            self._executor.shutdown(wait=wait)
+            self._executor = None  # type: ignore[assignment]
+            logger.debug("signal_engine_shutdown")
+
     def __del__(self):
-        """Cleanup executor on deletion."""
-        if hasattr(self, "_executor"):
-            self._executor.shutdown(wait=False)
+        """Cleanup executor on deletion. Prefer calling shutdown() explicitly."""
+        if hasattr(self, "_executor") and self._executor is not None:
+            try:
+                self._executor.shutdown(wait=False)
+            except Exception:  # Avoid raising during interpreter shutdown
+                pass

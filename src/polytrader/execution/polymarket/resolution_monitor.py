@@ -94,6 +94,39 @@ class ResolutionMonitor:
             # (already checked for 0x and hyphens above)
             return False
 
+    def _resolve_to_numeric_market_id(self, market_id: str) -> Optional[str]:
+        """Resolve market_id to numeric form for Gamma API.
+
+        If market_id is already valid numeric, return it. If it looks like a slug
+        (e.g. contains hyphens), look up by slug in DB and return the numeric id.
+        Condition IDs (0x...) are not resolved.
+
+        Args:
+            market_id: Market ID (possibly slug or numeric).
+
+        Returns:
+            Numeric market ID to use for API/DB, or None if unresolvable.
+        """
+        if not market_id:
+            return None
+        if self._is_valid_market_id(market_id):
+            return market_id
+        # Slug-like: try DB lookup by slug
+        if "-" in str(market_id):
+            try:
+                with self.database.session() as session:
+                    market_repo = MarketRepository(session)
+                    db_market = market_repo.get_by_slug(market_id)
+                    if db_market and getattr(db_market, "id", None):
+                        return str(db_market.id)
+            except Exception as e:
+                logger.debug(
+                    "slug_resolution_failed",
+                    market_id=market_id,
+                    error=str(e),
+                )
+        return None
+
     def _get_original_signal(
         self,
         market_id: str,
@@ -176,65 +209,90 @@ class ResolutionMonitor:
         """Check if a market has resolved and process settlement.
 
         Args:
-            market_id: Market ID to check.
+            market_id: Market ID to check (numeric or slug; slug is resolved via DB).
 
         Returns:
             True if market was resolved and processed.
         """
-        logger.info("checking_market_resolution", market_id=market_id)
+        # Resolve slug to numeric so Gamma API and DB use consistent id
+        effective_id = self._resolve_to_numeric_market_id(market_id)
+        market_from_slug = None  # When set, we already have market data from get_market_by_slug
+        # If not in DB but looks like slug, try Gamma API by slug (avoids invalid_market_id_format for slugs)
+        if not effective_id and market_id and "-" in str(market_id) and not str(market_id).startswith("0x"):
+            try:
+                slug_data = self.gamma_client.get_market_by_slug(market_id)
+                if slug_data:
+                    market_from_slug = self.gamma_client.parse_market(slug_data)
+                    effective_id = getattr(market_from_slug, "id", None) or slug_data.get("conditionId") or slug_data.get("condition_id")
+                    if effective_id:
+                        effective_id = str(effective_id)
+            except Exception as e:
+                logger.debug("resolution_slug_lookup_failed", market_id=market_id, error=str(e))
+        if not effective_id:
+            logger.warning(
+                "invalid_market_id_format",
+                market_id=market_id,
+                reason="Market ID must be numeric or resolvable slug, not condition_id",
+            )
+            return False
 
+        logger.info("checking_market_resolution", market_id=effective_id, original_id=market_id if market_id != effective_id else None)
+
+        failure_stage = "unknown"
         try:
-            # Validate market ID format before API call
-            if not self._is_valid_market_id(market_id):
-                logger.warning(
-                    "invalid_market_id_format",
-                    market_id=market_id,
-                    reason="Market ID must be numeric, not slug or condition_id"
-                )
-                return False
-
-            # Fetch market from API to get latest status
-            market_data = self.gamma_client.get_market(market_id)
-            market = self.gamma_client.parse_market(market_data)
+            if market_from_slug is not None:
+                market = market_from_slug
+            else:
+                failure_stage = "gamma_fetch"
+                market_data = self.gamma_client.get_market(effective_id)
+                market = self.gamma_client.parse_market(market_data)
 
             # Check if market is resolved
             if market.status != MarketStatus.RESOLVED:
                 return False
 
             # Check if we've already processed this resolution
+            failure_stage = "db_lookup"
             with self.database.session() as session:
                 market_repo = MarketRepository(session)
-                db_market = market_repo.get(market_id)
+                db_market = market_repo.get(effective_id)
 
                 if not db_market:
-                    logger.warning("market_not_found", market_id=market_id)
+                    logger.warning("market_not_found", market_id=effective_id)
                     return False
 
                 # If already resolved in DB, skip
                 if db_market.status == "resolved" and db_market.resolved_outcome_id:
-                    logger.debug("market_already_resolved", market_id=market_id)
+                    logger.debug("market_already_resolved", market_id=effective_id)
                     return False
 
                 # Update market in database
                 market_repo.update(market)
 
+                failure_stage = "settlement"
                 # Process settlement for all positions
-                self._settle_positions(market_id, market.resolved_outcome_id)
+                self._settle_positions(effective_id, market.resolved_outcome_id)
 
                 log_state_change(
                     logger,
                     event="market_resolved",
                     old_state="open",
                     new_state="resolved",
-                    market_id=market_id,
+                    market_id=effective_id,
                     resolved_outcome_id=market.resolved_outcome_id,
                 )
 
-            logger.info("market_resolution_processed", market_id=market_id)
+            logger.info("market_resolution_processed", market_id=effective_id)
             return True
 
         except Exception as e:
-            logger.error("resolution_check_failed", market_id=market_id, error=str(e), exc_info=True)
+            logger.error(
+                "resolution_check_failed",
+                market_id=effective_id,
+                failure_stage=failure_stage,
+                error=str(e),
+                exc_info=True,
+            )
             return False
 
     def _settle_positions(self, market_id: str, resolved_outcome_id: Optional[str]) -> None:

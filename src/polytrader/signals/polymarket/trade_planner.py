@@ -23,6 +23,7 @@ import warnings
 from decimal import Decimal
 from typing import Any, Optional, Tuple, TYPE_CHECKING
 
+from polytrader.core.config import get_settings
 from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models import Order, Signal
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot
@@ -47,7 +48,7 @@ from polytrader.signals.polymarket.strategies.strategy_context import StrategyCo
 from polytrader.signals.polymarket.strategy_selector import StrategySelector
 
 # Phase 4.4: Safety controls
-from polytrader.safety import SafetyConfig, get_safety_controls
+from polytrader.safety import SafetyConfig, get_audit_logger, get_safety_controls
 
 # Phase 2: Regime-adjusted position sizing and capacity constraints
 from polytrader.core.regime_service import RegimeService
@@ -704,6 +705,12 @@ class TradePlanner:
             max_orders_per_minute=safety_config.max_orders_per_minute,
             kill_switch_active=self.safety_controls.is_kill_switch_active(),
         )
+        # One WARNING so Railway (default WARNING level) sees safety is loaded
+        logger.warning(
+            "safety_controls_ready",
+            config=config_name,
+            kill_switch_active=self.safety_controls.is_kill_switch_active(),
+        )
 
     def _filter_markets_for_strategy(
         self,
@@ -1059,6 +1066,11 @@ class TradePlanner:
         # Track which markets we've already processed to avoid duplicates
         processed_markets = set()
 
+        # Optional cap on markets per cycle (0 = no cap) to reduce worst-case signal latency
+        cap = get_settings().max_markets_per_signal_cycle
+        if cap > 0:
+            markets = markets[:cap]
+
         # OPTIMIZATION: Batch pre-load market data AND factors for ALL markets upfront
         # This reduces DB queries from N per-market queries to 2 batch queries
         markets_to_process = markets[:max_trades * 2]
@@ -1070,19 +1082,51 @@ class TradePlanner:
         timings["batch_market_data_load"] = time.time() - t0_batch
 
         # Pre-load factors (CRITICAL: eliminates per-market DB queries in _enrich_context)
+        # Convert ORM to plain MarketFactors inside session to avoid "not bound to a Session" (factor_enrichment_failed).
         t0_factors = time.time()
         factor_cache = {}
         try:
             from polytrader.data.storage.repositories import FactorRepository
+            from polytrader.analytics.factors.factor_calculator import MarketFactors
             with self.database.session() as session:
                 factor_repo = FactorRepository(session)
-                factor_cache = factor_repo.get_latest_market_factors_batch(
+                orm_cache = factor_repo.get_latest_market_factors_batch(
                     market_ids=market_ids,
                     max_age_hours=2.0,
                 )
-                # Detach from session
-                for fid in factor_cache:
-                    session.expunge(factor_cache[fid])
+                for mid, _m in (orm_cache or {}).items():
+                    if _m is None:
+                        continue
+                    try:
+                        factor_cache[mid] = MarketFactors(
+                            market_id=mid,
+                            liquidity_factor=getattr(_m, "liquidity_factor", None),
+                            volume_factor=getattr(_m, "volume_factor", None),
+                            momentum_factor=getattr(_m, "momentum_factor", None),
+                            volatility_factor=getattr(_m, "volatility_factor", None),
+                            time_to_close_factor=getattr(_m, "time_to_close_factor", None),
+                            liquidity_percentile=getattr(_m, "liquidity_percentile", None),
+                            volume_percentile=getattr(_m, "volume_percentile", None),
+                            momentum_percentile=getattr(_m, "momentum_percentile", None),
+                            volatility_percentile=getattr(_m, "volatility_percentile", None),
+                            is_politics=float(getattr(_m, "category_politics", 0) or 0),
+                            is_crypto=float(getattr(_m, "category_crypto", 0) or 0),
+                            is_sports=float(getattr(_m, "category_sports", 0) or 0),
+                            composite_score=getattr(_m, "composite_score", None),
+                            smart_money_factor=getattr(_m, "smart_money_factor", None),
+                            whale_activity_factor=getattr(_m, "whale_activity_factor", None),
+                            market_profitability_factor=getattr(_m, "market_profitability_factor", None),
+                            quality_factor=getattr(_m, "quality_factor", None),
+                            manipulation_risk_factor=getattr(_m, "manipulation_risk_factor", None),
+                            flow_imbalance_factor=getattr(_m, "flow_imbalance_factor", None),
+                            orderbook_pressure_factor=getattr(_m, "orderbook_pressure_factor", None),
+                            sentiment_divergence_factor=getattr(_m, "sentiment_divergence_factor", None),
+                            crowding_risk_factor=getattr(_m, "crowding_risk_factor", None),
+                            smart_money_momentum_factor=getattr(_m, "smart_money_momentum_factor", None),
+                            tier_performance_factor=getattr(_m, "tier_performance_factor", None),
+                        )
+                    except Exception as e:
+                        logger.debug("factor_cache_skip_market", market_id=mid, error=str(e))
         except Exception as e:
             logger.warning("batch_factor_preload_failed", error=str(e))
         timings["batch_factor_load"] = time.time() - t0_factors
@@ -1845,6 +1889,17 @@ class TradePlanner:
                         outcome_id=order.outcome_id,
                         proposed_size=str(order.quantity),
                     )
+                    try:
+                        get_audit_logger().log_trade_decision(
+                            signal_id=str(order.id),
+                            market_id=order.market_id or "",
+                            decision="reject",
+                            reason=reason,
+                            safety_checks={"pre_trade": False},
+                            compliance_checks={},
+                        )
+                    except Exception:  # Do not block rejection path
+                        pass
                     continue  # Skip this order
 
                 logger.info(
@@ -1855,6 +1910,17 @@ class TradePlanner:
                 )
             except Exception as e:
                 logger.error("safety_check_failed", error=str(e), market_id=order.market_id)
+                try:
+                    get_audit_logger().log_trade_decision(
+                        signal_id=str(order.id),
+                        market_id=order.market_id or "",
+                        decision="reject",
+                        reason=f"Safety check failed: {e}",
+                        safety_checks={},
+                        compliance_checks={},
+                    )
+                except Exception:  # Do not block rejection path
+                    pass
                 # Fail safe: reject trade if safety check fails
                 continue
 
@@ -1892,6 +1958,22 @@ class TradePlanner:
                 )
                 executed_orders.append(executed_order)
 
+                # Audit trail: order submitted (visible when RAILWAY_LOG_LEVEL=INFO)
+                try:
+                    qty = float(order.quantity) if order.quantity else 0.0
+                    price_val = float(order.price) if order.price else 0.0
+                    get_audit_logger().log_order_submitted(
+                        order_id=str(executed_order.id),
+                        market_id=order.market_id or "",
+                        outcome_id=order.outcome_id or "",
+                        side=order.side.name if hasattr(order.side, "name") else str(order.side),
+                        quantity=qty,
+                        price=price_val,
+                        position_size=qty * price_val,
+                    )
+                except Exception:  # Do not block execution path
+                    pass
+
                 # Phase 4.4: Record order submission for rate limiting
                 try:
                     self.safety_controls.record_order_submitted(float(order.quantity) if order.quantity else 0.0)
@@ -1905,6 +1987,14 @@ class TradePlanner:
 
             except Exception as e:
                 logger.error("order_execution_failed", order_id=order.id, error=str(e))
+                try:
+                    get_audit_logger().log_order_failed(
+                        order_id=str(order.id),
+                        market_id=order.market_id or "",
+                        error=str(e),
+                    )
+                except Exception:  # Do not block error path
+                    pass
                 continue
 
         return executed_orders

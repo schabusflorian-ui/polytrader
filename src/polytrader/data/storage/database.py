@@ -36,6 +36,8 @@ DEFAULT_SYNC_POOL_SIZE = 3
 DEFAULT_SYNC_MAX_OVERFLOW = 2
 DEFAULT_ASYNC_POOL_SIZE = 3
 DEFAULT_ASYNC_MAX_OVERFLOW = 2
+# Recycle connections before server idle timeout (e.g. Railway proxy ~10–20 min)
+DEFAULT_POOL_RECYCLE_SECONDS = 600  # 10 min; override with DB_POOL_RECYCLE_SECONDS
 
 # Startup retry configuration
 # Increased for Railway's variable startup times (services may start before PostgreSQL is ready)
@@ -103,13 +105,14 @@ class Database:
             # Configurable via env vars for tuning per-service
             sync_pool_size = int(os.environ.get("DB_SYNC_POOL_SIZE", DEFAULT_SYNC_POOL_SIZE))
             sync_max_overflow = int(os.environ.get("DB_SYNC_MAX_OVERFLOW", DEFAULT_SYNC_MAX_OVERFLOW))
+            pool_recycle = int(os.environ.get("DB_POOL_RECYCLE_SECONDS", DEFAULT_POOL_RECYCLE_SECONDS))
 
             engine_kwargs.update({
                 "pool_pre_ping": True,  # Verify connections before using
                 "pool_size": sync_pool_size,
                 "max_overflow": sync_max_overflow,
                 "pool_timeout": 30,  # Reduced from 300s - fail fast if no connections
-                "pool_recycle": 1800,  # Recycle connections after 30 min (was 1 hour)
+                "pool_recycle": pool_recycle,  # Recycle before server idle timeout (Railway ~10–20 min)
             })
             logger.info(
                 "postgres_sync_pool_configured",
@@ -145,13 +148,14 @@ class Database:
         if is_postgres:
             async_pool_size = int(os.environ.get("DB_ASYNC_POOL_SIZE", DEFAULT_ASYNC_POOL_SIZE))
             async_max_overflow = int(os.environ.get("DB_ASYNC_MAX_OVERFLOW", DEFAULT_ASYNC_MAX_OVERFLOW))
+            pool_recycle = int(os.environ.get("DB_POOL_RECYCLE_SECONDS", DEFAULT_POOL_RECYCLE_SECONDS))
 
             async_engine_kwargs.update({
                 "pool_pre_ping": True,
                 "pool_size": async_pool_size,
                 "max_overflow": async_max_overflow,
                 "pool_timeout": 30,  # Reduced from 300s - fail fast if no connections
-                "pool_recycle": 1800,  # Recycle after 30 min
+                "pool_recycle": pool_recycle,  # Recycle before server idle timeout (Railway ~10–20 min)
             })
             logger.info(
                 "postgres_async_pool_configured",
@@ -255,10 +259,17 @@ class Database:
                 market = session.query(MarketModel).first()
             ```
         """
-        # Use circuit breaker to protect database operations
-        def _create_session():
-            return self.SessionLocal()
+        # Use circuit breaker to protect database operations; retry once on connection reset (root cause fix)
         
+        def _create_session():
+            try:
+                return self.SessionLocal()
+            except OperationalError as e:
+                err_str = str(e).lower()
+                if "connection" in err_str or "reset" in err_str or "peer" in err_str:
+                    logger.warning("session_acquire_retry_connection_reset", error=str(e))
+                    return self.SessionLocal()
+                raise
         session = self.circuit_breaker.call(_create_session)
         try:
             yield session

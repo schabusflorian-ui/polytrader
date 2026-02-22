@@ -89,6 +89,8 @@ async def generate_signals(...):
         return valid_results
 ```
 
+**Status (2026-02-22):** RESOLVED. The `with self.latency_tracker.measure("signal_generation")` block in `generate_signals` now wraps the full flow (batch load, `asyncio.gather`, persist). A comment was added to document that the scope is intentional for accurate latency.
+
 ---
 
 ## P3 - Low Priority

@@ -16,7 +16,7 @@ Demotion: 7d no activity → Tier 3 (COLD)
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import IntEnum
 from typing import Dict, List, Optional, Set
@@ -28,6 +28,15 @@ from polytrader.core.logging import get_logger
 from polytrader.core.config import get_settings
 
 logger = get_logger(__name__)
+
+
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    """Normalize to UTC-aware for subtraction. DB may return aware or naive."""
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt
+    return dt.replace(tzinfo=timezone.utc)
 
 
 class WhaleTier(IntEnum):
@@ -56,7 +65,7 @@ class WhaleActivityState:
 
     def __post_init__(self):
         if self.last_tier_change is None:
-            self.last_tier_change = datetime.utcnow()
+            self.last_tier_change = datetime.now(timezone.utc)
 
 
 @dataclass
@@ -68,7 +77,7 @@ class TierStats:
     total_position_value_usd: Decimal
     avg_position_value_usd: Decimal
     whales_with_open_positions: int
-    last_updated: datetime = field(default_factory=datetime.utcnow)
+    last_updated: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class WhaleActivityTracker:
@@ -161,12 +170,12 @@ class WhaleActivityTracker:
                 state = WhaleActivityState(
                     address=row.whale_address,
                     tier=WhaleTier(row.current_tier),
-                    last_activity_timestamp=row.last_activity_timestamp,
-                    last_position_change_timestamp=row.last_position_change_timestamp,
+                    last_activity_timestamp=_as_utc(row.last_activity_timestamp),
+                    last_position_change_timestamp=_as_utc(row.last_position_change_timestamp),
                     has_open_positions=row.has_open_positions or False,
                     open_position_count=row.open_position_count or 0,
                     total_position_value_usd=Decimal(str(row.total_position_value_usd or 0)),
-                    last_tier_change=row.last_tier_change,
+                    last_tier_change=_as_utc(row.last_tier_change),
                     previous_tier=WhaleTier(row.previous_tier) if row.previous_tier else None,
                     consecutive_inactive_checks=row.consecutive_inactive_checks or 0,
                     tracking_status=row.tracking_status or "tracking",
@@ -182,7 +191,7 @@ class WhaleActivityTracker:
                     self._tier_cold.add(row.whale_address)
 
             self._initialized = True
-            self._last_db_sync = datetime.utcnow()
+            self._last_db_sync = datetime.now(timezone.utc)
 
             logger.info(
                 "whale_activity_tracker_loaded",
@@ -246,7 +255,7 @@ class WhaleActivityTracker:
         Returns:
             New tier if promotion occurred, None otherwise.
         """
-        timestamp = timestamp or datetime.utcnow()
+        timestamp = timestamp or datetime.now(timezone.utc)
 
         state = self._whale_states.get(address)
         if not state:
@@ -323,7 +332,7 @@ class WhaleActivityTracker:
         if not self._initialized:
             await self.initialize_from_database()
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         hot_window = timedelta(hours=self._hot_window_hours)
         warm_window = timedelta(days=self._warm_window_days)
 
@@ -340,8 +349,9 @@ class WhaleActivityTracker:
                 continue
 
             # Check if last activity exceeds hot window
-            if state.last_activity_timestamp:
-                inactive_duration = now - state.last_activity_timestamp
+            last_ts = _as_utc(state.last_activity_timestamp)
+            if last_ts is not None:
+                inactive_duration = now - last_ts
                 if inactive_duration > hot_window:
                     await self._change_tier(state, WhaleTier.WARM, reason="inactivity_24h")
                     demotions[address] = WhaleTier.WARM
@@ -352,8 +362,9 @@ class WhaleActivityTracker:
             if not state:
                 continue
 
-            if state.last_activity_timestamp:
-                inactive_duration = now - state.last_activity_timestamp
+            last_ts = _as_utc(state.last_activity_timestamp)
+            if last_ts is not None:
+                inactive_duration = now - last_ts
                 if inactive_duration > warm_window:
                     await self._change_tier(state, WhaleTier.COLD, reason="inactivity_7d")
                     demotions[address] = WhaleTier.COLD
@@ -394,7 +405,7 @@ class WhaleActivityTracker:
         # Update state
         state.previous_tier = old_tier
         state.tier = new_tier
-        state.last_tier_change = datetime.utcnow()
+        state.last_tier_change = datetime.now(timezone.utc)
 
         # Persist
         await self._persist_whale_state(state)

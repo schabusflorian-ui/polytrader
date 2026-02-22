@@ -88,6 +88,10 @@ class Settings(BaseSettings):
         default="",
         description="Database connection URL (required, set via DATABASE_URL env var)",
     )
+    db_pool_recycle_seconds: int = Field(
+        default=1800,
+        description="Recycle DB connections after this many seconds (reduces 'Connection reset by peer'). Use DB_POOL_RECYCLE_SECONDS env.",
+    )
 
     # Broker API Configuration
     # Using SecretStr to prevent accidental logging of secrets
@@ -380,9 +384,25 @@ class Settings(BaseSettings):
         default=5,
         description="Market discovery task interval in minutes",
     )
+    market_discovery_timeout_seconds: int = Field(
+        default=600,
+        description="Timeout in seconds for market discovery task (increase on Railway if scheduled_task_timeout for market_discovery)",
+    )
+    market_discovery_max_markets_per_run: int = Field(
+        default=400,
+        description="Cap on markets to discover per scheduled run (avoids timeout; 0 = no cap)",
+    )
+    market_discovery_batch_size: int = Field(
+        default=50,
+        description="Markets per API batch in discovery (smaller = shorter DB session hold, fewer connection resets)",
+    )
     signal_generation_interval_minutes: int = Field(
         default=1,
         description="Signal generation task interval in minutes",
+    )
+    max_markets_per_signal_cycle: int = Field(
+        default=0,
+        description="Cap on markets per signal planning cycle (0 = no cap). Reduces worst-case latency when many markets are open.",
     )
     signal_aggregation_min_confidence: float = Field(
         default=0.1,

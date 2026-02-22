@@ -9,7 +9,7 @@ These tests verify:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, MagicMock, AsyncMock, patch
 
 from polytrader.orchestration.tail_position_monitor import (
@@ -79,7 +79,7 @@ class TestTailPortfolioStatus:
     def test_portfolio_status_creation(self):
         """Test portfolio status can be created."""
         status = TailPortfolioStatus(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             total_tail_positions=5,
             positions_to_exit=2,
             positions_healthy=3,
@@ -114,7 +114,7 @@ class TestTailPortfolioStatus:
         )
         
         status = TailPortfolioStatus(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             total_tail_positions=3,
             positions_to_exit=1,
             positions_healthy=2,
@@ -132,7 +132,7 @@ class TestTailPortfolioStatus:
     def test_portfolio_status_to_dict(self):
         """Test portfolio status serialization."""
         status = TailPortfolioStatus(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             total_tail_positions=2,
             positions_to_exit=0,
             positions_healthy=2,
@@ -196,15 +196,15 @@ class TestTailPositionMonitorService:
         """Test should_check_positions respects interval."""
         mock_db = Mock()
         service = TailPositionMonitorService(database=mock_db)
-        
-        # Simulate a recent check
-        service.last_check = datetime.utcnow()
-        
+
+        # Simulate a recent check (use timezone-aware to match production)
+        service.last_check = datetime.now(timezone.utc)
+
         # Should not need to check again immediately
         assert service.should_check_positions(check_interval_minutes=30) is False
-        
+
         # But should check if interval passed
-        service.last_check = datetime.utcnow() - timedelta(minutes=35)
+        service.last_check = datetime.now(timezone.utc) - timedelta(minutes=35)
         assert service.should_check_positions(check_interval_minutes=30) is True
     
     def test_get_last_status_none_initially(self):

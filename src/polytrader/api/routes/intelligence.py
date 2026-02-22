@@ -4,6 +4,7 @@ Market Intelligence API endpoints for Data Exploration Agent and Intelligence Se
 Provides real-time market intelligence, structural analysis, and strategic insights.
 """
 
+import asyncio
 from typing import Optional, TYPE_CHECKING
 
 from fastapi import APIRouter, HTTPException, Query, Depends
@@ -256,8 +257,10 @@ async def get_market_intelligence(market_id: str):
     """
     try:
         intel_api = get_intelligence_api()
-        intelligence = await intel_api.get_market_intelligence(market_id)
-        
+        intelligence = await asyncio.to_thread(
+            intel_api.get_market_intelligence, market_id
+        )
+
         if intelligence is None:
             raise HTTPException(
                 status_code=404, 
@@ -385,8 +388,10 @@ async def get_market_whale_activity(market_id: str):
     """
     try:
         intel_api = get_intelligence_api()
-        intelligence = await intel_api.get_market_intelligence(market_id)
-        
+        intelligence = await asyncio.to_thread(
+            intel_api.get_market_intelligence, market_id
+        )
+
         if not intelligence or not intelligence.whale_activity:
             return {"whale_activity": None, "message": "No whale activity data available"}
         
@@ -419,8 +424,10 @@ async def get_market_insider_risk(market_id: str):
     """
     try:
         intel_api = get_intelligence_api()
-        intelligence = await intel_api.get_market_intelligence(market_id)
-        
+        intelligence = await asyncio.to_thread(
+            intel_api.get_market_intelligence, market_id
+        )
+
         if not intelligence or not intelligence.insider_risk:
             return {"insider_risk": None, "message": "No insider risk data available"}
         

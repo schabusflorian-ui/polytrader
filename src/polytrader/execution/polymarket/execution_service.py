@@ -1335,4 +1335,3 @@ class PolymarketExecutionService:
         except Exception as e:
             logger.error("cancel_order_async_failed", order_id=order_id, error=str(e))
             return False
-

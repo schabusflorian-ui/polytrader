@@ -12,7 +12,7 @@ from unittest.mock import Mock
 from polytrader.agents.autonomous_agent import (
     AutonomousAgent,
     AgentLifecycleStage,
-    AgentMetrics,
+    AgentPerformanceMetrics,
     AgentConfig,
 )
 from polytrader.agents.governance import (

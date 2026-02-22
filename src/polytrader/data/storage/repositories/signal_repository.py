@@ -204,6 +204,43 @@ class SignalRepository:
             bucket=bucket,
         )
 
+    def bulk_create_or_update(self, signals: list) -> tuple[int, int]:
+        """Bulk upsert signals in one round-trip (reduces latency vs Nx create_or_update).
+        Skips per-signal cache invalidation; cache TTL handles staleness.
+        Returns (created_or_updated_count, skipped_count).
+        """
+        if not signals:
+            return (0, 0)
+        from sqlalchemy.dialects.postgresql import insert
+        rows = []
+        for signal in signals:
+            bucket = self._compute_bucket(signal.timestamp)
+            rows.append({
+                "symbol": signal.symbol,
+                "market_id": signal.market_id,
+                "outcome_id": signal.outcome_id,
+                "outcome_direction": signal.outcome_direction,
+                "direction": signal.direction.value,
+                "strength": signal.strength,
+                "timestamp": signal.timestamp,
+                "source": signal.source,
+                "signal_metadata": json.dumps(signal.metadata) if signal.metadata else None,
+                "signal_bucket": bucket,
+            })
+        stmt = insert(SignalModel).values(rows)
+        stmt = stmt.on_conflict_do_update(
+            constraint="uq_signals_market_outcome_source_bucket",
+            set_={
+                "direction": stmt.excluded.direction,
+                "strength": stmt.excluded.strength,
+                "timestamp": stmt.excluded.timestamp,
+                "metadata": stmt.excluded.metadata,
+                "outcome_direction": stmt.excluded.outcome_direction,
+            },
+        )
+        self.session.execute(stmt)
+        return (len(rows), 0)
+
     def create(self, signal: Signal) -> SignalModel:
         """Create a new signal (legacy method).
 

@@ -125,7 +125,7 @@ async def get_markets_with_orderbook_data(
                 OrderbookSnapshotModel.market_id,
                 OrderbookSnapshotModel.outcome_id
             ).filter(
-                OrderbookSnapshotModel.snapshot_time >= cutoff_time
+                OrderbookSnapshotModel.timestamp >= cutoff_time
             ).distinct().limit(limit).all()
             
             markets = [
