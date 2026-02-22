@@ -115,7 +115,7 @@ class ICComputationService:
                                 "low_ic_detected",
                                 strategy=strategy_name,
                                 ic=f"{ic_analysis.ic:.4f}",
-                                p_value=f"{ic_analysis.p_value:.4f}",
+                                p_value=f"{ic_analysis.ic_pvalue:.4f}",
                                 sample_size=ic_analysis.n_samples,
                             )
                     else:
@@ -204,28 +204,19 @@ class ICComputationService:
                 )
                 return None
             
-            # Pair signals with outcomes
-            pairs = self._pair_signals_outcomes(signals, outcomes)
-            
-            if len(pairs) < self.ic_calc.min_samples:
-                logger.debug(
-                    "insufficient_pairs",
-                    strategy=strategy_name,
-                    pair_count=len(pairs),
-                )
-                return None
-            
-            # Calculate IC
+            # Calculate IC (ic_calc.calculate_ic internally matches signals to outcomes)
             ic_analysis = self.ic_calc.calculate_ic(
                 strategy_name=strategy_name,
-                pairs=pairs,
+                signals=signals,
+                outcomes=outcomes,
+                lookback_days=lookback_days,
             )
             
             logger.debug(
                 "ic_calculated",
                 strategy=strategy_name,
                 ic=f"{ic_analysis.ic:.4f}",
-                p_value=f"{ic_analysis.p_value:.4f}",
+                p_value=f"{ic_analysis.ic_pvalue:.4f}",
                 samples=ic_analysis.n_samples,
             )
             
@@ -374,8 +365,8 @@ class ICComputationService:
                 outcome = outcome_map[key]
                 pairs.append(
                     SignalOutcomePair(
-                        signal_strength=signal.strength,
-                        outcome_return=outcome.return_pct,
+                        signal=signal,
+                        outcome=outcome,
                     )
                 )
         
@@ -389,38 +380,83 @@ class ICComputationService:
             ic_analysis: ICAnalysis object.
         """
         try:
+            # Use timestamp from ICAnalysis or current time
+            analysis_timestamp = getattr(ic_analysis, 'timestamp', None) or datetime.utcnow()
+
             query = """
                 INSERT INTO strategy_ic_metrics (
                     strategy_name,
+                    analysis_timestamp,
+                    lookback_days,
                     ic,
-                    p_value,
-                    n_samples,
+                    ic_pvalue,
+                    ic_pvalue_adjusted,
+                    is_significant,
+                    is_significant_adjusted,
+                    mutual_info,
+                    combined_score,
+                    ic_std,
+                    icir,
+                    num_signals,
+                    mean_return,
+                    win_rate,
                     sharpe_ratio,
-                    calculated_at
+                    status
                 ) VALUES (
                     %(strategy_name)s,
+                    %(analysis_timestamp)s,
+                    %(lookback_days)s,
                     %(ic)s,
-                    %(p_value)s,
-                    %(n_samples)s,
+                    %(ic_pvalue)s,
+                    %(ic_pvalue_adjusted)s,
+                    %(is_significant)s,
+                    %(is_significant_adjusted)s,
+                    %(mutual_info)s,
+                    %(combined_score)s,
+                    %(ic_std)s,
+                    %(icir)s,
+                    %(num_signals)s,
+                    %(mean_return)s,
+                    %(win_rate)s,
                     %(sharpe_ratio)s,
-                    %(calculated_at)s
+                    %(status)s
                 )
-                ON CONFLICT (strategy_name) 
+                ON CONFLICT (strategy_name, analysis_timestamp, lookback_days)
                 DO UPDATE SET
                     ic = EXCLUDED.ic,
-                    p_value = EXCLUDED.p_value,
-                    n_samples = EXCLUDED.n_samples,
+                    ic_pvalue = EXCLUDED.ic_pvalue,
+                    ic_pvalue_adjusted = EXCLUDED.ic_pvalue_adjusted,
+                    is_significant = EXCLUDED.is_significant,
+                    is_significant_adjusted = EXCLUDED.is_significant_adjusted,
+                    mutual_info = EXCLUDED.mutual_info,
+                    combined_score = EXCLUDED.combined_score,
+                    ic_std = EXCLUDED.ic_std,
+                    icir = EXCLUDED.icir,
+                    num_signals = EXCLUDED.num_signals,
+                    mean_return = EXCLUDED.mean_return,
+                    win_rate = EXCLUDED.win_rate,
                     sharpe_ratio = EXCLUDED.sharpe_ratio,
-                    calculated_at = EXCLUDED.calculated_at
+                    status = EXCLUDED.status
             """
-            
+
             params = {
                 "strategy_name": strategy_name,
+                "analysis_timestamp": analysis_timestamp,
+                "lookback_days": getattr(ic_analysis, 'time_period_days', 90),
                 "ic": ic_analysis.ic,
-                "p_value": ic_analysis.p_value,
-                "n_samples": ic_analysis.n_samples,
-                "sharpe_ratio": getattr(ic_analysis, 'sharpe_ratio', None),
-                "calculated_at": datetime.utcnow(),
+                "ic_pvalue": ic_analysis.ic_pvalue,
+                "ic_pvalue_adjusted": getattr(ic_analysis, 'ic_pvalue_adjusted', None),
+                "is_significant": ic_analysis.is_significant(),
+                "is_significant_adjusted": getattr(ic_analysis, 'is_significant_adjusted', None),
+                "mutual_info": getattr(ic_analysis, 'mutual_info', 0.0),
+                "combined_score": getattr(ic_analysis, 'combined_score', 0.0),
+                "ic_std": getattr(ic_analysis, 'ic_std', 0.0),
+                "icir": getattr(ic_analysis, 'icir', 0.0),
+                "num_signals": ic_analysis.num_signals,
+                "mean_return": ic_analysis.mean_return,
+                "win_rate": ic_analysis.win_rate,
+                "sharpe_ratio": ic_analysis.sharpe_ratio,
+                "status": ic_analysis.status,
             }
             
             self.database.execute(query, params)

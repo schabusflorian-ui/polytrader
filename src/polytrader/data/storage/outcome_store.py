@@ -232,23 +232,24 @@ class OutcomeStore:
             List of strategy names.
         """
         try:
+            from sqlalchemy import text
+
             cutoff = datetime.utcnow() - timedelta(days=days)
-            
-            query = """
+
+            query = text("""
                 SELECT strategy_name, COUNT(*) as outcome_count
                 FROM trade_outcomes
-                WHERE exit_timestamp > %(cutoff)s
+                WHERE exit_timestamp > :cutoff
                 GROUP BY strategy_name
-                HAVING COUNT(*) >= %(min_outcomes)s
+                HAVING COUNT(*) >= :min_outcomes
                 ORDER BY outcome_count DESC
-            """
-            
-            rows = self.database.fetch_all(
-                query,
-                {"cutoff": cutoff, "min_outcomes": min_outcomes}
-            )
-            
-            strategies = [row['strategy_name'] for row in rows]
+            """)
+
+            with self.database.session() as session:
+                result = session.execute(query, {"cutoff": cutoff, "min_outcomes": min_outcomes})
+                rows = result.fetchall()
+
+            strategies = [row[0] for row in rows]  # row[0] is strategy_name
             
             logger.debug(
                 "strategies_with_outcomes",

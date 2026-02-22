@@ -220,15 +220,24 @@ class OrchestratorInitializer:
             )
 
         except Exception as e:
-            logger.error(
-                "agent_infrastructure_initialization_failed",
+            import traceback
+
+            logger.critical(
+                "ic_service_initialization_failed",
                 error=str(e),
-                hint="Agents 10 & 12 will not function correctly",
+                traceback=traceback.format_exc(),
+                impact="IC computation DISABLED - signal caching will NOT work, strategy validation unavailable",
+                agents_affected=["Agent 10 (Outcome Tracker)", "Agent 12 (IC Analysis)"],
             )
+
             # Set to None so we don't try to use them
+            # Note: Trading loop will check "if self.ic_service:" before scheduling IC task
             self.outcome_store = None
             self.outcome_tracker = None
             self.ic_service = None
+
+            # Could optionally raise here to fail fast instead of silent failure:
+            # raise RuntimeError(f"IC service initialization failed: {e}") from e
 
     async def initialize_database(self) -> None:
         """Populate database with markets if empty (first run)."""
