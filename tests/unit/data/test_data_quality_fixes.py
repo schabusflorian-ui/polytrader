@@ -48,7 +48,11 @@ class TestOutcomeUpsert:
         assert result.price == Decimal("0.65")
 
     def test_upsert_updates_existing_outcome(self, db_session_with_market):
-        """Test upsert updates existing outcome on conflict."""
+        """Test upsert updates existing outcome on conflict.
+
+        NOTE: The id is NOT updated on conflict to preserve FK integrity.
+        Only mutable fields (price, clob_token_id, etc.) are updated.
+        """
         repo = OutcomeRepository(db_session_with_market)
         market_id = db_session_with_market.info['test_market_id']
 
@@ -78,9 +82,9 @@ class TestOutcomeUpsert:
         result = repo.upsert(outcome2)
         db_session_with_market.commit()
 
-        # Should update existing record
+        # Should update existing record but PRESERVE original id (FK safety)
         assert result is not None
-        assert result.id == "test_outcome_002_updated"  # Updated
+        assert result.id == "test_outcome_002"  # Original id preserved (FK safety)
         assert result.price == Decimal("0.55")  # Updated
         assert result.clob_token_id == "777777"  # Updated
 
@@ -90,7 +94,12 @@ class TestOutcomeUpsert:
         assert len(no_outcomes) == 1
 
     def test_upsert_handles_concurrent_inserts(self, db_session_with_market):
-        """Test upsert is truly atomic (no race condition)."""
+        """Test upsert is truly atomic (no race condition).
+
+        NOTE: The first insert's id is preserved even when second upsert
+        provides a different id. This preserves FK integrity with
+        orderbook_snapshots and other referencing tables.
+        """
         repo = OutcomeRepository(db_session_with_market)
         market_id = db_session_with_market.info['test_market_id']
 
@@ -124,10 +133,10 @@ class TestOutcomeUpsert:
         assert result1 is not None
         assert result2 is not None
 
-        # Second upsert should have won (last write wins)
+        # Second upsert updates price/clob_token_id but PRESERVES original id (FK safety)
         final = repo.get_by_market_and_name(market_id, "Yes")
-        assert final.id == "worker2_outcome"
-        assert final.price == Decimal("0.55")
+        assert final.id == "worker1_outcome"  # Original id preserved (FK safety)
+        assert final.price == Decimal("0.55")  # Updated by second upsert
 
 
 class TestResolutionMonitorValidation:

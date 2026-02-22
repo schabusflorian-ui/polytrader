@@ -608,6 +608,8 @@ class OutcomeRepository:
         from sqlalchemy import text
 
         # Use raw SQL with ON CONFLICT for atomic upsert
+        # NOTE: Do NOT update 'id' on conflict - this would break FK references
+        # from orderbook_snapshots which reference the existing outcome id
         query = text("""
             INSERT INTO outcomes (
                 id, market_id, name, clob_token_id, price, resolved_price, is_winning, created_at, updated_at
@@ -616,7 +618,6 @@ class OutcomeRepository:
             )
             ON CONFLICT (market_id, name)
             DO UPDATE SET
-                id = EXCLUDED.id,
                 clob_token_id = EXCLUDED.clob_token_id,
                 price = EXCLUDED.price,
                 resolved_price = EXCLUDED.resolved_price,

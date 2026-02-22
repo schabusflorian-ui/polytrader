@@ -877,7 +877,8 @@ class TradePlanner:
                 market_scores = self.market_filter.filter_by_factor_score(
                     markets,
                     min_score=60.0,  # Only trade markets with score >= 60
-                    top_n=max_trades * 3  # Get 3x candidates for strategy selection
+                    top_n=max_trades * 3,  # Get 3x candidates for strategy selection
+                    use_neutral_for_missing=False,  # Exclude markets without real factors
                 )
 
                 if market_scores:
@@ -893,12 +894,16 @@ class TradePlanner:
                         bottom_score=f"{market_scores[-1][1]:.2f}" if market_scores else "N/A"
                     )
                 else:
+                    # No markets have pre-computed factors - continue in degraded mode
+                    # This allows trading to proceed while FactorCalculationService is started
                     logger.warning(
                         "no_markets_passed_factor_filter",
                         original_count=len(markets),
-                        hint="Check if FactorCalculationService has run recently",
+                        hint="FactorCalculationService may not be running. Continuing with unfiltered markets.",
+                        degraded_mode=True,
                     )
-                    markets = []
+                    # Don't clear markets - continue with basic-filtered markets
+                    # markets = []  # REMOVED: was blocking all trading
             except Exception as e:
                 logger.error("factor_filtering_failed", error=str(e), exc_info=True)
                 # Continue with unfiltered markets on error
@@ -1125,7 +1130,7 @@ class TradePlanner:
                                 use_cache=True,
                             )
                         except Exception as e:
-                            logger.debug("market_context_enrichment_failed", market_id=market.id, error=str(e))
+                            logger.warning("market_context_enrichment_failed", market_id=market.id, error=str(e))
 
                     elif self.exploitability_service and self.exploitability_service.is_initialized():
                         try:
@@ -1136,7 +1141,7 @@ class TradePlanner:
                                 category=getattr(market, 'category', None),
                             )
                         except Exception as e:
-                            logger.debug("exploitability_enrichment_failed", market_id=market.id, error=str(e))
+                            logger.warning("exploitability_enrichment_failed", market_id=market.id, error=str(e))
 
                     return market_ctx, exploit_metrics
 
@@ -1155,7 +1160,7 @@ class TradePlanner:
                             current_price=current_price,
                         )
                     except Exception as e:
-                        logger.debug("oi_factor_enrichment_failed", market_id=market.id, error=str(e))
+                        logger.warning("oi_factor_enrichment_failed", market_id=market.id, error=str(e))
                         return None
 
                 # Run both enrichment calls in PARALLEL
