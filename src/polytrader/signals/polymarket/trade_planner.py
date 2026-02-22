@@ -1097,6 +1097,16 @@ class TradePlanner:
         )
 
         # Process each market
+        # Track skip reasons for diagnostics
+        skip_counters = {
+            "no_strategies_selected": 0,
+            "no_strategies_match_preferences": 0,
+            "no_signals_generated": 0,
+            "signals_below_threshold": 0,
+            "signals_rejected": 0,
+            "signals_processed": 0,
+        }
+
         for market in markets_to_process:
             if len(planned_orders) >= max_trades:
                 break
@@ -1226,7 +1236,7 @@ class TradePlanner:
                 timings["strategy_selection"] += time.time() - t0
 
                 if not strategy_selections:
-                    logger.debug("no_strategies_selected", market_id=market.id)
+                    skip_counters["no_strategies_selected"] += 1
                     continue
 
                 # Step 4: Filter markets per strategy and generate signals
@@ -1247,10 +1257,7 @@ class TradePlanner:
                         selected_strategies.append(strategy_instance)
                 
                 if not selected_strategies:
-                    logger.debug(
-                        "no_strategies_match_market_preferences",
-                        market_id=market.id,
-                    )
+                    skip_counters["no_strategies_match_preferences"] += 1
                     continue
 
                 t0 = time.time()
@@ -1267,6 +1274,7 @@ class TradePlanner:
                 timings["signal_generation"] += time.time() - t0
 
                 if not results:
+                    skip_counters["no_signals_generated"] += 1
                     continue
 
                 # Trace signal flow from generation to aggregation
@@ -1457,6 +1465,7 @@ class TradePlanner:
                         )
                         continue
                     if aggregated_signal.strength < min_signal_strength:
+                        skip_counters["signals_below_threshold"] += 1
                         continue
 
                     # Entry timing (Agent 08): ENTER / WAIT / SKIP
@@ -1494,6 +1503,7 @@ class TradePlanner:
                     )
 
                     if not validation_result.is_valid:
+                        skip_counters["signals_rejected"] += 1
                         logger.info(
                             "signal_rejected_execution_validation",
                             market_id=market.id,
@@ -1579,6 +1589,7 @@ class TradePlanner:
                                 order.metadata["recommend_exit_time"] = exit_time.isoformat()
                                 order.metadata["recommend_exit_reason"] = "exit_before_acceleration"
                         planned_orders.append(order)
+                        skip_counters["signals_processed"] += 1
                         logger.info(
                             "trade_planned",
                             market_id=market.id,
@@ -1650,6 +1661,13 @@ class TradePlanner:
         logger.info(
             "trade_planning_completed",
             planned_count=len(planned_orders),
+            markets_processed=len(processed_markets),
+            no_strategies_selected=skip_counters["no_strategies_selected"],
+            no_strategies_match=skip_counters["no_strategies_match_preferences"],
+            no_signals_generated=skip_counters["no_signals_generated"],
+            signals_below_threshold=skip_counters["signals_below_threshold"],
+            signals_rejected=skip_counters["signals_rejected"],
+            signals_processed=skip_counters["signals_processed"],
             total_time_ms=round(timings["total"] * 1000, 1),
             position_loading_ms=round(timings["position_loading"] * 1000, 1),
             strategy_selection_ms=round(timings["strategy_selection"] * 1000, 1),
