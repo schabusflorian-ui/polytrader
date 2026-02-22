@@ -1354,3 +1354,92 @@ async def get_rate_limiter_health():
     except Exception as e:
         logger.error("rate_limiter_health_check_failed", error=str(e), exc_info=True)
         return {"ok": False, "error": str(e)}
+
+
+@router.get("/migrations")
+async def check_migrations():
+    """Check which database migrations have been applied.
+
+    Returns:
+        List of applied migrations and table existence checks.
+    """
+    try:
+        from sqlalchemy import create_engine, text
+        from polytrader.core.config import get_settings
+        settings = get_settings()
+        database_url = getattr(settings, "database_url", None) or ""
+        if not database_url:
+            return {"ok": False, "error": "DATABASE_URL not configured"}
+        if database_url.startswith("postgres://"):
+            database_url = database_url.replace("postgres://", "postgresql://", 1)
+
+        engine = create_engine(database_url)
+        result = {}
+
+        with engine.connect() as conn:
+            # Check if schema_migrations table exists
+            check = conn.execute(text("""
+                SELECT EXISTS (
+                    SELECT FROM information_schema.tables
+                    WHERE table_name = 'schema_migrations'
+                )
+            """)).fetchone()
+
+            migrations_table_exists = check[0] if check else False
+            result["migrations_table_exists"] = migrations_table_exists
+
+            if migrations_table_exists:
+                # Get all applied migrations
+                rows = conn.execute(text("""
+                    SELECT migration_name, applied_at
+                    FROM schema_migrations
+                    ORDER BY applied_at DESC
+                """)).fetchall()
+                result["applied_migrations"] = [
+                    {"name": r[0], "applied_at": r[1].isoformat() if r[1] else None}
+                    for r in rows
+                ]
+                result["migration_count"] = len(rows)
+            else:
+                result["applied_migrations"] = []
+                result["migration_count"] = 0
+                result["note"] = "schema_migrations table does not exist - migrations may have been applied differently"
+
+            # Check critical tables that might be missing from skipped migrations
+            critical_tables = [
+                "opportunity_snapshots",  # 033_opportunity_snapshots.sql
+                "indicator_values",        # 038_indicator_storage.sql
+                "live_strategy_metrics",   # 039_live_strategy_metrics.sql
+                "market_insights",         # 034_market_insights.sql
+                "research_notes",          # 034_market_insights.sql
+                "factor_validation_runs",  # 035_model_validation.sql
+                "factor_validation_results", # 035_model_validation.sql
+                "context_snapshots",       # 036_market_context_snapshots.sql
+                "orderbook_spread_metrics", # 037_orderbook_metrics.sql
+            ]
+
+            table_checks = {}
+            for table in critical_tables:
+                check = conn.execute(text(f"""
+                    SELECT EXISTS (
+                        SELECT FROM information_schema.tables
+                        WHERE table_name = '{table}'
+                    )
+                """)).fetchone()
+                table_checks[table] = check[0] if check else False
+
+            result["critical_tables"] = table_checks
+            result["missing_tables"] = [t for t, exists in table_checks.items() if not exists]
+
+            # Check for TimescaleDB extension
+            check = conn.execute(text("""
+                SELECT EXISTS (
+                    SELECT FROM pg_extension WHERE extname = 'timescaledb'
+                )
+            """)).fetchone()
+            result["timescaledb_installed"] = check[0] if check else False
+
+        return {"ok": True, **result}
+    except Exception as e:
+        logger.error("migration_check_failed", error=str(e), exc_info=True)
+        return {"ok": False, "error": str(e)}
