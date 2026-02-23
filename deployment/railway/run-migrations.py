@@ -80,6 +80,18 @@ def should_skip_migration(filename: str, sql_content: str) -> tuple[bool, str]:
     return False, ""
 
 
+def _has_sql_content(stmt: str) -> bool:
+    """True if statement has SQL after stripping leading comment and blank lines."""
+    for line in stmt.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("--"):
+            continue
+        return True
+    return False
+
+
 def execute_sql_safely(conn, sql: str, filename: str) -> tuple[bool, str]:
     """Execute SQL handling dollar-quoted strings and other PostgreSQL specifics.
     
@@ -121,7 +133,7 @@ def execute_sql_safely(conn, sql: str, filename: str) -> tuple[bool, str]:
         
         if char == ';' and not in_string:
             stmt = ''.join(current).strip()
-            if stmt and not stmt.startswith('--'):
+            if _has_sql_content(stmt):
                 statements.append(stmt)
             current = []
         else:
@@ -129,7 +141,7 @@ def execute_sql_safely(conn, sql: str, filename: str) -> tuple[bool, str]:
     
     # Don't forget the last statement
     stmt = ''.join(current).strip()
-    if stmt and not stmt.startswith('--'):
+    if _has_sql_content(stmt):
         statements.append(stmt)
     
     # Execute each statement

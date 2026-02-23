@@ -66,6 +66,18 @@ class Market(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Last update time (UTC)")
     outcomes: Optional[list["Outcome"]] = Field(None, description="Market outcomes (YES/NO or options)")
 
+    @field_validator("id")
+    @classmethod
+    def validate_id_not_condition_id(cls, v: str) -> str:
+        """Reject condition_id (0x...) as market id; use numeric Polymarket id only."""
+        if not v or not str(v).strip():
+            raise ValidationError("Market id cannot be empty")
+        if str(v).strip().lower().startswith("0x"):
+            raise ValidationError(
+                "Market id cannot be a condition_id (0x...); use numeric Polymarket id"
+            )
+        return v
+
     def is_open(self) -> bool:
         """Check if market is currently open.
 

@@ -584,7 +584,11 @@ class GammaClient:
         market_id = data.get("id") or data.get("market_id") or data.get("event_id")
         if not market_id:
             raise ValueError("Market data missing ID field")
-        
+        if str(market_id).strip().lower().startswith("0x"):
+            raise ValueError(
+                "API returned condition_id as id; cannot use as market id. "
+                "Need numeric id from Gamma (id/event_id)."
+            )
         # Handle market type - API may return "normal" which maps to "binary"
         market_type_str = data.get("marketType") or data.get("market_type", "binary")
         if market_type_str == "normal":

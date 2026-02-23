@@ -76,6 +76,17 @@ class MarketModel(Base):
     )
 
 
+class MarketAliasModel(Base):
+    """SQLAlchemy model for market_aliases table. Maps alternate IDs to canonical markets.id."""
+
+    __tablename__ = "market_aliases"
+
+    canonical_market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=False)
+    alias_id = Column(String(255), primary_key=True)
+    alias_type = Column(String(32), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
 class OutcomeModel(Base):
     """SQLAlchemy model for outcomes table."""
 

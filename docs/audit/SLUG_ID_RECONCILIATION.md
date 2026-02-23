@@ -19,6 +19,9 @@
 2. **sync_market use upsert** (`MarketDiscoveryService.sync_market`): Replace get+update/create with `market_repo.upsert(market)`; sync outcomes using the returned canonical `db_market.id` so FKs stay correct when slug reconciliation keeps an existing row.
 3. **Documentation**: [MARKET_IDENTITY.md](../MARKET_IDENTITY.md) and ARCHITECTURE DECISION-006 updated to describe Gamma /events vs /markets and that `market_slug_exists_different_id` is expected when both endpoints are used.
 
-## Optional (not implemented)
+## Alias table (implemented 2026-02-23)
 
-- **Alias table**: Store alternate IDs when reconciling by slug so `get(alternate_id)` returns the same market. Deferred; callers can use `get_by_slug` or `get_by_condition_id` when they have the other identifier.
+- **`market_aliases`** table stores `(canonical_market_id, alias_id, alias_type)`. When we reconcile by slug and the incoming id differs from the existing row, we call `_add_alias(db_market.id, market.id)` (and optionally `_add_alias(db_market.id, market.condition_id, 'condition_id')`).
+- **`get(market_id)`** resolves via alias: after PK lookup, it queries `market_aliases` by `alias_id`; if found, returns the market by `canonical_market_id`. For hex ids it also falls back to `markets.condition_id`. So `get(alternate_id)` returns the same market as `get(canonical_id)`.
+- **Backfill:** Migration 076 inserts `(id, condition_id)` from `markets` into `market_aliases` so existing markets are resolvable by condition_id.
+- **`get_by_condition_id`** is a thin wrapper around `get(condition_id)`.
