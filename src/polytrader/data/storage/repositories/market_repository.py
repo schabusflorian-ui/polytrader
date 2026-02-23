@@ -141,17 +141,28 @@ class MarketRepository:
         row = self.session.query(MarketModel).filter(MarketModel.id == market_id).first()
         if row is not None:
             return row
-        alias_row = (
-            self.session.query(MarketAliasModel)
-            .filter(MarketAliasModel.alias_id == market_id)
-            .first()
-        )
-        if alias_row is not None:
-            return (
-                self.session.query(MarketModel)
-                .filter(MarketModel.id == alias_row.canonical_market_id)
-                .first()
-            )
+        try:
+            with self.session.begin_nested():
+                alias_row = (
+                    self.session.query(MarketAliasModel)
+                    .filter(MarketAliasModel.alias_id == market_id)
+                    .first()
+                )
+                if alias_row is not None:
+                    return (
+                        self.session.query(MarketModel)
+                        .filter(MarketModel.id == alias_row.canonical_market_id)
+                        .first()
+                    )
+        except ProgrammingError as e:
+            err = str(e).lower()
+            if "does not exist" in err or "undefined" in err or "relation" in err:
+                logger.debug(
+                    "market_aliases not available, falling back to condition_id lookup: %s",
+                    e,
+                )
+            else:
+                raise
         if market_id and str(market_id).strip().lower().startswith("0x"):
             return (
                 self.session.query(MarketModel)
@@ -427,6 +438,36 @@ class MarketRepository:
         """Change market row PK from hex (condition_id) to numeric id via INSERT new row, UPDATE children, DELETE old."""
         old_id = db_market.id
         new_id = market.id
+        # If numeric row already exists (e.g. same slug discovered with numeric id), merge: repoint children and delete hex row
+        existing = self.get(new_id)
+        if existing is not None:
+            for table_name, column_name in self._TABLES_WITH_MARKET_ID_FK:
+                try:
+                    with self.session.begin_nested():
+                        self.session.execute(
+                            text("UPDATE " + table_name + " SET " + column_name + " = :new_id WHERE " + column_name + " = :old"),
+                            {"new_id": new_id, "old": old_id},
+                        )
+                except ProgrammingError as e:
+                    err = str(e).lower()
+                    if "does not exist" in err or "undefinedtable" in err or "relation" in err:
+                        logger.debug(
+                            "canonicalize_merge_skip_table_missing",
+                            table=table_name,
+                            error=err[:200],
+                        )
+                    else:
+                        raise
+            self.session.execute(text("DELETE FROM markets WHERE id = :old"), {"old": old_id})
+            self._add_alias(new_id, old_id, "condition_id")
+            self.session.flush()
+            logger.info(
+                "market_id_canonicalized_to_numeric_merge",
+                slug=market.slug,
+                old_id=old_id,
+                new_id=new_id,
+            )
+            return self.get(new_id)
         now = datetime.utcnow()
         start_date = market.start_date
         end_date = market.end_date
@@ -469,10 +510,11 @@ class MarketRepository:
         )
         for table_name, column_name in self._TABLES_WITH_MARKET_ID_FK:
             try:
-                self.session.execute(
-                    text("UPDATE " + table_name + " SET " + column_name + " = :new_id WHERE " + column_name + " = :old"),
-                    {"new_id": new_id, "old": old_id},
-                )
+                with self.session.begin_nested():
+                    self.session.execute(
+                        text("UPDATE " + table_name + " SET " + column_name + " = :new_id WHERE " + column_name + " = :old"),
+                        {"new_id": new_id, "old": old_id},
+                    )
             except ProgrammingError as e:
                 err = str(e).lower()
                 if "does not exist" in err or "undefinedtable" in err or "relation" in err:

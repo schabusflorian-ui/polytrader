@@ -5,7 +5,7 @@ Migration script to fix markets with condition_id stored as primary key.
 This script:
 1. Finds all markets where id LIKE '0x%' (condition_id stored as primary key)
 2. Looks up each market on Gamma API by slug to get the correct numeric ID
-3. Updates the market.id and all FK references in a transaction
+3. Inserts new row with numeric id, updates all FK references, deletes old row (no FK violation)
 
 Usage:
     # Dry run (count records, no changes)
@@ -19,6 +19,10 @@ Usage:
 
     # Resume from specific offset
     python scripts/resync_condition_id_markets.py --migrate --offset 1000
+
+Verification after migration:
+    SELECT COUNT(*) FROM markets WHERE id LIKE '0x%';  -- expect 0 (or only skipped)
+    Spot-check: a few migrated slugs have numeric id and condition_id set.
 """
 
 from __future__ import annotations
@@ -55,19 +59,37 @@ class MigrationStats:
     elapsed_seconds: float = 0.0
 
 
-# Tables with FK references to markets.id that need updating
-# Only include tables that actually exist in the database
+# Tables with FK references to markets.id (must match market_repository._TABLES_WITH_MARKET_ID_FK).
+# Missing tables are skipped per env via try/except in migrate_single_market.
 FK_TABLES = [
     ("outcomes", "market_id"),
     ("orderbook_snapshots", "market_id"),
     ("ohlcv_bars", "market_id"),
+    ("orders", "market_id"),
     ("positions", "market_id"),
+    ("trades", "market_id"),
+    ("signals", "market_id"),
+    ("strategy_results", "market_id"),
+    ("strategy_executions", "market_id"),
+    ("kelly_bet_sizing_history", "market_id"),
+    ("market_metrics", "market_id"),
+    ("unified_signals", "market_id"),
+    ("news_events", "market_id"),
+    ("social_sentiment", "market_id"),
+    ("cross_platform_prices", "polymarket_market_id"),
     ("market_intelligence", "market_id"),
-    ("intelligence_history", "market_id"),
-    ("market_quality_scores", "market_id"),
     ("trading_opportunities", "market_id"),
-    ("intelligence_alerts", "market_id"),
-    ("market_lifecycle_state", "market_id"),
+    ("risk_controls", "market_id"),
+    ("trader_market_activity", "market_id"),
+    ("market_success_metrics", "market_id"),
+    ("market_flow_metrics", "market_id"),
+    ("cross_market_correlations", "market_id_1"),
+    ("cross_market_correlations", "market_id_2"),
+    ("whale_alerts", "market_id"),
+    ("bet_clv_tracking", "market_id"),
+    ("bet_results", "market_id"),
+    ("strategy_predictions", "market_id"),
+    ("active_positions", "market_id"),
 ]
 
 
@@ -390,7 +412,7 @@ async def run_migration(
     try:
         current_offset = offset
         while True:
-            markets = await get_condition_id_markets(db, limit=batch_size, offset=0)
+            markets = await get_condition_id_markets(db, limit=batch_size, offset=current_offset)
             if not markets:
                 break
 
@@ -435,7 +457,7 @@ async def run_migration(
                         exc_info=True,
                     )
 
-            current_offset += batch_size
+            current_offset += len(markets)
 
             # Check if there are more to process
             remaining = await count_condition_id_markets(db)
