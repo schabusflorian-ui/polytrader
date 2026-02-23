@@ -27,6 +27,7 @@
   - `factor_calculation_service_started` — confirms scheduler and jobs are registered.
   - `tier1_calculation_started` / `tier1_calculation_completed` (and tier2) — confirms jobs are running.
   - `factor_health_ok` (fresh_pct >= 0.8) — healthy; or `low_factor_coverage` (fresh_pct < 0.8) — needs action.
+  - **Railway:** On Railway, INFO is dropped by default (WARNING only). You will still see `factor_tier1_run` / `factor_tier2_run` (WARNING, one per run) and `low_factor_coverage` (ERROR). Set **RAILWAY_LOG_LEVEL=INFO** for the factor-calculation service to see full Tier 1/2 completion and `factor_health_ok` (this service is low volume).
 
 ### Local / other environments
 
@@ -69,7 +70,8 @@ When fresh_pct is low or 0, the signal engine may receive no or stale factors; i
 |-----------|---------|--------|
 | `factor_calculation_service_started` | factor-calculation | Scheduler and jobs registered; service is up. |
 | `factor_calculation_no_markets` | factor-calculation | No open markets with outcomes; check data-collection/discovery. |
-| `tier1_calculation_completed` / `tier2_calculation_completed` | factor-calculation | Tier job finished; check market_count, factors_calculated, failed_count. |
+| `tier1_calculation_completed` / `tier2_calculation_completed` | factor-calculation | Tier job finished; check market_count, factors_calculated, failed_count. (INFO; visible when RAILWAY_LOG_LEVEL=INFO.) |
+| `factor_tier1_run` / `factor_tier2_run` | factor-calculation | Tier run summary (WARNING); visible on Railway by default; market_count, factors_stored, duration_seconds. |
 | `factor_health_ok` | factor-calculation | fresh_pct >= 0.8; healthy. |
 | `low_factor_coverage` | factor-calculation | fresh_pct < 0.8; see §3.2. |
 | `factor_health_check_no_data` | factor-calculation | No in-scope markets (open, liquidity >= 100); ensure data-collection has populated markets. |

@@ -11,6 +11,7 @@ import threading
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
 
 from polytrader.core.logging import get_logger
@@ -544,6 +545,16 @@ class MarketDiscoveryService:
                                     session.commit()
                                 except Exception as upsert_error:
                                     session.rollback()
+                                    # UniqueViolation / IntegrityError: row may exist from concurrent insert; treat as success if found
+                                    is_integrity = isinstance(upsert_error, IntegrityError) or (
+                                        getattr(upsert_error, "__cause__") is not None
+                                        and isinstance(upsert_error.__cause__, IntegrityError)
+                                    )
+                                    if is_integrity:
+                                        db_market = market_repo.get(market.id)
+                                        if db_market is not None:
+                                            batch_skipped += 1
+                                            continue
                                     logger.warning(
                                         "market_upsert_failed",
                                         market_id=market_id,

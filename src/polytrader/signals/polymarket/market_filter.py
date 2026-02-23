@@ -141,12 +141,35 @@ class MarketFilter:
                         canonical_row = repo.get(canonical_id)
                         if canonical_row:
                             db_market = canonical_row
+                            # Resolved row must have numeric id; skip if still hex (e.g. alias chain)
+                            if db_market.id and str(db_market.id).strip().lower().startswith("0x"):
+                                logger.debug(
+                                    "market_skipped_hex_id_canonical_still_hex",
+                                    market_id=(db_market.id[:24] + "..." if db_market.id and len(db_market.id) > 24 else db_market.id),
+                                    canonical_id=canonical_id,
+                                )
+                                continue
+                        else:
+                            logger.debug(
+                                "market_skipped_hex_id_no_canonical_row",
+                                market_id=(db_market.id[:24] + "..." if db_market.id and len(db_market.id) > 24 else db_market.id),
+                                canonical_id=canonical_id,
+                            )
+                            continue
                     else:
                         logger.debug(
                             "market_skipped_hex_id",
                             market_id=(db_market.id[:24] + "..." if db_market.id and len(db_market.id) > 24 else db_market.id),
                         )
                         continue
+
+                # Final guard: never pass condition_id (hex) to domain model
+                if not self._is_valid_market_id_for_domain(db_market.id):
+                    logger.debug(
+                        "market_skipped_id_not_numeric",
+                        market_id=(db_market.id[:24] + "..." if db_market.id and len(str(db_market.id)) > 24 else db_market.id),
+                    )
+                    continue
 
                 # Convert to domain model
                 market = self._db_to_domain(db_market)
@@ -387,6 +410,12 @@ class MarketFilter:
 
             return spread >= min_spread
 
+    def _is_valid_market_id_for_domain(self, id_: str | None) -> bool:
+        """Return False when id is missing or hex (condition_id); domain model expects numeric id."""
+        if not id_:
+            return False
+        return not str(id_).strip().lower().startswith("0x")
+
     def _db_to_domain(self, db_market) -> Market:
         """Convert database model to domain model.
 
@@ -443,6 +472,8 @@ class MarketFilter:
             db_markets = market_repo.list_open(limit=limit * 2)
 
             for db_market in db_markets:
+                if not self._is_valid_market_id_for_domain(db_market.id):
+                    continue
                 market = self._db_to_domain(db_market)
                 outcomes = outcome_repo.get_by_market(market.id)
 
@@ -967,6 +998,8 @@ class MarketFilter:
             )
 
             for db_market, total_price in results:
+                if not self._is_valid_market_id_for_domain(db_market.id):
+                    continue
                 market = self._db_to_domain(db_market)
                 deviation = abs(Decimal(str(total_price)) - Decimal("1.0"))
                 opportunities.append((market, deviation))

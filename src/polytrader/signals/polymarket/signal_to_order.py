@@ -608,7 +608,7 @@ class SignalToOrderPipeline:
 
             market = markets.get(signal.market_id)
             if not market:
-                logger.warning(
+                logger.debug(
                     "market_not_found",
                     market_id=signal.market_id,
                 )

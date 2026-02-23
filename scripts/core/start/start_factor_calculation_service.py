@@ -12,6 +12,11 @@ Configuration (via environment variables):
     FACTOR_TIER2_INTERVAL: Minutes between tier 2 calculations (default: 60)
     FACTOR_TIER1_COUNT: Number of markets in tier 1 (default: 100)
     FACTOR_MIN_LIQUIDITY: Minimum liquidity for tier 2 (default: 100.0)
+
+Railway: On Railway, INFO logs are dropped by default (WARNING only). You will still
+    see factor_tier1_run / factor_tier2_run (WARNING) and low_factor_coverage (ERROR).
+    Set RAILWAY_LOG_LEVEL=INFO for this service to see full Tier 1/2 completion and
+    factor_health_ok logs (this service is low volume, so rate limiting is unlikely).
 """
 
 import asyncio

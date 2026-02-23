@@ -163,14 +163,18 @@ Polytrader uses SQLAlchemy connection pooling optimized for high-frequency write
 | `DB_SYNC_MAX_OVERFLOW` | 2 | Extra sync on demand |
 | `DB_ASYNC_POOL_SIZE` | 3 | Base async connections |
 | `DB_ASYNC_MAX_OVERFLOW` | 2 | Extra async on demand |
-| `DB_POOL_RECYCLE_SECONDS` | 1800 | Recycle connections before server idle timeout; reduces "Connection reset by peer" |
+| `DB_POOL_RECYCLE_SECONDS` | 600 | Recycle connections before server idle timeout; reduces "Connection reset by peer" (code default 600; set 300–600 on Railway to stay below proxy/idle timeout) |
 
-**Railway:** Use the internal URL `postgres.railway.internal:5432` and set `DB_SYNC_POOL_SIZE` / `DB_ASYNC_POOL_SIZE` (and optionally `DB_POOL_RECYCLE_SECONDS`, e.g. 1800) so total connections stay under the DB limit; `pool_pre_ping` and `pool_recycle` reduce "Connection reset by peer".
+**Railway:** Use the **internal** Postgres URL (e.g. from the Railway Postgres plugin: `postgres.railway.internal` or the private URL) for all services in the same project so connections do not go through the public proxy. Set `DB_SYNC_POOL_SIZE` / `DB_ASYNC_POOL_SIZE` and `DB_POOL_RECYCLE_SECONDS` (300–600 recommended; 600 is the code default) so total connections stay under the DB limit; `pool_pre_ping` and `pool_recycle` reduce "Connection reset by peer".
 
 ```python
 pool_timeout=30       # Wait time for connection
 pool_pre_ping=True    # Verify before use
 ```
+
+### Graceful shutdown (reduces "EOF with open transaction" on deploy)
+
+The API service uses FastAPI lifespan and uvicorn: on SIGTERM (e.g. Railway deployment replacement), uvicorn stops accepting new connections and runs the lifespan shutdown block. Background tasks (correlation monitor, alert delivery, reconciliation) are cancelled with short timeouts (2–5s), so in-flight DB sessions can complete or roll back before the process exits. This reduces connections dropped mid-transaction during deploys. See `src/polytrader/api/main.py` (lifespan shutdown) and `deployment/railway/start-api.sh` (uvicorn as main process).
 
 ### Monitoring Connections
 

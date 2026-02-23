@@ -32,6 +32,7 @@ Complete reference for all environment variables used by Polytrader.
 - **Required**: Yes (for production)
 - **Format**: `postgresql://user:password@host:port/database` or `sqlite:///path/to/db.db`
 - **Example**: `DATABASE_URL=postgresql://polytrader:secret@localhost:5432/polytrader`
+- **Railway**: For services in the same project as the Postgres plugin, use the **internal** URL (e.g. host `postgres.railway.internal` or the private URL from the plugin) so connections stay in-network and avoid proxy idle timeouts. See [POSTGRESQL_SETUP.md](POSTGRESQL_SETUP.md) for pool and recycle settings.
 
 ## API Credentials
 

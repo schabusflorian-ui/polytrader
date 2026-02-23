@@ -278,8 +278,20 @@ class ResolutionMonitor:
                 market_repo = MarketRepository(session)
                 db_market = market_repo.get(effective_id)
 
+                if not db_market and market_id != effective_id:
+                    # Fallback: row may be findable by original id (e.g. alias or different session)
+                    db_market = market_repo.get(market_id)
+                    if db_market:
+                        logger.debug(
+                            "market_found_by_original_id",
+                            market_id=market_id,
+                            effective_id=effective_id,
+                        )
+
                 if not db_market:
-                    logger.warning("market_not_found", market_id=effective_id)
+                    # List comes from DB, so row existed when we built it; can be missing here due to
+                    # deletion between get_pending_resolutions and this check, or replication lag.
+                    logger.debug("market_not_found", market_id=effective_id)
                     return False
 
                 # If already resolved in DB, skip

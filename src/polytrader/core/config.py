@@ -89,8 +89,8 @@ class Settings(BaseSettings):
         description="Database connection URL (required, set via DATABASE_URL env var)",
     )
     db_pool_recycle_seconds: int = Field(
-        default=1800,
-        description="Recycle DB connections after this many seconds (reduces 'Connection reset by peer'). Use DB_POOL_RECYCLE_SECONDS env.",
+        default=600,
+        description="Recycle DB connections after this many seconds (reduces 'Connection reset by peer'). Use DB_POOL_RECYCLE_SECONDS env. 300–600 recommended on Railway.",
     )
 
     # Broker API Configuration

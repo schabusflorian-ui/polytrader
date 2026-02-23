@@ -3,4 +3,4 @@
 -- Widen to DECIMAL(10,4) so values up to 999999.9999 are valid.
 
 ALTER TABLE fresh_wallet_alerts
-    ALTER COLUMN position_pct_of_liquidity TYPE DECIMAL(10, 4);
+    ALTER COLUMN "position_pct_of_liquidity" TYPE DECIMAL(10, 4);

@@ -98,6 +98,10 @@ class Database:
                 "connect_timeout": 10,  # Connection timeout in seconds
                 "application_name": "polytrader",  # Identify connections in pg_stat_activity
                 "options": "-c statement_timeout=300000 -c lock_timeout=10000",  # Query timeouts (5 min for backfills)
+                "keepalives": 1,
+                "keepalives_idle": 30,
+                "keepalives_interval": 10,
+                "keepalives_count": 3,
             }
             # Connection pool limits - CONSERVATIVE for Railway PostgreSQL
             # Railway PostgreSQL Pro: ~50 max connections SHARED across ALL services
@@ -105,7 +109,9 @@ class Database:
             # Configurable via env vars for tuning per-service
             sync_pool_size = int(os.environ.get("DB_SYNC_POOL_SIZE", DEFAULT_SYNC_POOL_SIZE))
             sync_max_overflow = int(os.environ.get("DB_SYNC_MAX_OVERFLOW", DEFAULT_SYNC_MAX_OVERFLOW))
-            pool_recycle = int(os.environ.get("DB_POOL_RECYCLE_SECONDS", DEFAULT_POOL_RECYCLE_SECONDS))
+            pool_recycle = get_settings().db_pool_recycle_seconds
+            if "DB_POOL_RECYCLE_SECONDS" in os.environ:
+                pool_recycle = int(os.environ["DB_POOL_RECYCLE_SECONDS"])
 
             engine_kwargs.update({
                 "pool_pre_ping": True,  # Verify connections before using
@@ -148,7 +154,9 @@ class Database:
         if is_postgres:
             async_pool_size = int(os.environ.get("DB_ASYNC_POOL_SIZE", DEFAULT_ASYNC_POOL_SIZE))
             async_max_overflow = int(os.environ.get("DB_ASYNC_MAX_OVERFLOW", DEFAULT_ASYNC_MAX_OVERFLOW))
-            pool_recycle = int(os.environ.get("DB_POOL_RECYCLE_SECONDS", DEFAULT_POOL_RECYCLE_SECONDS))
+            pool_recycle = get_settings().db_pool_recycle_seconds
+            if "DB_POOL_RECYCLE_SECONDS" in os.environ:
+                pool_recycle = int(os.environ["DB_POOL_RECYCLE_SECONDS"])
 
             async_engine_kwargs.update({
                 "pool_pre_ping": True,

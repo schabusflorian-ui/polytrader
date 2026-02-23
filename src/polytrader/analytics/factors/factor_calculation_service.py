@@ -317,6 +317,14 @@ class FactorCalculationService:
                 duration_seconds=duration,
                 parallelized=True,
             )
+            # WARNING so it appears on Railway when INFO is dropped (default RAILWAY_LOG_LEVEL)
+            logger.warning(
+                "factor_tier1_run",
+                market_count=len(market_pairs),
+                factors_stored=len(factors_dict),
+                failed=failed_count,
+                duration_seconds=round(duration, 1),
+            )
 
         except Exception as e:
             logger.error(
@@ -408,6 +416,14 @@ class FactorCalculationService:
                 failed_count=failed_count,
                 duration_seconds=duration,
                 parallelized=True,
+            )
+            # WARNING so it appears on Railway when INFO is dropped (default RAILWAY_LOG_LEVEL)
+            logger.warning(
+                "factor_tier2_run",
+                market_count=len(market_pairs),
+                factors_stored=len(factors_dict),
+                failed=failed_count,
+                duration_seconds=round(duration, 1),
             )
 
         except Exception as e:
