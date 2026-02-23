@@ -101,7 +101,15 @@ class PositionRepository:
 
         Returns:
             Position model (created or updated).
+
+        Raises:
+            ValueError: If position.market_id looks like condition_id (0x...); resolve via MarketRepository.resolve_to_db_market_id first.
         """
+        if position.market_id and str(position.market_id).strip().lower().startswith("0x"):
+            raise ValueError(
+                "market_id must be DB market id, got condition_id; "
+                "resolve via MarketRepository.resolve_to_db_market_id before create_or_update"
+            )
         db_position = self.get(
             market_id=position.market_id,
             outcome_id=position.outcome_id,

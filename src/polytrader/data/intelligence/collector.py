@@ -190,9 +190,15 @@ class IntelligenceCollector:
         """Collect orderbook snapshot.
 
         Args:
-            market_id: Market ID (DB ID).
+            market_id: Market ID (DB or wire; resolved to DB id before write).
         """
         try:
+            with self.database.session() as session:
+                market_repo = MarketRepository(session)
+                db_market_id = market_repo.resolve_to_db_market_id(market_id)
+            if not db_market_id:
+                return
+            market_id = db_market_id
             # Get market outcomes with CLOB token IDs - extract data inside session
             with self.database.session() as session:
                 outcome_repo = OutcomeRepository(session)

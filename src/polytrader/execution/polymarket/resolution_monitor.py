@@ -96,52 +96,24 @@ class ResolutionMonitor:
             return False
 
     def _resolve_to_numeric_market_id(self, market_id: str) -> Optional[str]:
-        """Resolve market_id to numeric form for Gamma API.
+        """Resolve market_id to numeric form for Gamma API using shared resolver.
 
-        If market_id is already valid numeric, return it. If it looks like a slug
-        (e.g. contains hyphens), look up by slug in DB and return the numeric id.
-        Condition IDs (0x...) are not resolved.
-
-        Args:
-            market_id: Market ID (possibly slug or numeric).
-
-        Returns:
-            Numeric market ID to use for API/DB, or None if unresolvable.
+        Delegates to MarketRepository.resolve_to_db_market_id so behavior matches
+        orderbook ingestion, position sync, and other writers.
         """
         if not market_id:
             return None
-        if self._is_valid_market_id(market_id):
-            return market_id
-        # Condition ID (0x...): resolve via DB to numeric id
-        if str(market_id).startswith("0x"):
-            try:
-                with self.database.session() as session:
-                    market_repo = MarketRepository(session)
-                    db_market = market_repo.get_by_condition_id(market_id)
-                    if db_market and getattr(db_market, "id", None) and self._is_valid_market_id(str(db_market.id)):
-                        return str(db_market.id)
-            except Exception as e:
-                logger.debug(
-                    "condition_id_resolution_failed",
-                    market_id=market_id[:20] + "...",
-                    error=str(e),
-                )
+        try:
+            with self.database.session() as session:
+                market_repo = MarketRepository(session)
+                return market_repo.resolve_to_db_market_id(market_id)
+        except Exception as e:
+            logger.debug(
+                "resolution_market_id_resolve_failed",
+                market_id=market_id[:32] + "..." if len(str(market_id)) > 32 else market_id,
+                error=str(e),
+            )
             return None
-        # Slug-like: try DB lookup by slug
-        if "-" in str(market_id):
-            try:
-                with self.database.session() as session:
-                    market_repo = MarketRepository(session)
-                    db_market = market_repo.get_by_slug(market_id)
-                    if db_market and getattr(db_market, "id", None):
-                        return str(db_market.id)
-            except Exception as e:
-                logger.debug(
-                    "slug_resolution_failed",
-                    market_id=market_id,
-                    error=str(e),
-                )
-        return None
 
     def _get_original_signal(
         self,
@@ -248,11 +220,18 @@ class ResolutionMonitor:
             except Exception as e:
                 logger.debug("resolution_slug_lookup_failed", market_id=market_id, error=str(e))
         if not effective_id:
-            logger.warning(
-                "invalid_market_id_format",
-                market_id=market_id,
-                reason="Market ID must be numeric or resolvable slug, not condition_id",
-            )
+            # Hex (condition_id) not yet in DB or not canonicalized: log at DEBUG to reduce noise
+            if market_id and str(market_id).strip().lower().startswith("0x"):
+                logger.debug(
+                    "condition_id_unresolvable",
+                    market_id=market_id[:32] + "..." if len(str(market_id)) > 32 else market_id,
+                )
+            else:
+                logger.warning(
+                    "invalid_market_id_format",
+                    market_id=market_id,
+                    reason="Market ID must be numeric or resolvable slug",
+                )
             return False
 
         logger.info("checking_market_resolution", market_id=effective_id, original_id=market_id if market_id != effective_id else None)

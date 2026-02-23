@@ -12,6 +12,7 @@
 
 | Date       | Who / what        | Summary |
 |------------|-------------------|--------|
+| 2026-02-23 | Unified FK + condition_id fix | Canonicalize: INSERT/UPDATE children/DELETE (no DEFERRABLE). Shared resolver resolve_to_db_market_id; orderbook ingestion, streaming, collector, resolution monitor, position sync use it. OrderbookSnapshotRepository + PositionRepository reject 0x. MARKET_IDENTITY.md contract; ORDERBOOK_FK_VIOLATION_ROOT_CAUSE.md §10. |
 | 2026-02-23 | M-028 done        | Execution paper fallback: POLYTRADER_ALLOW_PAPER_FALLBACK in core/config.py (validation_alias), default False; ENVIRONMENT_VARIABLES.md; unit tests test_config + test_execution_service (TestPaperFallbackConfig). |
 | 2026-02-23 | M-033 done | test_data_quality_fixes / resolution monitor test fixed: mock DB + get_market_by_slug so slug/condition IDs not resolved; 17 tests pass in test_data_quality_fixes.py. |
 | 2026-02-22 | Intelligence logs plan | Slug/ID identity (ARCHITECTURE DECISION-006, MARKET_IDENTITY.md, MARKET_IDENTITY_RESOLUTION_AUDIT); CLOB 404→None in get_orderbook, collector/orderbook_ingestion skip; market_slug_exists_different_id→WARNING. Not an audit issue ID. |

@@ -190,7 +190,14 @@ class OrderbookCollectionService:
                         for row in rows:
                             skip_set.add((row.market_id, row.clob_token_id))
                 except Exception as e:
-                    logger.debug("orderbook_skip_list_load", error=str(e))
+                    err = str(e).lower()
+                    if "orderbook_skip_list" in err and ("does not exist" in err or "relation" in err):
+                        logger.info(
+                            "orderbook_skip_list_missing",
+                            message="Table orderbook_skip_list does not exist; run migration 075_add_orderbook_skip_list.sql",
+                        )
+                    else:
+                        logger.debug("orderbook_skip_list_load", error=str(e))
                 cycle_404_pairs: set[tuple[str, str]] = set()
 
                 cycle_success = 0
@@ -252,7 +259,14 @@ class OrderbookCollectionService:
                                 )
                             session.commit()
                     except Exception as e:
-                        logger.debug("orderbook_skip_list_insert", error=str(e))
+                        err = str(e).lower()
+                        if "orderbook_skip_list" in err and ("does not exist" in err or "relation" in err):
+                            logger.info(
+                                "orderbook_skip_list_missing",
+                                message="Table orderbook_skip_list does not exist; run migration 075_add_orderbook_skip_list.sql",
+                            )
+                        else:
+                            logger.debug("orderbook_skip_list_insert", error=str(e))
 
                 cycle_duration = (datetime.utcnow() - cycle_start).total_seconds()
 

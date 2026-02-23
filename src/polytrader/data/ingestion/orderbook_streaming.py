@@ -478,6 +478,12 @@ class OrderbookStreamingService:
                     )
                     return
                 db_market_id = market.id
+                if str(market.id).strip().lower().startswith("0x"):
+                    logger.info(
+                        "orderbook_stream_skip_market_not_canonicalized",
+                        market_id=market.id[:32] + "..." if len(market.id) > 32 else market.id,
+                    )
+                    return
                 # Resolve outcome: WebSocket "asset_id" is token_id; we need outcomes.id
                 outcome_repo = OutcomeRepository(session)
                 db_outcome = outcome_repo.get_by_clob_token_id(snapshot.outcome_id)

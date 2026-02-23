@@ -14,7 +14,7 @@ from polytrader.core.logging import get_logger
 from polytrader.core.models import Position
 from polytrader.core.retry import retry_api_call
 from polytrader.data.polymarket import DataClient
-from polytrader.data.storage import Database, get_database
+from polytrader.data.storage import Database, MarketRepository, get_database
 from polytrader.data.storage.repositories import PositionRepository
 from polytrader.observability.metrics import get_counter, get_gauge, get_histogram
 
@@ -126,6 +126,7 @@ class PositionSyncService:
 
             with self.database.session() as session:
                 position_repo = PositionRepository(session)
+                market_repo = MarketRepository(session)
 
                 # Get all local positions
                 local_positions = position_repo.get_all_active_positions()
@@ -155,7 +156,17 @@ class PositionSyncService:
                         )
                         continue
 
-                    key = (market_id, outcome_id)
+                    # Resolve broker market_id (may be condition_id 0x or slug) to DB market_id
+                    db_market_id = market_repo.resolve_to_db_market_id(market_id)
+                    if not db_market_id:
+                        stats["skipped"] += 1
+                        logger.debug(
+                            "position_sync_skip_unresolvable_market",
+                            market_id=market_id[:32] + "..." if len(str(market_id)) > 32 else market_id,
+                        )
+                        continue
+
+                    key = (db_market_id, outcome_id)
                     broker_map[key] = bp
 
                     # Get quantities from broker
@@ -185,19 +196,19 @@ class PositionSyncService:
                             _positions_updated.inc(labels={"operation": "updated"})
                             logger.debug(
                                 "position_updated_from_broker",
-                                market_id=market_id,
+                                market_id=db_market_id,
                                 outcome_id=outcome_id,
                                 quantity=str(quantity),
                             )
                     else:
-                        # Create new position from broker
+                        # Create new position from broker (use resolved db_market_id for FK)
                         # Note: We need entry_price, but broker may not provide it
                         # Use current_price as fallback
                         try:
                             entry_price = Decimal(str(bp.get("entry_price", current_price)))
 
                             new_position = Position(
-                                market_id=market_id,
+                                market_id=db_market_id,
                                 outcome_id=outcome_id,
                                 quantity=quantity,
                                 outcome_token_quantity=outcome_token_quantity,
@@ -210,7 +221,7 @@ class PositionSyncService:
                             _positions_created.inc(labels={"operation": "created"})
                             logger.info(
                                 "position_created_from_broker",
-                                market_id=market_id,
+                                market_id=db_market_id,
                                 outcome_id=outcome_id,
                                 quantity=str(quantity),
                             )
@@ -219,7 +230,7 @@ class PositionSyncService:
                             _position_sync_errors.inc()
                             logger.error(
                                 "position_creation_failed",
-                                market_id=market_id,
+                                market_id=db_market_id,
                                 outcome_id=outcome_id,
                                 error=str(e),
                                 exc_info=True,

@@ -144,3 +144,13 @@ Before writing an orderbook snapshot, **resolve the incoming market identifier t
   2. The market is in DB but `condition_id` is NULL (Gamma didn’t return it, or it wasn’t backfilled).
 
 So we do **not** persist orderbook for markets we don’t know (correct) or for markets we know only by numeric id without `condition_id` (avoids FK violation; we’d need to backfill `condition_id` to capture those). Discovery sets `condition_id` from Gamma when the API returns it; scripts like `fix_market_id_mismatch.py` / `resync_condition_id_markets.py` and discovery’s “prioritize markets missing condition_id” help populate missing `condition_id`. Once a market has `condition_id` set, we get all subsequent orderbook updates for it. No data is dropped for markets that are in DB with `condition_id` populated.
+
+---
+
+## 10. Scalable fix (unified plan, 2026-02-23)
+
+- **Canonicalize:** `_canonicalize_market_id_to_numeric` was rewritten to **INSERT** new row (id=new_id, condition_id=old), **UPDATE** all child tables (from `_TABLES_WITH_MARKET_ID_FK`) from old→new_id, **DELETE** old row. No temp-id swap and no DEFERRABLE migration; avoids `outcomes_market_id_fkey` violation.
+- **Shared resolver:** `MarketRepository.resolve_to_db_market_id(wire_id)` returns numeric DB id when the market exists and is canonicalized, and `None` when wire_id is condition_id but not yet canonicalized or not found. All writers use this (or equivalent) before persisting `market_id`.
+- **Writers:** Orderbook ingestion (ingest_snapshot, ingest_snapshots_bulk), orderbook streaming (_store_snapshot; skip when resolved row.id is hex), intelligence collector (_collect_orderbook), resolution monitor (_resolve_to_numeric_market_id), and position sync (sync_positions_from_broker) resolve wire ids before writes.
+- **Repository enforcement:** OrderbookSnapshotRepository.create and bulk_create reject/skip `market_id` that looks like `0x...`; PositionRepository.create_or_update raises if `market_id` is condition_id.
+- **Docs:** MARKET_IDENTITY.md “Market ID resolution contract”; ORDERBOOK_FK_VIOLATION_ROOT_CAUSE.md (this section); MASTER_ISSUE_LIST changelog.

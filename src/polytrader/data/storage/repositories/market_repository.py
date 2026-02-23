@@ -17,6 +17,7 @@ from polytrader.core.exceptions import DataNotFoundError
 from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot, Outcome
 from polytrader.data.storage.models import (
+    MarketAliasModel,
     MarketModel,
     OrderbookSnapshotModel,
     OutcomeModel,
@@ -129,15 +130,35 @@ class MarketRepository:
         return db_market
 
     def get(self, market_id: str) -> Optional[MarketModel]:
-        """Get market by ID.
+        """Get market by ID (resolves aliases: event_id, condition_id, etc.).
 
         Args:
-            market_id: Market ID.
+            market_id: Market ID or any known alias.
 
         Returns:
             Market model or None if not found.
         """
-        return self.session.query(MarketModel).filter(MarketModel.id == market_id).first()
+        row = self.session.query(MarketModel).filter(MarketModel.id == market_id).first()
+        if row is not None:
+            return row
+        alias_row = (
+            self.session.query(MarketAliasModel)
+            .filter(MarketAliasModel.alias_id == market_id)
+            .first()
+        )
+        if alias_row is not None:
+            return (
+                self.session.query(MarketModel)
+                .filter(MarketModel.id == alias_row.canonical_market_id)
+                .first()
+            )
+        if market_id and str(market_id).strip().lower().startswith("0x"):
+            return (
+                self.session.query(MarketModel)
+                .filter(MarketModel.condition_id == market_id)
+                .first()
+            )
+        return None
 
     def get_by_slug(self, slug: str) -> Optional[MarketModel]:
         """Get market by slug.
@@ -151,23 +172,53 @@ class MarketRepository:
         return self.session.query(MarketModel).filter(MarketModel.slug == slug).first()
 
     def get_by_condition_id(self, condition_id: str) -> Optional[MarketModel]:
-        """Get market by condition_id (hex, e.g. from CLOB/WebSocket).
+        """Get market by condition_id (hex). Resolves via alias table or markets.condition_id."""
+        return self.get(condition_id) if condition_id else None
 
-        Use this to resolve wire identifiers to DB market id before writing
-        orderbook_snapshots or other FKs that reference markets.id.
+    def resolve_to_db_market_id(self, wire_id: str) -> Optional[str]:
+        """Resolve any wire/API market identifier to numeric DB market_id for FK writes.
 
-        Args:
-            condition_id: Ethereum condition ID (0x...).
-
-        Returns:
-            Market model or None if not found.
+        Returns None if wire_id is condition_id (0x...) but row is not yet canonicalized,
+        or if market is not found. Callers must not persist condition_id as market_id.
         """
-        if not condition_id:
+        if not wire_id or not str(wire_id).strip():
             return None
-        return (
-            self.session.query(MarketModel)
-            .filter(MarketModel.condition_id == condition_id)
-            .first()
+        wire = str(wire_id).strip().lower()
+        if wire.startswith("0x"):
+            row = self.get_by_condition_id(wire_id)
+            if row is None:
+                return None
+            if self._is_hex_market_id(row.id):
+                return None
+            return row.id
+        if "-" in wire and not wire.startswith("0x"):
+            row = self.get_by_slug(wire_id)
+            if row is None:
+                return None
+            if self._is_hex_market_id(row.id):
+                return None
+            return row.id
+        row = self.get(wire_id)
+        return row.id if row else None
+
+    def _add_alias(
+        self,
+        canonical_market_id: str,
+        alias_id: str,
+        alias_type: Optional[str] = None,
+    ) -> None:
+        """Store an alias so get(alias_id) resolves to the canonical market. Idempotent."""
+        if not alias_id or alias_id == canonical_market_id:
+            return
+        self.session.execute(
+            text(
+                """
+                INSERT INTO market_aliases (canonical_market_id, alias_id, alias_type)
+                VALUES (:canonical, :alias, :atype)
+                ON CONFLICT (alias_id) DO NOTHING
+                """
+            ),
+            {"canonical": canonical_market_id, "alias": alias_id, "atype": alias_type},
         )
 
     def get_or_create(self, market: Market) -> MarketModel:
@@ -213,6 +264,9 @@ class MarketRepository:
                 db_market.volume_24h = market.volume_24h
                 db_market.liquidity = market.liquidity
                 db_market.updated_at = datetime.utcnow()
+                self._add_alias(db_market.id, market.id, "gamma_id")
+                if market.condition_id and market.condition_id != db_market.id:
+                    self._add_alias(db_market.id, market.condition_id, "condition_id")
                 return db_market
 
         # Try to create, handle race condition
@@ -278,6 +332,9 @@ class MarketRepository:
                     new_id=market.id,
                     slug=market.slug,
                 )
+                self._add_alias(db_market.id, market.id, "gamma_id")
+                if market.condition_id and market.condition_id != db_market.id:
+                    self._add_alias(db_market.id, market.condition_id, "condition_id")
                 return self._update_market_fields(db_market, market)
 
         # Try to create, handle race condition
@@ -294,6 +351,9 @@ class MarketRepository:
                         market_id=market.id,
                         slug=market.slug,
                     )
+                    self._add_alias(db_market.id, market.id, "gamma_id")
+                    if market.condition_id and market.condition_id != db_market.id:
+                        self._add_alias(db_market.id, market.condition_id, "condition_id")
                     return self._update_market_fields(db_market, market)
             db_market = self.get(market.id)
             if db_market:
@@ -364,20 +424,10 @@ class MarketRepository:
     def _canonicalize_market_id_to_numeric(
         self, db_market: MarketModel, market: Market
     ) -> MarketModel:
-        """Change market row PK from hex (condition_id) to numeric id; update all child FKs."""
+        """Change market row PK from hex (condition_id) to numeric id via INSERT new row, UPDATE children, DELETE old."""
         old_id = db_market.id
         new_id = market.id
-        temp_id = "_m_" + uuid.uuid4().hex
-
-        self.session.execute(
-            text("UPDATE markets SET id = :temp WHERE id = :old"),
-            {"temp": temp_id, "old": old_id},
-        )
-        for table_name, column_name in self._TABLES_WITH_MARKET_ID_FK:
-            self.session.execute(
-                text("UPDATE " + table_name + " SET " + column_name + " = :temp WHERE " + column_name + " = :old"),
-                {"temp": temp_id, "old": old_id},
-            )
+        now = datetime.utcnow()
         start_date = market.start_date
         end_date = market.end_date
         if start_date is not None and end_date is not None and start_date > end_date:
@@ -385,18 +435,21 @@ class MarketRepository:
         resolution_date = market.resolution_date
         if end_date is not None and resolution_date is not None and resolution_date < end_date:
             resolution_date = end_date
+        # Avoid UNIQUE(slug) conflict: old row still exists with same slug
+        insert_slug = (market.slug or "") + "_canon_" + uuid.uuid4().hex if market.slug else ""
+        created_at = getattr(db_market, "created_at", None) or now
         self.session.execute(
             text(
-                "UPDATE markets SET id = :new_id, slug = :slug, question = :question, "
-                "description = :description, category = :category, status = :status, "
-                "market_type = :market_type, start_date = :start_date, end_date = :end_date, "
-                "resolution_date = :resolution_date, resolved_outcome_id = :resolved_outcome_id, "
-                "volume_total = :volume_total, volume_24h = :volume_24h, liquidity = :liquidity, "
-                "condition_id = :condition_id, updated_at = :updated_at WHERE id = :temp"
+                "INSERT INTO markets (id, slug, question, description, category, status, market_type, "
+                "start_date, end_date, resolution_date, resolved_outcome_id, volume_total, volume_24h, "
+                "liquidity, condition_id, created_at, updated_at) "
+                "VALUES (:id, :slug, :question, :description, :category, :status, :market_type, "
+                ":start_date, :end_date, :resolution_date, :resolved_outcome_id, :volume_total, :volume_24h, "
+                ":liquidity, :condition_id, :created_at, :updated_at)"
             ),
             {
-                "new_id": new_id,
-                "slug": market.slug or "",
+                "id": new_id,
+                "slug": insert_slug,
                 "question": market.question,
                 "description": market.description or "",
                 "category": market.category or "",
@@ -410,14 +463,20 @@ class MarketRepository:
                 "volume_24h": market.volume_24h,
                 "liquidity": market.liquidity,
                 "condition_id": old_id,
-                "updated_at": datetime.utcnow(),
-                "temp": temp_id,
+                "created_at": created_at,
+                "updated_at": now,
             },
         )
         for table_name, column_name in self._TABLES_WITH_MARKET_ID_FK:
             self.session.execute(
-                text("UPDATE " + table_name + " SET " + column_name + " = :new_id WHERE " + column_name + " = :temp"),
-                {"new_id": new_id, "temp": temp_id},
+                text("UPDATE " + table_name + " SET " + column_name + " = :new_id WHERE " + column_name + " = :old"),
+                {"new_id": new_id, "old": old_id},
+            )
+        self.session.execute(text("DELETE FROM markets WHERE id = :old"), {"old": old_id})
+        if market.slug and insert_slug:
+            self.session.execute(
+                text("UPDATE markets SET slug = :slug WHERE id = :id"),
+                {"slug": market.slug, "id": new_id},
             )
         self.session.flush()
         logger.info(
@@ -555,6 +614,7 @@ class MarketRepository:
         Raises:
             DataNotFoundError: If market not found.
         """
+        self._validate_market_id(market.id)
         db_market = self.get(market.id)
         if db_market is None:
             raise DataNotFoundError(f"Market not found: {market.id}")
@@ -971,12 +1031,25 @@ class OrderbookSnapshotRepository:
     def bulk_create(self, snapshots: list[OrderbookSnapshot]) -> list[OrderbookSnapshotModel]:
         """Bulk create orderbook snapshots (optimized for high-frequency writes).
 
+        Skips any snapshot whose market_id looks like condition_id (0x...); callers
+        must resolve to DB market_id before passing. Logs skipped items at debug.
+
         Args:
             snapshots: List of OrderbookSnapshot models.
 
         Returns:
             List of created snapshot models.
         """
+        kept = []
+        for snapshot in snapshots:
+            market_id_str = str(snapshot.market_id).strip().lower()
+            if market_id_str.startswith("0x"):
+                logger.debug(
+                    "orderbook_bulk_create_skip_condition_id",
+                    market_id=market_id_str[:32] + "..." if len(market_id_str) > 32 else market_id_str,
+                )
+                continue
+            kept.append(snapshot)
         db_snapshots = [
             OrderbookSnapshotModel(
                 market_id=snapshot.market_id,
@@ -991,8 +1064,8 @@ class OrderbookSnapshotRepository:
                 bids=snapshot.bids if snapshot.bids else None,
                 asks=snapshot.asks if snapshot.asks else None,
             )
-            for snapshot in snapshots
+            for snapshot in kept
         ]
-
-        self.session.bulk_save_objects(db_snapshots)
+        if db_snapshots:
+            self.session.bulk_save_objects(db_snapshots)
         return db_snapshots

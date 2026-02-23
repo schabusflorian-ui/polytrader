@@ -50,19 +50,17 @@ class OrderbookIngestionService:
         """
         try:
             # Resolve market_id to DB canonical id (orderbook_snapshots.market_id FK -> markets.id).
-            # WebSocket/CLOB may send condition_id (0x...); DB PK is numeric. Resolve so insert satisfies FK.
-            db_market_id: str = market_id
-            if isinstance(market_id, str) and market_id.strip().lower().startswith("0x"):
-                with self.database.session() as session:
-                    market_repo = MarketRepository(session)
-                    db_market = market_repo.get_by_condition_id(market_id)
-                    if not db_market:
-                        logger.debug(
-                            "orderbook_market_not_found_by_condition_id",
-                            condition_id=market_id[:32] + "..." if len(market_id) > 32 else market_id,
-                        )
-                        return "error"
-                    db_market_id = db_market.id
+            # Use shared resolver: returns None if condition_id (0x...) not yet canonicalized or not found.
+            db_market_id: Optional[str] = None
+            with self.database.session() as session:
+                market_repo = MarketRepository(session)
+                db_market_id = market_repo.resolve_to_db_market_id(market_id)
+            if not db_market_id:
+                logger.info(
+                    "orderbook_market_not_canonicalized",
+                    market_id=market_id[:32] + "..." if len(str(market_id)) > 32 else market_id,
+                )
+                return "error"
 
             # Resolve CLOB token ID to DB outcome id (orderbook_snapshots.outcome_id FK -> outcomes.id)
             # Extract the id into a local variable BEFORE the session closes to avoid
@@ -126,6 +124,9 @@ class OrderbookIngestionService:
     def ingest_snapshots_bulk(self, market_outcomes: list[tuple[str, str]]) -> int:
         """Bulk ingest orderbook snapshots for multiple market/outcome pairs.
 
+        Resolves market_id and outcome_id to DB ids before fetch; skips pairs where
+        resolver returns None (e.g. condition_id not yet canonicalized).
+
         Args:
             market_outcomes: List of (market_id, outcome_id) tuples.
 
@@ -135,27 +136,37 @@ class OrderbookIngestionService:
         snapshots = []
         timestamp = datetime.utcnow()
 
-        for market_id, outcome_id in market_outcomes:
-            try:
-                snapshot = self.clob_client.get_orderbook(market_id, outcome_id)
-                if snapshot is None:
+        with self.database.session() as session:
+            market_repo = MarketRepository(session)
+            outcome_repo = OutcomeRepository(session)
+            for market_id, outcome_id in market_outcomes:
+                db_market_id = market_repo.resolve_to_db_market_id(market_id)
+                if not db_market_id:
                     continue
-                # Update timestamp to current time
-                snapshot.timestamp = timestamp
-                snapshots.append(snapshot)
-            except Exception as e:
-                logger.warning(
-                    "orderbook_fetch_failed",
-                    market_id=market_id,
-                    outcome_id=outcome_id,
-                    error=str(e),
-                )
-                continue
+                db_outcome = outcome_repo.get_by_clob_token_id(outcome_id)
+                if not db_outcome:
+                    continue
+                try:
+                    snapshot = self.clob_client.get_orderbook(market_id, outcome_id)
+                    if snapshot is None:
+                        continue
+                    snapshot.timestamp = timestamp
+                    snapshot = snapshot.model_copy(
+                        update={"market_id": db_market_id, "outcome_id": db_outcome.id}
+                    )
+                    snapshots.append(snapshot)
+                except Exception as e:
+                    logger.warning(
+                        "orderbook_fetch_failed",
+                        market_id=market_id,
+                        outcome_id=outcome_id,
+                        error=str(e),
+                    )
+                    continue
 
         if not snapshots:
             return 0
 
-        # Bulk insert
         with self.database.session() as session:
             repo = OrderbookSnapshotRepository(session)
             repo.bulk_create(snapshots)
