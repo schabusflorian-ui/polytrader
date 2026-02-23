@@ -7,7 +7,7 @@ collection so Railway subscription and save_bars key resolution stay correct.
 
 import pytest
 
-from polytrader.core.price_message_parsing import parse_price_message
+from polytrader.core.price_message_parsing import parse_orderbook_message, parse_price_message
 
 
 def test_parse_price_message_top_level():
@@ -108,3 +108,39 @@ def test_parse_price_message_asset_precedence():
     data = {"market": "0xM", "asset": "a", "asset_id": "b", "price": 0.1}
     _, outcome_id, _ = parse_price_message(data)
     assert outcome_id == "a"
+
+
+# ---------------------------------------------------------------------------
+# parse_orderbook_message (same outcome_id fallbacks as price for subscription ID match)
+# ---------------------------------------------------------------------------
+
+
+def test_parse_orderbook_message_asset_and_market():
+    """Orderbook with market and asset (legacy)."""
+    data = {"market": "0xM1", "asset": "clob_123"}
+    market_id, outcome_id = parse_orderbook_message(data)
+    assert market_id == "0xM1"
+    assert outcome_id == "clob_123"
+
+
+def test_parse_orderbook_message_asset_id_and_condition_id():
+    """Orderbook with asset_id/token_id and condition_id (Polymarket variants)."""
+    data = {"condition_id": "0xC1", "asset_id": "45678"}
+    market_id, outcome_id = parse_orderbook_message(data)
+    assert market_id == "0xC1"
+    assert outcome_id == "45678"
+
+
+def test_parse_orderbook_message_token_id():
+    """token_id used when asset/asset_id missing (CLOB token_id)."""
+    data = {"market": "0xM2", "token_id": "tok_xyz"}
+    market_id, outcome_id = parse_orderbook_message(data)
+    assert market_id == "0xM2"
+    assert outcome_id == "tok_xyz"
+
+
+def test_parse_orderbook_message_empty():
+    """Empty dict returns None, None."""
+    market_id, outcome_id = parse_orderbook_message({})
+    assert market_id is None
+    assert outcome_id is None

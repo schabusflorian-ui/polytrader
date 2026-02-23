@@ -171,6 +171,7 @@ class OrderbookCollectionService:
 
                 cycle_success = 0
                 cycle_failed = 0
+                failed_pairs: list[tuple[str, str]] = []
 
                 for market_id, market_question, outcomes in markets:
                     for outcome_id in outcomes:
@@ -182,9 +183,11 @@ class OrderbookCollectionService:
                             else:
                                 cycle_failed += 1
                                 self.stats["snapshots_failed"] += 1
+                                failed_pairs.append((market_id, outcome_id))
                         except Exception as e:
                             cycle_failed += 1
                             self.stats["snapshots_failed"] += 1
+                            failed_pairs.append((market_id, outcome_id))
                             logger.error(
                                 "snapshot_collection_error",
                                 market_id=market_id,
@@ -193,6 +196,20 @@ class OrderbookCollectionService:
                             )
 
                 cycle_duration = (datetime.utcnow() - cycle_start).total_seconds()
+
+                if failed_pairs:
+                    sample_size = min(10, len(failed_pairs))
+                    sample = [
+                        {"market_id": m, "outcome_id": o[:32] + "..." if len(str(o)) > 32 else o}
+                        for m, o in failed_pairs[:sample_size]
+                    ]
+                    logger.info(
+                        "orderbook_cycle_failures",
+                        cycle=cycle,
+                        failed_count=cycle_failed,
+                        sample=sample,
+                        sample_size=sample_size,
+                    )
 
                 print(
                     f"[Cycle {cycle}] Collected: {cycle_success} | "

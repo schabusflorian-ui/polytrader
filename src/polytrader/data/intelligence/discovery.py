@@ -4,6 +4,7 @@ Intelligence Discovery - Enhanced market discovery for continuous operation.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Optional
 
@@ -48,8 +49,9 @@ class IntelligenceDiscovery:
         logger.info("discovering_markets")
 
         try:
-            # Use existing discovery service with incremental mode
-            count = self.discovery_service.discover_markets(
+            # Run sync discovery in thread to avoid blocking the event loop (M-041)
+            count = await asyncio.to_thread(
+                self.discovery_service.discover_markets,
                 status="open",
                 limit=1000,  # Discover up to 1000 markets per cycle
                 incremental=True,  # Only fetch new markets

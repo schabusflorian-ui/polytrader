@@ -75,6 +75,8 @@ class TestEnhancedEdgeCalculatorBasic:
         assert calculator.cost_model is not None
         assert calculator.bayesian_calibrator is not None
         assert calculator.base_calculator is not None
+        assert calculator.efficient_regime_factor == 0.5
+        assert calculator.semi_efficient_regime_factor == 0.75
     
     def test_initialization_with_custom_threshold(self):
         """Test initialization with custom threshold."""
@@ -324,6 +326,41 @@ class TestRegimeAdjustment:
         # Efficient regime should have lower adjustment
         assert efficient_adj.adjustment_factor < normal_adj.adjustment_factor
         assert "efficient" in efficient_adj.reasoning.lower()
+
+    def test_custom_regime_factors_used_in_adjust_for_regime(self):
+        """Test that custom efficient_regime_factor and semi_efficient_regime_factor are used."""
+        calculator = EnhancedEdgeCalculator(
+            efficient_regime_factor=0.3,
+            semi_efficient_regime_factor=0.6,
+            enable_bayesian_shrinkage=False,
+        )
+        assert calculator.efficient_regime_factor == 0.3
+        assert calculator.semi_efficient_regime_factor == 0.6
+
+        # Context with only efficiency regime applied (HIGH liquidity, low vol, low bot, no time penalty)
+        efficient_context = create_edge_context(
+            market_regime="efficient",
+            liquidity_tier=LiquidityTier.HIGH,
+            volatility=0.05,
+            recent_bot_activity=0.0,
+            hours_to_close=24,
+        )
+        efficient_adj = calculator.adjust_for_regime(
+            0.1, efficient_context.market, efficient_context
+        )
+        assert efficient_adj.adjustment_factor == 0.3
+
+        semi_efficient_context = create_edge_context(
+            market_regime="semi_efficient",
+            liquidity_tier=LiquidityTier.HIGH,
+            volatility=0.05,
+            recent_bot_activity=0.0,
+            hours_to_close=24,
+        )
+        semi_adj = calculator.adjust_for_regime(
+            0.1, semi_efficient_context.market, semi_efficient_context
+        )
+        assert semi_adj.adjustment_factor == 0.6
 
 
 class TestConfidenceIntervals:

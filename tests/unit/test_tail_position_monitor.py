@@ -214,6 +214,87 @@ class TestTailPositionMonitorService:
         
         assert service.get_last_status() is None
 
+    def test_get_tail_positions_sync_with_position_model_like_objects(self):
+        """_get_tail_positions_sync works with PositionModel-like objects: strategy_id, updated_at, no metadata dict, no side."""
+        from decimal import Decimal
+
+        # PositionModel has: market_id, outcome_id, quantity, entry_price, current_price, strategy_id, updated_at
+        # It does NOT have: metadata (dict), side, created_at
+        now = datetime.now(timezone.utc)
+        db_pos = Mock()
+        db_pos.market_id = "m1"
+        db_pos.outcome_id = "o1"
+        db_pos.quantity = Decimal("100")
+        db_pos.entry_price = Decimal("0.08")
+        db_pos.current_price = Decimal("0.05")  # low price => tail
+        db_pos.strategy_id = "tail_risk_optionality"
+        db_pos.updated_at = now
+        db_pos.created_at = None  # PositionModel has no created_at
+        db_pos.side = None  # PositionModel has no side
+        # Do not set .metadata so getattr(db_pos, "metadata", None) returns None (or SQLAlchemy would give MetaData)
+        db_pos.market = None
+
+        mock_session = MagicMock()
+        mock_session.__enter__ = Mock(return_value=mock_session)
+        mock_session.__exit__ = Mock(return_value=None)
+        mock_repo = Mock()
+        mock_repo.get_all_active_positions = Mock(return_value=[db_pos])
+
+        mock_db = Mock()
+        mock_db.session = Mock(return_value=mock_session)
+
+        with patch(
+            "polytrader.data.storage.repositories.PositionRepository",
+            return_value=mock_repo,
+        ):
+            service = TailPositionMonitorService(database=mock_db)
+            result = service._get_tail_positions_sync()
+
+        assert len(result) == 1
+        pos = result[0]
+        assert pos.market_id == "m1"
+        assert pos.outcome_id == "o1"
+        assert pos.direction == "YES"  # quantity > 0 => BUY => YES
+        assert pos.entry_date == now
+        assert pos.category == ""
+
+    def test_get_tail_positions_sync_uses_metadata_dict_when_present(self):
+        """When db_pos has a dict-like metadata, strategy/category are taken from it."""
+        from decimal import Decimal
+
+        now = datetime.now(timezone.utc)
+        db_pos = Mock()
+        db_pos.market_id = "m2"
+        db_pos.outcome_id = "o2"
+        db_pos.quantity = Decimal("50")
+        db_pos.entry_price = Decimal("0.10")
+        db_pos.current_price = Decimal("0.12")
+        db_pos.strategy_id = "other"
+        db_pos.updated_at = now
+        db_pos.created_at = None
+        db_pos.side = None
+        db_pos.metadata = {"strategy": "universa_tail_risk", "category": "politics"}
+        db_pos.market = None
+
+        mock_session = MagicMock()
+        mock_session.__enter__ = Mock(return_value=mock_session)
+        mock_session.__exit__ = Mock(return_value=None)
+        mock_repo = Mock()
+        mock_repo.get_all_active_positions = Mock(return_value=[db_pos])
+
+        mock_db = Mock()
+        mock_db.session = Mock(return_value=mock_session)
+
+        with patch(
+            "polytrader.data.storage.repositories.PositionRepository",
+            return_value=mock_repo,
+        ):
+            service = TailPositionMonitorService(database=mock_db)
+            result = service._get_tail_positions_sync()
+
+        assert len(result) == 1
+        assert result[0].category == "politics"
+
 
 class TestCreateTailPositionMonitor:
     """Test factory function."""

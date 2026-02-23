@@ -86,17 +86,18 @@ class BatchMarketDataLoader:
         
         with self.database.session() as session:
             outcome_repo = OutcomeRepository(session)
-            ohlcv_repo = OHLCVBarRepository(session)
             orderbook_repo = OrderbookSnapshotRepository(session)
             
             # BATCH QUERY 1: Load all outcomes (1 query instead of N)
             outcomes_by_market = outcome_repo.get_by_markets_batch(market_ids)
             
-            # BATCH QUERY 2: Load all OHLCV data (1 query instead of N)
+            # BATCH QUERY 2: Load all OHLCV data (per-market session to avoid one
+            # failed market aborting the whole transaction; see Postgres "transaction
+            # is aborted" plan)
             ohlcv_by_market = {}
             if load_ohlcv:
                 ohlcv_by_market = self._batch_load_ohlcv(
-                    ohlcv_repo, outcomes_by_market, self.ohlcv_config
+                    outcomes_by_market, self.ohlcv_config
                 )
             
             # BATCH QUERY 3: Load all orderbook data (1 query instead of N)
@@ -165,25 +166,27 @@ class BatchMarketDataLoader:
     
     def _batch_load_ohlcv(
         self,
-        ohlcv_repo: OHLCVBarRepository,
         outcomes_by_market: dict[str, list],
         ohlcv_config: OHLCVConfig,
     ) -> dict[str, Optional[pd.DataFrame]]:
         """Batch load OHLCV data for multiple markets and convert to DataFrame.
-        
+
+        Uses a separate session per market so one market's failure (e.g. DB error)
+        does not abort the transaction for others (avoids Postgres "transaction is
+        aborted, commands ignored" cascade).
+
         Args:
-            ohlcv_repo: OHLCV repository.
             outcomes_by_market: Dict mapping market_id → list of outcomes.
             ohlcv_config: OHLCV configuration.
-            
+
         Returns:
             Dict mapping market_id → pandas DataFrame (or None if no data).
         """
         import pandas as pd
         from polytrader.core.types import Timeframe
-        
+
         result = {}
-        
+
         # Map timeframe string to enum
         timeframe_map = {
             "1m": Timeframe.MINUTE_1,
@@ -193,13 +196,12 @@ class BatchMarketDataLoader:
             "1d": Timeframe.DAY_1,
         }
         timeframe = timeframe_map.get(ohlcv_config.timeframe, Timeframe.MINUTE_1)
-        
-        # Query each market (can be optimized with batch query later)
+
         for market_id, outcomes in outcomes_by_market.items():
             if not outcomes:
                 result[market_id] = None
                 continue
-            
+
             # Get primary outcome (first one, or use config)
             primary_outcome = outcomes[0]
             if ohlcv_config.outcome_id:
@@ -207,68 +209,70 @@ class BatchMarketDataLoader:
                     (o for o in outcomes if o.id == ohlcv_config.outcome_id),
                     primary_outcome,
                 )
-            
-            # Load OHLCV bars for primary outcome
-            bars = ohlcv_repo.get_recent(
-                market_id=market_id,
-                outcome_id=primary_outcome.id,
-                timeframe=timeframe,
-                limit=ohlcv_config.limit or 100,
-            )
-            
-            # FIX: If no bars found for requested timeframe, try other timeframes
-            if not bars:
-                # Try alternative timeframes in order of preference
-                alternative_timeframes = [
-                    Timeframe.MINUTE_5,
-                    Timeframe.MINUTE_15,
-                    Timeframe.HOUR_1,
-                    Timeframe.MINUTE_1,  # Try 1m as fallback
-                ]
-                for alt_timeframe in alternative_timeframes:
-                    if alt_timeframe == timeframe:
-                        continue  # Skip the one we already tried
+
+            try:
+                with self.database.session() as session:
+                    ohlcv_repo = OHLCVBarRepository(session)
                     bars = ohlcv_repo.get_recent(
                         market_id=market_id,
                         outcome_id=primary_outcome.id,
-                        timeframe=alt_timeframe,
+                        timeframe=timeframe,
                         limit=ohlcv_config.limit or 100,
                     )
+
+                    # If no bars found for requested timeframe, try other timeframes
+                    if not bars:
+                        alternative_timeframes = [
+                            Timeframe.MINUTE_5,
+                            Timeframe.MINUTE_15,
+                            Timeframe.HOUR_1,
+                            Timeframe.MINUTE_1,
+                        ]
+                        for alt_timeframe in alternative_timeframes:
+                            if alt_timeframe == timeframe:
+                                continue
+                            bars = ohlcv_repo.get_recent(
+                                market_id=market_id,
+                                outcome_id=primary_outcome.id,
+                                timeframe=alt_timeframe,
+                                limit=ohlcv_config.limit or 100,
+                            )
+                            if bars:
+                                logger.debug(
+                                    "using_alternative_timeframe",
+                                    market_id=market_id,
+                                    requested=timeframe.value,
+                                    found=alt_timeframe.value,
+                                    bar_count=len(bars),
+                                )
+                                break
+
                     if bars:
-                        logger.debug(
-                            "using_alternative_timeframe",
-                            market_id=market_id,
-                            requested=timeframe.value,
-                            found=alt_timeframe.value,
-                            bar_count=len(bars),
-                        )
-                        break
-            
-            if bars:
-                # Convert to DataFrame (same format as _load_market_data)
-                data = []
-                for bar in bars:
-                    data.append(
-                        {
-                            "timestamp": bar.timestamp,
-                            "open": float(bar.open),
-                            "high": float(bar.high),
-                            "low": float(bar.low),
-                            "close": float(bar.close),
-                            "volume": float(bar.volume),
-                        }
-                    )
-                
-                if data:
-                    ohlcv_df = pd.DataFrame(data)
-                    ohlcv_df = ohlcv_df.sort_values("timestamp")
-                    ohlcv_df = ohlcv_df.set_index("timestamp")
-                    result[market_id] = ohlcv_df
-                else:
-                    result[market_id] = None
-            else:
+                        data = [
+                            {
+                                "timestamp": bar.timestamp,
+                                "open": float(bar.open),
+                                "high": float(bar.high),
+                                "low": float(bar.low),
+                                "close": float(bar.close),
+                                "volume": float(bar.volume),
+                            }
+                            for bar in bars
+                        ]
+                        ohlcv_df = pd.DataFrame(data)
+                        ohlcv_df = ohlcv_df.sort_values("timestamp")
+                        ohlcv_df = ohlcv_df.set_index("timestamp")
+                        result[market_id] = ohlcv_df
+                    else:
+                        result[market_id] = None
+            except Exception as e:
+                logger.warning(
+                    "batch_load_ohlcv_market_failed",
+                    market_id=market_id,
+                    error=str(e),
+                )
                 result[market_id] = None
-        
+
         return result
     
     def _batch_load_orderbook(

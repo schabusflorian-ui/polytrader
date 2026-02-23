@@ -285,6 +285,15 @@ class PriceTrend(str, Enum):
 
 ## Cache API
 
+### Cache scope (multi-service deployment)
+
+The **IntelligenceCache** is **process-local** (in-memory only). In a deployment with separate api, paper-trading, and polytrader-intelligence services:
+
+- Only the **polytrader-intelligence** process fills the cache. That process sees warm cache and fast lookups.
+- The **api** and **paper-trading** processes each have their own empty cache instance. Calls to `get_market_intelligence` and related methods in those processes **always miss cache** and fall back to the database. Response times there depend on DB latency.
+
+See [INTELLIGENCE_SERVICE.md](INTELLIGENCE_SERVICE.md#cache-behavior-across-services) for full details.
+
 ### IntelligenceCache
 
 Thread-safe in-memory cache.

@@ -10,8 +10,9 @@ import asyncio
 import time
 from typing import Callable, Optional
 
+from polytrader.core.config import get_settings
 from polytrader.core.logging import get_logger
-from polytrader.core.price_message_parsing import parse_price_message
+from polytrader.core.price_message_parsing import parse_orderbook_message, parse_price_message
 from polytrader.data.ingestion.pipeline_monitor import PipelineMonitor
 from polytrader.data.polymarket import WebSocketClient
 from polytrader.data.storage import Database, OrderbookSnapshotRepository, OutcomeRepository, get_database
@@ -39,7 +40,9 @@ class RealtimeIngestionService:
         self._listen_task: Optional[asyncio.Task] = None
         self._external_price_callback = None
         self._external_orderbook_callback = None
-        self.monitor = monitor or PipelineMonitor()
+        self.monitor = monitor or PipelineMonitor(
+            stale_threshold_seconds=get_settings().pipeline_stale_threshold_seconds
+        )
 
     async def start(
         self,
@@ -71,7 +74,8 @@ class RealtimeIngestionService:
         else:
             self.websocket_client.order_update_handler = self._handle_order_update
 
-        # Register subscriptions with heartbeat monitor
+        # Register subscriptions with heartbeat monitor.
+        # Subscription ID must match between register and record_message; use same (market_id, outcome_id) as WebSocket payload (e.g. CLOB token_id).
         for market_id, outcome_id in market_outcomes:
             self.monitor.heartbeat.register(f"price:{market_id}:{outcome_id}")
             self.monitor.heartbeat.register(f"orderbook:{market_id}:{outcome_id}")
@@ -121,6 +125,7 @@ class RealtimeIngestionService:
             )
             return
 
+        # Same (market_id, outcome_id) as at register so heartbeat is updated (e.g. CLOB token_id from parse_price_message).
         sub_id = f"price:{market_id}:{outcome_id}"
         self.monitor.record_message("price", sub_id)
 
@@ -185,12 +190,20 @@ class RealtimeIngestionService:
             data: Orderbook update data.
         """
         t0 = time.monotonic()
-        market_id = data.get("market")
-        outcome_id = data.get("asset")
+        market_id, outcome_id = parse_orderbook_message(data)
 
         if not all([market_id, outcome_id]):
+            logger.debug(
+                "subscription_heartbeat_skipped",
+                stream="orderbook",
+                reason="missing market_id or outcome_id",
+                has_market=market_id is not None,
+                has_outcome=outcome_id is not None,
+                data_keys=list(data.keys())[:12],
+            )
             return
 
+        # Same (market_id, outcome_id) as at register so heartbeat is updated (e.g. CLOB token_id).
         sub_id = f"orderbook:{market_id}:{outcome_id}"
         self.monitor.record_message("orderbook", sub_id)
 

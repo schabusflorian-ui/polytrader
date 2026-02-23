@@ -407,6 +407,22 @@ class TestRealtimeIngestionServiceMonitor:
         monitor = PipelineMonitor(stale_threshold_seconds=30.0)
         assert monitor.heartbeat.stale_threshold == 30.0
 
+    def test_pipeline_monitor_uses_stale_threshold_seconds(self):
+        """PipelineMonitor(stale_threshold_seconds=X) sets HeartbeatMonitor stale_threshold."""
+        pm = PipelineMonitor(stale_threshold_seconds=120.0)
+        assert pm.heartbeat.stale_threshold == 120.0
+
+    def test_realtime_ingestion_service_uses_settings_for_default_monitor(self):
+        """RealtimeIngestionService(monitor=None) creates PipelineMonitor with settings threshold."""
+        from unittest.mock import MagicMock, patch
+
+        from polytrader.data.ingestion.realtime_ingestion import RealtimeIngestionService
+
+        with patch("polytrader.data.ingestion.realtime_ingestion.get_settings") as gs:
+            gs.return_value.pipeline_stale_threshold_seconds = 120.0
+            svc = RealtimeIngestionService(database=MagicMock(), monitor=None)
+        assert svc.monitor.heartbeat.stale_threshold == 120.0
+
     def test_health_check_structure(self):
         """health_check() should return the expected structure."""
         pm = PipelineMonitor()
@@ -415,3 +431,39 @@ class TestRealtimeIngestionServiceMonitor:
         assert "total_subscriptions" in health["heartbeat"]
         assert "pending" in health["write_batcher"]
         assert "p50_ms" in health["latency"]
+
+
+# ---------------------------------------------------------------------------
+# Subscription ID wiring (register vs record_message must match)
+# ---------------------------------------------------------------------------
+
+
+class TestSubscriptionIdWiring:
+    """Subscription IDs at register must match record_message so heartbeats stay fresh."""
+
+    def test_same_id_at_register_and_record_message_keeps_subscription_fresh(self):
+        """When sub_id used in record_message matches register, subscription is not stale."""
+        pm = PipelineMonitor(stale_threshold_seconds=60.0)
+        pm.heartbeat.register("price:m1:token1")
+        pm.heartbeat.register("orderbook:m1:token1")
+        pm.record_message("price", "price:m1:token1")
+        pm.record_message("orderbook", "orderbook:m1:token1")
+        summary = pm.heartbeat.health_summary()
+        assert summary["total_subscriptions"] == 2
+        assert summary["healthy"] == 2
+        assert summary["stale"] == 0
+        assert summary["stale_ids"] == []
+
+    def test_different_id_in_record_message_creates_separate_subscription_original_stays_stale(self):
+        """When record_message uses a different sub_id than registered, original stays stale."""
+        pm = PipelineMonitor(stale_threshold_seconds=60.0)
+        pm.heartbeat.register("price:m1:token1")
+        # Make the registered sub stale (register() sets last_message_time=now, so force it old)
+        pm.heartbeat.subscriptions["price:m1:token1"].last_message_time = time.monotonic() - 120
+        # Simulate message with different outcome id (e.g. DB id instead of clob_token_id)
+        pm.record_message("price", "price:m1:other_id")
+        summary = pm.heartbeat.health_summary()
+        assert summary["total_subscriptions"] == 2  # one registered, one auto-registered
+        assert summary["healthy"] == 1  # only price:m1:other_id got the message
+        assert summary["stale"] == 1
+        assert "price:m1:token1" in summary["stale_ids"]

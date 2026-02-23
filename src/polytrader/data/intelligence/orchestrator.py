@@ -152,12 +152,20 @@ class IntelligenceOrchestrator:
             logger.debug("intelligence_service_disabled")
             return
 
+        timeout_seconds = getattr(
+            self.settings,
+            "intelligence_discovery_timeout_seconds",
+            300,
+        )
+        start_time = datetime.utcnow()
         try:
             logger.info("intelligence_discovery_started")
-            start_time = datetime.utcnow()
 
-            # Discover new markets
-            count = await self.discovery.discover_markets()
+            # Discover new markets with timeout (M-041)
+            count = await asyncio.wait_for(
+                self.discovery.discover_markets(),
+                timeout=float(timeout_seconds),
+            )
 
             duration = (datetime.utcnow() - start_time).total_seconds()
             logger.info(
@@ -166,6 +174,14 @@ class IntelligenceOrchestrator:
                 duration_seconds=duration,
             )
 
+        except asyncio.TimeoutError:
+            duration = (datetime.utcnow() - start_time).total_seconds()
+            logger.warning(
+                "intelligence_discovery_timeout",
+                timeout_seconds=timeout_seconds,
+                duration_seconds=duration,
+                message="Discovery exceeded timeout; will retry next cycle",
+            )
         except Exception as e:
             logger.error("intelligence_discovery_failed", error=str(e), exc_info=True)
 

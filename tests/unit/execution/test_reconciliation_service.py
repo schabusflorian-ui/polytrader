@@ -38,10 +38,11 @@ def mock_data_client():
 def reconciliation_service(mock_engine, mock_data_client):
     """BrokerReconciliationService with mocked dependencies."""
     with patch('polytrader.execution.reconciliation_service.get_engine', return_value=mock_engine):
-        with patch('polytrader.data.polymarket.DataClient', return_value=mock_data_client):
-            service = BrokerReconciliationService(mismatch_threshold_pct=Decimal("0.1"))
-            service.data_client = mock_data_client
-            return service
+        service = BrokerReconciliationService(
+            mismatch_threshold_pct=Decimal("0.1"),
+            data_client=mock_data_client,
+        )
+        yield service
 
 
 class TestReconciliationServiceInitialization:

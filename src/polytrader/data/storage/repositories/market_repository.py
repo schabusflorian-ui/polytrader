@@ -172,7 +172,7 @@ class MarketRepository:
             db_market = self.get_by_slug(market.slug)
             if db_market:
                 # Market exists with same slug but different ID - update it
-                logger.info(
+                logger.warning(
                     "market_slug_exists_different_id",
                     existing_id=db_market.id,
                     new_id=market.id,
@@ -244,7 +244,7 @@ class MarketRepository:
         if market.slug:
             db_market = self.get_by_slug(market.slug)
             if db_market:
-                logger.info(
+                logger.warning(
                     "market_slug_exists_different_id",
                     existing_id=db_market.id,
                     new_id=market.id,

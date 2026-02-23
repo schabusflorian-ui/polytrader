@@ -12,10 +12,8 @@ from decimal import Decimal
 from datetime import datetime
 from typing import List
 
-from polytrader.core.database import get_session
 from polytrader.core.models_polymarket import Market
-from polytrader.data.repositories.market_repository import MarketRepository
-from polytrader.data.repositories.outcome_repository import OutcomeRepository
+from polytrader.data.storage import MarketRepository, OutcomeRepository, get_database
 from polytrader.signals.polymarket.strategies.statistical_arbitrage_strategy import (
     StatisticalArbitrageStrategy,
 )
@@ -180,113 +178,114 @@ def main():
     # Print header
     print_header()
     
-    # Initialize database and repositories
+    # Initialize database and repositories (sync session - script is synchronous)
     print("🔌 Connecting to database...")
-    session = get_session()
-    market_repo = MarketRepository(session)
-    outcome_repo = OutcomeRepository(session)
-    print("✅ Connected!")
-    print()
-    
-    # Initialize strategy
-    print("🧠 Initializing strategy...")
-    strategy = StatisticalArbitrageStrategy(
-        min_deviation=Decimal("0.01"),  # 1%
-        min_liquidity=Decimal("1000"),  # $1,000
-    )
-    context = create_strategy_context()
-    print("✅ Strategy ready!")
-    print()
-    
-    # Configuration
-    BATCH_SIZE = 100  # Markets per cycle
-    CYCLE_INTERVAL = 60  # Seconds between cycles
-    
-    print(f"⚙️  Configuration:")
-    print(f"  - Batch Size: {BATCH_SIZE} markets per cycle")
-    print(f"  - Cycle Interval: {CYCLE_INTERVAL} seconds")
-    print()
-    print("=" * 80)
-    print()
-    print("🚀 AGENT 03 IS NOW LIVE!")
-    print()
-    print("Press Ctrl+C to stop")
-    print()
-    print("=" * 80)
-    print()
-    
-    cycle = 0
-    total_markets = 0
-    total_signals = 0
-    
-    try:
-        while running:
-            cycle += 1
-            start_time = time.time()
-            
-            # Analyze markets
-            markets_analyzed, signals_generated, signal_details = analyze_markets(
-                strategy=strategy,
-                market_repo=market_repo,
-                outcome_repo=outcome_repo,
-                context=context,
-                batch_size=BATCH_SIZE,
-            )
-            
-            duration = time.time() - start_time
-            
-            # Update totals
-            total_markets += markets_analyzed
-            total_signals += signals_generated
-            
-            # Print results
-            print_cycle_result(
-                cycle=cycle,
-                markets_analyzed=markets_analyzed,
-                signals_generated=signals_generated,
-                signal_details=signal_details,
-                duration=duration,
-            )
-            
-            # Log to file
-            logger.info(
-                "cycle_complete",
-                cycle=cycle,
-                markets_analyzed=markets_analyzed,
-                signals_generated=signals_generated,
-                duration=duration,
-            )
-            
-            # Wait for next cycle
-            if running:
-                print(f"💤 Waiting {CYCLE_INTERVAL}s until next cycle...")
-                print()
-                for i in range(CYCLE_INTERVAL):
-                    if not running:
-                        break
-                    time.sleep(1)
-    
-    except Exception as e:
-        logger.error(f"Fatal error in main loop: {e}")
-        print(f"\n❌ Fatal error: {e}")
-        return 1
-    
-    finally:
-        # Print summary
+    database = get_database()
+    with database.session() as session:
+        market_repo = MarketRepository(session)
+        outcome_repo = OutcomeRepository(session)
+        print("✅ Connected!")
+        print()
+
+        # Initialize strategy
+        print("🧠 Initializing strategy...")
+        strategy = StatisticalArbitrageStrategy(
+            min_deviation=Decimal("0.01"),  # 1%
+            min_liquidity=Decimal("1000"),  # $1,000
+        )
+        context = create_strategy_context()
+        print("✅ Strategy ready!")
+        print()
+
+        # Configuration
+        BATCH_SIZE = 100  # Markets per cycle
+        CYCLE_INTERVAL = 60  # Seconds between cycles
+
+        print(f"⚙️  Configuration:")
+        print(f"  - Batch Size: {BATCH_SIZE} markets per cycle")
+        print(f"  - Cycle Interval: {CYCLE_INTERVAL} seconds")
         print()
         print("=" * 80)
-        print("📊 AGENT 03 SESSION SUMMARY")
-        print("=" * 80)
-        print(f"Cycles Completed: {cycle}")
-        print(f"Markets Analyzed: {total_markets}")
-        print(f"Signals Generated: {total_signals}")
-        if total_markets > 0:
-            print(f"Signal Rate: {(total_signals / total_markets) * 100:.2f}%")
         print()
-        print("✅ Agent 03 stopped successfully")
+        print("🚀 AGENT 03 IS NOW LIVE!")
+        print()
+        print("Press Ctrl+C to stop")
+        print()
         print("=" * 80)
         print()
-    
+
+        cycle = 0
+        total_markets = 0
+        total_signals = 0
+
+        try:
+            while running:
+                cycle += 1
+                start_time = time.time()
+
+                # Analyze markets
+                markets_analyzed, signals_generated, signal_details = analyze_markets(
+                    strategy=strategy,
+                    market_repo=market_repo,
+                    outcome_repo=outcome_repo,
+                    context=context,
+                    batch_size=BATCH_SIZE,
+                )
+
+                duration = time.time() - start_time
+
+                # Update totals
+                total_markets += markets_analyzed
+                total_signals += signals_generated
+
+                # Print results
+                print_cycle_result(
+                    cycle=cycle,
+                    markets_analyzed=markets_analyzed,
+                    signals_generated=signals_generated,
+                    signal_details=signal_details,
+                    duration=duration,
+                )
+
+                # Log to file
+                logger.info(
+                    "cycle_complete",
+                    cycle=cycle,
+                    markets_analyzed=markets_analyzed,
+                    signals_generated=signals_generated,
+                    duration=duration,
+                )
+
+                # Wait for next cycle
+                if running:
+                    print(f"💤 Waiting {CYCLE_INTERVAL}s until next cycle...")
+                    print()
+                    for i in range(CYCLE_INTERVAL):
+                        if not running:
+                            break
+                        time.sleep(1)
+
+        except Exception as e:
+            logger.error(f"Fatal error in main loop: {e}")
+            print(f"\n❌ Fatal error: {e}")
+            return 1
+
+        finally:
+            # Print summary
+            print()
+            print("=" * 80)
+            print("📊 AGENT 03 SESSION SUMMARY")
+            print("=" * 80)
+            print(f"Cycles Completed: {cycle}")
+            print(f"Markets Analyzed: {total_markets}")
+            print(f"Signals Generated: {total_signals}")
+            if total_markets > 0:
+                print(f"Signal Rate: {(total_signals / total_markets) * 100:.2f}%")
+            print()
+            print("✅ Agent 03 stopped successfully")
+            print("=" * 80)
+            print()
+
     return 0
 
 

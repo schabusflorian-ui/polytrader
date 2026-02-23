@@ -260,10 +260,20 @@ psql $DATABASE_URL < migrations/009_add_intelligence_tables.sql
 
 The Intelligence Service is designed for high performance:
 
-- **Cache-first architecture**: <50ms API response times
+- **Cache-first architecture**: When the cache is warm, API response times can be under 50ms **within the same process** (see [Cache behavior across services](#cache-behavior-across-services) below).
 - **Multi-tier collection**: Prioritizes high-value markets
 - **Batch processing**: Analyzes up to 100 markets per cycle
 - **Incremental discovery**: Only fetches new markets
+
+### Cache behavior across services
+
+The intelligence **cache is process-local** (in-memory only). This has important implications in a multi-service deployment (e.g. Railway):
+
+- **polytrader-intelligence** is the only process that **fills** the cache (orchestrator → analyzer → cache). This process has a **warm** cache and can serve intelligence in under 50ms when data is cached.
+- **api** and **paper-trading** each create their own `IntelligenceAPI` with `get_intelligence_cache()`, which returns a **separate, empty** in-memory cache per process. For these services, cache lookups miss and intelligence is read **from the database**. Response latency for api and paper-trading therefore depends on DB latency, not the 50ms cache target.
+- The HTTP `/api/intelligence/*` endpoints and the signal engine (in paper-trading) both read intelligence via their process-local API; they do **not** share the polytrader-intelligence process’s cache.
+
+To get sub-50ms intelligence responses from the **api** or **paper-trading** services, a shared cache (e.g. Redis) would need to be introduced and documented separately.
 
 ## Monitoring
 
@@ -309,8 +319,8 @@ Agents get:
 - Supporting rationale
 
 ### 4. Fast Access
-- Cached intelligence (no database queries)
-- <50ms response times
+- Cached intelligence (no database queries) **when called from within the polytrader-intelligence process**
+- Sub-50ms response times **only in that process**; api and paper-trading read from DB (see [Cache behavior across services](#cache-behavior-across-services))
 - Real-time updates via events
 
 ### 5. Comprehensive Coverage

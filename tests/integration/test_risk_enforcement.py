@@ -115,7 +115,8 @@ class TestRiskEnforcementIntegration:
         assert result.approved
 
     def test_risk_enforcer_warns_on_category_exposure(self):
-        """Test that risk enforcer warns when category exposure is high."""
+        """Test that risk enforcer warns when category exposure exceeds limit."""
+        # Order value = 150 * 0.5 = 75. Set category limit below that so we get a warning.
         policy = RiskPolicy(
             max_portfolio_exposure=Decimal("10000"),
             max_drawdown_threshold=0.2,
@@ -123,7 +124,7 @@ class TestRiskEnforcementIntegration:
             max_position_size=Decimal("1000"),
             max_position_per_market=Decimal("1000"),
             risk_per_trade=0.02,
-            max_category_exposure=Decimal("100"),  # Low category limit
+            max_category_exposure=Decimal("50"),  # Below order value 75 so warning triggers
             min_account_equity=Decimal("1000"),
         )
 
@@ -132,7 +133,7 @@ class TestRiskEnforcementIntegration:
 
         enforcer = RiskEnforcer(policy_manager=policy_manager)
 
-        # Create order
+        # Create order (value 150 * 0.5 = 75 > category limit 50)
         order = Order(
             market_id="test_market",
             outcome_id="test_outcome",
@@ -156,5 +157,6 @@ class TestRiskEnforcementIntegration:
             current_equity=Decimal("5000"),
         )
 
-        # Should have warnings about category exposure
+        # Should have warnings about category exposure (category_exposure 0 + new_exposure 75 > limit 50)
         assert len(result.warnings) > 0
+        assert any("category" in w.lower() for w in result.warnings)

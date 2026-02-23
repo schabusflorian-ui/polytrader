@@ -43,6 +43,7 @@ class IntelligenceCollector:
             "markets_collected": 0,
             "ohlcv_bars_collected": 0,
             "orderbook_snapshots_collected": 0,
+            "orderbook_not_found": 0,
             "errors": 0,
             "last_collection": None,
         }
@@ -128,6 +129,7 @@ class IntelligenceCollector:
                 high_value=stats["high_value"],
                 medium_value=stats["medium_value"],
                 low_value=stats["low_value"],
+                orderbook_not_found=self._stats.get("orderbook_not_found", 0),
             )
 
         except Exception as e:
@@ -207,11 +209,19 @@ class IntelligenceCollector:
                 return
 
             try:
-                # get_orderbook returns OrderbookSnapshot with bids/asks populated
+                # get_orderbook returns OrderbookSnapshot or None when no book (404)
                 snapshot = self.clob_client.get_orderbook(
                     market_id=market_id,
                     outcome_id=primary_clob_token_id,
                 )
+                if snapshot is None:
+                    self._stats["orderbook_not_found"] += 1
+                    logger.debug(
+                        "orderbook_not_found_skipped",
+                        market_id=market_id,
+                        token_id=primary_clob_token_id[:24] + "..." if primary_clob_token_id and len(str(primary_clob_token_id)) > 24 else primary_clob_token_id,
+                    )
+                    return
 
                 # Update snapshot with DB outcome ID for storage (FK constraint)
                 snapshot = snapshot.model_copy(update={"outcome_id": primary_outcome_id})
@@ -359,8 +369,10 @@ class IntelligenceCollector:
         """
         Collect alternative data for markets.
         
+        Callers must pass domain Market instances or materialized data; do not pass ORM from a closed session (M-043).
+
         Args:
-            markets: List of Market objects
+            markets: List of Market objects (domain or materialized)
         
         Returns:
             Dictionary with collection statistics
@@ -401,8 +413,10 @@ class IntelligenceCollector:
         """
         Collect news for high-value markets.
         
+        Callers must pass domain Market instances or materialized data; do not pass ORM from a closed session (M-043).
+
         Args:
-            markets: List of Market objects
+            markets: List of Market objects (domain or materialized)
         
         Returns:
             Number of news articles collected
@@ -463,8 +477,10 @@ class IntelligenceCollector:
         """
         Collect social sentiment for markets.
         
+        Callers must pass domain Market instances or materialized data; do not pass ORM from a closed session (M-043).
+
         Args:
-            markets: List of Market objects
+            markets: List of Market objects (domain or materialized)
         
         Returns:
             Number of sentiment records collected
@@ -538,8 +554,10 @@ class IntelligenceCollector:
         """
         Collect cross-platform market data.
         
+        Callers must pass domain Market instances or materialized data; do not pass ORM from a closed session (M-043).
+
         Args:
-            markets: List of Market objects
+            markets: List of Market objects (domain or materialized)
         
         Returns:
             Number of price records collected

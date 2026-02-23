@@ -40,3 +40,20 @@ def parse_price_message(data: dict[str, Any]) -> tuple[Optional[str], Optional[s
                 market_id = price_data.get("market") or data.get("market")
 
     return (market_id, outcome_id, price)
+
+
+def parse_orderbook_message(data: dict[str, Any]) -> tuple[Optional[str], Optional[str]]:
+    """Extract market_id and outcome_id from an orderbook update payload.
+
+    Uses the same outcome_id fallbacks as parse_price_message so subscription IDs
+    match between register and record_message (e.g. CLOB token_id).
+
+    Args:
+        data: Raw orderbook update dict from WebSocket.
+
+    Returns:
+        (market_id, outcome_id). Either may be None if not present.
+    """
+    market_id = data.get("market") or data.get("condition_id")
+    outcome_id = data.get("asset") or data.get("asset_id") or data.get("token_id")
+    return (market_id, outcome_id)

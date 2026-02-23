@@ -24,6 +24,35 @@ from polytrader.signals.polymarket.strategies.strategy_result import StrategyRes
 
 logger = get_logger(__name__)
 
+# M-042: Intelligence enrichment success/failure counts for diagnostics and alerting
+_intelligence_enrichment_success_count = 0
+_intelligence_enrichment_failure_count = 0
+
+
+def get_intelligence_enrichment_stats() -> dict[str, int]:
+    """Return current intelligence enrichment success and failure counts (M-042)."""
+    return {
+        "success_count": _intelligence_enrichment_success_count,
+        "failure_count": _intelligence_enrichment_failure_count,
+    }
+
+
+def _increment_intelligence_enrichment_success() -> None:
+    global _intelligence_enrichment_success_count
+    _intelligence_enrichment_success_count += 1
+
+
+def _increment_intelligence_enrichment_failure() -> None:
+    global _intelligence_enrichment_failure_count
+    _intelligence_enrichment_failure_count += 1
+
+
+def reset_intelligence_enrichment_stats() -> None:
+    """Reset enrichment counters (for testing only)."""
+    global _intelligence_enrichment_success_count, _intelligence_enrichment_failure_count
+    _intelligence_enrichment_success_count = 0
+    _intelligence_enrichment_failure_count = 0
+
 
 class SignalEngine:
     """High-performance signal generation engine.
@@ -599,6 +628,7 @@ class SignalEngine:
                 )
                 # Also populate market_data.intelligence for strategies that check there
                 market_data.intelligence = intelligence
+                _increment_intelligence_enrichment_success()
 
                 sampled_debug(
                     logger,
@@ -607,6 +637,7 @@ class SignalEngine:
                     quality_score=intelligence.quality_score,
                 )
         except Exception as e:
+            _increment_intelligence_enrichment_failure()
             logger.warning(
                 "intelligence_enrichment_failed",
                 market_id=market.id,
@@ -622,12 +653,15 @@ class SignalEngine:
 
     def _batch_load_market_data(self, markets: list[Market]) -> dict[str, MarketData]:
         """Batch load market data for multiple markets (OPTIMIZED).
-        
+
         This method loads data for ALL markets in 3 queries instead of 3N queries.
-        
+        Sessions are internal to the loader; callers must not catch exceptions from
+        this method and then perform further DB work in the same session (would risk
+        reusing an aborted transaction).
+
         Args:
             markets: List of markets to load data for.
-            
+
         Returns:
             Dict mapping market_id → MarketData.
         """

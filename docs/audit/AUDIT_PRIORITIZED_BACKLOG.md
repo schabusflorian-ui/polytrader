@@ -20,7 +20,7 @@ Finish the [AUDIT_SIGNOFF_QUEUE.md](AUDIT_SIGNOFF_QUEUE.md): sign off and merge 
 | 2     | M-006 | Smart Router market.midpoint AttributeError | execution | pytest tests/unit/execution/ -v --tb=short |
 | 3     | M-007 | Risk Manager undefined adjusted_risk | risk | pytest tests/unit/risk/ -v --tb=short |
 | 4     | M-008 | Risk Manager time_to_close / 3600 TypeError | risk | pytest tests/unit/risk/ -v --tb=short |
-| 5     | M-021 | Async/sync mixing (17+ P0) | execution, api | pytest tests/unit/ tests/integration/ -v |
+| 5     | ~~M-021~~ | ~~Async/sync mixing (17+ P0)~~ | — | **Done.** Await sponsor sign-off. See AUDIT_SIGNOFF_QUEUE. |
 
 Claim in the Master Issue List (set Owner, status in_progress), then implement, run the test suite, then set done + Fix PR/commit, then sponsor sign-off + merge.
 
@@ -49,9 +49,8 @@ Use **implementation phases** ([AUDIT_FIX_WORKFLOW.md](AUDIT_FIX_WORKFLOW.md) §
 
 | ID    | Title |
 |-------|-------|
-| M-030 | Signal Engine latency tracking scope |
 | M-031 | Stale websocket_connection_closed — log code/reason |
-| M-032 | test_reconciliation_service data_client (pre-existing) |
+| M-032 | test_reconciliation_service data_client (pre-existing) — done |
 | M-033 | test_data_quality_fixes resolution monitor (pre-existing) |
 | M-051 | Log retention/export for compliance (optional) |
 | M-040 | Intelligence cache not shared |

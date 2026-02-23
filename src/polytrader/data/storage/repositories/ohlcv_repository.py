@@ -100,7 +100,13 @@ class OHLCVBarRepository:
                     timeframe=bar.timeframe
                 )
             except Exception as e:
-                nested.rollback()
+                try:
+                    nested.rollback()
+                except Exception:
+                    # Savepoint rollback failed; re-raise so outer transaction
+                    # is rolled back by session context manager (avoids leaving
+                    # connection in aborted state).
+                    raise
                 logger.warning(
                     "metrics_calculation_failed",
                     market_id=bar.market_id[:16] if bar.market_id else None,

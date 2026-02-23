@@ -51,6 +51,8 @@ class EnhancedEdgeCalculator:
         bayesian_calibrator: Optional[BayesianEdgeCalibrator] = None,
         base_calculator: Optional[EdgeCalculator] = None,
         enable_bayesian_shrinkage: Optional[bool] = None,
+        efficient_regime_factor: float = 0.5,
+        semi_efficient_regime_factor: float = 0.75,
     ):
         """Initialize enhanced edge calculator.
 
@@ -60,6 +62,8 @@ class EnhancedEdgeCalculator:
             bayesian_calibrator: Bayesian calibrator (creates default if None).
             base_calculator: Base edge calculator (creates default if None).
             enable_bayesian_shrinkage: Enable Bayesian shrinkage (reads from KellyConfig if None).
+            efficient_regime_factor: Multiplier for edge in efficient/bot-dominated markets (default 0.5).
+            semi_efficient_regime_factor: Multiplier for edge in semi-efficient markets (default 0.75).
         """
         self.min_edge_threshold = min_edge_threshold
         self.cost_model = cost_model or ExecutionCostModel()
@@ -74,8 +78,8 @@ class EnhancedEdgeCalculator:
             self.enable_bayesian_shrinkage = KellyConfig().enable_bayesian_shrinkage
         
         # Regime adjustment factors (for efficient/semi-efficient markets)
-        self.efficient_regime_factor = 0.5  # Reduce edge estimate in efficient markets
-        self.semi_efficient_regime_factor = 0.75  # Moderate reduction in semi-efficient markets
+        self.efficient_regime_factor = efficient_regime_factor
+        self.semi_efficient_regime_factor = semi_efficient_regime_factor
         
         # Historical edge tracking (for calibration)
         self._historical_edges: dict[str, HistoricalEdgeMetrics] = {}

@@ -11,7 +11,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import text
 
@@ -50,36 +50,42 @@ class BrokerReconciliationService:
     """Reconciles local positions with broker positions."""
 
     def __init__(
-        self, mismatch_threshold_pct: Decimal = Decimal("0.1")
+        self,
+        mismatch_threshold_pct: Decimal = Decimal("0.1"),
+        data_client: Optional[Any] = None,
     ):
         """Initialize reconciliation service.
 
         Args:
             mismatch_threshold_pct: Percentage threshold for critical mismatch.
+            data_client: Optional DataClient for broker API (for testing); if None, created internally.
         """
         self._engine = None  # Lazy initialization
         self.mismatch_threshold_pct = mismatch_threshold_pct
         self._last_reconciliation_time: Optional[datetime] = None
+        self.data_client: Optional[Any] = None
+
+        if data_client is not None:
+            self.data_client = data_client
+        else:
+            # Initialize data client for broker position queries
+            try:
+                from polytrader.data.polymarket import DataClient
+                self.data_client = DataClient()
+            except Exception as e:
+                logger.warning(
+                    "data_client_init_failed",
+                    error=str(e),
+                    message="Reconciliation will not be able to query broker positions",
+                )
+                self.data_client = None
 
     @property
     def engine(self):
         """Get SQLAlchemy engine (lazy initialization)."""
         if self._engine is None:
-            from polytrader.data.storage import get_engine
             self._engine = get_engine()
         return self._engine
-
-        # Initialize data client for broker position queries
-        try:
-            from polytrader.data.polymarket import DataClient
-            self.data_client = DataClient()
-        except Exception as e:
-            logger.warning(
-                "data_client_init_failed",
-                error=str(e),
-                message="Reconciliation will not be able to query broker positions",
-            )
-            self.data_client = None
 
     def reconcile_positions(self) -> ReconciliationReport:
         """Compare local positions with broker positions.

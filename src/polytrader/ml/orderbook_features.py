@@ -33,12 +33,14 @@ class OrderbookFeatures:
     
     def extract(
         self,
+        market_id: str,
         outcome_id: str,
         current_price: float,
     ) -> dict:
         """Extract orderbook features for an outcome.
         
         Args:
+            market_id: Market ID.
             outcome_id: Outcome ID.
             current_price: Current market price.
         
@@ -70,7 +72,7 @@ class OrderbookFeatures:
         
         try:
             # Get orderbook snapshot
-            snapshot = self.analyzer.get_snapshot(outcome_id)
+            snapshot = self.analyzer.get_snapshot(market_id, outcome_id)
             
             if not snapshot or not snapshot.bids or not snapshot.asks:
                 return features
@@ -118,6 +120,7 @@ class OrderbookFeatures:
             logger.warning(
                 "orderbook_feature_extraction_failed",
                 error=str(e),
+                market_id=market_id,
                 outcome_id=outcome_id,
             )
         
@@ -125,23 +128,26 @@ class OrderbookFeatures:
     
     def get_execution_quality_score(
         self,
+        market_id: str,
         outcome_id: str,
         current_price: float,
     ) -> float:
         """Get overall execution quality score.
         
         Args:
+            market_id: Market ID.
             outcome_id: Outcome ID.
             current_price: Current price.
         
         Returns:
             Quality score (0-1, higher is better).
         """
-        features = self.extract(outcome_id, current_price)
+        features = self.extract(market_id, outcome_id, current_price)
         return features.get("depth_quality", 0.5)
     
     def should_avoid_execution(
         self,
+        market_id: str,
         outcome_id: str,
         current_price: float,
         max_spread_pct: float = 5.0,
@@ -150,6 +156,7 @@ class OrderbookFeatures:
         """Check if execution should be avoided due to poor orderbook.
         
         Args:
+            market_id: Market ID.
             outcome_id: Outcome ID.
             current_price: Current price.
             max_spread_pct: Maximum acceptable spread percentage.
@@ -158,7 +165,7 @@ class OrderbookFeatures:
         Returns:
             Tuple of (should_avoid, reason).
         """
-        features = self.extract(outcome_id, current_price)
+        features = self.extract(market_id, outcome_id, current_price)
         
         # Check spread
         if features["spread_pct"] is not None and features["spread_pct"] > max_spread_pct:

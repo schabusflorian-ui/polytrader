@@ -981,6 +981,13 @@ async def trading_diagnostic():
             """)).fetchone()
             result["positions"] = {"count": row[0], "unrealized_pnl": float(row[1])}
 
+            # Intelligence enrichment stats (M-042)
+            try:
+                from polytrader.signals.polymarket.signal_engine import get_intelligence_enrichment_stats
+                result["intelligence_enrichment"] = get_intelligence_enrichment_stats()
+            except Exception:
+                result["intelligence_enrichment"] = {"success_count": 0, "failure_count": 0}
+
             # Market discovery stats
             row = conn.execute(text("""
                 SELECT

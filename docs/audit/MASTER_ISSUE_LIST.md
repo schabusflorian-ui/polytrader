@@ -12,8 +12,25 @@
 
 | Date       | Who / what        | Summary |
 |------------|-------------------|--------|
+| 2026-02-22 | M-031 done        | websocket_connection_closed logs code/reason in data/polymarket/websocket_client.py; tests/unit/test_websocket_client.py (3 tests). |
+| 2026-02-22 | M-030 done        | Signal Engine latency tracking scope verified; full async flow already covered (010_signal_engine_findings.md P2-2 RESOLVED). |
+| 2026-02-22 | M-043 done        | Intelligence analyzer/collector session scope: analyzer passes domain Market to _assess_resolution_risk; collector docstring; test_intelligence_session_scope.py. |
+| 2026-02-22 | M-042 done        | Intelligence enrichment: success/failure counters in signal_engine; exposed in /health/diagnostic; tests/unit/test_signal_engine_intelligence_enrichment.py. |
+| 2026-02-22 | M-041 done        | Intelligence discovery timeout: asyncio.to_thread in discovery.py, wait_for in orchestrator.py, intelligence_discovery_timeout_seconds config; tests/unit/test_intelligence_discovery_timeout.py. |
+| 2026-02-22 | M-040 done        | Intelligence cache not shared: documented in INTELLIGENCE_SERVICE.md and INTELLIGENCE_API.md (process-local cache; api/paper-trading read from DB; &lt;50ms only in polytrader-intelligence). |
+| 2026-02-22 | M-017 done        | Stale subscriptions: pipeline_stale_threshold_seconds config, subscription ID comments, wiring + threshold tests; reconnect paths verified (no change). Await sponsor sign-off before merge to main. |
+| 2026-02-22 | M-011 done        | Unit tests for TradingOrchestrator (init, lifecycle registration, scheduled tasks, startup/shutdown). Await sponsor sign-off before merge to main. |
+| 2026-02-22 | M-044 done        | OrderbookFeatures get_snapshot: add getter, pass market_id; unit tests/unit/ml/test_orderbook_features.py; E2E tests/integration/test_orderbook_features_e2e.py (3 tests). Await sponsor sign-off before merge to main. |
+| 2026-02-22 | M-032 done        | test_reconciliation_service: defensive data_client init + optional data_client injection; tests use injection; 22 tests pass. Do not block audit. |
+| 2026-02-22 | M-034 done        | Runbook for factor-calculation + data-collection; unit tests for factor health check (M034_LOW_FACTOR_COVERAGE_RUNBOOK.md, test_factor_calculation_service.py). Sign-off pending. |
+| 2026-02-22 | M-005 done        | Kelly Engine: init block verified (247–283); NameError handling; regression test TestKellyInitBlockRegression; optional comment on broad except. Await sponsor sign-off before merge to main. |
+| 2026-02-22 | M-009 done        | Risk Enforcer: SELL order tests added (oversized short rejected, reducing long approved). Position logic already correct. Unit tests: 6 passed. Await sponsor sign-off before merge to main. |
+| 2026-02-22 | M-010 done        | Risk Enforcer: drawdown check exception test added. Block-on-exception already in code. Unit tests: 6 passed. Await sponsor sign-off before merge to main. |
+| 2026-02-22 | M-006 done        | Smart Router market.midpoint: added tests/unit/execution/test_smart_router.py (10 tests); fallback order.price or Decimal(\"0.5\") already in smart_router. Await sponsor sign-off. |
+| 2026-02-22 | M-007 done | Risk Manager undefined adjusted_risk: comment in risk_manager.py (adjusted_risk only in legacy branch), regression tests in test_risk_manager.py. 325 passed in tests/unit/risk/. |
 | 2026-02-22 | Step A consolidation | M-035 collision resolved (M-035 = Intelligence API only). Re-ID’d: M-047 Signal Engine hardening, M-048 Factor _check_factor_health datetime, M-049 Orderbook API timestamp, M-050 Audit logger. M-036 collision resolved (M-036 = test_tail_position_monitor; Log retention → M-051). Done items moved from P1/P2 into Done. |
 | 2026-02-22 | Initial fill      | Initial list from 000_AUDIT_INDEX, Plan §2.6, FOLLOW_UP_ITEMS, AUDIT_FOLLOWUP_FIXES, FULL_TRADING_CAPABILITY_AND_FOLLOWUP. |
+| 2026-02-22 | M-008 done        | Risk Manager time_to_close/3600 TypeError — normalize to seconds (timedelta or float); tests in test_risk_manager.py. |
 | 2026-02-22 | M-049 done (F4)   | Orderbook API: use `timestamp` in `/orderbook/markets/active`. Fix in api/routes/orderbook.py. Await sponsor sign-off before merge to main. |
 | 2026-02-22 | M-047 done        | Signal engine hardening: shutdown(), _persist_signals init, typing Any. Tests: pytest tests/unit/ -k "signal_engine or signal" -v. |
 | 2026-02-22 | M-036 done        | test_tail_position_monitor: timezone-aware datetimes (datetime.now(timezone.utc)). 15 tests pass. |
@@ -27,6 +44,9 @@
 | 2026-02-22 | M-016 done        | high_latency_detected — bulk signal upsert, tail results flush, factor DTO in _enrich_context (Agent 6 root cause fixes). Await sponsor sign-off before merge to main. |
 | 2026-02-22 | M-025 done        | Postgres connection reset — session acquisition retry once on OperationalError (Agent 6 root cause fixes). Await sponsor sign-off before merge to main. |
 | 2026-02-22 | M-035 done (F3)   | Intelligence API: await sync get_market_intelligence → asyncio.to_thread in 3 routes. Unit tests passed. Await sponsor sign-off before merge to main. |
+| 2026-02-22 | M-012 done        | Enhanced Edge Calculator: efficient_regime_factor and semi_efficient_regime_factor as __init__ params + tests. Await sponsor sign-off before merge to main. |
+| 2026-02-22 | M-012 validation  | Full suite (unit+integration+validation+agents+strategies): 2231 passed; edge integration (test_edge_pipeline + test_edge_accuracy): 28 passed. Pre-existing failures/errors (DB, schema, other audits) unchanged. |
+| 2026-02-22 | M-021 done        | Async/sync mixing: agent_03_live.py fixed (get_database().session(); import from data.storage). Regression tests/unit/test_async_sync_session_patterns.py. Archive/deprecated excluded. Await sponsor sign-off. |
 
 ---
 
@@ -45,11 +65,6 @@
 
 | ID    | Title | Source | Area | Status | Owner | Fix PR/commit | Test suite / verification | Notes |
 |-------|-------|--------|------|--------|-------|---------------|---------------------------|-------|
-| M-005 | Kelly Engine undefined variables (effective_entry_price, current_regime, etc.) | 000_AUDIT_INDEX | risk | open | TBD | | pytest tests/unit/risk/ tests/integration/ -v --tb=short | 004_kelly_engine_findings.md |
-| M-006 | Smart Router market.midpoint AttributeError | 000_AUDIT_INDEX | execution | open | TBD | | pytest tests/unit/execution/ -v --tb=short | 006_smart_router_findings.md; sensible fallback |
-| M-007 | Risk Manager undefined adjusted_risk | 000_AUDIT_INDEX | risk | open | TBD | | pytest tests/unit/risk/ -v --tb=short | 008_risk_manager_findings.md |
-| M-008 | Risk Manager time_to_close / 3600 TypeError (timedelta division) | 000_AUDIT_INDEX | risk | open | TBD | | pytest tests/unit/risk/ -v --tb=short | 008_risk_manager_findings.md |
-| M-021 | Async/sync mixing 17+ P0 (scripts/analysis, examples: async with db.session()) | 000_AUDIT_INDEX, 020 | execution, api | open | TBD | | pytest tests/unit/ tests/integration/ -v (scripts dev-only; lower priority) | 020_async_sync_mixing_findings.md; trader_detection/cross_platform already fixed |
 
 ---
 
@@ -57,16 +72,13 @@
 
 | ID    | Title | Source | Area | Status | Owner | Fix PR/commit | Test suite / verification | Notes |
 |-------|-------|--------|------|--------|-------|---------------|---------------------------|-------|
-| M-009 | Risk Enforcer position calculation ignores order side (SELL bug) | 000_AUDIT_INDEX | risk | open | TBD | | pytest tests/unit/risk/ tests/integration/ -v --tb=short | 002_risk_enforcer_findings.md |
-| M-010 | Risk Enforcer drawdown check failures silently ignored | 000_AUDIT_INDEX | risk | open | TBD | | pytest tests/unit/risk/ -v --tb=short | 002_risk_enforcer_findings.md |
-| M-011 | Trading Loop no tests for orchestrator | 000_AUDIT_INDEX | orchestration | open | TBD | | Add tests; then pytest tests/unit/ -k trading_loop -v | 003_trading_loop_findings.md; may defer |
-| M-012 | Enhanced Edge Calculator missing instance variables | 000_AUDIT_INDEX | risk | open | TBD | | pytest tests/unit/risk/ -v --tb=short | 005_edge_calculator_findings.md |
-| M-013 | Risk Manager position calculation ignores order side | 000_AUDIT_INDEX | risk | open | TBD | | pytest tests/unit/risk/ -v --tb=short | 008_risk_manager_findings.md |
-| M-014 | Risk Manager order mutation in validate_order | 000_AUDIT_INDEX | risk | open | TBD | | pytest tests/unit/risk/ -v --tb=short | 008_risk_manager_findings.md |
-| M-017 | Stale subscriptions (subscription_health_check 96%+) | Plan §2.6 | data | open | TBD | | pytest tests/unit/data/ tests/integration/test_data_ingestion.py -v | Verify record_message wiring, configurable threshold |
-| M-034 | low_factor_coverage (fresh_pct=0.0) | Plan §2.6 | data, signals | open | TBD | | Ensure factor-calculation + data-collection running; pytest signals -v | One owner; ensure factor-calculation service healthy |
+| M-009 | Risk Enforcer position calculation ignores order side (SELL bug) | 000_AUDIT_INDEX | risk | done | — | M-009/M-010: SELL + drawdown tests in test_risk_enforcer.py | pytest tests/unit/risk/ tests/integration/test_risk_enforcement.py 339 passed | 002_risk_enforcer_findings.md; logic already correct, tests added; integration category test fixed |
+| M-010 | Risk Enforcer drawdown check failures silently ignored | 000_AUDIT_INDEX | risk | done | — | M-009/M-010: drawdown exception test in test_risk_enforcer.py | pytest tests/unit/risk/ tests/integration/test_risk_enforcement.py 339 passed | 002_risk_enforcer_findings.md; block-on-exception already in code, test added |
+| M-011 | Trading Loop no tests for orchestrator | 000_AUDIT_INDEX | orchestration | done | M-011 fix | tests/unit/test_trading_loop.py | pytest tests/unit/ -k trading_loop -v | 003_trading_loop_findings.md; may defer |
+| M-012 | Enhanced Edge Calculator missing instance variables | 000_AUDIT_INDEX | risk | done | — | enhanced_edge_calculator.py __init__ params + test_enhanced_edge_calculator.py | pytest tests/unit/risk/ -v --tb=short | 005_edge_calculator_findings.md; full suite + edge integration run: edge_pipeline + edge_accuracy 28 passed. |
+| M-017 | Stale subscriptions (subscription_health_check 96%+) | Plan §2.6 | data | done | M-017 fix | (commit) | pytest tests/unit/data/ tests/unit/test_pipeline_monitor.py tests/integration/test_data_ingestion.py -v | Verify record_message wiring, configurable threshold; see M017_STALE_SUBSCRIPTIONS_FIX.md |
 | M-028 | Execution service paper fallback explicit/configurable | FULL_TRADING_CAPABILITY | execution | open | TBD | | pytest tests/unit/execution/ tests/integration/ -v | Env to disallow paper fallback in production |
-| M-044 | ML OrderbookFeatures calls nonexistent get_snapshot(outcome_id) | F4 RAILWAY_AUDIT_F4_ORDERBOOK_DATA_REPORT | api, ml | open | TBD | | pytest tests/unit/ -k orderbook -v (if any); manual ml/orderbook_features | OrderbookAnalyzer has _get_latest_snapshot(market_id, outcome_id); add getter and pass market_id |
+| M-044 | ML OrderbookFeatures calls nonexistent get_snapshot(outcome_id) | F4 RAILWAY_AUDIT_F4_ORDERBOOK_DATA_REPORT | api, ml | done | M-044 fix | orderbook_analyzer.get_snapshot + orderbook_features market_id; tests/unit/ml/test_orderbook_features.py; tests/integration/test_orderbook_features_e2e.py | pytest tests/unit/ -k orderbook -v (43 passed); pytest tests/integration/test_orderbook_features_e2e.py -v (3 passed) | OrderbookAnalyzer get_snapshot(market_id, outcome_id); OrderbookFeatures API; unit + E2E |
 
 ---
 
@@ -74,14 +86,8 @@
 
 | ID    | Title | Source | Area | Status | Owner | Fix PR/commit | Test suite / verification | Notes |
 |-------|-------|--------|------|--------|-------|---------------|---------------------------|-------|
-| M-030 | Signal Engine latency tracking scope for async generate_signals | 010 | signals | open | TBD | | pytest tests/unit/ -k signal_engine -v | Confirm and close if already correct |
-| M-031 | Stale websocket_connection_closed — log code/reason | Plan §2.6 | data | open | TBD | | pytest tests/unit/data/ -v | Optional; websocket_client |
-| M-032 | Pre-existing: test_reconciliation_service data_client | VALIDATION_SUMMARY | tests | open | TBD | | pytest tests/unit/execution/test_reconciliation_service.py -v | BrokerReconciliationService has no attribute data_client; do not block audit fixes |
 | M-033 | Pre-existing: test_data_quality_fixes resolution monitor invalid id | VALIDATION_SUMMARY | tests | open | TBD | | pytest tests/unit/data/ -v | Do not block audit fixes |
 | M-051 | Log retention/export for compliance (optional) | Agent 4, RAILWAY_AUDIT_AGENT4_LOGS_REPORT | logs | open | TBD | | N/A (design/ops) | Decide and document if compliance requires long-term audit trail; forward or DB persist. Was M-036; re-ID’d in Step A to avoid collision with test_tail_position_monitor. |
-| M-040 | Intelligence cache not shared (api/paper-trading always cold) | F3 report §2.2 | data, api, performance | open | TBD | | Document or add Redis; manual/health | F3_INTELLIGENCE_SERVICE_AUDIT_REPORT.md |
-| M-041 | Intelligence discovery has no timeout (orchestrator) | F3 report §2.3 | data, orchestration | open | TBD | | Add timeout; pytest or manual | F3 report |
-| M-042 | Intelligence enrichment failure only logged (no metric/alert) | F3 report §2.4 | signals | open | TBD | | pytest tests/unit/ -k signal_engine -v | F3 report |
 | M-043 | Intelligence analyzer/collector session scope (DetachedInstance risk) | F3 report §2.5 | data | open | TBD | | pytest tests/unit/analytics/ -v | F3 report |
 
 ---
@@ -90,6 +96,7 @@
 
 | ID    | Title | Source | Area | Status | Owner | Fix PR/commit | Test suite / verification | Notes |
 |-------|-------|--------|------|--------|-------|---------------|---------------------------|-------|
+| M-005 | Kelly Engine undefined variables (effective_entry_price, current_regime, etc.) | 000_AUDIT_INDEX | risk | done | M-005 fix | engine.py init block verified; NameError handling; test_kelly_engine_core.TestKellyInitBlockRegression | pytest tests/unit/risk/test_kelly_engine_core.py -v --tb=short | 004_kelly_engine_findings.md; await sponsor sign-off |
 | M-001 | Execution Service missing imports (dt, uuid) | 000_AUDIT_INDEX | execution | done | — | (verified in codebase) | pytest tests/unit/execution/ -v | AUDIT_FOLLOWUP_FIXES |
 | M-002 | Execution Service fail-open risk validation | 000_AUDIT_INDEX | execution | done | — | (fail-closed, RiskLimitExceededError) | pytest tests/unit/execution/ -v | Agent 3 |
 | M-003 | Execution Service silent fallback to paper on CLOB failure | 000_AUDIT_INDEX | execution | done | — | fallback_to_paper_on_error defaults False | pytest tests/unit/execution/ -v | Configurable; M-028 for explicit env |
@@ -98,28 +105,42 @@
 | M-018 | whale_demotion_check_failed (offset-naive vs offset-aware datetime) | Plan §2.6 | analytics | done | — | whale_activity_tracker normalizes timestamps | pytest tests/unit/analytics/ -v | LOG_DERIVED_FIXES_PROPOSAL |
 | M-020 | PositionRepository list_open → get_all_active_positions | Plan §2.6, Agent 3 | execution | done | — | TailPositionMonitor uses get_all_active_positions() | pytest tests/unit/test_tail_position_monitor.py -v | Agent 3 report |
 | M-022 | invalid_market_id_format (slug vs numeric) | Plan §2.6, Agent 3 | execution | done | — | resolution_monitor slug→numeric + failure_stage | pytest tests/unit/execution/ -v | Agent 3 report |
+| M-007 | Risk Manager undefined adjusted_risk | 000_AUDIT_INDEX | risk | done | — | risk_manager.py comment + tests/unit/risk/test_risk_manager.py | pytest tests/unit/risk/ -v --tb=short | 008_risk_manager_findings.md |
+| M-008 | Risk Manager time_to_close / 3600 TypeError (timedelta division) | 000_AUDIT_INDEX | risk | done | — | Normalize time_to_close to seconds before / 3600; tests test_risk_manager.py | pytest tests/unit/risk/ -v --tb=short | 008_risk_manager_findings.md |
 | M-023 | trader_detection / run_trader_detector get_session() | 020 | api, scripts | done | — | Use database.async_session() | pytest tests/unit/ tests/integration/ -v | AUDIT_FOLLOWUP_FIXES |
 | M-024 | cross_platform async with db.session() | 020 | api | done | — | Uses db.async_session() in Depends | pytest tests/unit/ -v | AUDIT_FOLLOWUP_FIXES |
+| M-006 | Smart Router market.midpoint AttributeError | 000_AUDIT_INDEX | execution | done | — | test_smart_router.py added; fallback order.price or Decimal(\"0.5\") already in smart_router | pytest tests/unit/execution/test_smart_router.py -v | 006_smart_router_findings.md |
 | M-026 | Safety initialization log at startup | Agent 3, FOLLOW_UP_ITEMS, Agent 4 | logs, safety | done | — | safety_controls_ready WARNING at startup (trade_planner) | pytest tests/unit/ tests/integration/safety/ -v | RAILWAY_AUDIT_AGENT4_LOGS_REPORT |
 | M-027 | Resolution check failed / Market not found (optional robustness) | Plan §2.6, Agent 3 | execution | done | — | (RAILWAY_AUDIT_FOLLOWUP_FIXES: get_market_by_slug path) | pytest tests/unit/execution/ -v | resolution_monitor: slug→Gamma API; use slug-fetched market directly |
 | M-029 | Signal Engine cache clear without null check | 000_AUDIT_INDEX | signals | done | — | Already has null check per AUDIT_FOLLOWUP_FIXES | pytest tests/unit/ -k signal_engine -v | No code change; verified |
+| M-030 | Signal Engine latency tracking scope for async generate_signals | 010 | signals | done | M-030 research | N/A — verified already correct | Code + 010_signal_engine_findings.md confirm full async scope | Latency scope covers batch load + asyncio.gather + persist; 010 P2-2 RESOLVED |
 | M-035 | Intelligence API route awaits sync get_market_intelligence (TypeError / block) | F3 report §2.1 | api | done | F3 | asyncio.to_thread in api/routes/intelligence.py (3 endpoints) | pytest tests/unit/ -k "api or intelligence" 52 passed | F3_INTELLIGENCE_SERVICE_AUDIT_REPORT; await sponsor sign-off |
+| M-040 | Intelligence cache not shared (api/paper-trading always cold) | F3 report §2.2 | data, api, performance | done | — | INTELLIGENCE_SERVICE.md + INTELLIGENCE_API.md cache scope docs | Document or add Redis; manual/health | F3_INTELLIGENCE_SERVICE_AUDIT_REPORT.md |
+| M-041 | Intelligence discovery has no timeout (orchestrator) | F3 report §2.3 | data, orchestration | done | — | discovery.py to_thread; orchestrator wait_for + config; test_intelligence_discovery_timeout.py | Add timeout; pytest or manual | F3 report |
+| M-042 | Intelligence enrichment failure only logged (no metric/alert) | F3 report §2.4 | signals | done | — | signal_engine counters + /health/diagnostic; test_signal_engine_intelligence_enrichment.py | pytest tests/unit/ -k signal_engine -v | F3 report |
+| M-043 | Intelligence analyzer/collector session scope (DetachedInstance risk) | F3 report §2.5 | data | done | — | analyzer domain Market for _assess_resolution_risk; collector docstring; test_intelligence_session_scope.py | pytest tests/unit/analytics/ tests/unit/test_intelligence_*.py -v | F3 report |
+| M-032 | Pre-existing: test_reconciliation_service data_client | VALIDATION_SUMMARY | tests | done | M-032 fix | reconciliation_service: defensive data_client init + optional data_client; tests use injection | pytest tests/unit/execution/test_reconciliation_service.py -v (22 passed) | Do not block audit |
 | M-036 | Pre-existing: test_tail_position_monitor offset-naive/aware datetime | VALIDATION_SUMMARY, Agent 2 follow-up | tests | done | — | Tests use datetime.now(timezone.utc) | pytest tests/unit/test_tail_position_monitor.py -v | 15 passed |
 | M-037 | Pre-existing: test_kelly_edge_cases ModuleNotFoundError on collect | AUDIT_FOLLOWUP_FIXES §4.2 | tests | done | — | pytest.importorskip so module skips when kelly.types missing | pytest tests/integration/risk/test_kelly_edge_cases.py (1 skipped) | AUDIT_FIX_WORKFLOW §3 |
 | M-038 | Data-collection entrypoint (railway.toml wrong path) | Agent 5, Plan input 12 | deployment | done | — | (RAILWAY_AUDIT_AGENT5_CLEANUP_REPORT: start-data-collection.sh) | Manual: deploy data-collection service | railway.toml: startCommand → bash deployment/railway/start-data-collection.sh |
 | M-047 | Signal Engine hardening (shutdown, _persist_signals init, typing) | Agent 2 follow-up, 010 | signals | done | — | shutdown(); signals_to_persist at function start; Any import | pytest tests/unit/ -k "signal_engine or signal" -v | RAILWAY_AGENT_2_SIGNAL_REPORT, AUDIT_FOLLOWUP_FIXES |
 | M-048 | Factor calculation service _check_factor_health naive/aware datetime | Plan §2.6, LOG_DERIVED_FIXES_PROPOSAL | analytics, signals | done | — | factor_calculation_service: datetime.now(timezone.utc), normalize row.oldest_score/newest_score | pytest tests/unit/analytics/ -v | LOG_DERIVED_FIXES_PROPOSAL §1.3 |
+| M-034 | low_factor_coverage (fresh_pct=0.0) | Plan §2.6 | data, signals | done | M-034 fix | Runbook M034_LOW_FACTOR_COVERAGE_RUNBOOK.md + test_factor_calculation_service.py | Runbook in docs/audit/; pytest tests/unit/analytics/ -v | Sign-off pending |
 | M-049 | Orderbook API: use timestamp in /orderbook/markets/active | F4 RAILWAY_AUDIT_F4_ORDERBOOK_DATA_REPORT | api | done | F4 | api/routes/orderbook.py | Manual / pytest orderbook routes | Await sponsor sign-off |
 | M-050 | Audit logger wired in trade path (trade_decision, order_submitted, order_failed) | Agent 4, RAILWAY_AUDIT_AGENT4_LOGS_REPORT | logs | done | — | trade_planner: audit.log_trade_decision, log_order_submitted, log_order_failed | pytest tests/unit/ tests/integration/safety/ -v | RAILWAY_AUDIT_AGENT4_LOGS_REPORT |
 | M-016 | high_latency_detected (signal_generation_sync 1.3–2.3s) | Plan §2.6, Agent 2/6 | signals, performance | done | Agent 6 | (Agent 6 root cause fixes — commit TBD) | pytest tests/unit/ -k "signal_engine or signal" -v | Bulk signal upsert, tail flush, factor DTO; AGENT_6_ROOT_CAUSE_FIXES_CONTRIBUTION; await sponsor sign-off |
 | M-019 | market_discovery 300s timeout | Plan §2.6 | data, orchestration | done | Agent 6 | (Agent 6 root cause fixes — commit TBD) | Manual: run discovery; check scheduler logs | max_markets_per_run, batch_size, timeout; AGENT_6_ROOT_CAUSE_FIXES; await sponsor sign-off |
 | M-025 | Postgres "Connection reset by peer" | Plan §2.6 | data, performance | done | Agent 6 | (Agent 6 root cause fixes — commit TBD) | Manual: run paper loop; check DB logs | Session acquisition retry on OperationalError; await sponsor sign-off |
+| M-021 | Async/sync mixing 17+ P0 (scripts/analysis, examples: async with db.session()) | 000_AUDIT_INDEX, 020 | execution, api | done | M-021 fix | scripts/agents/agent_03_live.py: get_database().session(); tests/unit/test_async_sync_session_patterns.py | pytest tests/unit/test_async_sync_session_patterns.py -v | 020_async_sync_mixing_findings.md; archive/deprecated excluded; await sponsor sign-off |
+| M-013 | Risk Manager position calculation ignores order side | 000_AUDIT_INDEX | risk | done | M-013/M-014 fix | Tests only; behavior already correct per 008. test_risk_manager.py: 4 tests (BUY/SELL, with/without current position). | pytest tests/unit/risk/test_risk_manager.py -v --tb=short | 008_risk_manager_findings.md |
+| M-014 | Risk Manager order mutation in validate_order | 000_AUDIT_INDEX | risk | done | M-013/M-014 fix | Tests only; behavior already correct per 008. test_risk_manager.py: 2 tests (drawdown adjusted_quantity, no mutation). | pytest tests/unit/risk/test_risk_manager.py -v --tb=short | 008_risk_manager_findings.md |
+| M-031 | Stale websocket_connection_closed — log code/reason | Plan §2.6 | data | done | — | websocket_client.py: log code/reason from rcvd/sent; tests/unit/test_websocket_client.py | pytest tests/unit/test_websocket_client.py -v --tb=short (3 passed) | LOG_DERIVED_FIXES_PROPOSAL §2.5; optional |
 
 ---
 
 ## Deferred / optional
 
-Items that may be deferred or treated as optional: M-031 (websocket_connection_closed log code/reason), M-051 (log retention/export). M-027 closed (resolution slug path). See their rows in P1/P2 Open; set status to `deferred` if postponing.
+Items that may be deferred or treated as optional: M-051 (log retention/export). M-027 closed (resolution slug path). See their rows in P1/P2 Open; set status to `deferred` if postponing.
 
 ---
 

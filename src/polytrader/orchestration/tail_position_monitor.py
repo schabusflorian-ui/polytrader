@@ -311,9 +311,21 @@ class TailPositionMonitorService:
                 db_positions = position_repo.get_all_active_positions()
 
                 for db_pos in db_positions:
+                    # PositionModel has strategy_id and updated_at; no metadata column (db_pos.metadata is SQLAlchemy MetaData)
+                    meta = getattr(db_pos, "metadata", None)
+                    strategy = (
+                        meta.get("strategy", getattr(db_pos, "strategy_id", None) or "")
+                        if isinstance(meta, dict)
+                        else (getattr(db_pos, "strategy_id", None) or "")
+                    )
+                    category = (
+                        meta.get("category", "")
+                        if isinstance(meta, dict)
+                        else ""
+                    )
+
                     is_tail = False
-                    if hasattr(db_pos, "metadata") and db_pos.metadata:
-                        strategy = db_pos.metadata.get("strategy", "")
+                    if strategy:
                         is_tail = any(
                             tail_name in strategy.lower()
                             for tail_name in ["tail", "universa", "optionality"]
@@ -337,16 +349,27 @@ class TailPositionMonitorService:
                             (end_date - datetime.now(timezone.utc)).total_seconds() / 86400,
                         )
 
+                    # PositionModel has no side/created_at: infer direction from quantity, use updated_at
+                    qty = getattr(db_pos, "quantity", None)
+                    direction = "YES" if (qty is not None and float(qty) > 0) else "NO"
+                    entry_date = (
+                        getattr(db_pos, "created_at", None)
+                        or getattr(db_pos, "updated_at", None)
+                        or datetime.now(timezone.utc)
+                    )
+                    if callable(entry_date):
+                        entry_date = datetime.now(timezone.utc)
+
                     position = Position(
                         market_id=db_pos.market_id,
                         outcome_id=db_pos.outcome_id,
-                        direction="YES" if db_pos.side.name == "BUY" else "NO",
+                        direction=direction,
                         size=float(db_pos.quantity * db_pos.entry_price) if db_pos.quantity and db_pos.entry_price else 0.0,
                         entry_price=float(db_pos.entry_price) if db_pos.entry_price else 0.5,
                         current_price=float(db_pos.current_price) if db_pos.current_price else 0.5,
-                        entry_date=db_pos.created_at or datetime.now(timezone.utc()),
+                        entry_date=entry_date,
                         time_to_resolution_days=time_to_resolution,
-                        category=db_pos.metadata.get("category", "") if db_pos.metadata else "",
+                        category=category,
                     )
                     positions.append(position)
         except Exception as e:

@@ -568,6 +568,47 @@ class TestKellyConfiguration:
         config.validate()
 
 
+class TestKellyInitBlockRegression:
+    """Regression tests for M-005: ensure init-block variables are defined before use.
+
+    If someone removes or reorders the init block in calculate_position_size()
+    (liquidity_analysis, effective_entry_price, max_safe_size, current_regime,
+    regime_adjustment, total_kelly_fraction, bankroll_metrics), this test will
+    fail due to missing risk_metrics keys or NameError.
+    """
+
+    INIT_BLOCK_RISK_METRICS_KEYS = (
+        "effective_entry_price",
+        "max_safe_size",
+        "slippage",
+        "market_impact",
+        "regime",
+        "regime_adjustment",
+        "bankroll_stage",
+        "kelly_number",
+    )
+
+    def test_full_success_path_has_init_block_risk_metrics(
+        self, kelly_engine, sample_signal, sample_market
+    ):
+        """Full success path must populate risk_metrics from init block (no NameError)."""
+        request = BetSizingRequest(
+            signal=sample_signal,
+            strategy_confidence=1.0,
+            account_equity=Decimal("10000"),
+            market=sample_market,
+            current_positions={},
+            entry_price=Decimal("0.50"),
+            win_probability=0.60,
+        )
+        result = kelly_engine.calculate_position_size(request)
+        assert result.risk_metrics is not None, "risk_metrics should be populated"
+        for key in self.INIT_BLOCK_RISK_METRICS_KEYS:
+            assert key in result.risk_metrics, (
+                f"risk_metrics missing '{key}' (init block may have been removed or reordered)"
+            )
+
+
 @pytest.mark.performance
 class TestKellyPerformance:
     """Test Kelly calculation performance."""

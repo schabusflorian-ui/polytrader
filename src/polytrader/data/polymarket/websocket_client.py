@@ -318,8 +318,26 @@ class WebSocketClient:
                 except (KeyError, ValueError, TypeError) as e:
                     logger.error("websocket_message_error", error=str(e), exc_info=True)
 
-        except websockets.exceptions.ConnectionClosed:
-            logger.warning("websocket_connection_closed")
+        except websockets.exceptions.ConnectionClosed as e:
+            code = None
+            reason = None
+            rcvd = getattr(e, "rcvd", None)
+            sent = getattr(e, "sent", None)
+            if rcvd is not None:
+                code = getattr(rcvd, "code", None)
+                reason = getattr(rcvd, "reason", None)
+            if code is None and sent is not None:
+                code = getattr(sent, "code", None)
+                reason = getattr(sent, "reason", None)
+            if code is None:
+                code = getattr(e, "code", None)
+            if reason is None:
+                reason = getattr(e, "reason", None)
+            logger.warning(
+                "websocket_connection_closed",
+                code=code,
+                reason=reason,
+            )
             self.running = False
             # Attempt reconnection
             if self.reconnect_attempts < self.max_reconnect_attempts:

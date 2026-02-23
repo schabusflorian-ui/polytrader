@@ -329,6 +329,27 @@ When Orchestration agent completes, evaluate:
 
 ---
 
+### [DECISION-006] Market identity: slug vs ID and canonical source of truth
+
+**Date:** 2026-02-22
+**Status:** Accepted
+
+**Context:**
+Polymarket exposes the same logical market under two identifier schemes: a long hex (e.g. condition_id) and a shorter numeric id (e.g. Gamma API id). Discovery/ingestion may receive the same human-readable slug with different IDs over time or from different endpoints. Logs show `market_slug_exists_different_id` when the repository finds an existing row with the same slug but a different `id`.
+
+**Decision:**
+- **Same slug, two IDs is expected.** The market repository is written to handle relisted markets and the case where Polymarket returns the same slug with a different ID (see `market_repository.get_or_create` / `upsert`).
+- **Canonical source of truth** for market identity is the **repository**: resolve markets by slug or by a single chosen id type (e.g. always numeric or always condition_id) via the repo. Do not mix id types across signals, execution, and analytics.
+
+**Rationale:**
+- Prevents inconsistent references (e.g. signals keyed by condition_id, execution by numeric id) and data-integrity issues.
+- The repository already detects slug/ID conflicts and updates or reconciles; the remaining risk is inconsistent resolution elsewhere in the stack.
+
+**Consequences:**
+- Document this in architecture and audits. Ensure signals, execution, and analytics always resolve market via the repository (by slug or by the same id type), not mixed.
+
+---
+
 ## Data Flow
 
 ### Market Data Pipeline

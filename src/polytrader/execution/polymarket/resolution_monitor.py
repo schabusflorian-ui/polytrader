@@ -10,6 +10,7 @@ from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
 
 from polytrader.core.account_service import AccountService
+from polytrader.core.exceptions import DataNotFoundError
 from polytrader.core.logging import get_logger, log_state_change
 from polytrader.core.models import Account, Position, Signal, Trade
 from polytrader.core.models_polymarket import Market, MarketStatus, Outcome
@@ -238,6 +239,27 @@ class ResolutionMonitor:
 
         logger.info("checking_market_resolution", market_id=effective_id, original_id=market_id if market_id != effective_id else None)
 
+        # Gamma get_market() expects numeric id; DB may have stored slug as id (legacy) -> 422 "id is invalid"
+        if market_from_slug is None and not self._is_valid_market_id(effective_id):
+            if market_id and "-" in str(market_id) and not str(market_id).startswith("0x"):
+                try:
+                    slug_data = self.gamma_client.get_market_by_slug(market_id)
+                    if slug_data:
+                        market_from_slug = self.gamma_client.parse_market(slug_data)
+                        effective_id = getattr(market_from_slug, "id", None) or slug_data.get("conditionId") or slug_data.get("condition_id")
+                        if effective_id:
+                            effective_id = str(effective_id)
+                except Exception as e:
+                    logger.debug("resolution_slug_lookup_failed", market_id=market_id, error=str(e))
+            if market_from_slug is None:
+                logger.warning(
+                    "invalid_market_id_for_gamma",
+                    market_id=market_id,
+                    effective_id=effective_id,
+                    reason="Gamma API requires numeric id; DB may have slug as id",
+                )
+                return False
+
         failure_stage = "unknown"
         try:
             if market_from_slug is not None:
@@ -285,6 +307,14 @@ class ResolutionMonitor:
             logger.info("market_resolution_processed", market_id=effective_id)
             return True
 
+        except DataNotFoundError as e:
+            # Gamma no longer has this market (old/delisted); skip without full traceback
+            logger.debug(
+                "resolution_market_not_in_gamma",
+                market_id=effective_id,
+                error=str(e),
+            )
+            return False
         except Exception as e:
             logger.error(
                 "resolution_check_failed",

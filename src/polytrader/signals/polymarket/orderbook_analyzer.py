@@ -357,6 +357,10 @@ class OrderbookAnalyzer:
                 )
             return None
 
+    def get_snapshot(self, market_id: str, outcome_id: str) -> Optional[OrderbookSnapshot]:
+        """Get latest orderbook snapshot (public API for ML/OrderbookFeatures)."""
+        return self._get_latest_snapshot(market_id, outcome_id)
+
     def _calculate_spread_pct(self, snapshot: OrderbookSnapshot) -> float:
         """Calculate spread as percentage of mid price."""
         if not snapshot.spread or not snapshot.midpoint or snapshot.midpoint == 0:

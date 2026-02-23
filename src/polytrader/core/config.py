@@ -396,6 +396,10 @@ class Settings(BaseSettings):
         default=50,
         description="Markets per API batch in discovery (smaller = shorter DB session hold, fewer connection resets)",
     )
+    market_discovery_slow_threshold_seconds: int = Field(
+        default=250,
+        description="Log warning when discovery run exceeds this duration (seconds); tune with batch size to stay under task timeout",
+    )
     signal_generation_interval_minutes: int = Field(
         default=1,
         description="Signal generation task interval in minutes",
@@ -424,6 +428,10 @@ class Settings(BaseSettings):
         default=60,
         description="Health check interval in seconds",
     )
+    pipeline_stale_threshold_seconds: float = Field(
+        default=60.0,
+        description="Seconds without message before a subscription is stale (PipelineMonitor). Set via PIPELINE_STALE_THRESHOLD_SECONDS. Set higher on Railway if Polymarket streams are slow (e.g. 120–180).",
+    )
 
     # Intelligence Service Configuration
     intelligence_enabled: bool = Field(
@@ -441,6 +449,10 @@ class Settings(BaseSettings):
     intelligence_analysis_interval_minutes: int = Field(
         default=60,
         description="Analysis interval for intelligence (minutes)",
+    )
+    intelligence_discovery_timeout_seconds: int = Field(
+        default=300,
+        description="Timeout for intelligence market discovery (seconds); aligns with paper-trading discovery timeout",
     )
     high_value_market_threshold: float = Field(
         default=100000.0,

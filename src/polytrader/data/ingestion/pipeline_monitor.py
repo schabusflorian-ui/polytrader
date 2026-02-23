@@ -105,7 +105,12 @@ class HeartbeatMonitor:
         if hb:
             hb.record_message()
         else:
-            # Auto-register on first message
+            # Auto-register on first message (ID mismatch if many: message used different id than at register)
+            logger.debug(
+                "heartbeat_auto_registered",
+                subscription_id=subscription_id,
+                hint="message arrived for unregistered sub_id; if frequent, register and message IDs may differ",
+            )
             self.register(subscription_id)
             self.subscriptions[subscription_id].record_message()
 

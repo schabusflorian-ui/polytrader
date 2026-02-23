@@ -10,7 +10,7 @@ Handles unique risk considerations for prediction markets:
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -105,12 +105,14 @@ class PolymarketRiskManager:
         Raises:
             InsufficientEquityError: If equity is insufficient.
         """
-        # Use Kelly fraction if provided (world-class approach)
+        # Use Kelly fraction if provided (world-class approach).
+        # IMPORTANT: adjusted_risk is only defined in the else branch; do not use it after
+        # this if/else or the Kelly path would raise NameError (M-007).
         if kelly_fraction is not None and kelly_fraction > 0:
             # Use fractional Kelly (50% of full Kelly for safety)
             fractional_kelly = kelly_fraction * 0.5
             position_size = account_equity * Decimal(str(fractional_kelly))
-            
+
             logger.debug(
                 "position_size_calculated_with_kelly",
                 market_id=market.id,
@@ -119,7 +121,7 @@ class PolymarketRiskManager:
                 position_size=str(position_size),
             )
         else:
-            # Legacy approach: base risk per trade
+            # Legacy approach: base risk per trade; adjusted_risk used only here.
             base_risk = account_equity * self.settings.risk_per_trade
 
             # Scale by signal strength (or edge if provided)
@@ -303,7 +305,13 @@ class PolymarketRiskManager:
         if time_to_close is None:
             return True  # No end date, no time decay risk
 
-        hours_to_close = time_to_close / 3600
+        # Normalize to seconds (float): time_until_close() may return float or timedelta
+        seconds_to_close: float = (
+            time_to_close.total_seconds()
+            if isinstance(time_to_close, timedelta)
+            else float(time_to_close)
+        )
+        hours_to_close = seconds_to_close / 3600
         min_hours = 1.0  # Minimum hours before resolution to allow trading
 
         if hours_to_close < min_hours:

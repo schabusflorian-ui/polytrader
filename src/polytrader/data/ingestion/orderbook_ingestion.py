@@ -64,6 +64,13 @@ class OrderbookIngestionService:
 
             # Fetch orderbook from CLOB API (outcome_id = CLOB token ID)
             snapshot = self.clob_client.get_orderbook(market_id, outcome_id)
+            if snapshot is None:
+                logger.debug(
+                    "orderbook_not_found",
+                    market_id=market_id,
+                    outcome_id=outcome_id[:32] + "..." if len(str(outcome_id)) > 32 else outcome_id,
+                )
+                return False
             # OrderbookSnapshot is frozen; use model_copy to set DB outcome id for FK
             snapshot = snapshot.model_copy(update={"outcome_id": db_outcome_id})
 
@@ -113,6 +120,8 @@ class OrderbookIngestionService:
         for market_id, outcome_id in market_outcomes:
             try:
                 snapshot = self.clob_client.get_orderbook(market_id, outcome_id)
+                if snapshot is None:
+                    continue
                 # Update timestamp to current time
                 snapshot.timestamp = timestamp
                 snapshots.append(snapshot)

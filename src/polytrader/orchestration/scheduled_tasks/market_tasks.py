@@ -97,12 +97,16 @@ class MarketTasks:
                 count=count,
                 duration_seconds=round(duration_seconds, 2),
             )
-            if duration_seconds > 250:
+            slow_threshold = getattr(
+                self.settings, "market_discovery_slow_threshold_seconds", 250
+            )
+            if slow_threshold > 0 and duration_seconds > slow_threshold:
                 logger.warning(
                     "market_discovery_slow",
                     duration_seconds=round(duration_seconds, 2),
                     count=count,
-                    message="Discovery took >250s; consider increasing timeout or batching",
+                    threshold_seconds=slow_threshold,
+                    message=f"Discovery took >{slow_threshold}s; consider increasing timeout or reducing batch size",
                 )
 
         except Exception as e:

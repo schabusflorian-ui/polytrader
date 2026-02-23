@@ -30,6 +30,9 @@ These are marked "done" in the list but explicitly "await sponsor sign-off" or h
 | M-025 | Postgres connection reset — session acquisition retry on OperationalError | Agent 6 root cause fixes (commit TBD) | Manual: run paper loop; check DB logs | [ ] Reviewed & merged. Changelog: M-025 signed off by _____ on _____. |
 | M-035 | Intelligence API: asyncio.to_thread in 3 routes | api/routes/intelligence.py (F3 fix) | pytest tests/unit/ -k "api or intelligence" 52 passed | [ ] Reviewed & merged. Changelog: M-035 signed off by _____ on _____. |
 | M-049 | Orderbook API: use timestamp in /orderbook/markets/active | api/routes/orderbook.py (F4 fix) | Manual / pytest orderbook routes | [ ] Reviewed & merged. Changelog: M-049 signed off by _____ on _____. |
+| M-021 | Async/sync mixing (17+ P0) — agent_03_live + regression tests | scripts/agents/agent_03_live.py, tests/unit/test_async_sync_session_patterns.py | pytest tests/unit/test_async_sync_session_patterns.py -v; full suite 2058 passed | [ ] Reviewed & merged. Changelog: M-021 signed off by _____ on _____. |
+| M-009 | Risk Enforcer SELL + position tests (logic already correct) | tests/unit/risk/test_risk_enforcer.py | pytest tests/unit/risk/ tests/integration/test_risk_enforcement.py 339 passed | [ ] Reviewed & merged. Changelog: M-009 signed off by _____ on _____. |
+| M-010 | Risk Enforcer drawdown exception test (block-on-exception already in code) | tests/unit/risk/test_risk_enforcer.py | pytest tests/unit/risk/ tests/integration/test_risk_enforcement.py 339 passed | [ ] Reviewed & merged. Changelog: M-010 signed off by _____ on _____. |
 
 ---
 

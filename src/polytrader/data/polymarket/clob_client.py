@@ -640,7 +640,7 @@ class CLOBClient:
             logger.error("api_request_failed", endpoint=path, error=str(e))
             raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
 
-    def get_orderbook(self, market_id: str, outcome_id: str) -> OrderbookSnapshot:
+    def get_orderbook(self, market_id: str, outcome_id: str) -> Optional[OrderbookSnapshot]:
         """Get orderbook snapshot for a market outcome.
 
         Args:
@@ -648,29 +648,14 @@ class CLOBClient:
             outcome_id: Outcome ID (CLOB token ID).
 
         Returns:
-            OrderbookSnapshot object.
-
-        Raises:
-            DataError: If request fails.
-            CircuitBreakerOpenError: If circuit breaker is open.
+            OrderbookSnapshot object, or None if no order book exists (404).
         """
         self.rate_limiter.acquire(tokens=1, blocking=True)
         return self._call_with_circuit_breaker(self._get_orderbook_impl, market_id, outcome_id)
 
     @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
-    def _get_orderbook_impl(self, market_id: str, outcome_id: str) -> OrderbookSnapshot:
-        """Get orderbook for a market outcome.
-
-        Args:
-            market_id: Market ID.
-            outcome_id: Outcome ID (CLOB token ID).
-
-        Returns:
-            OrderbookSnapshot model.
-
-        Raises:
-            DataError: If request fails.
-        """
+    def _get_orderbook_impl(self, market_id: str, outcome_id: str) -> Optional[OrderbookSnapshot]:
+        """Get orderbook for a market outcome. Returns None on 404 (no book)."""
         # CLOB API expects token_id (snake_case) per docs.polymarket.com/api-reference/orderbook/get-order-book-summary
         path = f"/book?token_id={outcome_id}"
 
@@ -694,7 +679,12 @@ class CLOBClient:
                 data = response.json()
                 return self._parse_orderbook(data, market_id, outcome_id)
             elif response.status_code == 404:
-                raise DataNotFoundError("Orderbook not found for token")
+                logger.info(
+                    "orderbook_not_found",
+                    token_id=outcome_id[:24] + "..." if len(str(outcome_id)) > 24 else outcome_id,
+                    market_id=market_id,
+                )
+                return None
             else:
                 raise ExecutionError(f"Failed to get orderbook: {response.status_code} - {response.text}")
 

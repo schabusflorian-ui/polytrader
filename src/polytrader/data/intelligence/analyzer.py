@@ -23,6 +23,7 @@ from polytrader.data.intelligence.models import (
     TradingOpportunity,
     WhaleActivity,
 )
+from polytrader.core.models_polymarket import Market as DomainMarket, MarketStatus as DomainMarketStatus, MarketType as DomainMarketType
 from polytrader.data.storage import Database, MarketRepository, OHLCVBarRepository, get_database
 from polytrader.orchestration.events import Event, EventBus, EventType
 
@@ -258,9 +259,24 @@ class IntelligenceAnalyzer:
                     insider_risk = await self._assess_insider_risk(market_id)
                 
                 # Assess UMA resolution risk (if enabled)
+                # Build domain market from ORM inside session to avoid DetachedInstance (M-043)
                 resolution_risk = None
                 if hasattr(self.settings, 'uma_risk_detection_enabled') and self.settings.uma_risk_detection_enabled:
-                    resolution_risk = await self._assess_resolution_risk(market_id, market)
+                    try:
+                        status_val = getattr(market, "status", None)
+                        domain_status = DomainMarketStatus(status_val) if status_val else DomainMarketStatus.OPEN
+                    except (ValueError, TypeError):
+                        domain_status = DomainMarketStatus.OPEN
+                    domain_market = DomainMarket(
+                        id=str(market.id),
+                        question=market.question or "",
+                        description=getattr(market, "description", None) or "",
+                        category=getattr(market, "category", None),
+                        status=domain_status,
+                        market_type=DomainMarketType.BINARY,
+                        end_date=getattr(market, "end_date", None),
+                    )
+                    resolution_risk = await self._assess_resolution_risk(market_id, domain_market)
                 
                 # Collect whale activity (from cache if available)
                 whale_activity = None

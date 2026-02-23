@@ -1057,6 +1057,8 @@ class KellyBetSizingEngine(BetSizingEngine):
             )
             raise BetSizingError(f"Critical bug in Kelly engine (undefined variable): {e}") from e
         except Exception as e:
+            # NameError is handled above (fail loudly). Other exceptions return zero size
+            # for operational resilience so the system can continue.
             logger.error(
                 "bet_sizing_calculation_failed",
                 error=str(e),
