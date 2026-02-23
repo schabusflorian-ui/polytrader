@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Optional, Generator
 
 from sqlalchemy import and_, desc, or_, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from polytrader.core.exceptions import DataNotFoundError
@@ -468,10 +468,21 @@ class MarketRepository:
             },
         )
         for table_name, column_name in self._TABLES_WITH_MARKET_ID_FK:
-            self.session.execute(
-                text("UPDATE " + table_name + " SET " + column_name + " = :new_id WHERE " + column_name + " = :old"),
-                {"new_id": new_id, "old": old_id},
-            )
+            try:
+                self.session.execute(
+                    text("UPDATE " + table_name + " SET " + column_name + " = :new_id WHERE " + column_name + " = :old"),
+                    {"new_id": new_id, "old": old_id},
+                )
+            except ProgrammingError as e:
+                err = str(e).lower()
+                if "does not exist" in err or "undefinedtable" in err or "relation" in err:
+                    logger.debug(
+                        "canonicalize_skip_table_missing",
+                        table=table_name,
+                        error=err[:200],
+                    )
+                else:
+                    raise
         self.session.execute(text("DELETE FROM markets WHERE id = :old"), {"old": old_id})
         if market.slug and insert_slug:
             self.session.execute(
