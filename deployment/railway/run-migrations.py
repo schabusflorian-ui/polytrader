@@ -116,14 +116,18 @@ def execute_sql_safely(conn, sql: str, filename: str) -> tuple[bool, str]:
             conn.rollback()
             return False, str(e)
     
+    # Strip whole-line -- comments and blank lines so semicolons in comments don't split statements
+    lines = sql.split('\n')
+    sql_to_split = '\n'.join(line for line in lines if line.strip() and not line.strip().startswith('--'))
+
     # For simple SQL without dollar quotes, split by semicolon
     # but be careful about strings
     statements = []
     current = []
     in_string = False
     string_char = None
-    
-    for char in sql:
+
+    for char in sql_to_split:
         if char in ("'", '"') and not in_string:
             in_string = True
             string_char = char
