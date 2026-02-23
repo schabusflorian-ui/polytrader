@@ -83,8 +83,8 @@ def test_orderbook_ingestion_workflow(test_database):
     # Try to ingest orderbook (will fail if API not accessible)
     try:
         result = service.ingest_snapshot("test_market_1", "test_outcome_1")
-        # Result may be False if API fails, but workflow is tested
-        assert isinstance(result, bool)
+        # Result is "ok" on success; otherwise outcome_not_in_db, orderbook_404, or error
+        assert result in ("ok", "outcome_not_in_db", "orderbook_404", "error")
     except Exception as e:
         pytest.skip(f"API not accessible: {e}")
 

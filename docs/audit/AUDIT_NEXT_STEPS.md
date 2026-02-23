@@ -1,6 +1,23 @@
 # Audit next steps — after all agent contributions
 
+**Owner:** Audit backlog owner (maintain this file and [AUDIT_PRIORITIZED_BACKLOG.md](AUDIT_PRIORITIZED_BACKLOG.md), [MASTER_ISSUE_LIST.md](MASTER_ISSUE_LIST.md)).
+
 **Context:** All agent reports are in. There is duplication (same issue in several reports, same ID used for different issues), and several fixes are marked "done" but "await sponsor sign-off." This doc suggests a clear sequence so you solve real issues without a mess.
+
+---
+
+## 0. Current state (as of 2026-02-22)
+
+| Step | Status | Notes |
+|------|--------|-------|
+| **A — Consolidation** | Done | M-035 collision resolved; IDs unique. P1/P2 Open cleaned: done items removed from Open tables. |
+| **B — Executive summary** | Done | [AUDIT_EXECUTIVE_SUMMARY.md](AUDIT_EXECUTIVE_SUMMARY.md). |
+| **C — Sign-off queue** | In progress | 8 items awaiting sponsor sign-off (M-016, M-019, M-025, M-035, M-049, M-021, M-009, M-010). See [AUDIT_SIGNOFF_QUEUE.md](AUDIT_SIGNOFF_QUEUE.md). |
+| **D — Prioritized backlog** | Updated | P0: all done. P1 open: **M-028** only. P2 open: **M-033**, **M-051**. See [AUDIT_PRIORITIZED_BACKLOG.md](AUDIT_PRIORITIZED_BACKLOG.md). |
+
+**Open work:** Sign off and merge the queue items; then fix **M-028** (execution paper fallback). P2 (M-033, M-051) optional/defer.
+
+**Prompts for other agents:** [OPEN_TOPICS_AGENT_PROMPTS.md](OPEN_TOPICS_AGENT_PROMPTS.md) — copy-paste prompts for M-028, M-033, M-051.
 
 ---
 

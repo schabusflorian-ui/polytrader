@@ -48,7 +48,7 @@
 
 ### 3.2 low_factor_coverage (fresh_pct=0.0 or < 0.8)
 
-**Meaning:** The share of rows in `market_factor_scores` with `score_date` in the last 2 hours is below 80%. fresh_pct=0.0 means no recent factors at all.
+**Meaning:** The share of *in-scope* factor rows with `score_date` in the last 2 hours is below 80%. In-scope = markets with `status='open'` and `liquidity >= 100` (same as Tier 2). Historical/closed markets are excluded so the metric is achievable when Tier 1/2 are healthy. fresh_pct=0.0 means no recent factors for in-scope markets.
 
 **Actions:**
 

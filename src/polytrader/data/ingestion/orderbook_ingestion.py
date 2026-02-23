@@ -7,19 +7,22 @@ Ingests orderbook snapshots from CLOB API to database.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from polytrader.core.exceptions import DataNotFoundError
 from polytrader.core.logging import get_logger
 from polytrader.data.polymarket import CLOBClient
 from polytrader.data.storage import (
     Database,
+    MarketRepository,
     OrderbookSnapshotRepository,
     OutcomeRepository,
     get_database,
 )
 
 logger = get_logger(__name__)
+
+IngestResult = Literal["ok", "outcome_not_in_db", "orderbook_404", "error"]
 
 
 class OrderbookIngestionService:
@@ -35,17 +38,32 @@ class OrderbookIngestionService:
         self.database = database or get_database()
         self.clob_client = clob_client or CLOBClient()
 
-    def ingest_snapshot(self, market_id: str, outcome_id: str) -> bool:
+    def ingest_snapshot(self, market_id: str, outcome_id: str) -> IngestResult:
         """Ingest a single orderbook snapshot.
 
         Args:
-            market_id: Market ID.
+            market_id: Market ID (numeric from DB or condition_id 0x... from WebSocket).
             outcome_id: CLOB token ID (used for API); resolved to DB outcome id for FK.
 
         Returns:
-            True if snapshot was ingested successfully.
+            "ok" if ingested; "outcome_not_in_db", "orderbook_404", or "error" on failure.
         """
         try:
+            # Resolve market_id to DB canonical id (orderbook_snapshots.market_id FK -> markets.id).
+            # WebSocket/CLOB may send condition_id (0x...); DB PK is numeric. Resolve so insert satisfies FK.
+            db_market_id: str = market_id
+            if isinstance(market_id, str) and market_id.strip().lower().startswith("0x"):
+                with self.database.session() as session:
+                    market_repo = MarketRepository(session)
+                    db_market = market_repo.get_by_condition_id(market_id)
+                    if not db_market:
+                        logger.debug(
+                            "orderbook_market_not_found_by_condition_id",
+                            condition_id=market_id[:32] + "..." if len(market_id) > 32 else market_id,
+                        )
+                        return "error"
+                    db_market_id = db_market.id
+
             # Resolve CLOB token ID to DB outcome id (orderbook_snapshots.outcome_id FK -> outcomes.id)
             # Extract the id into a local variable BEFORE the session closes to avoid
             # DetachedInstanceError when accessing ORM attributes outside the session.
@@ -59,10 +77,10 @@ class OrderbookIngestionService:
                         market_id=market_id,
                         clob_token_id=outcome_id[:32] + "..." if len(str(outcome_id)) > 32 else outcome_id,
                     )
-                    return False
+                    return "outcome_not_in_db"
                 db_outcome_id = db_outcome.id
 
-            # Fetch orderbook from CLOB API (outcome_id = CLOB token ID)
+            # Fetch orderbook from CLOB API (market_id can be condition_id for CLOB; outcome_id = CLOB token ID)
             snapshot = self.clob_client.get_orderbook(market_id, outcome_id)
             if snapshot is None:
                 logger.debug(
@@ -70,9 +88,9 @@ class OrderbookIngestionService:
                     market_id=market_id,
                     outcome_id=outcome_id[:32] + "..." if len(str(outcome_id)) > 32 else outcome_id,
                 )
-                return False
-            # OrderbookSnapshot is frozen; use model_copy to set DB outcome id for FK
-            snapshot = snapshot.model_copy(update={"outcome_id": db_outcome_id})
+                return "orderbook_404"
+            # Use DB canonical ids for FK: market_id -> markets.id, outcome_id -> outcomes.id
+            snapshot = snapshot.model_copy(update={"market_id": db_market_id, "outcome_id": db_outcome_id})
 
             # Store in database
             with self.database.session() as session:
@@ -85,7 +103,7 @@ class OrderbookIngestionService:
                 outcome_id=outcome_id,
                 midpoint=snapshot.midpoint,
             )
-            return True
+            return "ok"
 
         except DataNotFoundError:
             logger.debug(
@@ -93,7 +111,7 @@ class OrderbookIngestionService:
                 market_id=market_id,
                 outcome_id=outcome_id[:32] + "..." if len(str(outcome_id)) > 32 else outcome_id,
             )
-            return False
+            return "orderbook_404"
         except Exception as e:
             logger.error(
                 "orderbook_ingestion_failed",
@@ -103,7 +121,7 @@ class OrderbookIngestionService:
                 exception_type=type(e).__name__,
                 exc_info=True,
             )
-            return False
+            return "error"
 
     def ingest_snapshots_bulk(self, market_outcomes: list[tuple[str, str]]) -> int:
         """Bulk ingest orderbook snapshots for multiple market/outcome pairs.

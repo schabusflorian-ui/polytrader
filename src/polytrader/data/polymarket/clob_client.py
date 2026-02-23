@@ -93,8 +93,8 @@ class CLOBClient:
         self.circuit_breaker = get_circuit_breaker(
             "clob_api",
             config=CircuitBreakerConfig(
-                failure_threshold=3,
-                timeout_seconds=30,
+                failure_threshold=10,
+                timeout_seconds=60,
                 expected_exception=(BrokerConnectionError, BrokerTimeoutError, ExecutionError),
             ),
         )

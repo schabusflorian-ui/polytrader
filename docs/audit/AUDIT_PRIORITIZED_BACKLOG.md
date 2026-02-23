@@ -1,62 +1,47 @@
 # Prioritized fix backlog (Step D)
 
+**Owner:** Audit backlog owner. Keep in sync with [MASTER_ISSUE_LIST.md](MASTER_ISSUE_LIST.md).
+
+**Agent prompts:** Self-contained prompts for other agents to implement open items: [OPEN_TOPICS_AGENT_PROMPTS.md](OPEN_TOPICS_AGENT_PROMPTS.md) (M-028, M-033, M-051).
+
 **Purpose:** Clear order of work so the most important issues get fixed first. Use with [AUDIT_FIX_WORKFLOW.md](AUDIT_FIX_WORKFLOW.md): claim → implement → test → done → sign-off → merge. Source: [MASTER_ISSUE_LIST.md](MASTER_ISSUE_LIST.md).
 
 ---
 
 ## Before starting new work: complete Step C
 
-Finish the [AUDIT_SIGNOFF_QUEUE.md](AUDIT_SIGNOFF_QUEUE.md): sign off and merge M-016, M-019, M-025 (once fix is located/implemented), M-035, M-049. Then use this backlog for **open** issues.
+Finish the [AUDIT_SIGNOFF_QUEUE.md](AUDIT_SIGNOFF_QUEUE.md): sign off and merge the **8 items** (M-016, M-019, M-025, M-035, M-049, M-021, M-009, M-010). Then use this backlog for **open** issues only.
 
 ---
 
 ## Order of work
 
-### 1. P0 — Do first (one at a time)
+### 1. P0 — All done
+
+All P0 items (M-005, M-006, M-007, M-008, M-021) are **done**. Await sponsor sign-off for those in the queue. No P0 open.
+
+---
+
+### 2. P1 — Open (one item)
 
 | Order | ID    | Title | Area | Test suite |
 |-------|-------|-------|------|------------|
-| 1     | M-005 | Kelly Engine undefined variables | risk | pytest tests/unit/risk/ tests/integration/ -v --tb=short |
-| 2     | M-006 | Smart Router market.midpoint AttributeError | execution | pytest tests/unit/execution/ -v --tb=short |
-| 3     | M-007 | Risk Manager undefined adjusted_risk | risk | pytest tests/unit/risk/ -v --tb=short |
-| 4     | M-008 | Risk Manager time_to_close / 3600 TypeError | risk | pytest tests/unit/risk/ -v --tb=short |
-| 5     | ~~M-021~~ | ~~Async/sync mixing (17+ P0)~~ | — | **Done.** Await sponsor sign-off. See AUDIT_SIGNOFF_QUEUE. |
+| 1     | M-028 | Execution paper fallback explicit/configurable | execution | pytest tests/unit/execution/ tests/integration/ -v |
 
-Claim in the Master Issue List (set Owner, status in_progress), then implement, run the test suite, then set done + Fix PR/commit, then sponsor sign-off + merge.
+**Done and in sign-off queue (not open):** M-009, M-010, M-011, M-012, M-013, M-014, M-017, M-034, M-044 — see Done in [MASTER_ISSUE_LIST.md](MASTER_ISSUE_LIST.md).
+
+Claim M-028 in the Master Issue List (set Owner, status in_progress), then implement, run the test suite, then set done + Fix PR/commit, then sponsor sign-off + merge.
 
 ---
 
-### 2. P1 — After P0 (by priority)
+### 3. P2 — Open (optional / defer)
 
-| Order | ID    | Title | Area |
-|-------|-------|-------|------|
-| 6     | M-009 | Risk Enforcer position calculation ignores order side | risk |
-| 7     | M-010 | Risk Enforcer drawdown check failures silently ignored | risk |
-| 8     | M-012 | Edge Calculator missing instance variables | risk |
-| 9     | M-013 | Risk Manager position calculation ignores order side | risk |
-| 10    | M-014 | Risk Manager order mutation in validate_order | risk |
-| 11    | M-028 | Execution paper fallback explicit/configurable | execution |
-| 12    | M-017 | Stale subscriptions (subscription_health_check 96%+) | data |
-| 13    | M-034 | low_factor_coverage (fresh_pct=0.0) | data, signals |
-| 14    | M-044 | ML OrderbookFeatures get_snapshot(outcome_id) | api, ml |
-| 15    | M-011 | Trading Loop no tests for orchestrator | orchestration (optional/defer) |
+| ID    | Title | Notes |
+|-------|-------|-------|
+| M-033 | Pre-existing: test_data_quality_fixes resolution monitor invalid id | Do not block audit. |
+| M-051 | Log retention/export for compliance (optional) | Design/ops decision. |
 
-Use **implementation phases** ([AUDIT_FIX_WORKFLOW.md](AUDIT_FIX_WORKFLOW.md) §4) if multiple people work in parallel: Phase A = execution/risk; Phase B = signals; Phase C = data/logs — to avoid editing the same files.
-
----
-
-### 3. P2 — Then (or defer)
-
-| ID    | Title |
-|-------|-------|
-| M-031 | Stale websocket_connection_closed — log code/reason |
-| M-032 | test_reconciliation_service data_client (pre-existing) — done |
-| M-033 | test_data_quality_fixes resolution monitor (pre-existing) |
-| M-051 | Log retention/export for compliance (optional) |
-| M-040 | Intelligence cache not shared |
-| M-041 | Intelligence discovery has no timeout |
-| M-042 | Intelligence enrichment failure only logged |
-| M-043 | Intelligence analyzer/collector session scope (DetachedInstance) |
+**Done (removed from open):** M-030, M-031, M-032, M-036, M-037, M-038, M-040, M-041, M-042, M-043 — see Done in [MASTER_ISSUE_LIST.md](MASTER_ISSUE_LIST.md).
 
 Defer or close as wont_fix any you decide not to do; set status to `deferred` and note why in the Master Issue List.
 

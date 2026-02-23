@@ -485,33 +485,36 @@ class FactorCalculationService:
     async def _check_factor_health(self):
         """Monitor factor freshness and alert on low coverage.
 
-        Queries the factor scores table to check what percentage of active markets
-        have fresh factors (< 2 hours old). Logs an error if coverage drops below 80%.
+        Queries factor scores only for *in-scope* markets (status='open', liquidity >= 100),
+        matching the Tier 2 population that the service is supposed to refresh. Measures
+        what percentage of those in-scope rows have fresh factors (< 2 hours old).
+        Logs an error if coverage drops below 80%.
 
-        This provides operational visibility into factor calculation health:
-        - If FactorCalculationService stops working, this will alert
-        - If database issues cause factor staleness, this will detect it
-        - Helps operators identify when signal quality may be degraded
+        This aligns the metric with design: we do not compare against the entire table
+        (which can include historical/closed markets), so 80% is achievable when Tier 1/2
+        are healthy.
         """
         try:
             async with self.database.async_session() as session:
-                # Count total factors and fresh factors (< 2 hours old)
+                # In-scope = same as Tier 2: open markets with min liquidity (100)
+                min_liquidity = 100.0
                 query = text("""
                     SELECT
                         COUNT(*) as total,
-                        COUNT(*) FILTER (WHERE score_date > NOW() - INTERVAL '2 hours') as fresh,
-                        MIN(score_date) as oldest_score,
-                        MAX(score_date) as newest_score
-                    FROM market_factor_scores
+                        COUNT(*) FILTER (WHERE mfs.score_date > NOW() - INTERVAL '2 hours') as fresh,
+                        MIN(mfs.score_date) as oldest_score,
+                        MAX(mfs.score_date) as newest_score
+                    FROM market_factor_scores mfs
+                    JOIN markets m ON mfs.market_id = m.id
+                    WHERE m.status = 'open' AND m.liquidity >= :min_liq
                 """)
-
-                result = await session.execute(query)
+                result = await session.execute(query, {"min_liq": min_liquidity})
                 row = result.fetchone()
 
                 if not row or not row.total:
                     logger.warning(
                         "factor_health_check_no_data",
-                        message="No factor scores found in database"
+                        message="No factor scores found for in-scope markets (open, liquidity >= 100)"
                     )
                     return
 

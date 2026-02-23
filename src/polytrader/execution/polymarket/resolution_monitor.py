@@ -112,6 +112,21 @@ class ResolutionMonitor:
             return None
         if self._is_valid_market_id(market_id):
             return market_id
+        # Condition ID (0x...): resolve via DB to numeric id
+        if str(market_id).startswith("0x"):
+            try:
+                with self.database.session() as session:
+                    market_repo = MarketRepository(session)
+                    db_market = market_repo.get_by_condition_id(market_id)
+                    if db_market and getattr(db_market, "id", None) and self._is_valid_market_id(str(db_market.id)):
+                        return str(db_market.id)
+            except Exception as e:
+                logger.debug(
+                    "condition_id_resolution_failed",
+                    market_id=market_id[:20] + "...",
+                    error=str(e),
+                )
+            return None
         # Slug-like: try DB lookup by slug
         if "-" in str(market_id):
             try:
@@ -224,9 +239,12 @@ class ResolutionMonitor:
                 slug_data = self.gamma_client.get_market_by_slug(market_id)
                 if slug_data:
                     market_from_slug = self.gamma_client.parse_market(slug_data)
-                    effective_id = getattr(market_from_slug, "id", None) or slug_data.get("conditionId") or slug_data.get("condition_id")
-                    if effective_id:
-                        effective_id = str(effective_id)
+                    # Gamma get_market() expects numeric id only; never use conditionId/condition_id
+                    raw_id = getattr(market_from_slug, "id", None) or slug_data.get("id") or slug_data.get("event_id") or slug_data.get("market_id")
+                    if raw_id and self._is_valid_market_id(str(raw_id)):
+                        effective_id = str(raw_id)
+                    else:
+                        effective_id = None
             except Exception as e:
                 logger.debug("resolution_slug_lookup_failed", market_id=market_id, error=str(e))
         if not effective_id:
@@ -246,9 +264,11 @@ class ResolutionMonitor:
                     slug_data = self.gamma_client.get_market_by_slug(market_id)
                     if slug_data:
                         market_from_slug = self.gamma_client.parse_market(slug_data)
-                        effective_id = getattr(market_from_slug, "id", None) or slug_data.get("conditionId") or slug_data.get("condition_id")
-                        if effective_id:
-                            effective_id = str(effective_id)
+                        raw_id = getattr(market_from_slug, "id", None) or slug_data.get("id") or slug_data.get("event_id") or slug_data.get("market_id")
+                        if raw_id and self._is_valid_market_id(str(raw_id)):
+                            effective_id = str(raw_id)
+                        else:
+                            effective_id = None
                 except Exception as e:
                     logger.debug("resolution_slug_lookup_failed", market_id=market_id, error=str(e))
             if market_from_slug is None:

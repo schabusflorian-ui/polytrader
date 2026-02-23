@@ -65,7 +65,15 @@ class WhaleMonitoringService:
             alert_threshold_usd: Minimum position change for alerts (default: $10K)
         """
         self.database = database or get_database()
-        self.scheduler = AsyncIOScheduler()
+        # Align with FactorCalculationService / TaskScheduler: grace for event-loop jitter,
+        # coalesce missed runs, single instance per job (avoids "Run time of job was missed" noise).
+        self.scheduler = AsyncIOScheduler(
+            job_defaults={
+                "misfire_grace_time": 60,
+                "coalesce": True,
+                "max_instances": 1,
+            }
+        )
 
         self.tier1_interval = tier1_interval_minutes
         self.tier2_interval = tier2_interval_minutes

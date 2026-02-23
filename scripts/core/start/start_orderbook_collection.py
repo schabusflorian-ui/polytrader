@@ -5,6 +5,9 @@ Start Orderbook Collection Service
 Collects orderbook snapshots at regular intervals to build microstructure history.
 This complements the existing OHLCV data (190K+ bars) with detailed orderbook dynamics.
 
+Ensure markets/outcomes are populated (e.g. run discovery) before starting; otherwise
+outcome_not_in_db failures will be high.
+
 Three collection modes:
 1. FULL: Intelligence service (orderbook + OHLCV + trades + metrics)
 2. STREAMING: WebSocket-based real-time orderbook streaming  
@@ -154,6 +157,10 @@ class OrderbookCollectionService:
             return
 
         print("Starting collection loop...")
+        logger.info(
+            "orderbook_collection_starting",
+            message="Ensure markets/outcomes are populated (e.g. run discovery) to avoid outcome_not_in_db failures",
+        )
         print(f"Next snapshot: {datetime.utcnow() + timedelta(seconds=self.interval)}")
         print("Press Ctrl+C to stop gracefully")
         print()
@@ -172,28 +179,37 @@ class OrderbookCollectionService:
                 cycle_success = 0
                 cycle_failed = 0
                 failed_pairs: list[tuple[str, str]] = []
+                fail_reasons: dict[str, int] = {
+                    "outcome_not_in_db": 0,
+                    "orderbook_404": 0,
+                    "error": 0,
+                }
 
                 for market_id, market_question, outcomes in markets:
                     for outcome_id in outcomes:
                         try:
-                            success = ingestion.ingest_snapshot(market_id, outcome_id)
-                            if success:
+                            result = ingestion.ingest_snapshot(market_id, outcome_id)
+                            if result == "ok":
                                 cycle_success += 1
                                 self.stats["snapshots_collected"] += 1
                             else:
                                 cycle_failed += 1
                                 self.stats["snapshots_failed"] += 1
                                 failed_pairs.append((market_id, outcome_id))
+                                if result in fail_reasons:
+                                    fail_reasons[result] += 1
                         except Exception as e:
                             cycle_failed += 1
                             self.stats["snapshots_failed"] += 1
                             failed_pairs.append((market_id, outcome_id))
+                            fail_reasons["error"] += 1
                             logger.error(
                                 "snapshot_collection_error",
                                 market_id=market_id,
                                 outcome_id=outcome_id,
                                 error=str(e),
                             )
+                        await asyncio.sleep(0.07)  # Stay under CLOB rate limit (~14 req/s)
 
                 cycle_duration = (datetime.utcnow() - cycle_start).total_seconds()
 
@@ -207,6 +223,9 @@ class OrderbookCollectionService:
                         "orderbook_cycle_failures",
                         cycle=cycle,
                         failed_count=cycle_failed,
+                        outcome_not_in_db=fail_reasons["outcome_not_in_db"],
+                        orderbook_404=fail_reasons["orderbook_404"],
+                        error=fail_reasons["error"],
                         sample=sample,
                         sample_size=sample_size,
                     )
@@ -377,12 +396,12 @@ class OrderbookCollectionService:
             # Get open markets sorted by liquidity
             markets = market_repo.list_open(limit=self.limit * 2)
 
-            # Filter for current markets (2024+ or no end_date) with liquidity
+            # Filter for active markets only (not yet ended) — avoids orderbook 404s for resolved markets
+            now = datetime.utcnow()
             current_markets = []
             for market in markets:
-                # Check if market is current (no end_date means active, or end_date is 2024+)
-                if market.end_date and market.end_date < datetime(2024, 1, 1):
-                    continue  # Skip old resolved markets
+                if market.end_date is not None and market.end_date <= now:
+                    continue  # Skip ended/resolved markets
 
                 # Get outcomes
                 outcomes = outcome_repo.get_by_market(market.id)

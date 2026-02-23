@@ -1,0 +1,131 @@
+# Orderbook FK Violation — Deep-Dive Root Cause
+
+**Date:** 2026-02-22  
+**Issue:** `orderbook_ingestion_failed` with `ForeignKeyViolation`: `Key (market_id)=(0x...) is not present in table "markets"`.  
+**Related:** `market_slug_exists_different_id` warnings (same slug, different id).
+
+---
+
+## 1. Schema and Intended Identity
+
+- **`markets.id`** (PK): `VARCHAR(255)`. Intended to be the **numeric** Gamma API id (e.g. `1153988`). See migration 001; migration 035 adds a separate column.
+- **`markets.condition_id`**: `VARCHAR(255)`. Ethereum condition id (hex, e.g. `0x0e25020c...`). Used for OHLCV/CLOB matching, not as primary key.
+- **`orderbook_snapshots.market_id`**: FK → `markets.id`. So every inserted snapshot must use a value that exists in `markets.id`.
+
+Polymarket exposes the same logical market under two identifier schemes (ARCHITECTURE DECISION-006, MARKET_IDENTITY.md):
+
+| Scheme    | Example        | Where used                    |
+|----------|----------------|--------------------------------|
+| Numeric  | `1153988`      | Gamma API `id`, DB `markets.id` |
+| Hex      | `0x0e25020c...`| CLOB/WebSocket `market`, `condition_id` |
+
+The repository is the source of truth: **`markets.id` is numeric**; condition_id is stored in `markets.condition_id` for lookups.
+
+---
+
+## 2. Where `market_id` Comes From in Each Path
+
+### 2.1 Market discovery (writes to `markets`)
+
+- **Source:** Gamma API `data.get("id")` or `data.get("event_id")` or `data.get("market_id")` → **numeric**.
+- **GammaClient.parse_market()** sets `market.id = market_id` (numeric) and `market.condition_id = data.get("conditionId")` (hex).
+- **MarketRepository.upsert()** rejects condition_id as primary key (`_validate_market_id(market.id)`); only numeric id is written as `markets.id`.
+- **Result:** DB has `markets.id` = numeric, `markets.condition_id` = hex (when present).
+
+### 2.2 Snapshot / unified collection (writes to `orderbook_snapshots`)
+
+- **Source:** `_get_active_markets()` → SQL `SELECT m.id, o.id as outcome_id, o.clob_token_id FROM markets m JOIN outcomes o ...` → **`row.id` = `m.id`** (numeric).
+- **Flow:** `ingest_snapshot(market_id, clob_token_id)` with `market_id` = numeric. CLOB client `_parse_orderbook` uses the **passed-in** `market_id` for the snapshot. Insert uses that → **consistent** with `markets.id`.
+
+### 2.3 Realtime ingestion (WebSocket → orderbook snapshot insert)
+
+- **Subscription:** Started with `market_outcomes = [(m.id, clob_token_id), ...]` from `_get_active_markets()` → we **subscribe** with **numeric** `market_id`.
+- **Incoming message:** Polymarket WebSocket sends payload with `market` or `condition_id` = **hex** (see websocket_client: “Polymarket may send market as condition_id (0x...) while we register with numeric market_id”).
+- **Parsing:** `parse_orderbook_message(data)` returns `market_id = data.get("market") or data.get("condition_id")` → **hex** from the message.
+- **Persistence:** We call `ingestion_service.ingest_snapshot(market_id, outcome_id)` with this **message-derived** `market_id` (hex). We do **not** use the subscription’s numeric id.
+- **Result:** Snapshot is built with `market_id` = hex; insert uses that → **FK violation** (no row has `markets.id` = hex).
+
+### 2.4 Orderbook streaming service
+
+- **Source:** `_parse_orderbook_data(data)` sets `market_id = data.get("market")` → from WebSocket message, typically **hex**.
+- **Persistence:** `_store_snapshot(snapshot)` → `repo.create(snapshot)` with no resolution of `market_id` or `outcome_id`.
+- **Result:** Insert with **hex** `market_id` (and raw token outcome_id) → **FK violation** (and possible outcome_id FK violation).
+
+---
+
+## 3. Root Cause (Concise)
+
+- **Snapshot/unified path:** Uses DB-derived numeric `market_id` → FK satisfied.
+- **Realtime path:** Uses **message-derived** `market_id` (condition_id hex) when calling `ingest_snapshot`; snapshot is written with that hex → `markets.id` is numeric → **FK violation**.
+- **Streaming path:** Builds snapshot from message and inserts **without** resolving `market_id` (or outcome_id) → same FK failure.
+
+So the root cause is **using the wire’s market identifier (condition_id) as `orderbook_snapshots.market_id`** on paths that persist WebSocket data, while the DB constraint expects **repository identity** (`markets.id` = numeric).
+
+---
+
+## 4. Why `market_slug_exists_different_id` Appears
+
+- **MarketRepository.upsert()** and **get_or_create()**: When inserting/updating by slug, if a row already exists with that slug but a **different** `id`, the repo logs `market_slug_exists_different_id` and updates the existing row (existing_id stays the PK).
+- That “different id” is typically **numeric vs numeric** (e.g. relisted market with new Gamma id), not hex vs numeric. So this warning is about **slug uniqueness and id reconciliation**, not the orderbook FK. It does show that the same slug can appear with different ids and that the repo keeps one canonical row (by existing id).
+
+---
+
+## 5. Data Flow Summary
+
+```
+Discovery (Gamma)     → markets.id = numeric, markets.condition_id = hex
+Unified snapshot      → _get_active_markets() → m.id (numeric) → ingest_snapshot(numeric, token) → OK
+Realtime WebSocket    → message market = condition_id (hex) → parse → ingest_snapshot(hex, token) → INSERT hex → FK FAIL
+Orderbook streaming   → message market = condition_id (hex) → _store_snapshot(hex, token) → INSERT hex → FK FAIL
+```
+
+---
+
+## 6. Fix Direction
+
+Before writing an orderbook snapshot, **resolve the incoming market identifier to `markets.id`**:
+
+1. **OrderbookIngestionService.ingest_snapshot(market_id, outcome_id)**  
+   - If `market_id` looks like condition_id (e.g. `0x...`), resolve to DB market id (e.g. lookup by `markets.condition_id`), then use that for the snapshot and insert.  
+   - If `market_id` is already numeric, optionally validate existence or use as-is.  
+   - Keeps snapshot/unified behavior correct and fixes realtime (and any caller passing condition_id).
+
+2. **OrderbookStreamingService**  
+   - Before `_store_snapshot(snapshot)`, resolve `snapshot.market_id` (and `snapshot.outcome_id` if needed) to DB ids; set the snapshot’s `market_id`/`outcome_id` to those resolved values so `repo.create(snapshot)` satisfies FKs.
+
+**Repository support:** Resolution “condition_id → markets.id” requires a lookup by `markets.condition_id`. Code (e.g. `market_filter.py`) expects `MarketRepository.get_by_condition_id(condition_id)`. If that method does not exist yet, add it (e.g. `WHERE condition_id = :cid`) and use it in ingestion and streaming so all orderbook writes use canonical `markets.id`.
+
+### Recommended implementation order
+
+1. **Add `MarketRepository.get_by_condition_id(condition_id: str) -> Optional[MarketModel]`**  
+   Query `WHERE condition_id = :cid`; return the row so callers can use `db_market.id` for FK writes.
+
+2. **In `OrderbookIngestionService.ingest_snapshot`:**  
+   - If `market_id.startswith("0x")` (or otherwise looks like condition_id), call `market_repo.get_by_condition_id(market_id)`; if found, set `db_market_id = db_market.id` and use it for the snapshot (and for CLOB `get_orderbook` if the API accepts both; otherwise keep using condition_id for the CLOB call but **write** `db_market_id` to the snapshot).  
+   - If not found, skip insert (or log and return "error") to avoid FK violation.  
+   - If `market_id` is not condition_id, use as-is (current behavior for snapshot collection).
+
+3. **`OrderbookStreamingService._store_snapshot`:** Already resolves: queries `MarketModel` by `id` or `condition_id`, resolves outcome via `OutcomeRepository.get_by_clob_token_id`, then `model_copy(update={"market_id": db_market_id, "outcome_id": db_outcome_id})` before `repo.create`. No code change needed (implemented previously).
+
+4. **Realtime path:** No change required at the caller; resolution inside `ingest_snapshot` fixes the FK when realtime passes condition_id from the message.
+
+---
+
+## 7. References
+
+- `docs/MARKET_IDENTITY.md` — slug vs id, same slug two ids.
+- `docs/audit/MARKET_IDENTITY_RESOLUTION_AUDIT.md` — resolution by layer.
+- Migration 001 — `markets.id` PK, `orderbook_snapshots.market_id` FK.
+- Migration 035 — `markets.condition_id` column.
+- `gamma_client.parse_market` — `market.id` = numeric, `condition_id` separate.
+- `core/price_message_parsing.parse_orderbook_message` — `market_id` from `market` or `condition_id` (wire).
+- `data/ingestion/realtime_ingestion.py` — orderbook handler calls `ingest_snapshot(market_id, outcome_id)` with parsed message ids.
+- `data/ingestion/orderbook_streaming.py` — `_parse_orderbook_data`, `_store_snapshot` (already resolves market/outcome before insert).
+
+---
+
+## 8. Implementation (2026-02-22)
+
+- **MarketRepository:** Added `get_by_condition_id(condition_id: str) -> Optional[MarketModel]` (query by `markets.condition_id`).
+- **OrderbookIngestionService.ingest_snapshot:** When `market_id` looks like condition_id (`0x...`), resolve via `get_by_condition_id`; use returned `db_market.id` as `db_market_id` for the snapshot. CLOB `get_orderbook` still called with original `market_id` (API accepts condition_id). Snapshot written with `model_copy(update={"market_id": db_market_id, "outcome_id": db_outcome_id})` so insert satisfies FK.
+- **OrderbookStreamingService:** No change; `_store_snapshot` already resolves market (id or condition_id) and outcome (clob_token_id) and creates a resolved snapshot before `repo.create`.

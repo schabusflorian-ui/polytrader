@@ -45,8 +45,9 @@ SCHEMA_REPAIR_SQL = [
     "ALTER TABLE market_factor_scores ADD COLUMN IF NOT EXISTS quality_factor FLOAT",
     # Required for flow metrics ON CONFLICT upsert
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_flow_market_outcome_timestamp ON market_flow_metrics (market_id, outcome_id, timestamp)",
-    # Whales: daily performance script expects composite_rank (calculate_trader_performance.py)
-    "ALTER TABLE trader_performance_history ADD COLUMN IF NOT EXISTS composite_rank INTEGER",
+    # Whales: daily performance script expects composite_rank (calculate_trader_performance.py).
+    # Table may not exist on fresh deploys (created by init_trader_tables elsewhere); only add column if table exists.
+    "DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'trader_performance_history') THEN ALTER TABLE trader_performance_history ADD COLUMN IF NOT EXISTS composite_rank INTEGER; END IF; END $$",
 ]
 
 

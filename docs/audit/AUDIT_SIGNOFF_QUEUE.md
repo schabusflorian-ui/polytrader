@@ -1,6 +1,10 @@
 # Audit sign-off queue (Step C)
 
+**Owner:** Audit backlog owner. Updated 2026-02-22.
+
 **Purpose:** Work through every "done" fix that is not yet signed off and merged. For each: confirm PR + tests, add a Changelog sign-off line in [MASTER_ISSUE_LIST.md](MASTER_ISSUE_LIST.md), then merge to `main`.
+
+**Remaining:** **8 items** awaiting sign-off (see table below). After these are signed off and merged, the only **open** fix work is **M-028** (execution paper fallback). See [AUDIT_PRIORITIZED_BACKLOG.md](AUDIT_PRIORITIZED_BACKLOG.md).
 
 **Rule:** No merge to `main` without sponsor sign-off. After you sign off, add a line to the Master Issue List **Changelog**:  
 `| YYYY-MM-DD | M-0XX signed off by Your Name | Short note, e.g. Merged to main. |`

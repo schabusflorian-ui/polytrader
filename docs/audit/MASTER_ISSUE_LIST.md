@@ -12,6 +12,7 @@
 
 | Date       | Who / what        | Summary |
 |------------|-------------------|--------|
+| 2026-02-22 | Intelligence logs plan | Slug/ID identity (ARCHITECTURE DECISION-006, MARKET_IDENTITY.md, MARKET_IDENTITY_RESOLUTION_AUDIT); CLOB 404→None in get_orderbook, collector/orderbook_ingestion skip; market_slug_exists_different_id→WARNING. Not an audit issue ID. |
 | 2026-02-22 | M-031 done        | websocket_connection_closed logs code/reason in data/polymarket/websocket_client.py; tests/unit/test_websocket_client.py (3 tests). |
 | 2026-02-22 | M-030 done        | Signal Engine latency tracking scope verified; full async flow already covered (010_signal_engine_findings.md P2-2 RESOLVED). |
 | 2026-02-22 | M-043 done        | Intelligence analyzer/collector session scope: analyzer passes domain Market to _assess_resolution_risk; collector docstring; test_intelligence_session_scope.py. |
@@ -29,6 +30,7 @@
 | 2026-02-22 | M-006 done        | Smart Router market.midpoint: added tests/unit/execution/test_smart_router.py (10 tests); fallback order.price or Decimal(\"0.5\") already in smart_router. Await sponsor sign-off. |
 | 2026-02-22 | M-007 done | Risk Manager undefined adjusted_risk: comment in risk_manager.py (adjusted_risk only in legacy branch), regression tests in test_risk_manager.py. 325 passed in tests/unit/risk/. |
 | 2026-02-22 | Step A consolidation | M-035 collision resolved (M-035 = Intelligence API only). Re-ID’d: M-047 Signal Engine hardening, M-048 Factor _check_factor_health datetime, M-049 Orderbook API timestamp, M-050 Audit logger. M-036 collision resolved (M-036 = test_tail_position_monitor; Log retention → M-051). Done items moved from P1/P2 into Done. |
+| 2026-02-22 | Intelligence logs plan | No new IDs. Slug/ID docs, CLOB 404→None, market_slug WARNING. | — |
 | 2026-02-22 | Initial fill      | Initial list from 000_AUDIT_INDEX, Plan §2.6, FOLLOW_UP_ITEMS, AUDIT_FOLLOWUP_FIXES, FULL_TRADING_CAPABILITY_AND_FOLLOWUP. |
 | 2026-02-22 | M-008 done        | Risk Manager time_to_close/3600 TypeError — normalize to seconds (timedelta or float); tests in test_risk_manager.py. |
 | 2026-02-22 | M-049 done (F4)   | Orderbook API: use `timestamp` in `/orderbook/markets/active`. Fix in api/routes/orderbook.py. Await sponsor sign-off before merge to main. |
@@ -72,13 +74,7 @@
 
 | ID    | Title | Source | Area | Status | Owner | Fix PR/commit | Test suite / verification | Notes |
 |-------|-------|--------|------|--------|-------|---------------|---------------------------|-------|
-| M-009 | Risk Enforcer position calculation ignores order side (SELL bug) | 000_AUDIT_INDEX | risk | done | — | M-009/M-010: SELL + drawdown tests in test_risk_enforcer.py | pytest tests/unit/risk/ tests/integration/test_risk_enforcement.py 339 passed | 002_risk_enforcer_findings.md; logic already correct, tests added; integration category test fixed |
-| M-010 | Risk Enforcer drawdown check failures silently ignored | 000_AUDIT_INDEX | risk | done | — | M-009/M-010: drawdown exception test in test_risk_enforcer.py | pytest tests/unit/risk/ tests/integration/test_risk_enforcement.py 339 passed | 002_risk_enforcer_findings.md; block-on-exception already in code, test added |
-| M-011 | Trading Loop no tests for orchestrator | 000_AUDIT_INDEX | orchestration | done | M-011 fix | tests/unit/test_trading_loop.py | pytest tests/unit/ -k trading_loop -v | 003_trading_loop_findings.md; may defer |
-| M-012 | Enhanced Edge Calculator missing instance variables | 000_AUDIT_INDEX | risk | done | — | enhanced_edge_calculator.py __init__ params + test_enhanced_edge_calculator.py | pytest tests/unit/risk/ -v --tb=short | 005_edge_calculator_findings.md; full suite + edge integration run: edge_pipeline + edge_accuracy 28 passed. |
-| M-017 | Stale subscriptions (subscription_health_check 96%+) | Plan §2.6 | data | done | M-017 fix | (commit) | pytest tests/unit/data/ tests/unit/test_pipeline_monitor.py tests/integration/test_data_ingestion.py -v | Verify record_message wiring, configurable threshold; see M017_STALE_SUBSCRIPTIONS_FIX.md |
 | M-028 | Execution service paper fallback explicit/configurable | FULL_TRADING_CAPABILITY | execution | open | TBD | | pytest tests/unit/execution/ tests/integration/ -v | Env to disallow paper fallback in production |
-| M-044 | ML OrderbookFeatures calls nonexistent get_snapshot(outcome_id) | F4 RAILWAY_AUDIT_F4_ORDERBOOK_DATA_REPORT | api, ml | done | M-044 fix | orderbook_analyzer.get_snapshot + orderbook_features market_id; tests/unit/ml/test_orderbook_features.py; tests/integration/test_orderbook_features_e2e.py | pytest tests/unit/ -k orderbook -v (43 passed); pytest tests/integration/test_orderbook_features_e2e.py -v (3 passed) | OrderbookAnalyzer get_snapshot(market_id, outcome_id); OrderbookFeatures API; unit + E2E |
 
 ---
 
@@ -88,7 +84,6 @@
 |-------|-------|--------|------|--------|-------|---------------|---------------------------|-------|
 | M-033 | Pre-existing: test_data_quality_fixes resolution monitor invalid id | VALIDATION_SUMMARY | tests | open | TBD | | pytest tests/unit/data/ -v | Do not block audit fixes |
 | M-051 | Log retention/export for compliance (optional) | Agent 4, RAILWAY_AUDIT_AGENT4_LOGS_REPORT | logs | open | TBD | | N/A (design/ops) | Decide and document if compliance requires long-term audit trail; forward or DB persist. Was M-036; re-ID’d in Step A to avoid collision with test_tail_position_monitor. |
-| M-043 | Intelligence analyzer/collector session scope (DetachedInstance risk) | F3 report §2.5 | data | open | TBD | | pytest tests/unit/analytics/ -v | F3 report |
 
 ---
 
@@ -150,6 +145,7 @@ After each new agent report, add a line here:
 
 | Date | Report / source | New issues | Deduplicated |
 |------|-----------------|------------|--------------|
+| 2026-02-22 | Intelligence logs plan | No new IDs. Slug/ID docs, CLOB 404→None, market_slug WARNING. | — |
 | 2026-02-22 | Initial fill | — | — |
 | 2026-02-22 | RAILWAY_AUDIT_FOLLOWUP_FIXES + Agent 5 cleanup | 1 (M-038 data-collection entrypoint) | M-027 closed (slug path); M-018/M-015/M-022 already in list |
 | 2026-02-22 | Agent 2 follow-up (RAILWAY_AGENT_2_SIGNAL_REPORT, AUDIT_FOLLOWUP_FIXES, WHATS_NEXT_HOW_TO_FIX) | M-035, M-036, M-037 closed; proposed rows in WHATS_NEXT_HOW_TO_FIX for reconciliation/concurrency/Kelly test rewrite | — |

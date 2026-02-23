@@ -144,6 +144,26 @@ class MarketRepository:
         """
         return self.session.query(MarketModel).filter(MarketModel.slug == slug).first()
 
+    def get_by_condition_id(self, condition_id: str) -> Optional[MarketModel]:
+        """Get market by condition_id (hex, e.g. from CLOB/WebSocket).
+
+        Use this to resolve wire identifiers to DB market id before writing
+        orderbook_snapshots or other FKs that reference markets.id.
+
+        Args:
+            condition_id: Ethereum condition ID (0x...).
+
+        Returns:
+            Market model or None if not found.
+        """
+        if not condition_id:
+            return None
+        return (
+            self.session.query(MarketModel)
+            .filter(MarketModel.condition_id == condition_id)
+            .first()
+        )
+
     def get_or_create(self, market: Market) -> MarketModel:
         """Get existing market or create new one (idempotent on id and slug).
 

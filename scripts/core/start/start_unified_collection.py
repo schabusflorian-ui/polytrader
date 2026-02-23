@@ -387,12 +387,13 @@ class UnifiedCollectionService:
         market_outcomes: list[tuple[str, str, str]] = []
 
         with self.database.session() as session:
-            # Strict: require liquidity or volume so we prefer liquid markets
+            # Strict: require liquidity or volume so we prefer liquid markets; exclude ended markets
             query = text("""
                 SELECT DISTINCT m.id, m.slug, m.liquidity, m.volume_24h, o.id as outcome_id, o.clob_token_id
                 FROM markets m
                 JOIN outcomes o ON o.market_id = m.id
                 WHERE m.status = 'open'
+                AND (m.end_date IS NULL OR m.end_date > NOW())
                 AND o.clob_token_id IS NOT NULL
                 AND (
                     COALESCE(m.liquidity, 0) >= :min_liquidity
@@ -418,6 +419,7 @@ class UnifiedCollectionService:
                     FROM markets m
                     JOIN outcomes o ON o.market_id = m.id
                     WHERE m.status = 'open'
+                    AND (m.end_date IS NULL OR m.end_date > NOW())
                     AND o.clob_token_id IS NOT NULL
                     ORDER BY m.volume_24h DESC NULLS LAST, m.liquidity DESC NULLS LAST
                 """)
@@ -459,6 +461,7 @@ class UnifiedCollectionService:
                 FROM markets m
                 JOIN outcomes o ON o.market_id = m.id
                 WHERE m.status = 'open'
+                AND (m.end_date IS NULL OR m.end_date > NOW())
                 AND o.clob_token_id IS NOT NULL
                 AND COALESCE(m.volume_24h, 0) > 0
                 ORDER BY m.volume_24h DESC
@@ -475,6 +478,7 @@ class UnifiedCollectionService:
                     FROM markets m
                     JOIN outcomes o ON o.market_id = m.id
                     WHERE m.status = 'open'
+                    AND (m.end_date IS NULL OR m.end_date > NOW())
                     AND o.clob_token_id IS NOT NULL
                     ORDER BY m.updated_at DESC
                     LIMIT :limit
@@ -506,6 +510,7 @@ class UnifiedCollectionService:
                 FROM markets m
                 JOIN outcomes o ON o.market_id = m.id
                 WHERE m.status = 'open'
+                AND (m.end_date IS NULL OR m.end_date > NOW())
                 AND o.clob_token_id IS NOT NULL
                 AND COALESCE(m.volume_24h, 0) > 0
                 ORDER BY m.volume_24h DESC
@@ -521,6 +526,7 @@ class UnifiedCollectionService:
                     FROM markets m
                     JOIN outcomes o ON o.market_id = m.id
                     WHERE m.status = 'open'
+                    AND (m.end_date IS NULL OR m.end_date > NOW())
                     AND o.clob_token_id IS NOT NULL
                     ORDER BY m.updated_at DESC
                     LIMIT :limit OFFSET :offset
@@ -551,6 +557,7 @@ class UnifiedCollectionService:
                 JOIN outcomes o ON o.market_id = m.id
                 JOIN unified_signals s ON s.market_id = m.id
                 WHERE m.status = 'open'
+                AND (m.end_date IS NULL OR m.end_date > NOW())
                 AND o.clob_token_id IS NOT NULL
                 AND s.created_at > NOW() - INTERVAL '{lookback_hours} hours'
                 ORDER BY s.created_at DESC
@@ -888,8 +895,8 @@ class UnifiedCollectionService:
                         continue
 
                     try:
-                        success = ingestion.ingest_snapshot(market_id, clob_token_id)
-                        if success:
+                        result = ingestion.ingest_snapshot(market_id, clob_token_id)
+                        if result == "ok":
                             self.collector_stats["orderbook"].data_points_collected += 1
                     except Exception as e:
                         logger.debug("orderbook_snapshot_error", market_id=market_id, error=str(e))
@@ -1010,8 +1017,8 @@ class UnifiedCollectionService:
                     continue
 
                 try:
-                    success = ingestion.ingest_snapshot(market_id, clob_token_id)
-                    if success:
+                    result = ingestion.ingest_snapshot(market_id, clob_token_id)
+                    if result == "ok":
                         self.collector_stats["orderbook"].data_points_collected += 1
                         self.tier_stats[tier_name]["snapshots_collected"] += 1
                 except Exception as e:
