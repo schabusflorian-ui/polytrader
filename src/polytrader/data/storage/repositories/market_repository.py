@@ -110,6 +110,11 @@ class MarketRepository:
         resolution_date = market.resolution_date
         if end_date is not None and resolution_date is not None and resolution_date < end_date:
             resolution_date = end_date  # satisfy check_market_resolution_date
+        # Idempotent: if row already exists (e.g. concurrent upsert), update and return it
+        existing = self.get(market.id)
+        if existing is not None:
+            return self._update_market_fields(existing, market)
+
         db_market = MarketModel(
             id=market.id,
             slug=market.slug,
@@ -353,6 +358,10 @@ class MarketRepository:
             return self.create(market)
         except IntegrityError:
             self.session.rollback()
+            # Refresh session so next read sees committed data from other process
+            self.session.expire_all()
+            # PK is string(255) - ensure lookup uses same type
+            lookup_id = str(market.id)
             # Another process may have inserted - try to find and update
             if market.slug:
                 db_market = self.get_by_slug(market.slug)
@@ -366,7 +375,7 @@ class MarketRepository:
                     if market.condition_id and market.condition_id != db_market.id:
                         self._add_alias(db_market.id, market.condition_id, "condition_id")
                     return self._update_market_fields(db_market, market)
-            db_market = self.get(market.id)
+            db_market = self.get(lookup_id)
             if db_market:
                 return self._update_market_fields(db_market, market)
             # Re-raise if we can't find the conflicting row
@@ -410,7 +419,6 @@ class MarketRepository:
         ("signals", "market_id"),
         ("strategy_results", "market_id"),
         ("strategy_executions", "market_id"),
-        ("kelly_bet_sizing_history", "market_id"),
         ("market_metrics", "market_id"),
         ("unified_signals", "market_id"),
         ("news_events", "market_id"),

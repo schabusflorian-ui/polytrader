@@ -14,7 +14,6 @@ TABLES_LIST = '''
         ("signals", "market_id"),
         ("strategy_results", "market_id"),
         ("strategy_executions", "market_id"),
-        ("kelly_bet_sizing_history", "market_id"),
         ("market_metrics", "market_id"),
         ("unified_signals", "market_id"),
         ("news_events", "market_id"),
