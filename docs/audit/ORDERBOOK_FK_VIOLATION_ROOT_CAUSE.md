@@ -129,3 +129,18 @@ Before writing an orderbook snapshot, **resolve the incoming market identifier t
 - **MarketRepository:** Added `get_by_condition_id(condition_id: str) -> Optional[MarketModel]` (query by `markets.condition_id`).
 - **OrderbookIngestionService.ingest_snapshot:** When `market_id` looks like condition_id (`0x...`), resolve via `get_by_condition_id`; use returned `db_market.id` as `db_market_id` for the snapshot. CLOB `get_orderbook` still called with original `market_id` (API accepts condition_id). Snapshot written with `model_copy(update={"market_id": db_market_id, "outcome_id": db_outcome_id})` so insert satisfies FK.
 - **OrderbookStreamingService:** No change; `_store_snapshot` already resolves market (id or condition_id) and outcome (clob_token_id) and creates a resolved snapshot before `repo.create`.
+
+---
+
+## 9. Root cause fix and data completeness
+
+**Is this a root cause fix?** Yes. The failure was due to using the wire’s market identifier (condition_id hex) as `orderbook_snapshots.market_id` while the FK references `markets.id` (numeric). The fix resolves condition_id → `markets.id` and writes the snapshot with that id, so the FK is satisfied by design. We are not papering over the error (e.g. by disabling the constraint or swallowing the exception).
+
+**Do we get all the required data?** We get all orderbook data that we can legally persist:
+
+- **When resolution succeeds:** Market exists in DB and has `markets.condition_id` set (e.g. from Gamma `conditionId`). We resolve, write the snapshot, and satisfy FKs. Full data for those markets.
+- **When resolution fails:** If the WebSocket sends a condition_id that is not in `markets.condition_id` for any row, we skip the insert (return `"error"` / log and don’t store). That happens when:
+  1. The market was never discovered, or
+  2. The market is in DB but `condition_id` is NULL (Gamma didn’t return it, or it wasn’t backfilled).
+
+So we do **not** persist orderbook for markets we don’t know (correct) or for markets we know only by numeric id without `condition_id` (avoids FK violation; we’d need to backfill `condition_id` to capture those). Discovery sets `condition_id` from Gamma when the API returns it; scripts like `fix_market_id_mismatch.py` / `resync_condition_id_markets.py` and discovery’s “prioritize markets missing condition_id” help populate missing `condition_id`. Once a market has `condition_id` set, we get all subsequent orderbook updates for it. No data is dropped for markets that are in DB with `condition_id` populated.

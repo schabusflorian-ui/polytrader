@@ -28,6 +28,7 @@ class TestSettings:
         assert settings.log_level == "INFO"
         assert settings.paper_trading is True
         assert settings.enable_live_trading is False
+        assert settings.fallback_to_paper_on_error is False
         assert settings.max_position_size == Decimal("100000")
         assert settings.risk_per_trade == Decimal("0.02")
 
@@ -148,6 +149,39 @@ class TestSettings:
         assert "password" not in safe_url
         assert "user" in safe_url
         assert "***" in safe_url
+
+    def test_fallback_to_paper_on_error_default_disallow(self) -> None:
+        """POLYTRADER_ALLOW_PAPER_FALLBACK defaults to disallow (False)."""
+        settings = Settings()
+        assert settings.fallback_to_paper_on_error is False
+
+    def test_polytrader_allow_paper_fallback_env_allow(self) -> None:
+        """POLYTRADER_ALLOW_PAPER_FALLBACK=true enables paper fallback on CLOB failure."""
+        original = os.environ.pop("POLYTRADER_ALLOW_PAPER_FALLBACK", None)
+        try:
+            os.environ["POLYTRADER_ALLOW_PAPER_FALLBACK"] = "true"
+            settings = reload_settings()
+            assert settings.fallback_to_paper_on_error is True
+        finally:
+            if "POLYTRADER_ALLOW_PAPER_FALLBACK" in os.environ:
+                del os.environ["POLYTRADER_ALLOW_PAPER_FALLBACK"]
+            if original is not None:
+                os.environ["POLYTRADER_ALLOW_PAPER_FALLBACK"] = original
+            reload_settings()
+
+    def test_polytrader_allow_paper_fallback_env_disallow(self) -> None:
+        """POLYTRADER_ALLOW_PAPER_FALLBACK=false keeps paper fallback disabled."""
+        original = os.environ.pop("POLYTRADER_ALLOW_PAPER_FALLBACK", None)
+        try:
+            os.environ["POLYTRADER_ALLOW_PAPER_FALLBACK"] = "false"
+            settings = reload_settings()
+            assert settings.fallback_to_paper_on_error is False
+        finally:
+            if "POLYTRADER_ALLOW_PAPER_FALLBACK" in os.environ:
+                del os.environ["POLYTRADER_ALLOW_PAPER_FALLBACK"]
+            if original is not None:
+                os.environ["POLYTRADER_ALLOW_PAPER_FALLBACK"] = original
+            reload_settings()
 
 
 class TestSettingsSingleton:

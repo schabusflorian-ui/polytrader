@@ -303,7 +303,8 @@ class Settings(BaseSettings):
     )
     fallback_to_paper_on_error: bool = Field(
         default=False,
-        description="Fall back to paper trading if CLOB API fails (dangerous in production - should be False)",
+        description="Fall back to paper trading if CLOB API fails (dangerous in production - should be False). Set via POLYTRADER_ALLOW_PAPER_FALLBACK.",
+        validation_alias=AliasChoices("polytrader_allow_paper_fallback", "fallback_to_paper_on_error"),
     )
 
     # Cache Configuration
@@ -397,8 +398,8 @@ class Settings(BaseSettings):
         description="Markets per API batch in discovery (smaller = shorter DB session hold, fewer connection resets)",
     )
     market_discovery_slow_threshold_seconds: int = Field(
-        default=250,
-        description="Log warning when discovery run exceeds this duration (seconds); tune with batch size to stay under task timeout",
+        default=600,
+        description="Log warning when discovery run exceeds this duration (seconds); 600 allows ~10min runs; tune with batch size / max_markets_per_run to stay under task timeout",
     )
     signal_generation_interval_minutes: int = Field(
         default=1,

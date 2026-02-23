@@ -15,7 +15,7 @@ from decimal import Decimal
 
 from polytrader.core.models_polymarket import Market, MarketStatus, MarketType, Outcome
 from polytrader.data.ingestion import MarketDiscoveryService, OrderbookIngestionService, PriceIngestionService
-from polytrader.data.storage import Database, get_database
+from polytrader.data.storage import Database, MarketRepository, get_database
 
 
 @pytest.fixture
@@ -126,3 +126,5 @@ def test_price_ingestion_workflow(test_database):
         
         assert len(bars) > 0
         assert bars[0].close == Decimal("0.51")
+
+

@@ -10,7 +10,7 @@ Tests three critical fixes:
 import pytest
 import uuid
 from decimal import Decimal
-from unittest.mock import Mock, MagicMock
+from unittest.mock import Mock, MagicMock, patch
 
 from polytrader.core.models_polymarket import Outcome
 from polytrader.data.storage.repositories.market_repository import OutcomeRepository
@@ -187,14 +187,19 @@ class TestResolutionMonitorValidation:
         """Test check_market_resolution() rejects invalid IDs before API call."""
         monitor = ResolutionMonitor()
 
-        # Mock gamma_client to ensure it's never called
+        # Mock gamma_client so no real API calls (get_market and get_market_by_slug)
         mock_get_market = Mock()
         monkeypatch.setattr(monitor.gamma_client, "get_market", mock_get_market)
+        monkeypatch.setattr(monitor.gamma_client, "get_market_by_slug", Mock(return_value=None))
 
-        # Try to check resolution with invalid slug
-        result = monitor.check_market_resolution("will-khabib-win-his-ufc-254-fight")
+        # Mock DB so slug is not resolved to numeric id (test assumes invalid slug stays invalid)
+        mock_repo = MagicMock()
+        mock_repo.get_by_slug.return_value = None
+        mock_repo.get_by_condition_id.return_value = None
+        with patch("polytrader.execution.polymarket.resolution_monitor.MarketRepository", return_value=mock_repo):
+            result = monitor.check_market_resolution("will-khabib-win-his-ufc-254-fight")
 
-        # Should return False without calling API
+        # Should return False without calling get_market (invalid slug not resolved)
         assert result is False
         mock_get_market.assert_not_called()
 
@@ -317,7 +322,20 @@ class TestIntegrationScenarios:
         """Test resolution monitor handles invalid IDs gracefully."""
         monitor = ResolutionMonitor()
 
-        # Mock database returning mix of valid and invalid market IDs
+        # Mock database so slugs/condition IDs are not resolved (no DB lookup success)
+        mock_repo = MagicMock()
+        mock_repo.get_by_slug.return_value = None
+        mock_repo.get_by_condition_id.return_value = None
+
+        # Mock gamma_client to track API calls and avoid slug fallback
+        monkeypatch.setattr(monitor.gamma_client, "get_market_by_slug", Mock(return_value=None))
+        api_calls = []
+        def mock_get_market(market_id):
+            api_calls.append(market_id)
+            raise Exception("Should not be called for invalid IDs")
+
+        monkeypatch.setattr(monitor.gamma_client, "get_market", mock_get_market)
+
         invalid_market_ids = [
             "will-khabib-win-his-ufc-254-fight",  # Slug
             "0x1234567890abcdef",  # Condition ID
@@ -326,19 +344,11 @@ class TestIntegrationScenarios:
             "999999999",  # Valid
         ]
 
-        # Mock gamma_client to track API calls
-        api_calls = []
-        def mock_get_market(market_id):
-            api_calls.append(market_id)
-            raise Exception("Should not be called for invalid IDs")
+        with patch("polytrader.execution.polymarket.resolution_monitor.MarketRepository", return_value=mock_repo):
+            for market_id in invalid_market_ids:
+                monitor.check_market_resolution(market_id)
 
-        monkeypatch.setattr(monitor.gamma_client, "get_market", mock_get_market)
-
-        # Check resolution for all IDs
-        for market_id in invalid_market_ids:
-            monitor.check_market_resolution(market_id)
-
-        # Only valid IDs should have reached API
+        # Only valid numeric IDs should have reached API (slugs/condition IDs not resolved)
         assert len(api_calls) == 2
         assert "123456789" in api_calls
         assert "999999999" in api_calls

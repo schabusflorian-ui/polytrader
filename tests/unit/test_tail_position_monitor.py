@@ -258,8 +258,8 @@ class TestTailPositionMonitorService:
         assert pos.entry_date == now
         assert pos.category == ""
 
-    def test_get_tail_positions_sync_uses_metadata_dict_when_present(self):
-        """When db_pos has a dict-like metadata, strategy/category are taken from it."""
+    def test_get_tail_positions_sync_uses_strategy_id_only_category_empty(self):
+        """PositionModel has no metadata column; we use strategy_id only and category is always ""."""
         from decimal import Decimal
 
         now = datetime.now(timezone.utc)
@@ -268,13 +268,13 @@ class TestTailPositionMonitorService:
         db_pos.outcome_id = "o2"
         db_pos.quantity = Decimal("50")
         db_pos.entry_price = Decimal("0.10")
-        db_pos.current_price = Decimal("0.12")
+        db_pos.current_price = Decimal("0.12")  # <= 0.15 so is_tail by price
         db_pos.strategy_id = "other"
         db_pos.updated_at = now
         db_pos.created_at = None
         db_pos.side = None
-        db_pos.metadata = {"strategy": "universa_tail_risk", "category": "politics"}
         db_pos.market = None
+        # Do not set .metadata; PositionModel has no metadata column (SQLAlchemy .metadata is table MetaData)
 
         mock_session = MagicMock()
         mock_session.__enter__ = Mock(return_value=mock_session)
@@ -293,7 +293,7 @@ class TestTailPositionMonitorService:
             result = service._get_tail_positions_sync()
 
         assert len(result) == 1
-        assert result[0].category == "politics"
+        assert result[0].category == ""
 
 
 class TestCreateTailPositionMonitor:

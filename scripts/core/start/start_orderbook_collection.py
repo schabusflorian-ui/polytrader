@@ -33,6 +33,7 @@ Usage:
 import argparse
 import asyncio
 import sys
+from collections import deque
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -83,6 +84,10 @@ class OrderbookCollectionService:
         self.database = get_database()
         self.settings = get_settings()
         self.running = False
+
+        # Skip tokens that returned orderbook_404 in the last N cycles (reduces 404s)
+        self.skip_404_cycles = 3
+        self.recent_404_pairs: deque[set[tuple[str, str]]] = deque(maxlen=self.skip_404_cycles)
 
         # Statistics
         self.stats = {
@@ -176,8 +181,21 @@ class OrderbookCollectionService:
 
                 print(f"[Cycle {cycle}] Starting collection...")
 
+                skip_set = set().union(*self.recent_404_pairs) if self.recent_404_pairs else set()
+                try:
+                    with self.database.session() as session:
+                        rows = session.execute(
+                            text("SELECT market_id, clob_token_id FROM orderbook_skip_list")
+                        ).fetchall()
+                        for row in rows:
+                            skip_set.add((row.market_id, row.clob_token_id))
+                except Exception as e:
+                    logger.debug("orderbook_skip_list_load", error=str(e))
+                cycle_404_pairs: set[tuple[str, str]] = set()
+
                 cycle_success = 0
                 cycle_failed = 0
+                cycle_skipped = 0
                 failed_pairs: list[tuple[str, str]] = []
                 fail_reasons: dict[str, int] = {
                     "outcome_not_in_db": 0,
@@ -187,6 +205,9 @@ class OrderbookCollectionService:
 
                 for market_id, market_question, outcomes in markets:
                     for outcome_id in outcomes:
+                        if (market_id, outcome_id) in skip_set:
+                            cycle_skipped += 1
+                            continue
                         try:
                             result = ingestion.ingest_snapshot(market_id, outcome_id)
                             if result == "ok":
@@ -198,6 +219,8 @@ class OrderbookCollectionService:
                                 failed_pairs.append((market_id, outcome_id))
                                 if result in fail_reasons:
                                     fail_reasons[result] += 1
+                                if result == "orderbook_404":
+                                    cycle_404_pairs.add((market_id, outcome_id))
                         except Exception as e:
                             cycle_failed += 1
                             self.stats["snapshots_failed"] += 1
@@ -210,6 +233,26 @@ class OrderbookCollectionService:
                                 error=str(e),
                             )
                         await asyncio.sleep(0.07)  # Stay under CLOB rate limit (~14 req/s)
+
+                self.recent_404_pairs.append(cycle_404_pairs)
+
+                if cycle_404_pairs:
+                    try:
+                        with self.database.session() as session:
+                            for market_id, clob_token_id in cycle_404_pairs:
+                                session.execute(
+                                    text(
+                                        """
+                                        INSERT INTO orderbook_skip_list (market_id, clob_token_id, reason)
+                                        VALUES (:market_id, :clob_token_id, 'orderbook_404')
+                                        ON CONFLICT (market_id, clob_token_id) DO NOTHING
+                                        """
+                                    ),
+                                    {"market_id": market_id, "clob_token_id": clob_token_id},
+                                )
+                            session.commit()
+                    except Exception as e:
+                        logger.debug("orderbook_skip_list_insert", error=str(e))
 
                 cycle_duration = (datetime.utcnow() - cycle_start).total_seconds()
 
@@ -230,10 +273,11 @@ class OrderbookCollectionService:
                         sample_size=sample_size,
                     )
 
+                skip_msg = f" | Skipped: {cycle_skipped}" if cycle_skipped else ""
                 print(
                     f"[Cycle {cycle}] Collected: {cycle_success} | "
                     f"Failed: {cycle_failed} | "
-                    f"Duration: {cycle_duration:.1f}s"
+                    f"Duration: {cycle_duration:.1f}s{skip_msg}"
                 )
 
                 # Display stats

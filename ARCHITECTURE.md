@@ -335,10 +335,10 @@ When Orchestration agent completes, evaluate:
 **Status:** Accepted
 
 **Context:**
-Polymarket exposes the same logical market under two identifier schemes: a long hex (e.g. condition_id) and a shorter numeric id (e.g. Gamma API id). Discovery/ingestion may receive the same human-readable slug with different IDs over time or from different endpoints. Logs show `market_slug_exists_different_id` when the repository finds an existing row with the same slug but a different `id`.
+Polymarket exposes the same logical market under two identifier schemes: a long hex (e.g. condition_id) and a shorter numeric id (e.g. Gamma API id). Gamma also exposes the same market via two endpoints: `/events` (returns `event_id`) and `/markets` (returns `id`), so the same slug can appear with two different numeric IDs. Discovery uses both endpoints; ingestion may receive the same slug with different IDs. Logs show `market_slug_exists_different_id` when the repository finds an existing row with the same slug but a different `id`.
 
 **Decision:**
-- **Same slug, two IDs is expected.** The market repository is written to handle relisted markets and the case where Polymarket returns the same slug with a different ID (see `market_repository.get_or_create` / `upsert`).
+- **Same slug, two IDs is expected.** We prefer `id` (from `/markets`) over `event_id` in `GammaClient.parse_market()` so the same slug consistently yields the same PK when the API returns both. The market repository handles relisted markets and slug/ID conflicts (see `market_repository.get_or_create` / `upsert`): one row per slug, existing id stays the PK.
 - **Canonical source of truth** for market identity is the **repository**: resolve markets by slug or by a single chosen id type (e.g. always numeric or always condition_id) via the repo. Do not mix id types across signals, execution, and analytics.
 
 **Rationale:**

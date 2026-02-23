@@ -311,18 +311,9 @@ class TailPositionMonitorService:
                 db_positions = position_repo.get_all_active_positions()
 
                 for db_pos in db_positions:
-                    # PositionModel has strategy_id and updated_at; no metadata column (db_pos.metadata is SQLAlchemy MetaData)
-                    meta = getattr(db_pos, "metadata", None)
-                    strategy = (
-                        meta.get("strategy", getattr(db_pos, "strategy_id", None) or "")
-                        if isinstance(meta, dict)
-                        else (getattr(db_pos, "strategy_id", None) or "")
-                    )
-                    category = (
-                        meta.get("category", "")
-                        if isinstance(meta, dict)
-                        else ""
-                    )
+                    # PositionModel has strategy_id only; no metadata column (db_pos.metadata would be SQLAlchemy MetaData)
+                    strategy = getattr(db_pos, "strategy_id", None) or ""
+                    category = ""
 
                     is_tail = False
                     if strategy:

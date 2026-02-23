@@ -201,7 +201,7 @@ class OrderbookStreamingService:
             for market_id, outcome_id in self.subscribed_markets:
                 await self.websocket_client.subscribe_orderbook(market_id, outcome_id)
 
-            logger.info("orderbook_streaming_started", markets_count=len(self.subscribed_markets))
+            logger.info("orderbook_streaming_started", markets_count=len(self.subscribed_markets), orderbook_streaming_id_resolution="v1")
 
             # Start message loop
             await self.websocket_client.listen()
@@ -472,7 +472,7 @@ class OrderbookStreamingService:
                     )
                 ).first()
                 if not market:
-                    logger.debug(
+                    logger.info(
                         "orderbook_stream_skip_market_not_found",
                         market_id=snapshot.market_id[:32] + "..." if len(snapshot.market_id) > 32 else snapshot.market_id,
                     )
@@ -482,7 +482,7 @@ class OrderbookStreamingService:
                 outcome_repo = OutcomeRepository(session)
                 db_outcome = outcome_repo.get_by_clob_token_id(snapshot.outcome_id)
                 if not db_outcome or db_outcome.market_id != db_market_id:
-                    logger.debug(
+                    logger.info(
                         "orderbook_stream_skip_outcome_not_found",
                         market_id=db_market_id[:32] + "..." if len(db_market_id) > 32 else db_market_id,
                         outcome_id=snapshot.outcome_id[:32] + "..." if len(str(snapshot.outcome_id)) > 32 else snapshot.outcome_id,

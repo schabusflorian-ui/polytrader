@@ -82,7 +82,7 @@ class WebSocketClient:
         
         # Attempt connection
         try:
-            self.websocket = await websockets.connect(url, ping_interval=30, ping_timeout=10)
+            self.websocket = await websockets.connect(url, ping_interval=20, ping_timeout=10)
             self.running = True
             self.reconnect_attempts = 0
             

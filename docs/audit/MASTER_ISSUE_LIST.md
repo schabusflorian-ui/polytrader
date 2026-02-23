@@ -12,6 +12,8 @@
 
 | Date       | Who / what        | Summary |
 |------------|-------------------|--------|
+| 2026-02-23 | M-028 done        | Execution paper fallback: POLYTRADER_ALLOW_PAPER_FALLBACK in core/config.py (validation_alias), default False; ENVIRONMENT_VARIABLES.md; unit tests test_config + test_execution_service (TestPaperFallbackConfig). |
+| 2026-02-23 | M-033 done | test_data_quality_fixes / resolution monitor test fixed: mock DB + get_market_by_slug so slug/condition IDs not resolved; 17 tests pass in test_data_quality_fixes.py. |
 | 2026-02-22 | Intelligence logs plan | Slug/ID identity (ARCHITECTURE DECISION-006, MARKET_IDENTITY.md, MARKET_IDENTITY_RESOLUTION_AUDIT); CLOB 404→None in get_orderbook, collector/orderbook_ingestion skip; market_slug_exists_different_id→WARNING. Not an audit issue ID. |
 | 2026-02-22 | M-031 done        | websocket_connection_closed logs code/reason in data/polymarket/websocket_client.py; tests/unit/test_websocket_client.py (3 tests). |
 | 2026-02-22 | M-030 done        | Signal Engine latency tracking scope verified; full async flow already covered (010_signal_engine_findings.md P2-2 RESOLVED). |
@@ -63,6 +65,20 @@
 
 ---
 
+## Data collection logs (runbook)
+
+When reviewing data-collection logs, these three recurring items have documented root causes and mitigations:
+
+| Log / symptom | Logger | Root cause | Mitigation / reference |
+|---------------|--------|------------|------------------------|
+| **market_slug_exists_different_id** | `market_repository` | Same slug with different ids (e.g. hex vs numeric); repo keeps one row by design. | Expected when Polymarket exposes same market under two id schemes. No code path writes `condition_id` into `markets.id` (audit: only discovery → Gamma `parse_market` → upsert; Gamma uses numeric id). Optional: downgrade to DEBUG for hex-vs-numeric reconciliation if desired. |
+| **subscription_health_check** (high stale_percentage) | `pipeline_monitor` | WebSocket disconnects, ID mismatch at `record_message`, or too many subscriptions. | Use capped limits in production (no `--all`). WebSocket ping tuned (ping_interval=20). See M017 (orderbook outcome_id parsing), OHLCV_ORDERBOOK_ZERO_ROOT_CAUSE.md, validate_ohlcv_collection.py. |
+| **websocket_connection_closed** reason=keepalive ping timeout | `websocket_client` | Server (Polymarket) closes when its keepalive fails; load or latency can delay pings/pongs. | Capped OHLCV/orderbook limits; client ping_interval=20; avoid blocking the event loop. See plan: Data collection logs root cause. |
+
+**Validation:** Run `python3 scripts/diagnostics/validate_ohlcv_collection.py --diagnose` and `--limit 20` (optionally `--live 90`) to confirm DB and subscription flow. Production entrypoint: `deployment/railway/start-data-collection.sh` (capped limits; do not use `--all`).
+
+---
+
 ## P0 — Open
 
 | ID    | Title | Source | Area | Status | Owner | Fix PR/commit | Test suite / verification | Notes |
@@ -74,7 +90,6 @@
 
 | ID    | Title | Source | Area | Status | Owner | Fix PR/commit | Test suite / verification | Notes |
 |-------|-------|--------|------|--------|-------|---------------|---------------------------|-------|
-| M-028 | Execution service paper fallback explicit/configurable | FULL_TRADING_CAPABILITY | execution | open | TBD | | pytest tests/unit/execution/ tests/integration/ -v | Env to disallow paper fallback in production |
 
 ---
 
@@ -82,7 +97,6 @@
 
 | ID    | Title | Source | Area | Status | Owner | Fix PR/commit | Test suite / verification | Notes |
 |-------|-------|--------|------|--------|-------|---------------|---------------------------|-------|
-| M-033 | Pre-existing: test_data_quality_fixes resolution monitor invalid id | VALIDATION_SUMMARY | tests | open | TBD | | pytest tests/unit/data/ -v | Do not block audit fixes |
 | M-051 | Log retention/export for compliance (optional) | Agent 4, RAILWAY_AUDIT_AGENT4_LOGS_REPORT | logs | open | TBD | | N/A (design/ops) | Decide and document if compliance requires long-term audit trail; forward or DB persist. Was M-036; re-ID’d in Step A to avoid collision with test_tail_position_monitor. |
 
 ---
@@ -95,6 +109,7 @@
 | M-001 | Execution Service missing imports (dt, uuid) | 000_AUDIT_INDEX | execution | done | — | (verified in codebase) | pytest tests/unit/execution/ -v | AUDIT_FOLLOWUP_FIXES |
 | M-002 | Execution Service fail-open risk validation | 000_AUDIT_INDEX | execution | done | — | (fail-closed, RiskLimitExceededError) | pytest tests/unit/execution/ -v | Agent 3 |
 | M-003 | Execution Service silent fallback to paper on CLOB failure | 000_AUDIT_INDEX | execution | done | — | fallback_to_paper_on_error defaults False | pytest tests/unit/execution/ -v | Configurable; M-028 for explicit env |
+| M-028 | Execution service paper fallback explicit/configurable | FULL_TRADING_CAPABILITY | execution | done | — | POLYTRADER_ALLOW_PAPER_FALLBACK env, config + docs + unit tests | pytest tests/unit/test_config.py tests/unit/execution/test_execution_service.py -v | Env to disallow in production; default False |
 | M-004 | Trading Loop async with self.database.session() TypeError | 000_AUDIT_INDEX | orchestration | done | — | (sync with session() at line 575) | pytest tests/unit/ -k trading_loop -v | AUDIT_FOLLOWUP_FIXES |
 | M-015 | factor_enrichment_failed (MarketFactorScoreModel not bound to Session) | Plan §2.6, Agent 2 | signals | done | — | signal_engine materializes factor data in session; no detached ORM | pytest tests/unit/ -k "signal_engine or signal" -v | RAILWAY_AGENT_2_SIGNAL_REPORT |
 | M-018 | whale_demotion_check_failed (offset-naive vs offset-aware datetime) | Plan §2.6 | analytics | done | — | whale_activity_tracker normalizes timestamps | pytest tests/unit/analytics/ -v | LOG_DERIVED_FIXES_PROPOSAL |
@@ -115,6 +130,7 @@
 | M-042 | Intelligence enrichment failure only logged (no metric/alert) | F3 report §2.4 | signals | done | — | signal_engine counters + /health/diagnostic; test_signal_engine_intelligence_enrichment.py | pytest tests/unit/ -k signal_engine -v | F3 report |
 | M-043 | Intelligence analyzer/collector session scope (DetachedInstance risk) | F3 report §2.5 | data | done | — | analyzer domain Market for _assess_resolution_risk; collector docstring; test_intelligence_session_scope.py | pytest tests/unit/analytics/ tests/unit/test_intelligence_*.py -v | F3 report |
 | M-032 | Pre-existing: test_reconciliation_service data_client | VALIDATION_SUMMARY | tests | done | M-032 fix | reconciliation_service: defensive data_client init + optional data_client; tests use injection | pytest tests/unit/execution/test_reconciliation_service.py -v (22 passed) | Do not block audit |
+| M-033 | Pre-existing: test_data_quality_fixes resolution monitor invalid id | VALIDATION_SUMMARY | tests | done | M-033 fix | tests/unit/data/test_data_quality_fixes.py: mock DB + get_market_by_slug so slug/condition IDs not resolved | pytest tests/unit/data/ -v (17 passed) | Do not block audit fixes |
 | M-036 | Pre-existing: test_tail_position_monitor offset-naive/aware datetime | VALIDATION_SUMMARY, Agent 2 follow-up | tests | done | — | Tests use datetime.now(timezone.utc) | pytest tests/unit/test_tail_position_monitor.py -v | 15 passed |
 | M-037 | Pre-existing: test_kelly_edge_cases ModuleNotFoundError on collect | AUDIT_FOLLOWUP_FIXES §4.2 | tests | done | — | pytest.importorskip so module skips when kelly.types missing | pytest tests/integration/risk/test_kelly_edge_cases.py (1 skipped) | AUDIT_FIX_WORKFLOW §3 |
 | M-038 | Data-collection entrypoint (railway.toml wrong path) | Agent 5, Plan input 12 | deployment | done | — | (RAILWAY_AUDIT_AGENT5_CLEANUP_REPORT: start-data-collection.sh) | Manual: deploy data-collection service | railway.toml: startCommand → bash deployment/railway/start-data-collection.sh |

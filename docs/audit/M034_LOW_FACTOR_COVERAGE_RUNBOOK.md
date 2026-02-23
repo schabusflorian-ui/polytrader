@@ -48,7 +48,7 @@
 
 ### 3.2 low_factor_coverage (fresh_pct=0.0 or < 0.8)
 
-**Meaning:** The share of *in-scope* factor rows with `score_date` in the last 2 hours is below 80%. In-scope = markets with `status='open'` and `liquidity >= 100` (same as Tier 2). Historical/closed markets are excluded so the metric is achievable when Tier 1/2 are healthy. fresh_pct=0.0 means no recent factors for in-scope markets.
+**Meaning:** *Market coverage* is below 80%: the fraction of in-scope markets that have at least one factor row with `score_date` in the last 2 hours. In-scope = markets with `status='open'` and `liquidity >= 100` (same as Tier 2). Total = count of in-scope markets; fresh = count of those markets with a recent factor row. When Tier 2 has run successfully, fresh_pct should reach 80%+; if it stays low, Tier 1/2 may be failing or not keeping up.
 
 **Actions:**
 
@@ -72,4 +72,4 @@ When fresh_pct is low or 0, the signal engine may receive no or stale factors; i
 | `tier1_calculation_completed` / `tier2_calculation_completed` | factor-calculation | Tier job finished; check market_count, factors_calculated, failed_count. |
 | `factor_health_ok` | factor-calculation | fresh_pct >= 0.8; healthy. |
 | `low_factor_coverage` | factor-calculation | fresh_pct < 0.8; see §3.2. |
-| `factor_health_check_no_data` | factor-calculation | No rows in market_factor_scores; run tier jobs after markets exist. |
+| `factor_health_check_no_data` | factor-calculation | No in-scope markets (open, liquidity >= 100); ensure data-collection has populated markets. |

@@ -578,8 +578,10 @@ class GammaClient:
         """
         # Handle both event and market structures
         # NOTE: We use numeric 'id' as primary key for backward compatibility
-        # conditionId will be stored separately for OHLCV matching
-        market_id = data.get("id") or data.get("event_id") or data.get("market_id")
+        # conditionId will be stored separately for OHLCV matching.
+        # Prefer 'id' (from /markets) over event_id (from /events) so same slug
+        # consistently yields same PK when API returns both.
+        market_id = data.get("id") or data.get("market_id") or data.get("event_id")
         if not market_id:
             raise ValueError("Market data missing ID field")
         

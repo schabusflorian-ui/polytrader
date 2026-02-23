@@ -69,6 +69,14 @@ Complete reference for all environment variables used by Polytrader.
 - **Valid Values**: `true`, `false`
 - **Example**: `USE_PAPER_TRADING=true`
 
+### `POLYTRADER_ALLOW_PAPER_FALLBACK`
+- **Description**: Allow falling back to paper execution when the CLOB API fails (e.g. geo-restrictions or temporary errors). When disabled, execution fails closed and raises instead of simulating the order.
+- **Default**: `false` (disallow in production; do not enable in production unless explicitly required)
+- **Required**: No
+- **Valid Values**: `true`, `false`
+- **Example**: `POLYTRADER_ALLOW_PAPER_FALLBACK=false`
+- **Note**: In production this should remain unset or `false`. Alternative env name: `FALLBACK_TO_PAPER_ON_ERROR`.
+
 ## Risk Management
 
 ### `MAX_POSITION_SIZE`

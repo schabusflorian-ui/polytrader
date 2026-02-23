@@ -1211,7 +1211,7 @@ Examples:
     parser.add_argument(
         "--all",
         action="store_true",
-        help="Collect for ALL active markets (no limits). Recommended for production.",
+        help="Collect for ALL active markets (no limits). Do NOT use in production; use capped --ohlcv-limit/orderbook limits. See docs/OHLCV_ORDERBOOK_ZERO_ROOT_CAUSE.md.",
     )
     parser.add_argument(
         "--collectors",
@@ -1318,6 +1318,12 @@ Examples:
     # Handle --all flag (no limits)
     ohlcv_limit = 0 if args.all else args.ohlcv_limit
     orderbook_limit = 0 if args.all else args.orderbook_limit
+    if ohlcv_limit == 0 or orderbook_limit == 0:
+        print(
+            "WARNING: Unlimited OHLCV/orderbook limits can cause WebSocket keepalive timeouts, "
+            "stale subscriptions, and CLOB rate limits. Use capped limits in production. "
+            "See docs/OHLCV_ORDERBOOK_ZERO_ROOT_CAUSE.md"
+        )
 
     # Create tiered orderbook config if enabled
     tiered_config = None

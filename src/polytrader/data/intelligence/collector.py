@@ -224,7 +224,7 @@ class IntelligenceCollector:
                     return
 
                 # Update snapshot with DB outcome ID for storage (FK constraint)
-                snapshot = snapshot.model_copy(update={"outcome_id": primary_outcome_id})
+                snapshot = snapshot.model_copy(update={"market_id": market_id, "outcome_id": primary_outcome_id})
 
                 # Store if we have any orderbook data
                 if snapshot.bids or snapshot.asks:

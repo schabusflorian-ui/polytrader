@@ -671,18 +671,14 @@ class MarketDiscoveryService:
                 market_repo = MarketRepository(session)
                 outcome_repo = OutcomeRepository(session)
 
-                # Update or create market
-                db_market = market_repo.get(market.id)
-                if db_market:
-                    market_repo.update(market)
-                else:
-                    market_repo.create(market)
+                # Upsert market (reconciles by slug if same slug exists with different id)
+                db_market = market_repo.upsert(market)
 
-                # Sync outcomes - use atomic upsert to avoid race conditions
+                # Sync outcomes using canonical market id (in case slug reconciliation changed id)
                 for outcome_data in outcomes_data:
-                    outcome = self.gamma_client.parse_outcome(outcome_data, market_id)
-                    # Atomic upsert handles both insert and update in one operation
+                    outcome = self.gamma_client.parse_outcome(outcome_data, db_market.id)
                     outcome_repo.upsert(outcome)
+                session.commit()
 
             logger.info("market_sync_completed", market_id=market_id)
             return True

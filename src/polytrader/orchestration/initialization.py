@@ -136,14 +136,8 @@ class OrchestratorInitializer:
         """
         strategy_names = []
         try:
-            if (
-                hasattr(self.trade_planner, "signal_engine")
-                and self.trade_planner.signal_engine
-            ):
-                strategy_names = [
-                    strategy.name
-                    for strategy in self.trade_planner.signal_engine.strategies
-                ]
+            if hasattr(self.trade_planner, "strategy_registry") and self.trade_planner.strategy_registry:
+                strategy_names = self.trade_planner.strategy_registry.list_all()
 
             if not strategy_names:
                 # Fallback: Use common strategy names
