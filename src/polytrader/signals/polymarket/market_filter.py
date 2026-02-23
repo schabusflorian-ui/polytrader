@@ -10,6 +10,8 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import text
+
 from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import Market, MarketStatus
 from polytrader.core.liquidity_tiers import LiquidityTier, get_liquidity_tier
@@ -129,6 +131,23 @@ class MarketFilter:
             efficiency_scores = {}  # Track efficiency scores for logging
 
             for db_market in db_markets:
+                # If DB row has hex id (legacy), resolve to canonical numeric row via alias or skip
+                if db_market.id and str(db_market.id).strip().lower().startswith("0x"):
+                    canonical_id = session.execute(
+                        text("SELECT canonical_market_id FROM market_aliases WHERE alias_id = :aid"),
+                        {"aid": db_market.id},
+                    ).scalar()
+                    if canonical_id:
+                        canonical_row = repo.get(canonical_id)
+                        if canonical_row:
+                            db_market = canonical_row
+                    else:
+                        logger.debug(
+                            "market_skipped_hex_id",
+                            market_id=(db_market.id[:24] + "..." if db_market.id and len(db_market.id) > 24 else db_market.id),
+                        )
+                        continue
+
                 # Convert to domain model
                 market = self._db_to_domain(db_market)
 

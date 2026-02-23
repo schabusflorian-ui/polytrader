@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Optional, Generator
 
 from sqlalchemy import and_, desc, or_, text
-from sqlalchemy.exc import IntegrityError, ProgrammingError
+from sqlalchemy.exc import IntegrityError, ProgrammingError, StatementError
 from sqlalchemy.orm import Session
 
 from polytrader.core.exceptions import DataNotFoundError
@@ -415,7 +415,7 @@ class MarketRepository:
         ("unified_signals", "market_id"),
         ("news_events", "market_id"),
         ("social_sentiment", "market_id"),
-        ("cross_platform_prices", "polymarket_market_id"),
+        ("cross_platform_markets", "polymarket_market_id"),
         ("market_intelligence", "market_id"),
         ("trading_opportunities", "market_id"),
         ("risk_controls", "market_id"),
@@ -438,9 +438,13 @@ class MarketRepository:
         """Change market row PK from hex (condition_id) to numeric id via INSERT new row, UPDATE children, DELETE old."""
         old_id = db_market.id
         new_id = market.id
-        # If numeric row already exists (e.g. same slug discovered with numeric id), merge: repoint children and delete hex row
-        existing = self.get(new_id)
-        if existing is not None:
+        # If numeric row already exists (e.g. same slug discovered with numeric id), merge: repoint children and delete hex row.
+        # Use direct SELECT to bypass session identity map so we see rows from same or other transactions.
+        existing_row = self.session.execute(
+            text("SELECT 1 FROM markets WHERE id = :id"),
+            {"id": new_id},
+        ).scalar()
+        if existing_row is not None:
             for table_name, column_name in self._TABLES_WITH_MARKET_ID_FK:
                 try:
                     with self.session.begin_nested():
@@ -448,9 +452,9 @@ class MarketRepository:
                             text("UPDATE " + table_name + " SET " + column_name + " = :new_id WHERE " + column_name + " = :old"),
                             {"new_id": new_id, "old": old_id},
                         )
-                except ProgrammingError as e:
+                except (ProgrammingError, StatementError) as e:
                     err = str(e).lower()
-                    if "does not exist" in err or "undefinedtable" in err or "relation" in err:
+                    if "does not exist" in err or "undefinedtable" in err or "relation" in err or "column" in err:
                         logger.debug(
                             "canonicalize_merge_skip_table_missing",
                             table=table_name,
@@ -515,9 +519,9 @@ class MarketRepository:
                         text("UPDATE " + table_name + " SET " + column_name + " = :new_id WHERE " + column_name + " = :old"),
                         {"new_id": new_id, "old": old_id},
                     )
-            except ProgrammingError as e:
+            except (ProgrammingError, StatementError) as e:
                 err = str(e).lower()
-                if "does not exist" in err or "undefinedtable" in err or "relation" in err:
+                if "does not exist" in err or "undefinedtable" in err or "relation" in err or "column" in err:
                     logger.debug(
                         "canonicalize_skip_table_missing",
                         table=table_name,
