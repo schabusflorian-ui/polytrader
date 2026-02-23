@@ -192,9 +192,13 @@ class CorrelationMonitorService:
             # Get all open markets
             markets_models = repo.list_open(limit=1000)
             
-            # Convert to Market objects
+            # Convert to Market objects (skip rows where id is condition_id — DB may not yet be canonicalized)
             markets = []
+            skipped_condition_id = 0
             for m in markets_models:
+                if m.id and str(m.id).strip().lower().startswith("0x"):
+                    skipped_condition_id += 1
+                    continue
                 try:
                     from polytrader.core.models_polymarket import MarketStatus, MarketType
                     
@@ -231,6 +235,12 @@ class CorrelationMonitorService:
                     )
                     continue
             
+            if skipped_condition_id:
+                logger.debug(
+                    "correlation_skipped_condition_id_markets",
+                    skipped=skipped_condition_id,
+                    note="Use numeric Polymarket id; run canonicalization to fix DB.",
+                )
             return markets
 
     def _market_to_active_bet(self, market: Market) -> ActiveBet:
