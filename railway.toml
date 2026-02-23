@@ -439,6 +439,7 @@ cpu = 0.25     # 0.25 vCPU
 # ============================================================================
 # Main API server for frontend and external integrations.
 # Should be lightweight - most heavy lifting is in background services.
+# Start: bootstrap DB + migrations + uvicorn (single process). Railway sets PORT=8080.
 
 [[services]]
 name = "api"
@@ -459,7 +460,7 @@ dockerfilePath = "Dockerfile"
 numReplicas = 1
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
-startCommand = "python deployment/railway/run-migrations.py && python -m uvicorn polytrader.api.main:app --host 0.0.0.0 --port 8080"
+startCommand = "bash deployment/railway/start-api.sh"
 healthcheckPath = "/health/live"
 healthcheckTimeout = 120
 

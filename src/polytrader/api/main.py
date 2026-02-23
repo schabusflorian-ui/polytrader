@@ -207,6 +207,8 @@ async def lifespan(app: FastAPI):
     yield  # Application runs here
 
     # --- SHUTDOWN ---
+    # Runs when the process receives SIGTERM (e.g. Railway deployment replacement) or server exit.
+    # Uvicorn stops accepting connections and runs this block; we cancel background tasks so shutdown is predictable.
     logger.info("api_shutdown_starting")
 
     # Cancel background starter if still running

@@ -192,6 +192,16 @@ python scripts/verify_data_completeness.py
 
 ## Application Deployment
 
+### Railway API service (recommended for Railway)
+
+On Railway, the **api** service uses a single start command that runs bootstrap, migrations, then uvicorn so the container stays up with one process:
+
+- **Start command:** `bash deployment/railway/start-api.sh`
+- **Sequence:** Database bootstrap → migrations → `uvicorn polytrader.api.main:app --host 0.0.0.0 --port ${PORT:-8000}` (Railway sets `PORT=8080`)
+- **Health check:** `GET /health/live` (timeout 120s). Background services (correlation, alerts, reconciliation) start 10s after startup so health can pass first.
+
+Do not override the start command to run only bootstrap or only migrations; the script must end with `exec uvicorn` so the process stays alive. See `railway.toml` and `deployment/railway/start-api.sh`.
+
 ### Option 1: Direct Python Execution
 
 ```bash
