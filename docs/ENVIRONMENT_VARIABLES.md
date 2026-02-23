@@ -86,6 +86,20 @@ Complete reference for all environment variables used by Polytrader.
 - **Example**: `POLYTRADER_REALTIME_ARBITRAGE_ENABLED=false`
 - **Note**: See [TRADING_LOOP_SUBSCRIPTION_HEALTH_CHECK_INVESTIGATION.md](audit/TRADING_LOOP_SUBSCRIPTION_HEALTH_CHECK_INVESTIGATION.md).
 
+### Execution validator (paper-trading adjustments)
+
+When paper trading shows 0 orders due to `spread_too_wide` or `price_too_high`, you can relax limits via these optional env vars. Unset = use defaults (unchanged behavior). See [SIGNALS_TO_TRADES_ROOT_CAUSE_CHECKLIST.md](audit/SIGNALS_TO_TRADES_ROOT_CAUSE_CHECKLIST.md) section 6.
+
+- **`EXECUTION_VALIDATOR_MAX_SPREAD_PCT`** — Max spread pct to accept (default 10). Paper example: `20`.
+- **`EXECUTION_VALIDATOR_MIN_EXECUTION_PRICE`** — Min execution price (default 0.03).
+- **`EXECUTION_VALIDATOR_MAX_EXECUTION_PRICE`** — Max execution price (default 0.97). Paper example: `0.98`.
+- **`EXECUTION_VALIDATOR_MIN_NET_EDGE_PCT`** — Min net edge after costs pct (default 1.5). Paper example: `1.0`.
+
+### Entry timing (Agent 08)
+
+- **`AGENT_08_STRONG_SIGNAL_EARLY_ENTER`** — Signal strength >= this value → ENTER even before optimal window (default in code 0.85). Set to `0.7` for paper to reduce WAITs for signals in [0.7, 0.85). See checklist section 6.
+- **`PAPER_DISABLE_ENTRY_TIMING_OPTIMIZER`** — If `true` and paper trading, entry timing is disabled (no WAIT/SKIP). Paper-only; default `false`.
+
 ## Risk Management
 
 ### `MAX_POSITION_SIZE`

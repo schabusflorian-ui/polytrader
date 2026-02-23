@@ -144,23 +144,31 @@ class TradePlanner:
 
         # Initialize execution validator for orderbook-aware edge validation
         # Orderbook staleness: 180s threshold matches 60s collection interval + 2x buffer
+        # Optional config overrides (paper can set looser limits via env)
+        settings = get_settings()
+        _min_net_edge_pct = getattr(settings, "execution_validator_min_net_edge_pct", None) or 1.5
+        _max_spread_pct = getattr(settings, "execution_validator_max_spread_pct", None) or 10.0
+        _min_execution_price = getattr(settings, "execution_validator_min_execution_price", None) or 0.03
+        _max_execution_price = getattr(settings, "execution_validator_max_execution_price", None) or 0.97
         self.execution_validator = ExecutionValidator(
             database=self.database,
-            min_net_edge_pct=1.5,         # Require 1.5% net edge after costs (lowered for paper trading)
-            max_spread_pct=10.0,          # Reject if spread > 10%
+            min_net_edge_pct=_min_net_edge_pct,
+            max_spread_pct=_max_spread_pct,
             max_orderbook_age_seconds=180.0,  # 3 min - matches 60s collection + buffer
             fee_rate=0.025,               # 2.5% trading fee
-            min_execution_price=0.03,     # Skip extreme low prices
-            max_execution_price=0.97,     # Skip extreme high prices
+            min_execution_price=_min_execution_price,
+            max_execution_price=_max_execution_price,
             min_liquidity_ratio=1.0,      # Require 1x liquidity vs order size
             max_slippage_pct=5.0,         # Reject if slippage > 5%
             min_market_quality=0.3,       # Minimum market quality score
         )
         logger.info(
             "execution_validator_initialized",
-            min_net_edge_pct=1.5,
-            max_spread_pct=10.0,
+            min_net_edge_pct=_min_net_edge_pct,
+            max_spread_pct=_max_spread_pct,
             max_orderbook_age_seconds=180.0,
+            min_execution_price=_min_execution_price,
+            max_execution_price=_max_execution_price,
             min_liquidity_ratio=1.0,
             max_slippage_pct=5.0,
             min_market_quality=0.3,
@@ -1728,7 +1736,11 @@ class TradePlanner:
             order_creation_ms=round(timings["order_creation"] * 1000, 1),
             hrp_optimization_ms=round(timings["hrp_optimization"] * 1000, 1),
         )
-        
+
+        # Expose for diagnostics (e.g. scripts/diagnostic/plan_trades_one_cycle.py)
+        self._last_plan_trades_skip_counters = dict(skip_counters)
+        self._last_plan_trades_timings = {k: round(v * 1000, 1) if isinstance(v, (int, float)) else v for k, v in timings.items()}
+
         return planned_orders
 
     def _plan_trades_legacy(

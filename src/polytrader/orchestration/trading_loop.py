@@ -221,7 +221,10 @@ class TradingOrchestrator:
         
         # Agent 08: Entry timing optimizer (optional, for paper and live)
         entry_timing_optimizer = None
-        if self.settings.use_entry_timing_optimizer:
+        use_timing = self.settings.use_entry_timing_optimizer and not (
+            self.settings.paper_trading and getattr(self.settings, "paper_disable_entry_timing_optimizer", False)
+        )
+        if use_timing:
             try:
                 from polytrader.signals.polymarket.entry_timing_optimizer import (
                     EntryTimingOptimizer,

@@ -709,34 +709,38 @@ class ExecutionValidator:
 
         # Check spread
         if estimate.spread_cost_pct > self.max_spread_pct:
-            logger.debug(
-                "spread_too_wide",
+            logger.info(
+                "execution_validation_rejected",
+                rejection_reason="spread_too_wide",
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
-                spread_pct=estimate.spread_cost_pct,
-                max_spread=self.max_spread_pct,
+                spread_cost_pct=estimate.spread_cost_pct,
+                execution_price=float(estimate.execution_price),
+                max_spread_pct=self.max_spread_pct,
             )
             return ValidationResult.reject("spread_too_wide")
 
         # Check extreme prices
         exec_price_float = float(estimate.execution_price)
         if exec_price_float < self.min_execution_price:
-            logger.debug(
-                "price_too_low",
+            logger.info(
+                "execution_validation_rejected",
+                rejection_reason="price_too_low",
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 execution_price=exec_price_float,
-                min_price=self.min_execution_price,
+                min_execution_price=self.min_execution_price,
             )
             return ValidationResult.reject("price_too_low")
 
         if exec_price_float > self.max_execution_price:
-            logger.debug(
-                "price_too_high",
+            logger.info(
+                "execution_validation_rejected",
+                rejection_reason="price_too_high",
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 execution_price=exec_price_float,
-                max_price=self.max_execution_price,
+                max_execution_price=self.max_execution_price,
             )
             return ValidationResult.reject("price_too_high")
 

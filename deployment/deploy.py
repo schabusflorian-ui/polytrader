@@ -95,7 +95,10 @@ class DeploymentOrchestrator:
                 try:
                     from polytrader.core.config import get_settings
                     settings = get_settings()
-                    if getattr(settings, 'use_entry_timing_optimizer', False):
+                    use_timing = getattr(settings, 'use_entry_timing_optimizer', False) and not (
+                        getattr(settings, 'paper_trading', True) and getattr(settings, 'paper_disable_entry_timing_optimizer', False)
+                    )
+                    if use_timing:
                         from polytrader.signals.polymarket.entry_timing_optimizer import EntryTimingOptimizer
                         kwargs = {}
                         if getattr(settings, 'agent_08_weak_signal_threshold', None) is not None:
