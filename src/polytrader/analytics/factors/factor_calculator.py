@@ -220,6 +220,7 @@ class FactorCalculator:
             result = await self.session.execute(metrics_query)
             data.market_metrics = result.scalar_one_or_none()
         except Exception as e:
+            await self.session.rollback()
             self.logger.debug("batch_load_metrics_failed", market_id=market_id, error=str(e))
 
         # Query 2: Price history (OHLCV bars for momentum/volatility)
@@ -239,6 +240,7 @@ class FactorCalculator:
             rows = result.all()
             data.price_history = [(row[0], row[1]) for row in rows]
         except Exception as e:
+            await self.session.rollback()
             self.logger.debug("batch_load_price_history_failed", market_id=market_id, error=str(e))
             data.price_history = []
 
@@ -310,6 +312,7 @@ class FactorCalculator:
                     sample_weight = min(snapshots / 10.0, 1.0)
                     data.historical_accuracy = win_rate * sample_weight + 0.5 * (1 - sample_weight)
         except Exception as e:
+            await self.session.rollback()
             self.logger.debug("batch_load_trader_data_failed", market_id=market_id, error=str(e))
             data.trader_data = []
 
@@ -361,6 +364,7 @@ class FactorCalculator:
                 data.category_momentum = float(row.avg_momentum) if row.avg_momentum else None
 
         except Exception as e:
+            await self.session.rollback()
             self.logger.debug("batch_load_market_data_failed", market_id=market_id, error=str(e))
 
         self.logger.debug(
