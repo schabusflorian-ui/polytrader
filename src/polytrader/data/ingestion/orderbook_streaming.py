@@ -16,7 +16,14 @@ from typing import Callable, Optional
 from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import OrderbookSnapshot
 from polytrader.data.polymarket import WebSocketClient
-from polytrader.data.storage import Database, OrderbookSnapshotRepository, get_database
+from polytrader.data.storage import (
+    Database,
+    MarketModel,
+    OrderbookSnapshotRepository,
+    OutcomeRepository,
+    get_database,
+)
+from sqlalchemy import or_
 
 logger = get_logger(__name__)
 
@@ -451,13 +458,42 @@ class OrderbookStreamingService:
     async def _store_snapshot(self, snapshot: OrderbookSnapshot) -> None:
         """Store snapshot in database (async).
 
-        Args:
-            snapshot: Orderbook snapshot to store.
+        Resolves WebSocket identifiers (condition_id, token_id) to DB market_id and
+        outcome_id so orderbook_snapshots FKs are satisfied. Skips persist if market
+        or outcome is not in DB (avoids FK violations).
         """
         try:
             with self.database.session() as session:
+                # Resolve market: WebSocket "market" is condition_id; we need markets.id
+                market = session.query(MarketModel).filter(
+                    or_(
+                        MarketModel.id == snapshot.market_id,
+                        MarketModel.condition_id == snapshot.market_id,
+                    )
+                ).first()
+                if not market:
+                    logger.debug(
+                        "orderbook_stream_skip_market_not_found",
+                        market_id=snapshot.market_id[:32] + "..." if len(snapshot.market_id) > 32 else snapshot.market_id,
+                    )
+                    return
+                db_market_id = market.id
+                # Resolve outcome: WebSocket "asset_id" is token_id; we need outcomes.id
+                outcome_repo = OutcomeRepository(session)
+                db_outcome = outcome_repo.get_by_clob_token_id(snapshot.outcome_id)
+                if not db_outcome or db_outcome.market_id != db_market_id:
+                    logger.debug(
+                        "orderbook_stream_skip_outcome_not_found",
+                        market_id=db_market_id[:32] + "..." if len(db_market_id) > 32 else db_market_id,
+                        outcome_id=snapshot.outcome_id[:32] + "..." if len(str(snapshot.outcome_id)) > 32 else snapshot.outcome_id,
+                    )
+                    return
+                db_outcome_id = db_outcome.id
+                snapshot_for_db = snapshot.model_copy(
+                    update={"market_id": db_market_id, "outcome_id": db_outcome_id}
+                )
                 repo = OrderbookSnapshotRepository(session)
-                repo.create(snapshot)
+                repo.create(snapshot_for_db)
         except Exception as e:
             logger.error("snapshot_storage_failed", error=str(e))
 

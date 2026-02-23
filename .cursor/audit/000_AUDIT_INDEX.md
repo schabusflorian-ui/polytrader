@@ -104,7 +104,9 @@
 ├── 020_async_sync_mixing_findings.md      (CRITICAL)
 ├── 021_database_session_patterns_findings.md
 ├── 022_type_boundary_findings.md
-└── 023_circular_dependency_findings.md
+├── 023_circular_dependency_findings.md
+├── 024_regime_detector_consolidation.md
+└── 025_postgres_orderbook_snapshots_fk_violations.md   (production log analysis; fix in orderbook_streaming)
 ```
 
 ---
