@@ -9,6 +9,7 @@ Requires PostgreSQL with migrations applied (at least 001, 076 for market_aliase
 """
 
 import uuid
+from unittest.mock import patch
 
 import pytest
 
@@ -140,4 +141,99 @@ def test_canonicalize_with_child_outcome_no_fk_violation(
     with test_database.session() as session:
         session.execute(text("DELETE FROM outcomes WHERE id = :id"), {"id": outcome_id})
         session.execute(text("DELETE FROM markets WHERE id = :id"), {"id": numeric_market_id})
+        session.commit()
+
+
+@pytest.mark.integration
+def test_canonicalize_completes_when_child_table_missing(test_database):
+    """
+    When a child table in the canonicalize list does not exist (e.g. kelly_bet_sizing_history),
+    the UPDATE for that table fails; savepoint rollback + catch/skip must allow the rest of
+    canonicalize to run and the transaction to commit. Outcome must point to new numeric id.
+    """
+    if not _schema_has_market_aliases(test_database):
+        pytest.skip("market_aliases table required (run migration 076)")
+
+    hex_id = "0xcanon_mt_hex_" + uuid.uuid4().hex[:8]
+    numeric_id = "999998"
+    slug = "canonicalize-missing-table-" + uuid.uuid4().hex[:8]
+    outcome_id = "out_canon_mt_" + uuid.uuid4().hex[:8]
+
+    with test_database.session() as session:
+        session.execute(
+            text(
+                """
+                INSERT INTO markets (id, slug, question, description, category, status, market_type, condition_id)
+                VALUES (:id, :slug, :question, :description, :category, :status, :market_type, :condition_id)
+                """
+            ),
+            {
+                "id": hex_id,
+                "slug": slug,
+                "question": "Missing table test?",
+                "description": "",
+                "category": "test",
+                "status": "open",
+                "market_type": "binary",
+                "condition_id": hex_id,
+            },
+        )
+        session.execute(
+            text(
+                """
+                INSERT INTO outcomes (id, market_id, name, clob_token_id, price)
+                VALUES (:id, :market_id, :name, :clob_token_id, :price)
+                """
+            ),
+            {
+                "id": outcome_id,
+                "market_id": hex_id,
+                "name": "YES",
+                "clob_token_id": "0xoutcome_mt",
+                "price": 0.5,
+            },
+        )
+        session.commit()
+
+    # Prepend a nonexistent table so the first child UPDATE fails with "relation does not exist"
+    original = MarketRepository._TABLES_WITH_MARKET_ID_FK
+    fake_first = [("nonexistent_table_xyz_123", "market_id")]
+    patched = fake_first + list(original)
+
+    with patch.object(MarketRepository, "_TABLES_WITH_MARKET_ID_FK", patched):
+        with test_database.session() as session:
+            repo = MarketRepository(session)
+            market = Market(
+                id=numeric_id,
+                slug=slug,
+                question="Missing table test?",
+                status=MarketStatus.OPEN,
+                market_type=MarketType.BINARY,
+            )
+            result = repo.upsert(market)
+            session.commit()
+            assert result is not None
+            assert result.id == numeric_id
+
+    # Assert: canonicalize completed; outcome points to numeric id; old market gone
+    with test_database.session() as session:
+        outcome_row = session.execute(
+            text("SELECT market_id FROM outcomes WHERE id = :id"),
+            {"id": outcome_id},
+        ).fetchone()
+        assert outcome_row is not None
+        assert outcome_row[0] == numeric_id
+
+        assert session.execute(
+            text("SELECT 1 FROM markets WHERE id = :id"),
+            {"id": hex_id},
+        ).fetchone() is None
+        assert session.execute(
+            text("SELECT 1 FROM markets WHERE id = :id"),
+            {"id": numeric_id},
+        ).fetchone() is not None
+
+    with test_database.session() as session:
+        session.execute(text("DELETE FROM outcomes WHERE id = :id"), {"id": outcome_id})
+        session.execute(text("DELETE FROM markets WHERE id = :id"), {"id": numeric_id})
         session.commit()

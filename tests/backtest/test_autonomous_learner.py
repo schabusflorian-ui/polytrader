@@ -6,6 +6,7 @@ parameter versioning, and rate limiting.
 """
 
 from datetime import datetime, timedelta
+from typing import Optional
 
 import pytest
 
@@ -32,7 +33,7 @@ def _make_in_memory_matrix() -> AffinityMatrix:
 
 
 def _make_learner(
-    matrix: AffinityMatrix, config: LearnerConfig | None = None
+    matrix: AffinityMatrix, config: Optional[LearnerConfig] = None
 ) -> AutonomousLearner:
     """Create an autonomous learner for testing."""
     learner = AutonomousLearner.__new__(AutonomousLearner)

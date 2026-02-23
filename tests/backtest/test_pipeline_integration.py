@@ -12,6 +12,7 @@ for real.  This validates that the components wire together correctly.
 
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Optional
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -127,7 +128,7 @@ def _make_screening_report(
 
 
 def _make_runner(
-    config: CampaignConfig | None = None,
+    config: Optional[CampaignConfig] = None,
 ) -> CampaignRunner:
     """Create a CampaignRunner with mocked database."""
     runner = CampaignRunner.__new__(CampaignRunner)
@@ -163,7 +164,7 @@ def _make_runner(
 
 def _make_learner(
     affinity_matrix: AffinityMatrix,
-    config: LearnerConfig | None = None,
+    config: Optional[LearnerConfig] = None,
 ) -> AutonomousLearner:
     """Create an AutonomousLearner with a pre-populated affinity matrix."""
     learner = AutonomousLearner.__new__(AutonomousLearner)

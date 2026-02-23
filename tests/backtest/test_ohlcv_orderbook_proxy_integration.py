@@ -13,6 +13,7 @@ Validates that:
 
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Optional
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -66,7 +67,7 @@ def _make_ohlcv_bars(
     return bars
 
 
-def _make_engine(config: BacktestConfig | None = None) -> BacktestEngine:
+def _make_engine(config: Optional[BacktestConfig] = None) -> BacktestEngine:
     """Create a BacktestEngine with mocked DB for unit testing."""
     engine = BacktestEngine.__new__(BacktestEngine)
     engine.config = config or BacktestConfig()

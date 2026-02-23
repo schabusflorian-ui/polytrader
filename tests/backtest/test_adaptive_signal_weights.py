@@ -10,6 +10,7 @@ and that the integration into the engine is correct.
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Optional
 from unittest.mock import MagicMock
 
 import pytest
@@ -84,7 +85,7 @@ def _make_signal(
 def _make_strategy_result(
     strategy_name: str,
     confidence: float = 0.7,
-    signals: list[Signal] | None = None,
+    signals: Optional[list[Signal]] = None,
 ) -> StrategyResult:
     return StrategyResult(
         strategy_name=strategy_name,

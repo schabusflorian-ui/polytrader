@@ -9,6 +9,7 @@ when no prefetched data is available.
 
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Optional
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -21,9 +22,9 @@ from polytrader.core.types import Timeframe
 
 def _make_market(
     market_id: str = "m1",
-    resolution_date: datetime | None = None,
-    start_date: datetime | None = None,
-    end_date: datetime | None = None,
+    resolution_date: Optional[datetime] = None,
+    start_date: Optional[datetime] = None,
+    end_date: Optional[datetime] = None,
 ) -> Market:
     """Create a minimal Market for testing."""
     return Market(

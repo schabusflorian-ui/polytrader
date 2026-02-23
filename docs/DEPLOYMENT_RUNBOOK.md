@@ -281,6 +281,23 @@ sudo systemctl start polytrader-api polytrader-trading
 
 ## Post-Deployment Verification
 
+### 0. Run test suite (pre- or post-deploy)
+
+Run the test suite to confirm the build is production-ready. Use the same Python and env as deployment (e.g. PostgreSQL available for integration tests).
+
+```bash
+# Full suite (unit + integration; requires PostgreSQL for integration tests)
+pytest tests/ -v --tb=short --no-cov
+
+# Unit + backtest only (no DB required for most)
+pytest tests/unit/ tests/backtest/ tests/agents/ tests/strategies/ -v --tb=short --no-cov
+
+# E2E market ID resolution (requires PostgreSQL with schema: markets, outcomes, orderbook_snapshots, positions)
+pytest tests/integration/test_market_id_resolution_e2e.py -v --tb=short --no-cov
+```
+
+On Python 3.9, the suite is compatible; use `python3 -m pytest` if `pytest` is not on PATH.
+
 ### 1. Health Checks
 
 ```bash
