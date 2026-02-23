@@ -771,6 +771,11 @@ class FreshWalletDetector:
                 for k, v in alert.contributing_factors.items()
             }
             
+            # Cap position_pct_of_liquidity: (5,4) max 9.9999; migration 077 widens to (10,4)
+            pos_pct = None
+            if alert.position_pct_of_liquidity is not None:
+                v = float(alert.position_pct_of_liquidity)
+                pos_pct = max(0.0, min(9.9999, v))
             await self.session.execute(query, {
                 "trader_address": alert.trader_address,
                 "market_id": alert.market_id,
@@ -782,7 +787,7 @@ class FreshWalletDetector:
                 "market_question": alert.market_question,
                 "market_category": alert.market_category,
                 "market_volume_24h": float(alert.market_volume_24h) if alert.market_volume_24h else None,
-                "position_pct_of_liquidity": float(alert.position_pct_of_liquidity) if alert.position_pct_of_liquidity else None,
+                "position_pct_of_liquidity": pos_pct,
                 "suspicion_score": float(alert.suspicion_score),
                 "confidence": float(alert.confidence),
                 "contributing_factors": str(factors_json).replace("'", '"'),

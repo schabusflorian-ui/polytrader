@@ -506,6 +506,10 @@ class FreshWalletAlerter:
         """)
 
         import json
+        # Cap position_pct_of_liquidity: (5,4) max 9.9999; migration 077 widens to (10,4)
+        pos_pct = alert.position_pct_of_liquidity
+        if pos_pct is not None:
+            pos_pct = max(0.0, min(9.9999, float(pos_pct)))
         params = {
             "trader_address": alert.trader_address,
             "market_id": alert.market_id,
@@ -517,7 +521,7 @@ class FreshWalletAlerter:
             "market_question": alert.market_question,
             "market_category": alert.market_category,
             "market_volume_24h": float(alert.market_volume_24h) if alert.market_volume_24h else None,
-            "position_pct_of_liquidity": alert.position_pct_of_liquidity,
+            "position_pct_of_liquidity": pos_pct,
             "suspicion_score": alert.suspicion_score,
             "confidence": alert.confidence,
             "contributing_factors": json.dumps(alert.contributing_factors),
