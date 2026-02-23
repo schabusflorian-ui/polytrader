@@ -644,6 +644,36 @@ class Settings(BaseSettings):
         le=1.0,
         description="Agent 08: signal >= this -> ENTER even before optimal window",
     )
+    paper_disable_entry_timing_optimizer: bool = Field(
+        default=False,
+        description="If True and paper_trading, do not use EntryTimingOptimizer (no WAIT/SKIP). Paper-only.",
+    )
+
+    # ExecutionValidator overrides (optional; None = use TradePlanner defaults; paper can set looser values)
+    execution_validator_max_spread_pct: Optional[float] = Field(
+        default=None,
+        ge=1.0,
+        le=50.0,
+        description="Max spread pct to accept (default 10). Override for paper e.g. 20. Set via EXECUTION_VALIDATOR_MAX_SPREAD_PCT.",
+    )
+    execution_validator_min_execution_price: Optional[float] = Field(
+        default=None,
+        ge=0.01,
+        le=0.5,
+        description="Min execution price (default 0.03). Set via EXECUTION_VALIDATOR_MIN_EXECUTION_PRICE.",
+    )
+    execution_validator_max_execution_price: Optional[float] = Field(
+        default=None,
+        ge=0.5,
+        le=1.0,
+        description="Max execution price (default 0.97). Paper may use 0.98-0.99. Set via EXECUTION_VALIDATOR_MAX_EXECUTION_PRICE.",
+    )
+    execution_validator_min_net_edge_pct: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=10.0,
+        description="Min net edge after costs pct (default 1.5). Set via EXECUTION_VALIDATOR_MIN_NET_EDGE_PCT.",
+    )
 
     circuit_breaker_failure_threshold: int = Field(
         default=5,
@@ -667,7 +697,8 @@ class Settings(BaseSettings):
     # Real-time Arbitrage Detection Configuration
     realtime_arbitrage_enabled: bool = Field(
         default=True,
-        description="Enable real-time statistical arbitrage detection via WebSocket",
+        description="Enable real-time statistical arbitrage detection via WebSocket. Set to false when data collection is a separate service to avoid duplicate WebSocket and 100% stale subscription_health_check. Set via POLYTRADER_REALTIME_ARBITRAGE_ENABLED.",
+        validation_alias=AliasChoices("polytrader_realtime_arbitrage_enabled", "realtime_arbitrage_enabled"),
     )
     realtime_arbitrage_min_deviation: Decimal = Field(
         default=Decimal("0.003"),

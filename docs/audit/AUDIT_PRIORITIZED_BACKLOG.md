@@ -22,15 +22,11 @@ All P0 items (M-005, M-006, M-007, M-008, M-021) are **done**. Await sponsor sig
 
 ---
 
-### 2. P1 — Open (one item)
+### 2. P1 — All done
 
-| Order | ID    | Title | Area | Test suite |
-|-------|-------|-------|------|------------|
-| 1     | M-028 | Execution paper fallback explicit/configurable | execution | pytest tests/unit/execution/ tests/integration/ -v |
+M-028 (Execution paper fallback explicit/configurable) is **done** (POLYTRADER_ALLOW_PAPER_FALLBACK in config, docs, unit tests). See [MASTER_ISSUE_LIST.md](MASTER_ISSUE_LIST.md) Done section. No P1 open.
 
 **Done and in sign-off queue (not open):** M-009, M-010, M-011, M-012, M-013, M-014, M-017, M-034, M-044 — see Done in [MASTER_ISSUE_LIST.md](MASTER_ISSUE_LIST.md).
-
-Claim M-028 in the Master Issue List (set Owner, status in_progress), then implement, run the test suite, then set done + Fix PR/commit, then sponsor sign-off + merge.
 
 ---
 

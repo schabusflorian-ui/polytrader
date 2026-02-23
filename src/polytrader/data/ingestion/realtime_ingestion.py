@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import OrderedDict
 from typing import Callable, Optional
 
 from polytrader.core.config import get_settings
@@ -43,6 +44,25 @@ class RealtimeIngestionService:
         self.monitor = monitor or PipelineMonitor(
             stale_threshold_seconds=get_settings().pipeline_stale_threshold_seconds
         )
+        # Cache wire market_id (e.g. condition_id 0x...) -> numeric for heartbeat subscription_id alignment
+        self._market_id_resolve_cache: OrderedDict[str, str] = OrderedDict()
+        self._market_id_resolve_cache_max = 1000
+
+    def _normalize_market_id_for_heartbeat(self, market_id: Optional[str]) -> Optional[str]:
+        """Resolve wire market_id (e.g. condition_id 0x...) to numeric for subscription_id alignment with register."""
+        if not market_id or not str(market_id).strip().lower().startswith("0x"):
+            return market_id
+        cache = self._market_id_resolve_cache
+        if market_id in cache:
+            return cache[market_id]
+        with self.database.session() as session:
+            from polytrader.data.storage.repositories import MarketRepository
+            resolved = MarketRepository(session).resolve_to_db_market_id(market_id)
+        if resolved is not None:
+            if len(cache) >= self._market_id_resolve_cache_max:
+                cache.popitem(last=False)
+            cache[market_id] = resolved
+        return resolved
 
     async def start(
         self,
@@ -125,9 +145,17 @@ class RealtimeIngestionService:
             )
             return
 
-        # Same (market_id, outcome_id) as at register so heartbeat is updated (e.g. CLOB token_id from parse_price_message).
-        sub_id = f"price:{market_id}:{outcome_id}"
-        self.monitor.record_message("price", sub_id)
+        # Normalize wire market_id (e.g. condition_id) to numeric so subscription_id matches register (Option B alignment).
+        normalized_mid = self._normalize_market_id_for_heartbeat(market_id)
+        sub_id = f"price:{normalized_mid or market_id}:{outcome_id}"
+        if normalized_mid is None and market_id and str(market_id).strip().lower().startswith("0x"):
+            logger.debug(
+                "heartbeat_skip_unresolved_market",
+                wire_id=market_id,
+                stream="price",
+            )
+        else:
+            self.monitor.record_message("price", sub_id)
 
         try:
             from decimal import Decimal
@@ -203,9 +231,17 @@ class RealtimeIngestionService:
             )
             return
 
-        # Same (market_id, outcome_id) as at register so heartbeat is updated (e.g. CLOB token_id).
-        sub_id = f"orderbook:{market_id}:{outcome_id}"
-        self.monitor.record_message("orderbook", sub_id)
+        # Normalize wire market_id (e.g. condition_id) to numeric so subscription_id matches register (Option B alignment).
+        normalized_mid = self._normalize_market_id_for_heartbeat(market_id)
+        sub_id = f"orderbook:{normalized_mid or market_id}:{outcome_id}"
+        if normalized_mid is None and market_id and str(market_id).strip().lower().startswith("0x"):
+            logger.debug(
+                "heartbeat_skip_unresolved_market",
+                wire_id=market_id,
+                stream="orderbook",
+            )
+        else:
+            self.monitor.record_message("orderbook", sub_id)
 
         try:
             # Ingest orderbook snapshot

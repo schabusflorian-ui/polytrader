@@ -78,6 +78,14 @@ Complete reference for all environment variables used by Polytrader.
 - **Example**: `POLYTRADER_ALLOW_PAPER_FALLBACK=false`
 - **Note**: In production this should remain unset or `false`. Alternative env name: `FALLBACK_TO_PAPER_ON_ERROR`.
 
+### `POLYTRADER_REALTIME_ARBITRAGE_ENABLED`
+- **Description**: Enable real-time arbitrage detection via a WebSocket subscription to price/orderbook in the trading loop. When data collection is a **separate** service, set to `false` on the trading-loop (paper-trading) service to avoid a duplicate WebSocket and 100% stale `subscription_health_check` warnings.
+- **Default**: `true`
+- **Required**: No
+- **Valid Values**: `true`, `false`
+- **Example**: `POLYTRADER_REALTIME_ARBITRAGE_ENABLED=false`
+- **Note**: See [TRADING_LOOP_SUBSCRIPTION_HEALTH_CHECK_INVESTIGATION.md](audit/TRADING_LOOP_SUBSCRIPTION_HEALTH_CHECK_INVESTIGATION.md).
+
 ## Risk Management
 
 ### `MAX_POSITION_SIZE`

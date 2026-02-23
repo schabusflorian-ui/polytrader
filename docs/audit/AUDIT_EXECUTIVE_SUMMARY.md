@@ -7,7 +7,7 @@
 ## Current state
 
 - **P0 open:** **0** — All P0 (M-005, M-006, M-007, M-008, M-021) are done; await sign-off where in queue.
-- **P1 open:** **1** — M-028 (Execution paper fallback explicit/configurable).
+- **P1 open:** **0** — M-028 done (POLYTRADER_ALLOW_PAPER_FALLBACK, config + tests).
 - **P2 open:** **2** — M-033 (pre-existing test_data_quality_fixes), M-051 (log retention/export optional).
 - **Done awaiting sign-off:** **8** — M-016, M-019, M-025, M-035, M-049, M-021, M-009, M-010. See [AUDIT_SIGNOFF_QUEUE.md](AUDIT_SIGNOFF_QUEUE.md).
 - **Done and merged / verified on main:** 40+ (M-001–M-008, M-011–M-015, M-017–M-020, M-022–M-027, M-029–M-032, M-034–M-038, M-040–M-044, M-047–M-050, etc.).
@@ -16,16 +16,15 @@
 
 ## Top risks (remaining)
 
-1. **M-028 — Paper fallback:** Execution service paper fallback not explicit/configurable in production; risk of unintended paper trading. **Only P1 open fix.**
-2. **M-033 / M-051:** Pre-existing test and optional log retention; lower priority, can defer.
+1. **M-033 / M-051:** Pre-existing test and optional log retention; lower priority, can defer.
+2. **Production:** Ensure `POLYTRADER_ALLOW_PAPER_FALLBACK` is unset or false in live so paper fallback never triggers (M-028 fix is in place).
 
 ---
 
 ## Top improvements
 
 1. **Sign off and merge the 8 in the queue** — M-016, M-019, M-025, M-035, M-049, M-021, M-009, M-010. Owner: sponsor; use [AUDIT_SIGNOFF_QUEUE.md](AUDIT_SIGNOFF_QUEUE.md).
-2. **Fix M-028 (execution paper fallback)** — Env or config to disallow paper fallback in production. Owner: TBD.
-3. **Optional:** M-033 (test fix), M-051 (log retention design); defer as needed.
+2. **Optional:** M-033 (test fix), M-051 (log retention design); defer as needed.
 
 ---
 
