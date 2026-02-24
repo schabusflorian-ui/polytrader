@@ -2,16 +2,22 @@
 Orderbook ingestion service.
 
 Ingests orderbook snapshots from CLOB API to database.
+
+Uses hybrid approach: CLOB API for full orderbook depth (bids/asks arrays),
+Gamma API for correct best_bid/best_ask/spread values. This is necessary because
+CLOB API returns per-token orderbooks, but for binary markets the UI-visible
+best_ask for YES comes from (1 - NO_best_bid), which Gamma API computes.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal, Optional
 
 from polytrader.core.exceptions import DataNotFoundError
 from polytrader.core.logging import get_logger
-from polytrader.data.polymarket import CLOBClient
+from polytrader.data.polymarket import CLOBClient, GammaClient
 from polytrader.data.storage import (
     Database,
     MarketRepository,
@@ -26,17 +32,29 @@ IngestResult = Literal["ok", "outcome_not_in_db", "orderbook_404", "error"]
 
 
 class OrderbookIngestionService:
-    """Service for ingesting orderbook snapshots."""
+    """Service for ingesting orderbook snapshots.
 
-    def __init__(self, database: Optional[Database] = None, clob_client: Optional[CLOBClient] = None) -> None:
+    Uses hybrid approach:
+    - CLOB API for full orderbook depth (bids/asks arrays for slippage estimation)
+    - Gamma API for correct best_bid/best_ask/spread (handles YES/NO combination)
+    """
+
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        clob_client: Optional[CLOBClient] = None,
+        gamma_client: Optional[GammaClient] = None,
+    ) -> None:
         """Initialize orderbook ingestion service.
 
         Args:
             database: Database instance (uses global if None).
             clob_client: CLOB API client (creates new if None).
+            gamma_client: Gamma API client (creates new if None).
         """
         self.database = database or get_database()
         self.clob_client = clob_client or CLOBClient()
+        self.gamma_client = gamma_client or GammaClient()
 
     def ingest_snapshot(self, market_id: str, outcome_id: str) -> IngestResult:
         """Ingest a single orderbook snapshot.
@@ -79,6 +97,7 @@ class OrderbookIngestionService:
                 db_outcome_id = db_outcome.id
 
             # Fetch orderbook from CLOB API (market_id can be condition_id for CLOB; outcome_id = CLOB token ID)
+            # CLOB provides full depth (bids/asks arrays) for slippage estimation
             snapshot = self.clob_client.get_orderbook(market_id, outcome_id)
             if snapshot is None:
                 logger.debug(
@@ -87,8 +106,47 @@ class OrderbookIngestionService:
                     outcome_id=outcome_id[:32] + "..." if len(str(outcome_id)) > 32 else outcome_id,
                 )
                 return "orderbook_404"
+
+            # Fetch Gamma market data for correct best_bid/best_ask/spread
+            # Gamma API combines YES/NO orderbooks to compute UI-visible prices
+            update_dict: dict = {"market_id": db_market_id, "outcome_id": db_outcome_id}
+            try:
+                gamma_market = self.gamma_client.get_market(db_market_id)
+                if gamma_market:
+                    gamma_best_bid = gamma_market.get("bestBid")
+                    gamma_best_ask = gamma_market.get("bestAsk")
+                    gamma_spread = gamma_market.get("spread")
+
+                    if gamma_best_bid is not None and gamma_best_ask is not None:
+                        best_bid = Decimal(str(gamma_best_bid))
+                        best_ask = Decimal(str(gamma_best_ask))
+                        spread = Decimal(str(gamma_spread)) if gamma_spread is not None else (best_ask - best_bid)
+                        midpoint = (best_bid + best_ask) / Decimal("2")
+
+                        update_dict.update({
+                            "best_bid_price": best_bid,
+                            "best_ask_price": best_ask,
+                            "spread": spread,
+                            "midpoint": midpoint,
+                        })
+                        logger.debug(
+                            "orderbook_gamma_override",
+                            market_id=db_market_id,
+                            gamma_bid=float(best_bid),
+                            gamma_ask=float(best_ask),
+                            clob_bid=float(snapshot.best_bid_price) if snapshot.best_bid_price else None,
+                            clob_ask=float(snapshot.best_ask_price) if snapshot.best_ask_price else None,
+                        )
+            except Exception as e:
+                # Fall back to CLOB-only if Gamma fails (preserves existing behavior)
+                logger.warning(
+                    "gamma_fetch_failed_using_clob_only",
+                    market_id=db_market_id,
+                    error=str(e),
+                )
+
             # Use DB canonical ids for FK: market_id -> markets.id, outcome_id -> outcomes.id
-            snapshot = snapshot.model_copy(update={"market_id": db_market_id, "outcome_id": db_outcome_id})
+            snapshot = snapshot.model_copy(update=update_dict)
 
             # Store in database
             with self.database.session() as session:
@@ -150,10 +208,44 @@ class OrderbookIngestionService:
                     snapshot = self.clob_client.get_orderbook(market_id, outcome_id)
                     if snapshot is None:
                         continue
-                    snapshot.timestamp = timestamp
-                    snapshot = snapshot.model_copy(
-                        update={"market_id": db_market_id, "outcome_id": db_outcome.id}
-                    )
+
+                    # Build update dict with DB IDs and timestamp
+                    update_dict: dict = {
+                        "market_id": db_market_id,
+                        "outcome_id": db_outcome.id,
+                        "timestamp": timestamp,
+                    }
+
+                    # Fetch Gamma market data for correct best_bid/best_ask/spread
+                    # Gamma API combines YES/NO orderbooks to compute UI-visible prices
+                    try:
+                        gamma_market = self.gamma_client.get_market(db_market_id)
+                        if gamma_market:
+                            gamma_best_bid = gamma_market.get("bestBid")
+                            gamma_best_ask = gamma_market.get("bestAsk")
+                            gamma_spread = gamma_market.get("spread")
+
+                            if gamma_best_bid is not None and gamma_best_ask is not None:
+                                best_bid = Decimal(str(gamma_best_bid))
+                                best_ask = Decimal(str(gamma_best_ask))
+                                spread = Decimal(str(gamma_spread)) if gamma_spread is not None else (best_ask - best_bid)
+                                midpoint = (best_bid + best_ask) / Decimal("2")
+
+                                update_dict.update({
+                                    "best_bid_price": best_bid,
+                                    "best_ask_price": best_ask,
+                                    "spread": spread,
+                                    "midpoint": midpoint,
+                                })
+                    except Exception as gamma_err:
+                        # Fall back to CLOB-only if Gamma fails
+                        logger.warning(
+                            "gamma_fetch_failed_using_clob_only",
+                            market_id=db_market_id,
+                            error=str(gamma_err),
+                        )
+
+                    snapshot = snapshot.model_copy(update=update_dict)
                     snapshots.append(snapshot)
                 except Exception as e:
                     logger.warning(
@@ -177,3 +269,4 @@ class OrderbookIngestionService:
     def close(self) -> None:
         """Close API client connections."""
         self.clob_client.close()
+        self.gamma_client.close()

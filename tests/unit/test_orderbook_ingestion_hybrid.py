@@ -1,0 +1,382 @@
+"""Unit tests for OrderbookIngestionService Gamma + CLOB hybrid approach.
+
+Tests that:
+- Gamma API values are used for best_bid/best_ask/spread (correct binary market values)
+- CLOB API provides full depth (bids/asks arrays for slippage estimation)
+- Graceful fallback to CLOB-only when Gamma fails
+"""
+
+from decimal import Decimal
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from polytrader.core.models_polymarket import OrderbookSnapshot
+from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
+
+
+@pytest.fixture
+def mock_clob_snapshot():
+    """Create a mock CLOB orderbook snapshot with per-token values.
+
+    CLOB API returns per-token orderbooks. For binary markets:
+    - best_bid is correct (YES bids)
+    - best_ask is WRONG (should be 1 - NO_bid, not YES asks)
+    """
+    return OrderbookSnapshot(
+        market_id="temp",  # Will be overridden
+        outcome_id="temp",  # Will be overridden
+        best_bid_price=Decimal("0.002"),  # Correct (YES bids)
+        best_ask_price=Decimal("0.999"),  # WRONG! Should be ~0.003
+        spread=Decimal("0.997"),  # WRONG spread
+        midpoint=Decimal("0.5005"),  # WRONG midpoint
+        best_bid_size=Decimal("100"),
+        best_ask_size=Decimal("50"),
+        bids=[{"price": Decimal("0.002"), "size": Decimal("100")}],
+        asks=[{"price": Decimal("0.999"), "size": Decimal("50")}],
+        bid_depth=Decimal("100"),
+        ask_depth=Decimal("50"),
+        total_depth=Decimal("150"),
+        imbalance_ratio=2.0,
+    )
+
+
+@pytest.fixture
+def mock_gamma_market():
+    """Create mock Gamma API response with correct combined values.
+
+    Gamma API correctly combines YES/NO orderbooks:
+    - bestAsk for YES = 1 - NO_bestBid
+    """
+    return {
+        "id": "558972",
+        "bestBid": "0.002",  # Correct
+        "bestAsk": "0.003",  # Correct (1 - NO_bid of 0.997)
+        "spread": "0.001",  # Correct
+    }
+
+
+@pytest.fixture
+def mock_database():
+    """Create mock database with session context manager."""
+    database = MagicMock()
+    session_ctx = MagicMock()
+    session = MagicMock()
+    session.__enter__ = MagicMock(return_value=session)
+    session.__exit__ = MagicMock(return_value=None)
+    database.session.return_value = session_ctx
+    session_ctx.__enter__ = MagicMock(return_value=session)
+    session_ctx.__exit__ = MagicMock(return_value=None)
+    return database
+
+
+class TestIngestSnapshotHybrid:
+    """Tests for ingest_snapshot() Gamma + CLOB hybrid behavior."""
+
+    def test_gamma_values_override_clob_values(
+        self, mock_database, mock_clob_snapshot, mock_gamma_market
+    ):
+        """When Gamma API returns valid data, its values override CLOB values."""
+        clob_client = MagicMock()
+        clob_client.get_orderbook.return_value = mock_clob_snapshot
+
+        gamma_client = MagicMock()
+        gamma_client.get_market.return_value = mock_gamma_market
+
+        # Mock repositories
+        market_repo = MagicMock()
+        market_repo.resolve_to_db_market_id.return_value = "558972"
+
+        outcome_repo = MagicMock()
+        mock_outcome = MagicMock()
+        mock_outcome.id = "outcome-123"
+        outcome_repo.get_by_clob_token_id.return_value = mock_outcome
+
+        snapshot_repo = MagicMock()
+        captured_snapshot = None
+
+        def capture_create(snapshot):
+            nonlocal captured_snapshot
+            captured_snapshot = snapshot
+
+        snapshot_repo.create = capture_create
+
+        with patch(
+            "polytrader.data.ingestion.orderbook_ingestion.MarketRepository",
+            return_value=market_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OrderbookSnapshotRepository",
+            return_value=snapshot_repo,
+        ):
+            service = OrderbookIngestionService(
+                database=mock_database,
+                clob_client=clob_client,
+                gamma_client=gamma_client,
+            )
+            result = service.ingest_snapshot("558972", "token_xyz")
+
+        assert result == "ok"
+        assert captured_snapshot is not None
+
+        # Gamma values should be used (correct binary market values)
+        assert captured_snapshot.best_bid_price == Decimal("0.002")
+        assert captured_snapshot.best_ask_price == Decimal("0.003")  # Gamma value, not 0.999
+        assert captured_snapshot.spread == Decimal("0.001")  # Gamma value, not 0.997
+        assert captured_snapshot.midpoint == Decimal("0.0025")  # (0.002 + 0.003) / 2
+
+        # CLOB depth arrays should be preserved
+        assert captured_snapshot.bids == [{"price": Decimal("0.002"), "size": Decimal("100")}]
+        assert captured_snapshot.asks == [{"price": Decimal("0.999"), "size": Decimal("50")}]
+
+    def test_fallback_to_clob_when_gamma_fails(
+        self, mock_database, mock_clob_snapshot
+    ):
+        """When Gamma API fails, fall back to CLOB-only values."""
+        clob_client = MagicMock()
+        clob_client.get_orderbook.return_value = mock_clob_snapshot
+
+        gamma_client = MagicMock()
+        gamma_client.get_market.side_effect = Exception("Gamma API error")
+
+        market_repo = MagicMock()
+        market_repo.resolve_to_db_market_id.return_value = "558972"
+
+        outcome_repo = MagicMock()
+        mock_outcome = MagicMock()
+        mock_outcome.id = "outcome-123"
+        outcome_repo.get_by_clob_token_id.return_value = mock_outcome
+
+        snapshot_repo = MagicMock()
+        captured_snapshot = None
+
+        def capture_create(snapshot):
+            nonlocal captured_snapshot
+            captured_snapshot = snapshot
+
+        snapshot_repo.create = capture_create
+
+        with patch(
+            "polytrader.data.ingestion.orderbook_ingestion.MarketRepository",
+            return_value=market_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OrderbookSnapshotRepository",
+            return_value=snapshot_repo,
+        ):
+            service = OrderbookIngestionService(
+                database=mock_database,
+                clob_client=clob_client,
+                gamma_client=gamma_client,
+            )
+            result = service.ingest_snapshot("558972", "token_xyz")
+
+        assert result == "ok"
+        assert captured_snapshot is not None
+
+        # CLOB values should be used (fallback)
+        assert captured_snapshot.best_bid_price == Decimal("0.002")
+        assert captured_snapshot.best_ask_price == Decimal("0.999")  # CLOB value (wrong)
+        assert captured_snapshot.spread == Decimal("0.997")  # CLOB value (wrong)
+
+    def test_fallback_when_gamma_returns_none_values(
+        self, mock_database, mock_clob_snapshot
+    ):
+        """When Gamma API returns None for bestBid/bestAsk, fall back to CLOB."""
+        clob_client = MagicMock()
+        clob_client.get_orderbook.return_value = mock_clob_snapshot
+
+        gamma_client = MagicMock()
+        gamma_client.get_market.return_value = {
+            "id": "558972",
+            "bestBid": None,  # Missing data
+            "bestAsk": None,
+            "spread": None,
+        }
+
+        market_repo = MagicMock()
+        market_repo.resolve_to_db_market_id.return_value = "558972"
+
+        outcome_repo = MagicMock()
+        mock_outcome = MagicMock()
+        mock_outcome.id = "outcome-123"
+        outcome_repo.get_by_clob_token_id.return_value = mock_outcome
+
+        snapshot_repo = MagicMock()
+        captured_snapshot = None
+
+        def capture_create(snapshot):
+            nonlocal captured_snapshot
+            captured_snapshot = snapshot
+
+        snapshot_repo.create = capture_create
+
+        with patch(
+            "polytrader.data.ingestion.orderbook_ingestion.MarketRepository",
+            return_value=market_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OrderbookSnapshotRepository",
+            return_value=snapshot_repo,
+        ):
+            service = OrderbookIngestionService(
+                database=mock_database,
+                clob_client=clob_client,
+                gamma_client=gamma_client,
+            )
+            result = service.ingest_snapshot("558972", "token_xyz")
+
+        assert result == "ok"
+        assert captured_snapshot is not None
+
+        # CLOB values should be used (Gamma returned None)
+        assert captured_snapshot.best_bid_price == Decimal("0.002")
+        assert captured_snapshot.best_ask_price == Decimal("0.999")
+
+
+class TestIngestSnapshotsBulkHybrid:
+    """Tests for ingest_snapshots_bulk() Gamma + CLOB hybrid behavior."""
+
+    def test_bulk_uses_gamma_values(
+        self, mock_database, mock_clob_snapshot, mock_gamma_market
+    ):
+        """Bulk ingestion should use Gamma values for best_bid/ask/spread."""
+        clob_client = MagicMock()
+        clob_client.get_orderbook.return_value = mock_clob_snapshot
+
+        gamma_client = MagicMock()
+        gamma_client.get_market.return_value = mock_gamma_market
+
+        market_repo = MagicMock()
+        market_repo.resolve_to_db_market_id.return_value = "558972"
+
+        outcome_repo = MagicMock()
+        mock_outcome = MagicMock()
+        mock_outcome.id = "outcome-123"
+        outcome_repo.get_by_clob_token_id.return_value = mock_outcome
+
+        snapshot_repo = MagicMock()
+        captured_snapshots = None
+
+        def capture_bulk_create(snapshots):
+            nonlocal captured_snapshots
+            captured_snapshots = snapshots
+
+        snapshot_repo.bulk_create = capture_bulk_create
+
+        with patch(
+            "polytrader.data.ingestion.orderbook_ingestion.MarketRepository",
+            return_value=market_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OrderbookSnapshotRepository",
+            return_value=snapshot_repo,
+        ):
+            service = OrderbookIngestionService(
+                database=mock_database,
+                clob_client=clob_client,
+                gamma_client=gamma_client,
+            )
+            count = service.ingest_snapshots_bulk([("558972", "token_xyz")])
+
+        assert count == 1
+        assert captured_snapshots is not None
+        assert len(captured_snapshots) == 1
+
+        snapshot = captured_snapshots[0]
+        # Gamma values should be used
+        assert snapshot.best_bid_price == Decimal("0.002")
+        assert snapshot.best_ask_price == Decimal("0.003")  # Gamma value
+        assert snapshot.spread == Decimal("0.001")  # Gamma value
+        assert snapshot.midpoint == Decimal("0.0025")
+
+    def test_bulk_fallback_when_gamma_fails(
+        self, mock_database, mock_clob_snapshot
+    ):
+        """Bulk ingestion should fall back to CLOB when Gamma fails."""
+        clob_client = MagicMock()
+        clob_client.get_orderbook.return_value = mock_clob_snapshot
+
+        gamma_client = MagicMock()
+        gamma_client.get_market.side_effect = Exception("Gamma API timeout")
+
+        market_repo = MagicMock()
+        market_repo.resolve_to_db_market_id.return_value = "558972"
+
+        outcome_repo = MagicMock()
+        mock_outcome = MagicMock()
+        mock_outcome.id = "outcome-123"
+        outcome_repo.get_by_clob_token_id.return_value = mock_outcome
+
+        snapshot_repo = MagicMock()
+        captured_snapshots = None
+
+        def capture_bulk_create(snapshots):
+            nonlocal captured_snapshots
+            captured_snapshots = snapshots
+
+        snapshot_repo.bulk_create = capture_bulk_create
+
+        with patch(
+            "polytrader.data.ingestion.orderbook_ingestion.MarketRepository",
+            return_value=market_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OrderbookSnapshotRepository",
+            return_value=snapshot_repo,
+        ):
+            service = OrderbookIngestionService(
+                database=mock_database,
+                clob_client=clob_client,
+                gamma_client=gamma_client,
+            )
+            count = service.ingest_snapshots_bulk([("558972", "token_xyz")])
+
+        assert count == 1
+        assert captured_snapshots is not None
+        assert len(captured_snapshots) == 1
+
+        snapshot = captured_snapshots[0]
+        # CLOB values should be used (fallback)
+        assert snapshot.best_bid_price == Decimal("0.002")
+        assert snapshot.best_ask_price == Decimal("0.999")  # CLOB value
+
+
+class TestServiceLifecycle:
+    """Tests for service initialization and cleanup."""
+
+    def test_gamma_client_injected(self, mock_database):
+        """GammaClient can be injected or created by default."""
+        clob_client = MagicMock()
+        gamma_client = MagicMock()
+        service = OrderbookIngestionService(
+            database=mock_database,
+            clob_client=clob_client,
+            gamma_client=gamma_client,
+        )
+        assert service.gamma_client is gamma_client
+
+    def test_close_closes_gamma_client(self, mock_database):
+        """close() should close both CLOB and Gamma clients."""
+        clob_client = MagicMock()
+        gamma_client = MagicMock()
+
+        service = OrderbookIngestionService(
+            database=mock_database,
+            clob_client=clob_client,
+            gamma_client=gamma_client,
+        )
+        service.close()
+
+        clob_client.close.assert_called_once()
+        gamma_client.close.assert_called_once()
