@@ -843,32 +843,35 @@ class CorrelationEstimator:
         returns2: np.ndarray,
     ) -> Optional[float]:
         """Compute mutual information between two return series.
-        
+
         CONSOLIDATED from nonlinear_correlation.py
-        
+
         MI measures non-linear dependencies that Pearson correlation misses.
         Useful for threshold effects, regime changes, and non-monotonic relationships.
-        
+
         Args:
             returns1: First return series.
             returns2: Second return series.
-        
+
         Returns:
             MI score [0, 1] where 0 = independent, 1 = perfect dependency.
             Returns None if insufficient data or sklearn not available.
         """
-        if not HAS_SKLEARN:
+        # Lazy-load sklearn to reduce startup memory (defers ~400-600MB import)
+        try:
+            from sklearn.feature_selection import mutual_info_regression
+        except ImportError:
             logger.debug("sklearn_not_available_for_mi")
             return None
-        
+
         if len(returns1) < self.mi_min_observations or len(returns2) < self.mi_min_observations:
             return None
-        
+
         # Align series
         min_len = min(len(returns1), len(returns2))
         returns1_aligned = returns1[-min_len:].reshape(-1, 1)
         returns2_aligned = returns2[-min_len:]
-        
+
         try:
             # Compute MI
             mi_score = mutual_info_regression(
@@ -877,12 +880,12 @@ class CorrelationEstimator:
                 n_neighbors=self.mi_n_neighbors,
                 random_state=42,
             )[0]
-            
+
             # Normalize to [0, 1] range (MI is unbounded, but typically < 1 for normalized returns)
             normalized_mi = min(1.0, mi_score)
-            
+
             return float(normalized_mi)
-            
+
         except Exception as e:
             logger.warning("mi_calculation_failed", error=str(e))
             return None
