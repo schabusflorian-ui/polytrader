@@ -266,6 +266,30 @@ class Position(BaseModel):
         # For shorts (negative quantity), this correctly gives profit when price goes down
         return (self.current_price - self.entry_price) * qty
 
+    @property
+    def market_value(self) -> Optional[Decimal]:
+        """Calculate position market value (notional value at current price).
+
+        For Polymarket positions:
+        - Market value = outcome_token_quantity * current_price
+
+        For traditional positions:
+        - Market value = quantity * current_price
+
+        Returns:
+            Market value in USD if current_price is available, None otherwise.
+        """
+        if self.current_price is None:
+            return None
+
+        # Use outcome_token_quantity if available (Polymarket), else quantity
+        qty = self.outcome_token_quantity if self.outcome_token_quantity is not None else self.quantity
+
+        # Market value is notional: tokens * price
+        # For Polymarket: outcome tokens * current probability (price)
+        # Note: Use absolute value to get notional regardless of long/short
+        return abs(qty) * self.current_price
+
     model_config = ConfigDict(frozen=False)
 
 

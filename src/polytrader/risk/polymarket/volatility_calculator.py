@@ -125,36 +125,56 @@ class VolatilityCalculator:
     
     def _get_prices_from_database(self, market_id: str, lookback_days: int) -> list[float]:
         """Get OHLCV prices from database.
-        
+
         Args:
             market_id: Market ID.
             lookback_days: Days of history.
-        
+
         Returns:
             List of closing prices (most recent last).
         """
         try:
-            # This is a placeholder - actual implementation depends on your DB schema
-            # Example query structure:
-            # cutoff = datetime.utcnow() - timedelta(days=lookback_days)
-            # rows = self.database.query(
-            #     "SELECT close FROM ohlcv WHERE market_id = ? AND timestamp > ? ORDER BY timestamp",
-            #     market_id, cutoff
-            # )
-            # return [row['close'] for row in rows]
-            
-            logger.warning(
-                "volatility_database_query_not_implemented",
-                market_id=market_id,
-                hint="implement _get_prices_from_database for your DB schema",
-            )
-            return []
-            
+            from datetime import datetime, timedelta, timezone
+            from sqlalchemy import and_
+            from polytrader.data.storage.models import OHLCVBarModel
+
+            # Calculate lookback timestamp
+            since = datetime.now(timezone.utc) - timedelta(days=lookback_days)
+
+            # Query OHLCV bars for daily timeframe
+            with self.database.session() as session:
+                bars = (
+                    session.query(OHLCVBarModel)
+                    .filter(
+                        and_(
+                            OHLCVBarModel.market_id == market_id,
+                            OHLCVBarModel.timeframe == "1d",  # Daily bars for volatility
+                            OHLCVBarModel.timestamp >= since,
+                        )
+                    )
+                    .order_by(OHLCVBarModel.timestamp)  # Ascending order
+                    .all()
+                )
+
+                # Extract close prices, convert Decimal to float
+                prices = [float(bar.close) for bar in bars if bar.close]
+
+                logger.info(
+                    "volatility_prices_loaded",
+                    market_id=market_id,
+                    price_count=len(prices),
+                    lookback_days=lookback_days,
+                    date_range=f"{bars[0].timestamp} to {bars[-1].timestamp}" if bars else None,
+                )
+
+                return prices
+
         except Exception as e:
             logger.error(
                 "volatility_database_query_failed",
                 market_id=market_id,
                 error=str(e),
+                exc_info=True,
             )
             return []
     
