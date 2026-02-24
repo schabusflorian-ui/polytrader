@@ -178,7 +178,8 @@ class LatencyTracker:
             )
             self._record_measurement(measurement)
 
-            del self._active_operations[operation_name]
+            # Safe deletion - may not exist if concurrent tasks use same operation_name
+            self._active_operations.pop(operation_name, None)
 
     @contextmanager
     def measure_component(self, component_name: str, metadata: Optional[dict] = None):
