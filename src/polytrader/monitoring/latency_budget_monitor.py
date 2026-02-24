@@ -112,7 +112,7 @@ class LatencyBudgetMonitor:
             "db_category_exposure_query",
         ]
         for operation in db_operations:
-            self._check_component_budget(operation, "db_query_p95", component=operation)
+            self._check_component_budget(operation, "db_query_p95")
 
         # Check jitter budgets
         self._check_jitter("arbitrage")
@@ -243,11 +243,9 @@ class LatencyBudgetMonitor:
             },
             "database_queries": {
                 "orderbook_get_latest": self.latency_tracker.get_statistics(
-                    component="db_orderbook_get_latest"
+                    "db_orderbook_get_latest"
                 ),
-                "position_get": self.latency_tracker.get_statistics(
-                    component="db_position_get"
-                ),
+                "position_get": self.latency_tracker.get_statistics("db_position_get"),
                 "budget_p95": LATENCY_BUDGETS["db_query_p95"],
             },
         }

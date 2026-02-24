@@ -22,15 +22,14 @@ from polytrader.core.latency_tracker import (
     get_e2e_latency_tracker,
     set_e2e_latency_tracker,
 )
-from polytrader.core.models import Order
+from polytrader.core.models import OHLCVBar, Order
 from polytrader.core.models_polymarket import Market, MarketStatus, MarketType, Outcome
-from polytrader.core.types import OrderSide, OrderType, SignalDirection
+from polytrader.core.types import OrderSide, OrderType, SignalDirection, Timeframe
 from polytrader.data.storage import (
     MarketRepository,
     OHLCVBarRepository,
     OutcomeRepository,
 )
-from polytrader.data.storage.models import OHLCVBar
 from polytrader.signals.polymarket.signal_generator import PolymarketSignalGenerator
 
 from tests.integration.conftest import requires_postgres_compatible_db
@@ -82,7 +81,7 @@ def _create_test_market_with_ohlcv(test_database):
             bar = OHLCVBar(
                 market_id=E2E_SIGNAL_MARKET_ID,
                 outcome_id=E2E_SIGNAL_OUTCOME_YES,
-                interval="1h",
+                timeframe=Timeframe.HOUR_1,
                 timestamp=base_time + timedelta(hours=i),
                 open=price,
                 high=price + Decimal("0.01"),

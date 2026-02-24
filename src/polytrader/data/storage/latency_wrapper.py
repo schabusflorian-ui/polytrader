@@ -37,7 +37,9 @@ def track_query_latency(operation_name: str) -> Callable:
         @wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             tracker = get_latency_tracker()
-            with tracker.measure_component(f"db_{operation_name}"):
+            # Use measure() for standalone DB queries, not measure_component()
+            # This ensures operation_name is set correctly
+            with tracker.measure(f"db_{operation_name}"):
                 return func(*args, **kwargs)
 
         return wrapper

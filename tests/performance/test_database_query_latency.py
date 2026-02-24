@@ -142,7 +142,7 @@ def test_orderbook_get_latest_latency(
                 repo.get_latest("db_query_perf_001", outcome.id)
 
     # Get statistics
-    stats = latency_tracker.get_statistics(component="db_orderbook_get_latest")
+    stats = latency_tracker.get_statistics("db_orderbook_get_latest")
 
     print(f"\nOrderbook get_latest Latency (n={stats['count']}):"),
     print(f"  Mean:   {stats['mean']:.2f}ms")
@@ -185,7 +185,7 @@ def test_position_get_latency(latency_tracker, test_database, test_market_data):
                 repo.get(market_id="db_query_perf_001", outcome_id=outcome.id)
 
     # Get statistics
-    stats = latency_tracker.get_statistics(component="db_position_get")
+    stats = latency_tracker.get_statistics("db_position_get")
 
     print(f"\nPosition get Latency (n={stats['count']}):"),
     print(f"  Mean:   {stats['mean']:.2f}ms")
@@ -229,7 +229,7 @@ def test_position_get_all_open_latency(latency_tracker, test_database, test_mark
             repo.get_all_active_positions()
 
     # Get statistics
-    stats = latency_tracker.get_statistics(component="db_position_get_all_open")
+    stats = latency_tracker.get_statistics("db_position_get_all_open")
 
     print(f"\nPosition get_all_active_positions Latency (n={stats['count']}):"),
     print(f"  Mean:   {stats['mean']:.2f}ms")
@@ -266,7 +266,7 @@ def test_ohlcv_get_recent_latency(latency_tracker, test_database, test_market_da
                 )
 
     # Get statistics
-    stats = latency_tracker.get_statistics(component="db_ohlcv_get_recent")
+    stats = latency_tracker.get_statistics("db_ohlcv_get_recent")
 
     print(f"\nOHLCV get_recent Latency (n={stats['count']}):"),
     print(f"  Mean:   {stats['mean']:.2f}ms")
@@ -297,7 +297,7 @@ def test_database_query_jitter(latency_tracker, test_database, test_market_data)
             ohlcv_repo.get_recent("db_query_perf_001", outcomes[0].id, limit=50)
 
     # Check orderbook jitter
-    orderbook_stats = latency_tracker.get_statistics(component="db_orderbook_get_latest")
+    orderbook_stats = latency_tracker.get_statistics("db_orderbook_get_latest")
     print(f"\nOrderbook get_latest Jitter: {orderbook_stats['jitter']:.2f}ms")
 
     assert orderbook_stats["jitter"] < LATENCY_TARGETS["jitter_max"], (
@@ -305,7 +305,7 @@ def test_database_query_jitter(latency_tracker, test_database, test_market_data)
     )
 
     # Check OHLCV jitter (allow 2x for larger queries)
-    ohlcv_stats = latency_tracker.get_statistics(component="db_ohlcv_get_recent")
+    ohlcv_stats = latency_tracker.get_statistics("db_ohlcv_get_recent")
     print(f"OHLCV get_recent Jitter: {ohlcv_stats['jitter']:.2f}ms")
 
     ohlcv_jitter_target = LATENCY_TARGETS["jitter_max"] * 2
