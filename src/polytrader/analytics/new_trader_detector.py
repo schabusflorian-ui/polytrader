@@ -160,13 +160,21 @@ class NewTraderDetector:
         self.logger = logger
     
     async def initialize(self) -> None:
-        """Initialize detector by loading known addresses from database."""
-        await self._load_known_addresses()
+        """Initialize detector.
+
+        Note: Pre-loading known addresses is disabled for production deployments
+        to avoid initialization hangs on large tables. Addresses are learned
+        dynamically as trades are processed.
+        """
+        # Skip pre-loading known addresses - causes initialization hangs on large tables
+        # Addresses will be learned dynamically as trades come in
         self.logger.info(
             "new_trader_detector_initialized",
             known_addresses=len(self.known_addresses),
             poll_interval=self.poll_interval,
             min_trade_size=float(self.min_trade_size),
+            preload_disabled=True,
+            message="Starting with empty known_addresses - will learn dynamically"
         )
     
     async def _load_known_addresses(self) -> None:
