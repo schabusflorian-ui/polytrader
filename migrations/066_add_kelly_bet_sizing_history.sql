@@ -40,9 +40,5 @@ CREATE INDEX IF NOT EXISTS idx_kelly_history_timestamp ON kelly_bet_sizing_histo
 -- ALTER TABLE kelly_bet_sizing_history ADD CONSTRAINT fk_kelly_market FOREIGN KEY (market_id) REFERENCES markets(id) ON DELETE CASCADE;
 -- ALTER TABLE kelly_bet_sizing_history ADD CONSTRAINT fk_kelly_outcome FOREIGN KEY (outcome_id) REFERENCES outcomes(id) ON DELETE CASCADE;
 
--- Record migration
-INSERT INTO schema_migrations (version, applied_at)
-SELECT '066_add_kelly_bet_sizing_history', NOW()
-WHERE NOT EXISTS (
-    SELECT 1 FROM schema_migrations WHERE version = '066_add_kelly_bet_sizing_history'
-);
+-- NOTE: Migration tracking handled automatically by deployment/railway/run-migrations.py
+-- No need to manually insert into schema_migrations or _migrations tables
