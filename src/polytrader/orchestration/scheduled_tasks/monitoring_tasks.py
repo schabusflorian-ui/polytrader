@@ -97,7 +97,7 @@ class MonitoringTasks:
                     "alert_delivery_completed",
                     delivered=stats["delivered"],
                     failed=stats["failed"],
-                    pending=stats["pending"],
+                    skipped=stats["skipped"],
                 )
         except Exception as e:
             logger.error("alert_delivery_failed", error=str(e), exc_info=True)

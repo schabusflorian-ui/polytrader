@@ -29,16 +29,24 @@ class AccountRepository:
         """
         self.session = session
 
-    def get(self, account_id: str) -> Optional[AccountModel]:
-        """Get account by ID.
+    def get(self, account_id: str, for_update: bool = False) -> Optional[AccountModel]:
+        """Get account by ID with optional row-level locking.
 
         Args:
             account_id: Account identifier.
+            for_update: If True, lock row with SELECT FOR UPDATE to prevent
+                       concurrent modifications. Critical for preventing race
+                       conditions when updating account balance.
 
         Returns:
             Account model or None if not found.
         """
-        return self.session.query(AccountModel).filter(AccountModel.account_id == account_id).first()
+        query = self.session.query(AccountModel).filter(AccountModel.account_id == account_id)
+
+        if for_update:
+            query = query.with_for_update()
+
+        return query.first()
 
     def create(self, account: "Account") -> AccountModel:
         """Create a new account.

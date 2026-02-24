@@ -127,6 +127,9 @@ class TradingOrchestrator:
         self.settings = get_settings()
         self.event_bus = event_bus or EventBus()
         self.lifecycle = lifecycle_manager or LifecycleManager(database=self.database)
+
+        # CRITICAL: Validate idempotency store is database-backed to prevent duplicate orders
+        self._validate_idempotency_persistence()
         self.scheduler = scheduler or TaskScheduler()
         self.account_service = AccountService(database=self.database)
 
@@ -840,6 +843,42 @@ class TradingOrchestrator:
             logger.info("ic_computation_scheduled")
 
         logger.info("scheduled_tasks_setup_completed")
+
+    def _validate_idempotency_persistence(self) -> None:
+        """Validate that idempotency store is database-backed in production.
+
+        CRITICAL: This validation prevents duplicate orders on service restart
+        by ensuring idempotency keys persist across restarts.
+
+        Raises:
+            RuntimeError: If idempotency store is not database-backed in production.
+        """
+        from polytrader.core.idempotency import (
+            get_idempotency_store,
+            DatabaseIdempotencyStore,
+        )
+
+        idempotency_store = get_idempotency_store(database=self.database)
+
+        if not isinstance(idempotency_store, DatabaseIdempotencyStore):
+            error_msg = (
+                "CRITICAL: Idempotency store is not database-backed! "
+                "This will cause duplicate orders on service restart. "
+                "Set ENVIRONMENT=test to use in-memory store (tests only)."
+            )
+            logger.critical(
+                "idempotency_store_validation_failed",
+                store_type=type(idempotency_store).__name__,
+                expected_type="DatabaseIdempotencyStore",
+                environment=os.getenv("ENVIRONMENT", "production"),
+            )
+            raise RuntimeError(error_msg)
+
+        logger.info(
+            "idempotency_store_validated",
+            store_type="DatabaseIdempotencyStore",
+            environment=os.getenv("ENVIRONMENT", "production"),
+        )
 
     def _handle_shutdown_signal(self, sig) -> None:
         """Handle SIGTERM/SIGINT for graceful shutdown."""

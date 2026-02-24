@@ -362,25 +362,56 @@ IdempotencyStoreType = Union[IdempotencyStore, DatabaseIdempotencyStore]
 
 
 def get_idempotency_store(database: Any = None) -> IdempotencyStoreType:
-    """Get idempotency store - uses database if available, else in-memory.
+    """Get idempotency store - ALWAYS database-backed in production.
 
-    CRITICAL: For production, always pass database to ensure persistence.
+    CRITICAL: In production, idempotency MUST be database-backed to prevent
+    duplicate orders on service restart. In-memory store only allowed in test
+    environment.
 
     Args:
-        database: Optional database instance. If None, uses in-memory store.
+        database: Optional database instance. If None, will be auto-created
+                 in production environments.
 
     Returns:
-        IdempotencyStore (in-memory) or DatabaseIdempotencyStore (persistent).
+        Idempotency store instance (database-backed in production).
+
+    Raises:
+        RuntimeError: If database cannot be obtained in production.
     """
-    if database is not None:
-        logger.info("using_database_idempotency_store")
-        return DatabaseIdempotencyStore(database=database)
-    else:
+    import os
+
+    environment = os.getenv("ENVIRONMENT", "production")
+
+    # Allow in-memory store ONLY in test environment and only if explicitly requested
+    if environment == "test" and database is None:
         logger.warning(
             "using_in_memory_idempotency_store",
-            warning="Idempotency will not persist across restarts - potential for duplicate orders!"
+            env="test",
+            warning="Idempotency will not persist across restarts - only safe in tests!",
         )
         return IdempotencyStore()
+
+    # Production: database is REQUIRED
+    if database is None:
+        logger.info("auto_creating_database_for_idempotency_store", environment=environment)
+        try:
+            from polytrader.data.storage import get_database
+
+            database = get_database()
+        except Exception as e:
+            logger.critical(
+                "failed_to_get_database_for_idempotency",
+                environment=environment,
+                error=str(e),
+                exc_info=True,
+            )
+            raise RuntimeError(
+                f"CRITICAL: Cannot create idempotency store without database in {environment} environment. "
+                f"Duplicate orders possible! Error: {e}"
+            ) from e
+
+    logger.info("using_database_idempotency_store", environment=environment)
+    return DatabaseIdempotencyStore(database=database)
 
 
 class IdempotencyManager:

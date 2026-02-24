@@ -198,8 +198,10 @@ class AccountService:
         account_repo = AccountRepository(session)
         transaction_repo = AccountTransactionRepository(session)
 
-        # Get account before update
-        db_account_before = account_repo.get(account_id)
+        # Get account before update with row-level lock to prevent race conditions
+        # CRITICAL: for_update=True acquires SELECT FOR UPDATE lock, preventing
+        # concurrent trades from overwriting each other's balance updates
+        db_account_before = account_repo.get(account_id, for_update=True)
         if not db_account_before:
             raise DataNotFoundError(f"Account not found: {account_id}")
 

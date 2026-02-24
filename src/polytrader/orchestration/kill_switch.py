@@ -341,6 +341,117 @@ def get_kill_switch() -> KillSwitch:
     return _kill_switch
 
 
+def _stop_signal_generation(kill_switch: KillSwitch) -> None:
+    """Stop signal generation by marking flag in database.
+
+    This flag is checked by signal generation pipeline before generating signals.
+
+    Args:
+        kill_switch: KillSwitch instance.
+    """
+    try:
+        with kill_switch.engine.connect() as conn:
+            conn.execute(
+                text("""
+                    UPDATE kill_switch_state
+                    SET signal_generation_stopped = TRUE,
+                        updated_at = NOW()
+                    WHERE id = 1
+                """)
+            )
+            conn.commit()
+
+            logger.info("kill_switch_marked_signal_generation_stopped")
+
+    except Exception as e:
+        logger.error(
+            "kill_switch_stop_signal_generation_failed",
+            error=str(e),
+            exc_info=True,
+        )
+
+
+async def _cancel_all_pending_orders() -> int:
+    """Cancel all pending orders in the system.
+
+    Returns:
+        Number of orders cancelled.
+    """
+    try:
+        from polytrader.data.storage import get_database
+        from polytrader.data.storage.repositories import OrderRepository
+
+        database = get_database()
+        cancelled_count = 0
+
+        # Run database query in thread to avoid blocking event loop
+        def get_pending_orders_sync():
+            with database.session() as session:
+                order_repo = OrderRepository(session)
+                # Get all pending orders (not filled, not cancelled)
+                return order_repo.get_by_status("PENDING")
+
+        pending_orders = await asyncio.to_thread(get_pending_orders_sync)
+
+        logger.info(
+            "kill_switch_found_pending_orders",
+            count=len(pending_orders),
+        )
+
+        # Mark each order as cancelled in database
+        # Note: We don't actually call the exchange to cancel
+        # (that would require the execution service which may not be available)
+        # Instead we mark them as cancelled locally
+        def cancel_orders_sync(order_ids):
+            with database.session() as session:
+                order_repo = OrderRepository(session)
+                for order_id in order_ids:
+                    try:
+                        order = order_repo.get(order_id)
+                        if order and order.status == "PENDING":
+                            order.status = "CANCELLED"
+                            order.cancelled_at = datetime.utcnow()
+                            order.cancellation_reason = "Kill switch activated"
+                            session.commit()
+                            logger.info(
+                                "kill_switch_cancelled_order",
+                                order_id=order_id,
+                            )
+                    except Exception as e:
+                        logger.error(
+                            "kill_switch_cancel_order_failed",
+                            order_id=order_id,
+                            error=str(e),
+                        )
+
+        order_ids = [order.id for order in pending_orders]
+        if order_ids:
+            await asyncio.to_thread(cancel_orders_sync, order_ids)
+            cancelled_count = len(order_ids)
+
+        # Mark action in kill switch state
+        with get_engine().connect() as conn:
+            conn.execute(
+                text("""
+                    UPDATE kill_switch_state
+                    SET pending_orders_cancelled = TRUE,
+                        updated_at = NOW()
+                    WHERE id = 1
+                """)
+            )
+            conn.commit()
+
+        return cancelled_count
+
+    except Exception as e:
+        logger.error(
+            "kill_switch_cancel_pending_orders_failed",
+            error=str(e),
+            exc_info=True,
+        )
+        return 0
+
+
 async def kill_switch_monitor_loop(check_interval: int = 10) -> None:
     """Background task to monitor kill switch and take actions.
 
@@ -364,10 +475,32 @@ async def kill_switch_monitor_loop(check_interval: int = 10) -> None:
                     reason=state.activation_reason,
                 )
 
-                # TODO: Integrate with trading orchestrator to:
-                # 1. Stop signal generation
-                # 2. Cancel pending orders
-                # 3. Optionally close positions
+                # CRITICAL: Take immediate action to stop trading
+                # The kill switch is active - halt all trading operations
+
+                # Action 1: Stop signal generation (mark flag in database)
+                # Signal generation loop checks this flag before generating signals
+                if not state.signal_generation_stopped:
+                    _stop_signal_generation(kill_switch)
+                    logger.critical(
+                        "kill_switch_stopped_signal_generation",
+                        activated_at=state.activated_at,
+                        reason=state.activation_reason,
+                    )
+
+                # Action 2: Cancel all pending orders
+                # This prevents new positions from being opened
+                if not state.pending_orders_cancelled:
+                    cancelled_count = await _cancel_all_pending_orders()
+                    logger.critical(
+                        "kill_switch_cancelled_pending_orders",
+                        orders_cancelled=cancelled_count,
+                        activated_at=state.activated_at,
+                    )
+
+                # Note: Position closing is intentionally NOT implemented
+                # Closing positions is a trading decision that should be made manually
+                # The kill switch prevents NEW trades, but doesn't force-close positions
 
             await asyncio.sleep(check_interval)
 

@@ -75,6 +75,18 @@ class SignalPipeline:
         """
         logger.debug("signal_generation_started")
 
+        # CRITICAL: Check kill switch before generating any signals
+        # If kill switch is active, skip signal generation entirely
+        from polytrader.orchestration.kill_switch import get_kill_switch
+
+        kill_switch = get_kill_switch()
+        if kill_switch.is_active():
+            logger.warning(
+                "signal_generation_skipped_kill_switch_active",
+                message="Kill switch is active - skipping signal generation",
+            )
+            return  # Exit early - no signal generation
+
         try:
             # Get account equity
             account_equity = self._get_account_equity()
