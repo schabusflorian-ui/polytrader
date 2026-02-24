@@ -187,6 +187,12 @@ class BatchMarketDataLoader:
 
         result = {}
 
+        # Circuit breaker: Stop after too many consecutive failures
+        consecutive_failures = 0
+        MAX_CONSECUTIVE_FAILURES = 10
+        failure_count = 0
+        success_count = 0
+
         # Map timeframe string to enum
         timeframe_map = {
             "1m": Timeframe.MINUTE_1,
@@ -198,6 +204,20 @@ class BatchMarketDataLoader:
         timeframe = timeframe_map.get(ohlcv_config.timeframe, Timeframe.MINUTE_1)
 
         for market_id, outcomes in outcomes_by_market.items():
+            # Circuit breaker: Stop if too many consecutive failures
+            if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                logger.error(
+                    "batch_load_ohlcv_circuit_breaker_triggered",
+                    consecutive_failures=consecutive_failures,
+                    remaining_markets=len(outcomes_by_market) - len(result),
+                    failure_count=failure_count,
+                    success_count=success_count,
+                )
+                # Mark remaining markets as None
+                for remaining_id in outcomes_by_market.keys():
+                    if remaining_id not in result:
+                        result[remaining_id] = None
+                break
             if not outcomes:
                 result[market_id] = None
                 continue
@@ -263,15 +283,42 @@ class BatchMarketDataLoader:
                         ohlcv_df = ohlcv_df.sort_values("timestamp")
                         ohlcv_df = ohlcv_df.set_index("timestamp")
                         result[market_id] = ohlcv_df
+                        success_count += 1
+                        consecutive_failures = 0  # Reset on success
                     else:
                         result[market_id] = None
+                        success_count += 1  # No data is not a failure
+                        consecutive_failures = 0
             except Exception as e:
+                # CRITICAL: Rollback to prevent "transaction is aborted" cascade
+                try:
+                    session.rollback()
+                except Exception:
+                    pass  # Session may already be closed
+
+                failure_count += 1
+                consecutive_failures += 1
+
                 logger.warning(
                     "batch_load_ohlcv_market_failed",
                     market_id=market_id,
                     error=str(e),
+                    consecutive_failures=consecutive_failures,
+                    failure_count=failure_count,
+                    success_count=success_count,
                 )
                 result[market_id] = None
+
+        # Observability: Log batch load metrics
+        total_markets = len(outcomes_by_market)
+        logger.info(
+            "batch_load_ohlcv_complete",
+            total_markets=total_markets,
+            success_count=success_count,
+            failure_count=failure_count,
+            success_rate=round(success_count / total_markets * 100, 1) if total_markets > 0 else 0,
+            circuit_breaker_triggered=consecutive_failures >= MAX_CONSECUTIVE_FAILURES,
+        )
 
         return result
     
