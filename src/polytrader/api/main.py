@@ -141,6 +141,7 @@ async def lifespan(app: FastAPI):
     correlation_task = None
     alert_delivery_task = None
     reconciliation_task = None
+    latency_monitor_task = None
 
     async def start_background_services_delayed():
         """Start background services after a delay.
@@ -149,7 +150,7 @@ async def lifespan(app: FastAPI):
         from marking the deployment as failed while waiting for database
         connections during startup.
         """
-        nonlocal correlation_task, alert_delivery_task, reconciliation_task
+        nonlocal correlation_task, alert_delivery_task, reconciliation_task, latency_monitor_task
 
         try:
             # Wait for healthcheck to pass (Railway healthcheck timeout is 120s)
@@ -205,6 +206,17 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.error("reconciliation_startup_failed", error=str(e), exc_info=True)
 
+        # Start latency budget monitor
+        try:
+            logger.warning("starting_latency_budget_monitor")
+            from polytrader.monitoring.latency_budget_monitor import LatencyBudgetMonitor
+
+            monitor = LatencyBudgetMonitor(check_interval_seconds=60.0)
+            latency_monitor_task = asyncio.create_task(monitor.start())
+            logger.warning("latency_budget_monitor_started", check_interval_seconds=60.0)
+        except Exception as e:
+            logger.error("latency_budget_monitor_startup_failed", error=str(e), exc_info=True)
+
         logger.warning("background_services_startup_complete")
 
     # Start background services in a separate task (non-blocking)
@@ -234,6 +246,7 @@ async def lifespan(app: FastAPI):
         ("correlation_monitor", correlation_task),
         ("alert_delivery", alert_delivery_task),
         ("reconciliation", reconciliation_task),
+        ("latency_budget_monitor", latency_monitor_task),
     ]:
         if task is not None and not task.done():
             logger.info("cancelling_background_task", task=task_name)
