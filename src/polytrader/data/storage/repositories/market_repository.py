@@ -554,6 +554,253 @@ class MarketRepository:
         result = self.get(new_id)
         return result if result is not None else db_market
 
+    def _canonicalize_market_id_batch(
+        self,
+        markets_to_canonicalize: list[tuple[MarketModel, Market]]  # (hex_db_market, numeric_market_obj)
+    ) -> int:
+        """Batch-canonicalize multiple markets in a single transaction.
+
+        Reduces 28 * N separate transactions to 1 transaction with 28 batch UPDATEs.
+        Uses CASE statements for efficient bulk updates.
+
+        NOTE: This assumes numeric market rows already exist (created by caller).
+        Only updates FKs, deletes old hex rows, and restores slugs.
+
+        Args:
+            markets_to_canonicalize: List of (hex_db_market_model, numeric_market_domain) tuples
+
+        Returns:
+            Number of markets successfully canonicalized
+        """
+        if not markets_to_canonicalize:
+            return 0
+
+        n = len(markets_to_canonicalize)
+        old_ids = [db_market.id for db_market, _ in markets_to_canonicalize]
+        new_ids = [market.id for _, market in markets_to_canonicalize]
+
+        logger.info(
+            "canonicalize_batch_start",
+            batch_size=n,
+            markets=[
+                {"old": old_ids[i], "new": new_ids[i], "slug": markets_to_canonicalize[i][1].slug}
+                for i in range(min(n, 5))  # Log first 5
+            ]
+        )
+
+        canonicalized_count = 0
+
+        try:
+            # Update all FK tables with batch CASE statements
+            for table_name, column_name in self._TABLES_WITH_MARKET_ID_FK:
+                try:
+                    with self.session.begin_nested():
+                        # Build CASE clauses
+                        case_clauses = []
+                        params = {"old_ids": old_ids}
+
+                        for i, (db_market, market) in enumerate(markets_to_canonicalize):
+                            case_clauses.append(f"WHEN {column_name} = :old_{i} THEN :new_{i}")
+                            params[f"old_{i}"] = db_market.id
+                            params[f"new_{i}"] = market.id
+
+                        case_sql = " ".join(case_clauses)
+
+                        # Execute batch update
+                        self.session.execute(
+                            text(
+                                f"UPDATE {table_name} "
+                                f"SET {column_name} = CASE {case_sql} END "
+                                f"WHERE {column_name} = ANY(:old_ids)"
+                            ),
+                            params
+                        )
+                except (ProgrammingError, StatementError) as e:
+                    err = str(e).lower()
+                    if "does not exist" in err or "undefinedtable" in err or "relation" in err or "column" in err:
+                        logger.debug(
+                            "canonicalize_batch_skip_table_missing",
+                            table=table_name,
+                            batch_size=n,
+                            error=err[:200],
+                        )
+                    else:
+                        logger.error(
+                            "canonicalize_batch_table_error",
+                            table=table_name,
+                            batch_size=n,
+                            error=str(e)[:500],
+                        )
+                        raise
+
+            # Delete old hex-based market rows
+            self.session.execute(
+                text("DELETE FROM markets WHERE id = ANY(:old_ids)"),
+                {"old_ids": old_ids}
+            )
+
+            # Update slugs and add aliases
+            for db_market, market in markets_to_canonicalize:
+                if market.slug:
+                    self.session.execute(
+                        text("UPDATE markets SET slug = :slug WHERE id = :id"),
+                        {"slug": market.slug, "id": market.id}
+                    )
+                # Add alias for old hex ID -> new numeric ID
+                self._add_alias(market.id, db_market.id, "condition_id")
+
+            self.session.flush()
+            canonicalized_count = n
+
+            logger.info(
+                "canonicalize_batch_complete",
+                batch_size=n,
+                canonicalized_count=canonicalized_count,
+            )
+
+        except Exception as e:
+            logger.error(
+                "canonicalize_batch_failed",
+                batch_size=n,
+                error=str(e)[:500],
+                exc_info=True,
+            )
+            raise
+
+        return canonicalized_count
+
+    def upsert_batch(self, markets: list[Market], batch_canonicalize: bool = True) -> list[MarketModel]:
+        """Batch upsert multiple markets with optional batch canonicalization.
+
+        This is a performance optimization over calling upsert() in a loop.
+        When batch_canonicalize=True, markets needing canonicalization are grouped
+        and processed together, reducing transaction overhead.
+
+        Args:
+            markets: List of Market domain objects to upsert
+            batch_canonicalize: If True, batch-canonicalize hex->numeric markets (default: True)
+
+        Returns:
+            List of upserted MarketModel objects (in same order as input)
+        """
+        if not markets:
+            return []
+
+        results: list[MarketModel] = []
+        markets_to_canonicalize: list[tuple[MarketModel, Market]] = []
+
+        for market in markets:
+            # Validate ID format
+            self._validate_market_id(market.id)
+
+            # Check by ID first
+            db_market = self.get(market.id)
+            if db_market:
+                # Update existing market
+                results.append(self._update_market_fields(db_market, market))
+                continue
+
+            # Check by slug (handles relisted markets / hex-to-numeric conversion)
+            if market.slug:
+                db_market = self.get_by_slug(market.slug)
+                if db_market:
+                    # Hex market found with same slug, numeric ID available
+                    if self._is_hex_market_id(db_market.id) and not self._is_hex_market_id(market.id):
+                        # Create numeric market row first (will have _canon_ slug temporarily)
+                        now = datetime.utcnow()
+                        start_date = market.start_date
+                        end_date = market.end_date
+                        if start_date is not None and end_date is not None and start_date > end_date:
+                            start_date, end_date = end_date, start_date
+                        resolution_date = market.resolution_date
+                        if end_date is not None and resolution_date is not None and resolution_date < end_date:
+                            resolution_date = end_date
+
+                        insert_slug = (market.slug or "") + "_canon_" + uuid.uuid4().hex if market.slug else ""
+                        created_at = getattr(db_market, "created_at", None) or now
+
+                        self.session.execute(
+                            text(
+                                "INSERT INTO markets (id, slug, question, description, category, status, market_type, "
+                                "start_date, end_date, resolution_date, resolved_outcome_id, volume_total, volume_24h, "
+                                "liquidity, condition_id, created_at, updated_at) "
+                                "VALUES (:id, :slug, :question, :description, :category, :status, :market_type, "
+                                ":start_date, :end_date, :resolution_date, :resolved_outcome_id, :volume_total, :volume_24h, "
+                                ":liquidity, :condition_id, :created_at, :updated_at)"
+                            ),
+                            {
+                                "id": market.id,
+                                "slug": insert_slug,
+                                "question": market.question,
+                                "description": market.description or "",
+                                "category": market.category or "",
+                                "status": market.status.value,
+                                "market_type": market.market_type.value if market.market_type else None,
+                                "start_date": start_date,
+                                "end_date": end_date,
+                                "resolution_date": resolution_date,
+                                "resolved_outcome_id": market.resolved_outcome_id,
+                                "volume_total": market.volume_total,
+                                "volume_24h": market.volume_24h,
+                                "liquidity": market.liquidity,
+                                "condition_id": db_market.id,  # Store old hex ID in condition_id
+                                "created_at": created_at,
+                                "updated_at": now,
+                            },
+                        )
+
+                        # Accumulate for batch canonicalization
+                        if batch_canonicalize:
+                            markets_to_canonicalize.append((db_market, market))
+                            # Add alias immediately so queries work before batch completes
+                            self._add_alias(market.id, db_market.id, "gamma_id")
+                            if market.condition_id and market.condition_id != market.id:
+                                self._add_alias(market.id, market.condition_id, "condition_id")
+                            # Return the numeric market (caller can continue working)
+                            numeric_market = self.get(market.id)
+                            results.append(numeric_market if numeric_market else db_market)
+                        else:
+                            # Fall back to synchronous canonicalization
+                            results.append(self._canonicalize_market_id_to_numeric(db_market, market))
+                        continue
+
+                    # Different scenario: same slug, different ID (not hex conversion)
+                    logger.warning(
+                        "market_slug_exists_different_id",
+                        existing_id=db_market.id,
+                        new_id=market.id,
+                        slug=market.slug,
+                    )
+                    self._add_alias(db_market.id, market.id, "gamma_id")
+                    if market.condition_id and market.condition_id != db_market.id:
+                        self._add_alias(db_market.id, market.condition_id, "condition_id")
+                    results.append(self._update_market_fields(db_market, market))
+                    continue
+
+            # Market doesn't exist - create it
+            try:
+                results.append(self.create(market))
+            except IntegrityError:
+                self.session.rollback()
+                # Race condition - another process created it
+                db_market = self.get(market.id)
+                if db_market:
+                    results.append(db_market)
+                else:
+                    logger.error("market_upsert_batch_integrity_error_unknown", market_id=market.id)
+                    raise
+
+        # Batch-canonicalize all accumulated markets
+        if markets_to_canonicalize:
+            self._canonicalize_market_id_batch(markets_to_canonicalize)
+            logger.info(
+                "upsert_batch_canonicalized",
+                total_markets=len(markets),
+                canonicalized=len(markets_to_canonicalize),
+            )
+
+        return results
+
 
     def list_open(self, category: Optional[str] = None, limit: int = 100) -> list[MarketModel]:
         """List open markets that haven't passed their end date.
