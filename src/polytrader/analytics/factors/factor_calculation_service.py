@@ -886,11 +886,13 @@ class FactorCalculationService:
                             component="factor_calculation_service",
                             alert_rule=alert_rule,
                         )
-                        for alert in active_alerts:
-                            alert_manager.resolve_alert(alert.id)
+                        # Extract IDs immediately to avoid DetachedInstanceError when session closes
+                        alert_ids = [alert.id for alert in active_alerts]
+                        for alert_id in alert_ids:
+                            alert_manager.resolve_alert(alert_id)
                             logger.info(
                                 "factor_staleness_alert_auto_resolved",
-                                alert_id=alert.id,
+                                alert_id=alert_id,
                                 alert_rule=alert_rule,
                                 fresh_pct=round(fresh_pct, 3),
                             )
