@@ -27,6 +27,8 @@ from typing import Any, Optional
 import httpx
 from pydantic import BaseModel, Field
 
+from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerConfig
+from polytrader.core.exceptions import DataError
 from polytrader.core.logging import get_logger
 from polytrader.core.retry import retry_api_call
 
@@ -205,7 +207,7 @@ class PolymarketSubgraphClient:
         max_retries: int = 3,
     ) -> None:
         """Initialize Subgraph client.
-        
+
         Args:
             api_key: The Graph API key (required for TheGraph provider).
             provider: Which subgraph provider to use.
@@ -216,17 +218,36 @@ class PolymarketSubgraphClient:
         self.provider = provider
         self.timeout = timeout
         self.max_retries = max_retries
-        self.client = httpx.AsyncClient(timeout=timeout)
-        
+
+        # Configure connection pooling for better performance
+        # Reuse connections to reduce TLS handshake overhead
+        limits = httpx.Limits(
+            max_connections=50,
+            max_keepalive_connections=10,
+            keepalive_expiry=60.0,
+        )
+        self.client = httpx.AsyncClient(timeout=timeout, limits=limits)
+
         # Query cache (simple in-memory)
         self._cache: dict[str, tuple[datetime, Any]] = {}
         self._cache_ttl = timedelta(seconds=60)
-        
+
+        # Initialize circuit breaker for subgraph API
+        # More retries before opening (10 vs gamma's 10) to maximize data freshness
+        self.circuit_breaker = get_circuit_breaker(
+            "subgraph_api",
+            config=CircuitBreakerConfig(
+                failure_threshold=10,
+                timeout_seconds=120,
+                expected_exception=(httpx.HTTPError, DataError),
+            ),
+        )
+
         # If API key provided, use The Graph
         if api_key and provider == SubgraphProvider.GOLDSKY:
             self.provider = SubgraphProvider.THE_GRAPH
             logger.info("subgraph_provider_upgraded", reason="API key provided")
-        
+
         logger.info(
             "subgraph_client_initialized",
             provider=self.provider.value,
@@ -307,39 +328,112 @@ class PolymarketSubgraphClient:
         variables: Optional[dict[str, Any]] = None,
         use_cache: bool = True,
     ) -> dict[str, Any]:
-        """Execute GraphQL query."""
+        """Execute GraphQL query with circuit breaker protection."""
         endpoint = self._get_endpoint(subgraph_type)
-        
+
         if use_cache:
             cache_key = self._get_cache_key(query + str(variables), endpoint)
             cached = self._get_from_cache(cache_key)
             if cached is not None:
                 logger.debug("subgraph_cache_hit", subgraph=subgraph_type)
                 return cached
-        
+
         payload = {"query": query}
         if variables:
             payload["variables"] = variables
-        
+
+        async def _execute_query():
+            """Inner async function to execute query with circuit breaker."""
+            try:
+                response = await self.client.post(endpoint, json=payload)
+                response.raise_for_status()
+
+                data = response.json()
+
+                if "errors" in data:
+                    logger.error("subgraph_query_error", errors=data["errors"], subgraph=subgraph_type)
+                    raise DataError(f"GraphQL errors: {data['errors']}")
+
+                return data.get("data", {})
+
+            except httpx.HTTPStatusError as e:
+                # Check for 502/503/504 errors - these are retryable server errors
+                if e.response.status_code in (502, 503, 504):
+                    logger.error(
+                        "subgraph_server_error",
+                        status_code=e.response.status_code,
+                        url=endpoint,
+                        subgraph=subgraph_type,
+                        error=str(e)[:200],  # Truncate to avoid log bloat
+                    )
+                    # Wrap in DataError to make it retryable
+                    raise DataError(f"Subgraph server error {e.response.status_code}: {str(e)[:100]}") from e
+                else:
+                    logger.error("subgraph_http_error", error=str(e), url=endpoint, subgraph=subgraph_type)
+                    raise
+
+            except httpx.HTTPError as e:
+                logger.error("subgraph_http_error", error=str(e), url=endpoint, subgraph=subgraph_type)
+                # Wrap in DataError to make connection/timeout errors retryable
+                raise DataError(f"Subgraph HTTP error: {str(e)[:100]}") from e
+
         try:
-            response = await self.client.post(endpoint, json=payload)
-            response.raise_for_status()
-            
-            data = response.json()
-            
-            if "errors" in data:
-                logger.error("subgraph_query_error", errors=data["errors"], subgraph=subgraph_type)
-                raise Exception(f"GraphQL errors: {data[chr(39)+'errors'+chr(39)]}")
-            
-            result = data.get("data", {})
-            
+            # Execute query with circuit breaker protection
+            result = await self.circuit_breaker.call_async(_execute_query)
+
             if use_cache:
                 self._set_cache(cache_key, result)
-            
+
             return result
-            
-        except httpx.HTTPError as e:
-            logger.error("subgraph_http_error", error=str(e), url=endpoint, subgraph=subgraph_type)
+
+        except Exception as e:
+            # If circuit is open and we have The Graph API key, try fallback
+            if self.provider == SubgraphProvider.GOLDSKY and self.api_key:
+                logger.warning(
+                    "attempting_thegraph_fallback",
+                    subgraph=subgraph_type,
+                    reason=str(e)[:100],
+                )
+                # Temporarily switch to The Graph
+                original_provider = self.provider
+                try:
+                    self.provider = SubgraphProvider.THE_GRAPH
+                    endpoint = self._get_endpoint(subgraph_type)
+                    payload = {"query": query}
+                    if variables:
+                        payload["variables"] = variables
+
+                    response = await self.client.post(endpoint, json=payload)
+                    response.raise_for_status()
+                    data = response.json()
+
+                    if "errors" in data:
+                        raise DataError(f"GraphQL errors: {data['errors']}")
+
+                    result = data.get("data", {})
+                    logger.info(
+                        "thegraph_fallback_success",
+                        subgraph=subgraph_type,
+                    )
+
+                    if use_cache:
+                        self._set_cache(cache_key, result)
+
+                    return result
+                except Exception as fallback_error:
+                    logger.error(
+                        "thegraph_fallback_failed",
+                        subgraph=subgraph_type,
+                        error=str(fallback_error)[:100],
+                    )
+                    # Restore original provider and re-raise original error
+                    self.provider = original_provider
+                    raise e from fallback_error
+                finally:
+                    # Always restore original provider
+                    self.provider = original_provider
+
+            # No fallback available or fallback failed, re-raise
             raise
 
     
@@ -347,7 +441,7 @@ class PolymarketSubgraphClient:
     # Trade Queries
     # ========================================================================
     
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     async def query_trades_by_address(
         self,
         address: str,
@@ -433,7 +527,7 @@ class PolymarketSubgraphClient:
         logger.info("trades_fetched", address=address[:10] + "...", count=len(trades))
         return trades
     
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     async def query_order_filled_events(
         self,
         token_id: Optional[str] = None,
@@ -518,7 +612,7 @@ class PolymarketSubgraphClient:
     # Position & P&L Queries
     # ========================================================================
     
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     async def query_whale_positions(
         self,
         min_size_usd: Decimal = Decimal("10000"),
@@ -582,7 +676,7 @@ class PolymarketSubgraphClient:
         logger.info("whale_positions_fetched", count=len(positions))
         return positions
     
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     async def query_user_positions(
         self,
         address: str,
@@ -635,7 +729,7 @@ class PolymarketSubgraphClient:
         logger.info("user_positions_fetched", address=address[:10] + "...", count=len(positions))
         return positions
     
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     async def query_user_stats(self, address: str) -> Optional[SubgraphUser]:
         """Get aggregated statistics for a user."""
         logger.info("querying_user_stats", address=address[:10] + "...")
@@ -692,7 +786,7 @@ class PolymarketSubgraphClient:
     # Open Interest Queries
     # ========================================================================
     
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     async def query_market_open_interest(
         self,
         condition_id: Optional[str] = None,
@@ -745,7 +839,7 @@ class PolymarketSubgraphClient:
         logger.info("market_oi_fetched", count=len(results))
         return results
     
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     async def query_global_open_interest(self) -> Optional[GlobalOpenInterest]:
         """Get platform-wide open interest."""
         logger.info("querying_global_open_interest")
@@ -782,7 +876,7 @@ class PolymarketSubgraphClient:
     # Discovery Queries
     # ========================================================================
     
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     async def discover_top_traders(
         self,
         min_trades: int = 50,
@@ -854,7 +948,7 @@ class PolymarketSubgraphClient:
         
         return addresses
     
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     async def query_market_resolution_history(
         self,
         since: datetime,
