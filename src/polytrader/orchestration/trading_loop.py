@@ -660,11 +660,13 @@ class TradingOrchestrator:
         )
 
         # === SIGNAL GENERATION (Hot Path - SignalPipeline) ===
+        # Increased timeout from 45s to configurable (default 120s) to prevent
+        # "unexpected EOF on client connection" errors from mid-transaction kills
         self.scheduler.add_periodic_task(
             task_id="signal_generation",
             func=self._generate_signals_task,
             interval_seconds=self.settings.signal_generation_interval_minutes * 60,
-            timeout_seconds=45,
+            timeout_seconds=self.settings.signal_generation_timeout_seconds,
         )
 
         # === RECONCILIATION TASKS ===

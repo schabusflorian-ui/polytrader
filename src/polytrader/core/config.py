@@ -386,8 +386,12 @@ class Settings(BaseSettings):
         description="Market discovery task interval in minutes",
     )
     market_discovery_timeout_seconds: int = Field(
-        default=600,
+        default=1200,  # Increased from 600s to 1200s (20 min) to prevent task kills
         description="Timeout in seconds for market discovery task (increase on Railway if scheduled_task_timeout for market_discovery)",
+    )
+    signal_generation_timeout_seconds: int = Field(
+        default=120,  # 2 minutes (was hard-coded to 45s)
+        description="Timeout in seconds for signal generation task",
     )
     market_discovery_max_markets_per_run: int = Field(
         default=400,
