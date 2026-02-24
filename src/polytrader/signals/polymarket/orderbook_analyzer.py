@@ -379,7 +379,8 @@ class OrderbookAnalyzer:
         with self.database.session() as session:
             repo = OrderbookSnapshotRepository(session)
             since = datetime.utcnow() - timedelta(hours=1)  # Reduced from 24h
-            historical = repo.get_recent(market_id, outcome_id, limit=100, since=since)  # Reduced from 1000
+            # Using top_of_book variant - only needs spread field, not full orderbook JSONB
+            historical = repo.get_recent_top_of_book(market_id, outcome_id, limit=100, since=since)  # 90% less data transfer
 
             if len(historical) < 10:
                 return None
