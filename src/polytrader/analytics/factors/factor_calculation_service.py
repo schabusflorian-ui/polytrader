@@ -51,15 +51,19 @@ class FactorCalculationService:
         tier2_interval_minutes: int = 60,
         aggregate_interval_minutes: int = 60,
         tier1_market_count: int = 100,
+        tier1_max_concurrent: int = 10,
+        tier2_max_concurrent: int = 20,
     ):
         """Initialize factor calculation service.
-        
+
         Args:
             database: Database instance (uses global if None)
             tier1_interval_minutes: Interval for top markets (default: 15 min)
             tier2_interval_minutes: Interval for all markets (default: 60 min)
             aggregate_interval_minutes: Interval for category aggregates (default: 60 min)
             tier1_market_count: Number of markets in tier 1 (default: 100)
+            tier1_max_concurrent: Max concurrent Tier 1 calculations (default: 10)
+            tier2_max_concurrent: Max concurrent Tier 2 calculations (default: 20, can increase to 25-30)
         """
         self.database = database or get_database()
         # Configure scheduler with reasonable defaults for factor calculations
@@ -77,6 +81,8 @@ class FactorCalculationService:
         self.tier2_interval = tier2_interval_minutes
         self.aggregate_interval = aggregate_interval_minutes
         self.tier1_count = tier1_market_count
+        self.tier1_max_concurrent = tier1_max_concurrent
+        self.tier2_max_concurrent = tier2_max_concurrent
         self.is_running = False
 
         # Tier 2 completion tracking for tier-aware health checks
@@ -92,6 +98,8 @@ class FactorCalculationService:
             tier1_interval=tier1_interval_minutes,
             tier2_interval=tier2_interval_minutes,
             tier1_count=tier1_market_count,
+            tier1_max_concurrent=tier1_max_concurrent,
+            tier2_max_concurrent=tier2_max_concurrent,
             incremental_updates=self._enable_incremental_updates,
         )
     
@@ -318,7 +326,7 @@ class FactorCalculationService:
         """Calculate factors for top 100 markets (Tier 1) - PARALLELIZED."""
         logger.info("tier1_job_entered")  # Debug: confirm function is called
         start_time = datetime.utcnow()
-        max_concurrent = 10  # Limit concurrent DB sessions
+        max_concurrent = self.tier1_max_concurrent  # Configurable concurrency
 
         try:
             # First, get the list of markets using one session
@@ -472,14 +480,19 @@ class FactorCalculationService:
         """Calculate factors for all active markets (Tier 2) - PARALLELIZED.
 
         Performance tuning:
-        - max_concurrent=20 tasks running in parallel
-        - Requires DB_ASYNC_POOL_SIZE=10, DB_ASYNC_MAX_OVERFLOW=5 (15 connections)
+        - max_concurrent configurable (default 20, can increase to 25-30)
+        - Requires DB_ASYNC_POOL_SIZE=15, DB_ASYNC_MAX_OVERFLOW=10 (25 connections)
         - Without increased pool, tasks will wait for connections (connection starvation)
         - Set these env vars in Railway for the factor-calculation service
+
+        Phase 4 optimizations:
+        - Query merging (4 queries → 2-3 queries)
+        - Incremental updates (skip if no new data)
+        - Gradual concurrency increase (20 → 25 → 30)
         """
         logger.info("tier2_job_entered")  # Debug: confirm function is called
         start_time = datetime.utcnow()
-        max_concurrent = 20  # Increased from 15; requires DB pool increase to match
+        max_concurrent = self.tier2_max_concurrent  # Configurable: 20 → 25 → 30 gradual rollout
 
         try:
             # First, get the list of markets using one session

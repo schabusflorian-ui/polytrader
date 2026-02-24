@@ -1,0 +1,23 @@
+# Coverage configuration for polytrader.
+# See: https://coverage.readthedocs.io/en/stable/config.html
+
+[run]
+source = src/polytrader
+omit =
+    # Agents and backtest are run in separate jobs or locally; exclude from main denominator
+    src/polytrader/agents/*
+    src/polytrader/backtest/*
+    # Test and migration code
+    */tests/*
+    */migrations/*
+    */__pycache__/*
+
+[report]
+# Low threshold so CI does not fail at current ~10% overall; raise as coverage improves
+fail_under = 5
+exclude_lines =
+    pragma: no cover
+    def __repr__
+    raise NotImplementedError
+    if TYPE_CHECKING:
+    if __name__ == .__main__.:

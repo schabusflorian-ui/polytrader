@@ -11,7 +11,17 @@ Configuration (via environment variables):
     FACTOR_TIER1_INTERVAL: Minutes between tier 1 calculations (default: 15)
     FACTOR_TIER2_INTERVAL: Minutes between tier 2 calculations (default: 60)
     FACTOR_TIER1_COUNT: Number of markets in tier 1 (default: 100)
+    FACTOR_TIER1_MAX_CONCURRENT: Max concurrent Tier 1 calculations (default: 10)
+    FACTOR_TIER2_MAX_CONCURRENT: Max concurrent Tier 2 calculations (default: 20, can increase to 25-30)
     FACTOR_MIN_LIQUIDITY: Minimum liquidity for tier 2 (default: 100.0)
+
+Phase 4 Performance Tuning:
+    To gradually increase Tier 2 concurrency:
+    1. Start with FACTOR_TIER2_MAX_CONCURRENT=20 (default)
+    2. Monitor DB pool, API rate limits, and P95 latency
+    3. If stable, increase to 25, monitor for 24 hours
+    4. If still stable, increase to 30
+    Note: Requires DB_ASYNC_POOL_SIZE=15, DB_ASYNC_MAX_OVERFLOW=10
 
 Railway: On Railway, INFO logs are dropped by default (WARNING only). You will still
     see factor_tier1_run / factor_tier2_run (WARNING) and low_factor_coverage (ERROR).
@@ -46,19 +56,25 @@ async def main():
     tier1_interval = int(os.getenv("FACTOR_TIER1_INTERVAL", "15"))
     tier2_interval = int(os.getenv("FACTOR_TIER2_INTERVAL", "60"))
     tier1_count = int(os.getenv("FACTOR_TIER1_COUNT", "100"))
-    
+    tier1_max_concurrent = int(os.getenv("FACTOR_TIER1_MAX_CONCURRENT", "10"))
+    tier2_max_concurrent = int(os.getenv("FACTOR_TIER2_MAX_CONCURRENT", "20"))
+
     logger.info(
         "starting_factor_calculation_service",
         tier1_interval=tier1_interval,
         tier2_interval=tier2_interval,
-        tier1_count=tier1_count
+        tier1_count=tier1_count,
+        tier1_max_concurrent=tier1_max_concurrent,
+        tier2_max_concurrent=tier2_max_concurrent,
     )
-    
+
     # Create and start service
     service = FactorCalculationService(
         tier1_interval_minutes=tier1_interval,
         tier2_interval_minutes=tier2_interval,
-        tier1_market_count=tier1_count
+        tier1_market_count=tier1_count,
+        tier1_max_concurrent=tier1_max_concurrent,
+        tier2_max_concurrent=tier2_max_concurrent,
     )
     
     try:
@@ -68,9 +84,10 @@ async def main():
         print("=" * 80)
         print("  Factor Calculation Service Running")
         print("=" * 80)
-        print(f"  Tier 1: Top {tier1_count} markets every {tier1_interval} minutes")
-        print(f"  Tier 2: All active markets every {tier2_interval} minutes")
+        print(f"  Tier 1: Top {tier1_count} markets every {tier1_interval} minutes (concurrency: {tier1_max_concurrent})")
+        print(f"  Tier 2: All active markets every {tier2_interval} minutes (concurrency: {tier2_max_concurrent})")
         print(f"  Tier 3: Category aggregates every hour")
+        print(f"  Phase 4: Incremental updates enabled, query merging active")
         print("=" * 80)
         print("\nPress Ctrl+C to stop\n")
         
