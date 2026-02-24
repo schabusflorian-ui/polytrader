@@ -314,9 +314,8 @@ class RiskEnforcer:
             Order exposure change (positive for BUY, negative for SELL).
         """
         # For prediction markets, exposure = order quantity * price
-        price = order.price if order.price else (
-            market.current_price if market.current_price else Decimal("0.5")
-        )
+        # Use order price if available, otherwise default to 0.5 (50% probability)
+        price = order.price if order.price else Decimal("0.5")
         exposure = order.quantity * price
         
         # SELL orders reduce exposure (negative delta)
