@@ -115,24 +115,31 @@ class InsiderDetectionPipeline:
         print("=" * 60 + "\n")
         
         tasks = []
-        
+
         # 1. Start trader detector
+        print("[PIPELINE] Starting trader detector...", flush=True)
         detector_task = asyncio.create_task(
             self._run_detector(),
             name="trader_detector"
         )
         tasks.append(detector_task)
-        
+
+        # Stagger startup to avoid database connection pool exhaustion
+        await asyncio.sleep(2)
+
         # 2. Start signal converter
         if self.enable_signal_conversion:
+            print("[PIPELINE] Starting signal converter...", flush=True)
             converter_task = asyncio.create_task(
                 self._run_signal_converter(),
                 name="signal_converter"
             )
             tasks.append(converter_task)
-        
+            await asyncio.sleep(2)
+
         # 3. Start cache refresher
         if self.enable_cache_refresh:
+            print("[PIPELINE] Starting cache refresher...", flush=True)
             cache_task = asyncio.create_task(
                 self._run_cache_refresher(),
                 name="cache_refresher"
@@ -185,9 +192,12 @@ class InsiderDetectionPipeline:
         If WebSocket mode fails, automatically falls back to polling mode
         and periodically retries WebSocket.
         """
+        print("[DETECTOR] Starting detector initialization...", flush=True)
         from polytrader.analytics.new_trader_detector import NewTraderDetector
 
+        print("[DETECTOR] Acquiring database session...", flush=True)
         async with self.database.async_session() as session:
+            print("[DETECTOR] Database session acquired", flush=True)
             # Pass database for session-per-operation writes (prevents concurrency issues)
             detector = NewTraderDetector(session, database=self.database)
 
@@ -303,20 +313,26 @@ class InsiderDetectionPipeline:
     
     async def _run_signal_converter(self):
         """Run the FreshWalletSignalConverter."""
+        print("[CONVERTER] Starting signal converter...", flush=True)
         from polytrader.analytics.fresh_wallet_signal_converter import FreshWalletSignalConverter
-        
+
+        print("[CONVERTER] Acquiring database session...", flush=True)
         async with self.database.async_session() as session:
+            print("[CONVERTER] Database session acquired", flush=True)
             converter = FreshWalletSignalConverter(session)
             logger.info("starting_signal_converter")
             await converter.run()
     
     async def _run_cache_refresher(self):
         """Periodically refresh InsiderSignalStrategy cache."""
+        print("[CACHE] Starting cache refresher...", flush=True)
         from polytrader.signals.polymarket.strategies.insider_signal_strategy import InsiderSignalStrategy
 
         refresh_interval = 30  # seconds - match cache TTL for minimal signal latency
-        
+
+        print("[CACHE] Acquiring database session...", flush=True)
         async with self.database.async_session() as session:
+            print("[CACHE] Database session acquired", flush=True)
             strategy = InsiderSignalStrategy(session=session)
             logger.info("starting_cache_refresher", interval=refresh_interval)
             
