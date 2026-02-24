@@ -190,8 +190,8 @@ class FactorCalculator:
         """
         Batch-load all data needed for factor calculations in optimized queries.
 
-        This replaces 17+ sequential queries with 3-4 optimized queries:
-        1. Market metrics + price history (2 queries, could be 1 with join)
+        PHASE 4 OPTIMIZATION: Reduced from 4 queries to 3 queries:
+        1. Market metrics + price history (MERGED - was 2 separate queries)
         2. Trader data (profiles + activity + whale accuracy in 1 query)
         3. Market-level data (success metrics + correlations + category momentum)
 
@@ -206,42 +206,63 @@ class FactorCalculator:
         """
         data = MarketFactorData()
 
-        # Query 1: Market metrics (single row lookup)
-        try:
-            metrics_query = (
-                select(MarketMetricsModel)
-                .where(
-                    MarketMetricsModel.market_id == market_id,
-                    MarketMetricsModel.outcome_id == outcome_id
-                )
-                .order_by(MarketMetricsModel.timestamp.desc())
-                .limit(1)
-            )
-            result = await self.session.execute(metrics_query)
-            data.market_metrics = result.scalar_one_or_none()
-        except Exception as e:
-            await self.session.rollback()
-            self.logger.debug("batch_load_metrics_failed", market_id=market_id, error=str(e))
-
-        # Query 2: Price history (OHLCV bars for momentum/volatility)
+        # Query 1 (MERGED): Market metrics + price history
+        # Phase 4 optimization: Combine 2 queries into 1 to reduce network round-trips
         try:
             cutoff_date = reference_date - timedelta(days=30)
-            price_query = select(
-                OHLCVBarModel.timestamp,
-                OHLCVBarModel.close,
-            ).where(
-                OHLCVBarModel.market_id == market_id,
-                OHLCVBarModel.outcome_id == outcome_id,
-                OHLCVBarModel.timestamp <= reference_date,
-                OHLCVBarModel.timestamp >= cutoff_date,
-            ).order_by(OHLCVBarModel.timestamp.desc())
 
-            result = await self.session.execute(price_query)
-            rows = result.all()
-            data.price_history = [(row[0], row[1]) for row in rows]
+            # Use CTE to get both metrics and price history in single query
+            merged_query = text("""
+                WITH latest_metrics AS (
+                    SELECT *
+                    FROM market_metrics
+                    WHERE market_id = :market_id
+                      AND outcome_id = :outcome_id
+                    ORDER BY timestamp DESC
+                    LIMIT 1
+                ),
+                price_data AS (
+                    SELECT timestamp, close
+                    FROM ohlcv_bars
+                    WHERE market_id = :market_id
+                      AND outcome_id = :outcome_id
+                      AND timestamp <= :reference_date
+                      AND timestamp >= :cutoff_date
+                    ORDER BY timestamp DESC
+                )
+                SELECT
+                    (SELECT row_to_json(m) FROM latest_metrics m) as metrics,
+                    (SELECT json_agg(row_to_json(p)) FROM price_data p) as price_history
+            """)
+
+            result = await self.session.execute(merged_query, {
+                "market_id": market_id,
+                "outcome_id": outcome_id,
+                "reference_date": reference_date,
+                "cutoff_date": cutoff_date,
+            })
+            row = result.fetchone()
+
+            if row:
+                # Parse metrics (JSON object)
+                if row.metrics:
+                    metrics_data = row.metrics
+                    # Reconstruct MarketMetricsModel from JSON
+                    # For now, store as dict - callers expect this structure
+                    data.market_metrics = metrics_data
+
+                # Parse price history (JSON array)
+                if row.price_history:
+                    price_data = row.price_history
+                    data.price_history = [
+                        (item['timestamp'], item['close'])
+                        for item in price_data
+                    ]
+                else:
+                    data.price_history = []
         except Exception as e:
             await self.session.rollback()
-            self.logger.debug("batch_load_price_history_failed", market_id=market_id, error=str(e))
+            self.logger.debug("batch_load_merged_data_failed", market_id=market_id, error=str(e))
             data.price_history = []
 
         # Query 3: Combined trader data (smart money + whales in ONE query)

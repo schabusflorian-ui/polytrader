@@ -336,12 +336,28 @@ class ArbitrageHandler:
             if trace_id:
                 trace = e2e_tracker.finalize_trace(trace_id)
                 if trace:
-                    logger.info(
-                        "arbitrage_e2e_latency_complete",
-                        trace_id=trace_id,
-                        total_latency_ms=round(trace.total_latency_ms(), 2),
-                        breakdown=trace.checkpoint_latencies(),
-                    )
+                    total_latency = trace.total_latency_ms()
+
+                    # Check latency budget (500ms P95 target)
+                    from tests.performance.latency_targets import LATENCY_TARGETS
+                    budget_exceeded = total_latency > LATENCY_TARGETS["arbitrage_p95"]
+
+                    if budget_exceeded:
+                        logger.warning(
+                            "arbitrage_latency_budget_exceeded",
+                            trace_id=trace_id,
+                            total_latency_ms=round(total_latency, 2),
+                            budget_ms=LATENCY_TARGETS["arbitrage_p95"],
+                            exceeded_by_ms=round(total_latency - LATENCY_TARGETS["arbitrage_p95"], 2),
+                            breakdown=trace.checkpoint_latencies(),
+                        )
+                    else:
+                        logger.info(
+                            "arbitrage_e2e_latency_complete",
+                            trace_id=trace_id,
+                            total_latency_ms=round(total_latency, 2),
+                            breakdown=trace.checkpoint_latencies(),
+                        )
 
         except Exception as e:
             logger.error(

@@ -86,9 +86,16 @@ class TestFactorCalculationServiceHealthCheck:
         # Simulate Tier 2 completed recently (10 min ago)
         service._last_tier2_completion = now - timedelta(minutes=10)
 
+        # Mock alert_manager to avoid DB session issues
+        mock_alert_manager = Mock()
+        mock_alert_manager.get_active_alerts.return_value = []
+
         with patch(
             "polytrader.analytics.factors.factor_calculation_service.logger"
-        ) as mock_logger:
+        ) as mock_logger, patch(
+            "polytrader.analytics.factors.factor_calculation_service.get_alert_manager",
+            return_value=mock_alert_manager,
+        ):
             await service._check_factor_health()
 
         mock_logger.error.assert_called_once()
@@ -99,6 +106,8 @@ class TestFactorCalculationServiceHealthCheck:
         assert call[1]["fresh_count"] == 0
         assert call[1]["coverage_window"] == "post_tier2"
         mock_logger.info.assert_not_called()
+        # Verify alert was created
+        mock_alert_manager.create_alert.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_check_factor_health_ok_post_tier2(self, service, mock_database):
@@ -118,9 +127,16 @@ class TestFactorCalculationServiceHealthCheck:
         # Simulate Tier 2 completed recently (30 min ago)
         service._last_tier2_completion = now - timedelta(minutes=30)
 
+        # Mock alert_manager to avoid DB session issues
+        mock_alert_manager = Mock()
+        mock_alert_manager.get_active_alerts.return_value = []
+
         with patch(
             "polytrader.analytics.factors.factor_calculation_service.logger"
-        ) as mock_logger:
+        ) as mock_logger, patch(
+            "polytrader.analytics.factors.factor_calculation_service.get_alert_manager",
+            return_value=mock_alert_manager,
+        ):
             await service._check_factor_health()
 
         mock_logger.info.assert_called_once()
@@ -166,7 +182,7 @@ class TestFactorCalculationServiceHealthCheck:
 
     @pytest.mark.asyncio
     async def test_check_factor_health_tier2_overdue(self, service, mock_database):
-        """When Tier 2 is overdue (>75 min), low coverage should log ERROR."""
+        """When Tier 2 is overdue (>75 min), low coverage should log ERROR and create alert."""
         session = mock_database.async_session.return_value.__aenter__.return_value
         now = datetime.now(timezone.utc)
         old_ts = now - timedelta(hours=2)
@@ -182,9 +198,16 @@ class TestFactorCalculationServiceHealthCheck:
         # Tier 2 completed 90 min ago (overdue, should have run again)
         service._last_tier2_completion = now - timedelta(minutes=90)
 
+        # Mock alert_manager to avoid DB session issues
+        mock_alert_manager = Mock()
+        mock_alert_manager.get_active_alerts.return_value = []
+
         with patch(
             "polytrader.analytics.factors.factor_calculation_service.logger"
-        ) as mock_logger:
+        ) as mock_logger, patch(
+            "polytrader.analytics.factors.factor_calculation_service.get_alert_manager",
+            return_value=mock_alert_manager,
+        ):
             await service._check_factor_health()
 
         mock_logger.error.assert_called_once()
@@ -194,6 +217,11 @@ class TestFactorCalculationServiceHealthCheck:
         assert call[1]["minutes_since_tier2"] == 90.0
         assert "Tier 2 overdue" in call[1]["action"]
         mock_logger.info.assert_not_called()
+        # Verify alert was created with critical severity
+        mock_alert_manager.create_alert.assert_called_once()
+        alert_call = mock_alert_manager.create_alert.call_args
+        assert alert_call[1]["severity"] == "critical"
+        assert alert_call[1]["alert_rule"] == "tier2_overdue"
 
     @pytest.mark.asyncio
     async def test_check_factor_health_warmup_sufficient_coverage(self, service, mock_database):
@@ -213,9 +241,16 @@ class TestFactorCalculationServiceHealthCheck:
         # No Tier 2 has completed yet
         service._last_tier2_completion = None
 
+        # Mock alert_manager to avoid DB session issues
+        mock_alert_manager = Mock()
+        mock_alert_manager.get_active_alerts.return_value = []
+
         with patch(
             "polytrader.analytics.factors.factor_calculation_service.logger"
-        ) as mock_logger:
+        ) as mock_logger, patch(
+            "polytrader.analytics.factors.factor_calculation_service.get_alert_manager",
+            return_value=mock_alert_manager,
+        ):
             await service._check_factor_health()
 
         # Should log factor_health_ok (coverage > 0.001 threshold for warmup)

@@ -22,9 +22,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from polytrader.analytics.factors.factor_calculator import FactorCalculator, MarketFactors
+from polytrader.core.latency_tracker import get_latency_tracker
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import Database, get_database
 from polytrader.data.storage.models import MarketModel
+from polytrader.observability.alerts import get_alert_manager
 
 logger = get_logger(__name__)
 
@@ -80,13 +82,89 @@ class FactorCalculationService:
         # Tier 2 completion tracking for tier-aware health checks
         self._last_tier2_completion: Optional[datetime] = None
 
+        # Phase 4: Incremental update tracking
+        self._enable_incremental_updates = True  # Feature flag
+        self._incremental_cache_hits = 0
+        self._incremental_cache_misses = 0
+
         logger.info(
             "factor_calculation_service_initialized",
             tier1_interval=tier1_interval_minutes,
             tier2_interval=tier2_interval_minutes,
-            tier1_count=tier1_market_count
+            tier1_count=tier1_market_count,
+            incremental_updates=self._enable_incremental_updates,
         )
     
+    async def _needs_recalculation(
+        self,
+        market_id: str,
+        outcome_id: str,
+        session,
+    ) -> bool:
+        """Check if market needs recalculation based on data freshness.
+
+        Phase 4 optimization: Skip calculation if no new data since last run.
+
+        Args:
+            market_id: Market ID
+            outcome_id: Outcome ID
+            session: Database session
+
+        Returns:
+            True if recalculation needed, False if can use cached factors
+        """
+        if not self._enable_incremental_updates:
+            return True  # Feature disabled, always recalculate
+
+        try:
+            from polytrader.data.storage.factor_models import MarketFactorScoreModel
+            from polytrader.data.storage.models import OHLCVBarModel
+
+            # Get last factor calculation time
+            last_factor_query = (
+                select(MarketFactorScoreModel.updated_at)
+                .where(MarketFactorScoreModel.market_id == market_id)
+                .order_by(MarketFactorScoreModel.updated_at.desc())
+                .limit(1)
+            )
+            result = await session.execute(last_factor_query)
+            last_factor_calc = result.scalar_one_or_none()
+
+            if not last_factor_calc:
+                # No previous calculation - must calculate
+                return True
+
+            # Get last OHLCV bar time for this market
+            last_data_query = (
+                select(OHLCVBarModel.timestamp)
+                .where(
+                    OHLCVBarModel.market_id == market_id,
+                    OHLCVBarModel.outcome_id == outcome_id,
+                )
+                .order_by(OHLCVBarModel.timestamp.desc())
+                .limit(1)
+            )
+            result = await session.execute(last_data_query)
+            last_data_update = result.scalar_one_or_none()
+
+            if not last_data_update:
+                # No data available - skip calculation
+                return False
+
+            # Compare timestamps: recalculate only if new data exists
+            needs_update = last_data_update > last_factor_calc
+
+            return needs_update
+
+        except Exception as e:
+            logger.debug(
+                "incremental_check_failed",
+                market_id=market_id,
+                error=str(e),
+            )
+            # On error, default to recalculating (safe fallback)
+            return True
+
     async def start(self):
         """Start the factor calculation service with scheduled jobs."""
         if self.is_running:
@@ -263,21 +341,40 @@ class FactorCalculationService:
             semaphore = asyncio.Semaphore(max_concurrent)
             factors_dict = {}
             failed_count = 0
+            skipped_count = 0
+            latency_tracker = get_latency_tracker()
 
             async def calc_single_market(market, outcome_id):
                 """Calculate factors for a single market with concurrency limit."""
+                nonlocal skipped_count
                 async with semaphore:
                     try:
                         async with self.database.async_session() as market_session:
-                            calc = FactorCalculator(market_session)
-                            factors = await calc.calculate_factors(
-                                market=market,
-                                outcome_id=outcome_id,
-                                include_phase2_factors=True
+                            # Phase 4: Check if recalculation needed (incremental updates)
+                            needs_calc = await self._needs_recalculation(
+                                market.id, outcome_id, market_session
                             )
-                            return (market.id, factors, None)
+
+                            if not needs_calc:
+                                # Cache hit - no new data since last calculation
+                                return (market.id, None, None, True)  # skipped=True
+
+                            # Cache miss - proceed with calculation
+                            calc = FactorCalculator(market_session)
+
+                            # Track latency for individual market calculation
+                            with latency_tracker.measure(
+                                "tier1_single_market",
+                                metadata={"market_id": market.id}
+                            ):
+                                factors = await calc.calculate_factors(
+                                    market=market,
+                                    outcome_id=outcome_id,
+                                    include_phase2_factors=True
+                                )
+                            return (market.id, factors, None, False)  # skipped=False
                     except Exception as e:
-                        return (market.id, None, e)
+                        return (market.id, None, e, False)
 
             # Run all calculations in parallel
             tasks = [calc_single_market(m, oid) for m, oid in market_pairs]
@@ -288,7 +385,7 @@ class FactorCalculationService:
                 if isinstance(result, Exception):
                     failed_count += 1
                     continue
-                market_id, factors, error = result
+                market_id, factors, error, skipped = result
                 if error:
                     failed_count += 1
                     logger.warning(
@@ -297,8 +394,14 @@ class FactorCalculationService:
                         error=str(error),
                         error_type=type(error).__name__
                     )
+                elif skipped:
+                    # Cache hit - no new data
+                    skipped_count += 1
+                    self._incremental_cache_hits += 1
                 elif factors:
+                    # Cache miss - calculated new factors
                     factors_dict[market_id] = factors
+                    self._incremental_cache_misses += 1
 
             # Calculate percentile rankings (in memory, no DB needed)
             calc_for_ranking = FactorCalculator(None)  # No session needed for ranking
@@ -324,21 +427,38 @@ class FactorCalculationService:
 
             duration = (datetime.utcnow() - start_time).total_seconds()
 
+            # Get latency statistics for this tier run
+            latency_stats = latency_tracker.get_statistics("tier1_single_market")
+
+            # Calculate cache hit rate (Phase 4 incremental updates)
+            total_processed = len(market_pairs)
+            cache_hit_rate = (skipped_count / total_processed * 100) if total_processed > 0 else 0
+
             logger.info(
                 "tier1_calculation_completed",
                 market_count=len(market_pairs),
                 factors_calculated=len(factors_dict),
+                skipped_count=skipped_count,
                 failed_count=failed_count,
+                cache_hit_rate_pct=round(cache_hit_rate, 1),
                 duration_seconds=duration,
                 parallelized=True,
+                latency_p50_ms=round(latency_stats["p50"], 2),
+                latency_p95_ms=round(latency_stats["p95"], 2),
+                latency_p99_ms=round(latency_stats["p99"], 2),
+                latency_jitter_ms=round(latency_stats["jitter"], 2),
             )
             # WARNING so it appears on Railway when INFO is dropped (default RAILWAY_LOG_LEVEL)
             logger.warning(
                 "factor_tier1_run",
                 market_count=len(market_pairs),
                 factors_stored=len(factors_dict),
+                skipped=skipped_count,
                 failed=failed_count,
+                cache_hit_rate_pct=round(cache_hit_rate, 1),
                 duration_seconds=round(duration, 1),
+                p95_ms=round(latency_stats["p95"], 2),
+                p99_ms=round(latency_stats["p99"], 2),
             )
 
         except Exception as e:
@@ -382,21 +502,40 @@ class FactorCalculationService:
             semaphore = asyncio.Semaphore(max_concurrent)
             factors_dict = {}
             failed_count = 0
+            skipped_count = 0
+            latency_tracker = get_latency_tracker()
 
             async def calc_single_market(market, outcome_id):
                 """Calculate factors for a single market with concurrency limit."""
+                nonlocal skipped_count
                 async with semaphore:
                     try:
                         async with self.database.async_session() as market_session:
-                            calc = FactorCalculator(market_session)
-                            factors = await calc.calculate_factors(
-                                market=market,
-                                outcome_id=outcome_id,
-                                include_phase2_factors=True
+                            # Phase 4: Check if recalculation needed (incremental updates)
+                            needs_calc = await self._needs_recalculation(
+                                market.id, outcome_id, market_session
                             )
-                            return (market.id, factors, None)
+
+                            if not needs_calc:
+                                # Cache hit - no new data since last calculation
+                                return (market.id, None, None, True)  # skipped=True
+
+                            # Cache miss - proceed with calculation
+                            calc = FactorCalculator(market_session)
+
+                            # Track latency for individual market calculation
+                            with latency_tracker.measure(
+                                "tier2_single_market",
+                                metadata={"market_id": market.id}
+                            ):
+                                factors = await calc.calculate_factors(
+                                    market=market,
+                                    outcome_id=outcome_id,
+                                    include_phase2_factors=True
+                                )
+                            return (market.id, factors, None, False)  # skipped=False
                     except Exception as e:
-                        return (market.id, None, e)
+                        return (market.id, None, e, False)
 
             # Run all calculations in parallel
             tasks = [calc_single_market(m, oid) for m, oid in market_pairs]
@@ -407,7 +546,7 @@ class FactorCalculationService:
                 if isinstance(result, Exception):
                     failed_count += 1
                     continue
-                market_id, factors, error = result
+                market_id, factors, error, skipped = result
                 if error:
                     failed_count += 1
                     logger.warning(
@@ -416,8 +555,14 @@ class FactorCalculationService:
                         error=str(error),
                         error_type=type(error).__name__
                     )
+                elif skipped:
+                    # Cache hit - no new data
+                    skipped_count += 1
+                    self._incremental_cache_hits += 1
                 elif factors:
+                    # Cache miss - calculated new factors
                     factors_dict[market_id] = factors
+                    self._incremental_cache_misses += 1
 
             # Calculate percentile rankings (in memory, no DB needed)
             calc_for_ranking = FactorCalculator(None)  # No session needed for ranking
@@ -443,21 +588,38 @@ class FactorCalculationService:
 
             duration = (datetime.utcnow() - start_time).total_seconds()
 
+            # Get latency statistics for this tier run
+            latency_stats = latency_tracker.get_statistics("tier2_single_market")
+
+            # Calculate cache hit rate (Phase 4 incremental updates)
+            total_processed = len(market_pairs)
+            cache_hit_rate = (skipped_count / total_processed * 100) if total_processed > 0 else 0
+
             logger.info(
                 "tier2_calculation_completed",
                 market_count=len(market_pairs),
                 factors_calculated=len(factors_dict),
+                skipped_count=skipped_count,
                 failed_count=failed_count,
+                cache_hit_rate_pct=round(cache_hit_rate, 1),
                 duration_seconds=duration,
                 parallelized=True,
+                latency_p50_ms=round(latency_stats["p50"], 2),
+                latency_p95_ms=round(latency_stats["p95"], 2),
+                latency_p99_ms=round(latency_stats["p99"], 2),
+                latency_jitter_ms=round(latency_stats["jitter"], 2),
             )
             # WARNING so it appears on Railway when INFO is dropped (default RAILWAY_LOG_LEVEL)
             logger.warning(
                 "factor_tier2_run",
                 market_count=len(market_pairs),
                 factors_stored=len(factors_dict),
+                skipped=skipped_count,
                 failed=failed_count,
+                cache_hit_rate_pct=round(cache_hit_rate, 1),
                 duration_seconds=round(duration, 1),
+                p95_ms=round(latency_stats["p95"], 2),
+                p99_ms=round(latency_stats["p99"], 2),
             )
 
             # Record Tier 2 completion for tier-aware health checks
@@ -613,6 +775,8 @@ class FactorCalculationService:
                     expected_coverage = 0.001  # Just expect Tier 1
 
                 # Evaluate coverage based on tier-aware expectations
+                alert_manager = get_alert_manager()
+
                 if fresh_pct < expected_coverage:
                     if coverage_window == "tier2_overdue":
                         # Real problem: Tier 2 should have run but hasn't
@@ -629,6 +793,26 @@ class FactorCalculationService:
                             minutes_since_tier2=round(minutes_since_tier2, 1) if minutes_since_tier2 else None,
                             action="Tier 2 overdue - check FactorCalculationService jobs and database health"
                         )
+                        # Create alert if none exists for this rule
+                        existing = alert_manager.get_active_alerts(
+                            component="factor_calculation_service",
+                            alert_rule="tier2_overdue",
+                        )
+                        if not existing:
+                            alert_manager.create_alert(
+                                severity="critical",
+                                title="Factor Calculation Tier 2 Overdue",
+                                message=f"Tier 2 hasn't completed in {minutes_since_tier2:.0f} minutes. Factor coverage at {fresh_pct:.1%}.",
+                                component="factor_calculation_service",
+                                alert_rule="tier2_overdue",
+                                metadata={
+                                    "minutes_since_tier2": round(minutes_since_tier2, 1) if minutes_since_tier2 else None,
+                                    "fresh_count": fresh,
+                                    "total_count": total,
+                                    "fresh_pct": round(fresh_pct, 3),
+                                    "oldest_factor_hours": round(oldest_age_hours, 1) if oldest_age_hours else None,
+                                }
+                            )
                     elif coverage_window == "warmup":
                         # Expected during startup - log at INFO level
                         logger.info(
@@ -653,6 +837,27 @@ class FactorCalculationService:
                             minutes_since_tier2=round(minutes_since_tier2, 1) if minutes_since_tier2 else None,
                             action="Tier 2 completed but coverage low - check for failures"
                         )
+                        # Create alert if none exists for this rule
+                        existing = alert_manager.get_active_alerts(
+                            component="factor_calculation_service",
+                            alert_rule="low_factor_coverage",
+                        )
+                        if not existing:
+                            alert_manager.create_alert(
+                                severity="warning",
+                                title="Low Factor Coverage",
+                                message=f"Factor coverage is {fresh_pct:.1%} (expected {expected_coverage:.0%}). {total - fresh} markets stale.",
+                                component="factor_calculation_service",
+                                alert_rule="low_factor_coverage",
+                                metadata={
+                                    "minutes_since_tier2": round(minutes_since_tier2, 1) if minutes_since_tier2 else None,
+                                    "fresh_count": fresh,
+                                    "total_count": total,
+                                    "fresh_pct": round(fresh_pct, 3),
+                                    "stale_count": total - fresh,
+                                    "oldest_factor_hours": round(oldest_age_hours, 1) if oldest_age_hours else None,
+                                }
+                            )
                 else:
                     logger.info(
                         "factor_health_ok",
@@ -662,6 +867,20 @@ class FactorCalculationService:
                         newest_factor_hours=round(newest_age_hours, 2) if newest_age_hours else None,
                         coverage_window=coverage_window,
                     )
+                    # Auto-resolve any active factor staleness alerts
+                    for alert_rule in ["tier2_overdue", "low_factor_coverage"]:
+                        active_alerts = alert_manager.get_active_alerts(
+                            component="factor_calculation_service",
+                            alert_rule=alert_rule,
+                        )
+                        for alert in active_alerts:
+                            alert_manager.resolve_alert(alert.id)
+                            logger.info(
+                                "factor_staleness_alert_auto_resolved",
+                                alert_id=alert.id,
+                                alert_rule=alert_rule,
+                                fresh_pct=round(fresh_pct, 3),
+                            )
 
         except Exception as e:
             logger.error(
