@@ -301,6 +301,33 @@ class RiskEnforcer:
 
             return total
 
+    def _get_market_price(self, market: Market, outcome_id: Optional[str] = None) -> Decimal:
+        """Get current price for a market outcome.
+
+        Args:
+            market: Market to get price from.
+            outcome_id: Specific outcome ID to get price for (optional).
+
+        Returns:
+            Current outcome price, or 0.5 (50%) as fallback.
+        """
+        if not market.outcomes:
+            return Decimal("0.5")  # Default to 50% if no outcomes
+
+        if outcome_id:
+            # Find specific outcome by ID
+            for outcome in market.outcomes:
+                if outcome.id == outcome_id:
+                    return outcome.price
+
+        # For binary markets, return YES outcome price
+        for outcome in market.outcomes:
+            if outcome.name.upper() == "YES":
+                return outcome.price
+
+        # Fallback to first outcome price
+        return market.outcomes[0].price if market.outcomes else Decimal("0.5")
+
     def _calculate_order_exposure(self, order: Order, market: Market) -> Decimal:
         """Calculate exposure change for an order.
 
@@ -314,10 +341,10 @@ class RiskEnforcer:
             Order exposure change (positive for BUY, negative for SELL).
         """
         # For prediction markets, exposure = order quantity * price
-        # Use order price if available, otherwise default to 0.5 (50% probability)
-        price = order.price if order.price else Decimal("0.5")
+        # Use order price if available, otherwise get from market outcomes
+        price = order.price if order.price else self._get_market_price(market, order.outcome_id)
         exposure = order.quantity * price
-        
+
         # SELL orders reduce exposure (negative delta)
         if order.side == OrderSide.SELL:
             return -exposure
@@ -472,7 +499,7 @@ class RiskEnforcer:
         # Check hard liquidity limit (2x the soft limit = hard block)
         policy = self.policy_manager.get_active_policy()
         if market.liquidity and market.liquidity > 0:
-            order_value = order.quantity * (order.price or market.current_price or Decimal("0.5"))
+            order_value = order.quantity * (order.price or self._get_market_price(market, order.outcome_id))
             liquidity_utilization = float(order_value / market.liquidity)
             hard_liquidity_limit = policy.max_liquidity_utilization * 2.0
             
