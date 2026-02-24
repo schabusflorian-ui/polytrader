@@ -179,7 +179,7 @@ class PortfolioKellyOptimizer:
             _ = np.linalg.inv(covariance_matrix)
         except np.linalg.LinAlgError:
             # Matrix is singular - correlations are too high
-            logger.critical(
+            logger.info(
                 "covariance_matrix_singular_in_scipy",
                 message="Covariance matrix is singular (perfect correlation). "
                         "Applying correlation-aware sizing before scipy optimization.",
@@ -370,7 +370,7 @@ class PortfolioKellyOptimizer:
         else:
             avg_correlation = 0.9  # Conservative default
 
-        logger.critical(
+        logger.info(
             "applying_correlation_aware_fallback",
             avg_correlation=avg_correlation,
             n_bets=n,
@@ -400,7 +400,7 @@ class PortfolioKellyOptimizer:
             scale_factor = self.config.max_total_exposure / total_proposed
             optimal_fractions = optimal_fractions * scale_factor
 
-        logger.critical(
+        logger.info(
             "correlation_penalty_applied",
             avg_correlation=avg_correlation,
             penalty_factor=float(correlation_penalty),
@@ -567,7 +567,7 @@ class PortfolioKellyOptimizer:
                 scale_factor = self.config.max_total_exposure / total_proposed
                 optimal_fractions = optimal_fractions * scale_factor
 
-            logger.critical(
+            logger.info(
                 "correlation_penalty_applied",
                 avg_correlation=avg_correlation,
                 penalty_factor=float(correlation_penalty),
