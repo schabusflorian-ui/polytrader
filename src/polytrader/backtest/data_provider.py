@@ -138,7 +138,12 @@ class DataProvider:
                 .filter(MarketModel.id.in_(market_ids))
                 .all()
             )
+            skipped_condition_id = 0
             for db_market in db_markets:
+                # Skip markets with condition_id (0x...) instead of numeric ID
+                if db_market.id and str(db_market.id).strip().lower().startswith("0x"):
+                    skipped_condition_id += 1
+                    continue
                 self._prefetch_markets[db_market.id] = Market(
                     id=db_market.id,
                     slug=db_market.slug,
@@ -155,7 +160,14 @@ class DataProvider:
                     volume_24h=db_market.volume_24h,
                     liquidity=db_market.liquidity,
                 )
-            
+
+            if skipped_condition_id:
+                logger.debug(
+                    "prefetch_skipped_condition_id_markets",
+                    skipped=skipped_condition_id,
+                    note="Use numeric Polymarket id; run canonicalization to fix DB.",
+                )
+
             # BATCH QUERY 2: Load all outcomes
             outcomes_by_market = outcome_repo.get_by_markets_batch(market_ids)
             for market_id, db_outcomes in outcomes_by_market.items():
@@ -952,7 +964,13 @@ class DataProvider:
             markets_query = query.all()
 
             markets = []
+            skipped_condition_id = 0
             for db_market in markets_query:
+                # Skip markets with condition_id (0x...) instead of numeric ID
+                if db_market.id and str(db_market.id).strip().lower().startswith("0x"):
+                    skipped_condition_id += 1
+                    continue
+
                 # Check if market was active during the period
                 # Market is active if:
                 # - start_date is None or start_date <= end_date
@@ -979,6 +997,13 @@ class DataProvider:
                             liquidity=db_market.liquidity,
                         )
                     )
+
+            if skipped_condition_id:
+                logger.debug(
+                    "load_markets_skipped_condition_id",
+                    skipped=skipped_condition_id,
+                    note="Use numeric Polymarket id; run canonicalization to fix DB.",
+                )
 
             logger.debug(
                 "markets_loaded",
@@ -1015,25 +1040,38 @@ class DataProvider:
                 .all()
             )
 
-            markets = [
-                Market(
-                    id=m.id,
-                    slug=m.slug,
-                    question=m.question,
-                    description=m.description,
-                    category=m.category,
-                    status=m.status,
-                    market_type=m.market_type,
-                    start_date=m.start_date,
-                    end_date=m.end_date,
-                    resolution_date=m.resolution_date,
-                    resolved_outcome_id=m.resolved_outcome_id,
-                    volume_total=m.volume_total,
-                    volume_24h=m.volume_24h,
-                    liquidity=m.liquidity,
+            markets = []
+            skipped_condition_id = 0
+            for m in db_markets:
+                # Skip markets with condition_id (0x...) instead of numeric ID
+                if m.id and str(m.id).strip().lower().startswith("0x"):
+                    skipped_condition_id += 1
+                    continue
+                markets.append(
+                    Market(
+                        id=m.id,
+                        slug=m.slug,
+                        question=m.question,
+                        description=m.description,
+                        category=m.category,
+                        status=m.status,
+                        market_type=m.market_type,
+                        start_date=m.start_date,
+                        end_date=m.end_date,
+                        resolution_date=m.resolution_date,
+                        resolved_outcome_id=m.resolved_outcome_id,
+                        volume_total=m.volume_total,
+                        volume_24h=m.volume_24h,
+                        liquidity=m.liquidity,
+                    )
                 )
-                for m in db_markets
-            ]
+
+            if skipped_condition_id:
+                logger.debug(
+                    "load_markets_by_ids_skipped_condition_id",
+                    skipped=skipped_condition_id,
+                    note="Use numeric Polymarket id; run canonicalization to fix DB.",
+                )
 
             logger.debug(
                 "markets_loaded_by_ids",
