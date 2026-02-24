@@ -23,6 +23,7 @@ from polytrader.data.storage import (
     OutcomeRepository,
     get_database,
 )
+from polytrader.observability import record_orderbook_streaming_skip
 from sqlalchemy import or_
 
 logger = get_logger(__name__)
@@ -476,6 +477,7 @@ class OrderbookStreamingService:
                         "orderbook_stream_skip_market_not_found",
                         market_id=snapshot.market_id[:32] + "..." if len(snapshot.market_id) > 32 else snapshot.market_id,
                     )
+                    record_orderbook_streaming_skip("market_not_found", wire_id=snapshot.market_id)
                     return
                 db_market_id = market.id
                 if str(market.id).strip().lower().startswith("0x"):
@@ -483,6 +485,7 @@ class OrderbookStreamingService:
                         "orderbook_stream_skip_market_not_canonicalized",
                         market_id=market.id[:32] + "..." if len(market.id) > 32 else market.id,
                     )
+                    record_orderbook_streaming_skip("market_not_canonicalized", wire_id=market.id)
                     return
                 # Resolve outcome: WebSocket "asset_id" is token_id; we need outcomes.id
                 outcome_repo = OutcomeRepository(session)
@@ -493,6 +496,7 @@ class OrderbookStreamingService:
                         market_id=db_market_id[:32] + "..." if len(db_market_id) > 32 else db_market_id,
                         outcome_id=snapshot.outcome_id[:32] + "..." if len(str(snapshot.outcome_id)) > 32 else snapshot.outcome_id,
                     )
+                    record_orderbook_streaming_skip("outcome_not_found", wire_id=snapshot.outcome_id)
                     return
                 db_outcome_id = db_outcome.id
                 snapshot_for_db = snapshot.model_copy(

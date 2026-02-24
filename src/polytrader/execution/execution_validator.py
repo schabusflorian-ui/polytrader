@@ -19,6 +19,7 @@ from polytrader.core.models_polymarket import OrderbookSnapshot
 from polytrader.core.types import SignalDirection
 from polytrader.data.storage import Database, get_database
 from polytrader.data.storage.repositories import OrderbookSnapshotRepository
+from polytrader.observability import record_execution_validator_rejection
 
 logger = get_logger(__name__)
 
@@ -681,6 +682,7 @@ class ExecutionValidator:
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
             )
+            record_execution_validator_rejection("no_orderbook", signal.market_id)
             return ValidationResult.reject("no_orderbook")
 
         # Get execution estimate
@@ -694,6 +696,7 @@ class ExecutionValidator:
                 outcome_id=signal.outcome_id,
                 direction=direction.name,
             )
+            record_execution_validator_rejection("no_liquidity", signal.market_id)
             return ValidationResult.reject("no_liquidity")
 
         # Check orderbook staleness
@@ -705,6 +708,7 @@ class ExecutionValidator:
                 age_seconds=estimate.orderbook_age_seconds,
                 max_age=self.max_orderbook_age_seconds,
             )
+            record_execution_validator_rejection("orderbook_stale", signal.market_id)
             return ValidationResult.reject("orderbook_stale")
 
         # Check spread
@@ -718,6 +722,7 @@ class ExecutionValidator:
                 execution_price=float(estimate.execution_price),
                 max_spread_pct=self.max_spread_pct,
             )
+            record_execution_validator_rejection("spread_too_wide", signal.market_id)
             return ValidationResult.reject("spread_too_wide")
 
         # Check extreme prices
@@ -731,6 +736,7 @@ class ExecutionValidator:
                 execution_price=exec_price_float,
                 min_execution_price=self.min_execution_price,
             )
+            record_execution_validator_rejection("price_too_low", signal.market_id)
             return ValidationResult.reject("price_too_low")
 
         if exec_price_float > self.max_execution_price:
@@ -742,6 +748,7 @@ class ExecutionValidator:
                 execution_price=exec_price_float,
                 max_execution_price=self.max_execution_price,
             )
+            record_execution_validator_rejection("price_too_high", signal.market_id)
             return ValidationResult.reject("price_too_high")
 
         # Check market quality
@@ -754,6 +761,7 @@ class ExecutionValidator:
                 min_quality=self.min_market_quality,
                 tier=estimate.quality.tier,
             )
+            record_execution_validator_rejection("market_quality_too_low", signal.market_id)
             return ValidationResult.reject("market_quality_too_low")
 
         # Check liquidity depth vs order size (Priority 2)
@@ -769,6 +777,7 @@ class ExecutionValidator:
                     liquidity_ratio=liquidity_ratio,
                     min_ratio=self.min_liquidity_ratio,
                 )
+                record_execution_validator_rejection("insufficient_liquidity_depth", signal.market_id)
                 return ValidationResult.reject("insufficient_liquidity_depth")
 
         # Check slippage (Priority 3)
@@ -785,6 +794,7 @@ class ExecutionValidator:
                     max_slippage=self.max_slippage_pct,
                     levels_consumed=estimate.slippage.levels_consumed,
                 )
+                record_execution_validator_rejection("slippage_too_high", signal.market_id)
                 return ValidationResult.reject("slippage_too_high")
 
             if estimate.slippage.partial_fill:
@@ -826,6 +836,7 @@ class ExecutionValidator:
                 net_edge_pct=net_edge_pct,
                 min_net_edge=self.min_net_edge_pct,
             )
+            record_execution_validator_rejection("insufficient_net_edge", signal.market_id)
             return ValidationResult.reject("insufficient_net_edge")
 
         # Log successful validation

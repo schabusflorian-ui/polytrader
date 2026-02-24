@@ -17,6 +17,7 @@ from polytrader.core.models_polymarket import Market, MarketStatus
 from polytrader.core.liquidity_tiers import LiquidityTier, get_liquidity_tier
 from polytrader.core.threshold_config import get_threshold_config
 from polytrader.data.storage import Database, MarketRepository, get_database
+from polytrader.observability import record_market_filter_rejection
 from polytrader.signals.polymarket.market_efficiency_scorer import (
     MarketEfficiencyScorer,
     MarketRegime,
@@ -148,6 +149,7 @@ class MarketFilter:
                                     market_id=(db_market.id[:24] + "..." if db_market.id and len(db_market.id) > 24 else db_market.id),
                                     canonical_id=canonical_id,
                                 )
+                                record_market_filter_rejection("hex_id_canonical_still_hex", db_market.id)
                                 continue
                         else:
                             logger.debug(
@@ -155,12 +157,14 @@ class MarketFilter:
                                 market_id=(db_market.id[:24] + "..." if db_market.id and len(db_market.id) > 24 else db_market.id),
                                 canonical_id=canonical_id,
                             )
+                            record_market_filter_rejection("hex_id_no_canonical_row", db_market.id)
                             continue
                     else:
                         logger.debug(
                             "market_skipped_hex_id",
                             market_id=(db_market.id[:24] + "..." if db_market.id and len(db_market.id) > 24 else db_market.id),
                         )
+                        record_market_filter_rejection("hex_id", db_market.id)
                         continue
 
                 # Final guard: never pass condition_id (hex) to domain model
@@ -169,6 +173,7 @@ class MarketFilter:
                         "market_skipped_id_not_numeric",
                         market_id=(db_market.id[:24] + "..." if db_market.id and len(str(db_market.id)) > 24 else db_market.id),
                     )
+                    record_market_filter_rejection("id_not_numeric", db_market.id)
                     continue
 
                 # Convert to domain model
@@ -213,6 +218,7 @@ class MarketFilter:
                                 market_id=market.id[:16],
                                 reason="arbitrage_dominated",
                             )
+                            record_market_filter_rejection("arbitrage_dominated", market.id)
                             continue
 
                     # Full efficiency scoring (if needed)
@@ -238,6 +244,7 @@ class MarketFilter:
                                 efficiency=efficiency_score.efficiency_score,
                                 threshold=max_efficiency_score,
                             )
+                            record_market_filter_rejection("too_efficient", market.id)
                             continue
 
                         # Check bot activity threshold
@@ -251,6 +258,7 @@ class MarketFilter:
                                 bot_score=efficiency_score.bot_activity_score,
                                 threshold=max_bot_activity,
                             )
+                            record_market_filter_rejection("bot_dominated", market.id)
                             continue
 
                         # Check regime filter
@@ -262,6 +270,7 @@ class MarketFilter:
                                     regime=efficiency_score.regime.value,
                                     allowed=[ r.value for r in allowed_regimes],
                                 )
+                                record_market_filter_rejection("wrong_regime", market.id)
                                 continue
 
                         # Check priority threshold
@@ -272,6 +281,7 @@ class MarketFilter:
                                 priority=efficiency_score.priority,
                                 threshold=min_priority,
                             )
+                            record_market_filter_rejection("low_priority", market.id)
                             continue
 
                 filtered_markets.append(market)
@@ -572,6 +582,7 @@ class MarketFilter:
                                 smart_money=factors.smart_money_factor,
                                 threshold=min_smart_money
                             )
+                            record_market_filter_rejection("low_smart_money", market.id)
                             continue
                     
                     # Filter 2: Crowding risk (CRITICAL for risk management)
@@ -583,6 +594,7 @@ class MarketFilter:
                                 crowding=factors.crowding_risk_factor,
                                 threshold=max_crowding
                             )
+                            record_market_filter_rejection("high_crowding", market.id)
                             continue
                     
                     # Filter 3: Sentiment divergence (if required)
@@ -594,6 +606,7 @@ class MarketFilter:
                                     market_id=market.id,
                                     divergence=factors.sentiment_divergence_factor
                                 )
+                                record_market_filter_rejection("negative_divergence", market.id)
                                 continue
                     
                     # Filter 4: Tier performance (avoid markets where whales lose)
@@ -605,6 +618,7 @@ class MarketFilter:
                                 tier_performance=factors.tier_performance_factor,
                                 threshold=min_tier_performance
                             )
+                            record_market_filter_rejection("low_tier_performance", market.id)
                             continue
                     
                     # Filter 5: Whale momentum (if specified)
@@ -617,6 +631,7 @@ class MarketFilter:
                                     momentum=factors.smart_money_momentum_factor,
                                     threshold=min_whale_momentum
                                 )
+                                record_market_filter_rejection("low_whale_momentum", market.id)
                                 continue
                     
                     # Market passed all filters

@@ -18,6 +18,7 @@ from polytrader.core.price_message_parsing import parse_orderbook_message, parse
 from polytrader.data.ingestion.pipeline_monitor import PipelineMonitor
 from polytrader.data.polymarket import WebSocketClient
 from polytrader.data.storage import Database, OrderbookSnapshotRepository, OutcomeRepository, get_database
+from polytrader.observability import record_realtime_ingestion_skip
 
 logger = get_logger(__name__)
 
@@ -107,10 +108,15 @@ class RealtimeIngestionService:
             self.websocket_client.order_update_handler = self._handle_order_update
 
         # Register subscriptions with heartbeat monitor.
-        # Subscription ID must match between register and record_message; use same (market_id, outcome_id) as WebSocket payload (e.g. CLOB token_id).
+        # Subscription ID must match between register and record_message.
+        # Normalize market_id to numeric (if hex condition_id) so IDs align with record_message calls.
         for market_id, outcome_id in market_outcomes:
-            self.monitor.heartbeat.register(f"price:{market_id}:{outcome_id}")
-            self.monitor.heartbeat.register(f"orderbook:{market_id}:{outcome_id}")
+            # Normalize market_id for subscription ID consistency
+            normalized_mid = self._normalize_market_id_for_heartbeat(market_id)
+            subscription_id = normalized_mid or market_id
+
+            self.monitor.heartbeat.register(f"price:{subscription_id}:{outcome_id}")
+            self.monitor.heartbeat.register(f"orderbook:{subscription_id}:{outcome_id}")
 
         # Subscribe to price updates
         for market_id, outcome_id in market_outcomes:
@@ -170,6 +176,7 @@ class RealtimeIngestionService:
                 wire_id=market_id,
                 stream="price",
             )
+            record_realtime_ingestion_skip("heartbeat_unresolved_market", wire_id=market_id)
             _now = time.monotonic()
             if _now - self._last_heartbeat_skip_info_log_at >= self._heartbeat_skip_info_interval_seconds:
                 logger.info(
@@ -273,6 +280,7 @@ class RealtimeIngestionService:
                 wire_id=market_id,
                 stream="orderbook",
             )
+            record_realtime_ingestion_skip("heartbeat_unresolved_market", wire_id=market_id)
             _now = time.monotonic()
             if _now - self._last_heartbeat_skip_info_log_at >= self._heartbeat_skip_info_interval_seconds:
                 logger.info(

@@ -14,6 +14,7 @@ from typing import Optional
 from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import Market
 from polytrader.data.storage import Database, MarketRepository, get_database
+from polytrader.observability import record_correlation_monitor_skip
 from polytrader.risk.polymarket.kelly.config import KellyConfig
 from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEstimator
 from polytrader.risk.polymarket.kelly.models import ActiveBet, CorrelationMatrix
@@ -241,6 +242,7 @@ class CorrelationMonitorService:
                     skipped=skipped_condition_id,
                     note="Use numeric Polymarket id; run canonicalization to fix DB.",
                 )
+                record_correlation_monitor_skip("condition_id_markets", count=skipped_condition_id)
             return markets
 
     def _market_to_active_bet(self, market: Market) -> ActiveBet:
