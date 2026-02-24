@@ -33,10 +33,10 @@ logger = get_logger(__name__)
 #   - data-collection: DB_SYNC_POOL_SIZE=3, DB_SYNC_MAX_OVERFLOW=2 (5 total)
 #   - factor-calculation: DB_ASYNC_POOL_SIZE=15, DB_ASYNC_MAX_OVERFLOW=10 (25 total)
 #   - background services: use defaults (5 total)
-DEFAULT_SYNC_POOL_SIZE = 3
-DEFAULT_SYNC_MAX_OVERFLOW = 2
-DEFAULT_ASYNC_POOL_SIZE = 3
-DEFAULT_ASYNC_MAX_OVERFLOW = 2
+DEFAULT_SYNC_POOL_SIZE = 10  # Increased from 3 (signal generation needs more)
+DEFAULT_SYNC_MAX_OVERFLOW = 5  # Increased from 2
+DEFAULT_ASYNC_POOL_SIZE = 10  # Increased from 3
+DEFAULT_ASYNC_MAX_OVERFLOW = 5  # Increased from 2
 DEFAULT_POOL_TIMEOUT = 30  # Seconds to wait for a connection before giving up
 # Recycle connections before server idle timeout (Railway proxy ~5-7 min)
 DEFAULT_POOL_RECYCLE_SECONDS = 300  # 5 min; override with DB_POOL_RECYCLE_SECONDS

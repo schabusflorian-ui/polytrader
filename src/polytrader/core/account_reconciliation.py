@@ -83,7 +83,16 @@ class AccountReconciliationService:
             transactions = transaction_repo.get_by_account(
                 account_id=account_id,
                 end_date=reconciliation_date,
-                limit=100000,  # Large limit for reconciliation
+                limit=10000,  # Reduced from 100000 - add pagination if >10k transactions
+            )
+
+        # Warn if transaction limit reached (reconciliation may be incomplete)
+        if len(transactions) == 10000:
+            logger.warning(
+                "reconciliation_transaction_limit_reached",
+                account_id=account_id,
+                limit=10000,
+                message="Transaction count may exceed limit - reconciliation incomplete"
             )
 
         # Calculate expected balance from transactions

@@ -176,7 +176,7 @@ class BackfillService:
                         outcome_id=outcome_id,
                         timeframe=timeframe,
                         since=start_date,
-                        limit=100000,
+                        limit=1000,  # Reduced from 100000 - use batch processing for large backfills
                     )
                     existing_bar_timestamps = {bar.timestamp for bar in existing_bars}
                     logger.info(
@@ -720,7 +720,7 @@ class BackfillService:
                 market_id=market_id,
                 outcome_id=outcome_id,
                 since=start_date,
-                limit=100000,  # Large limit for backfill
+                limit=1000,  # Reduced from 100000 - use pagination for historical data
             )
 
             if not snapshots:

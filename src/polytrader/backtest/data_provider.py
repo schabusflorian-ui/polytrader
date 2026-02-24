@@ -226,7 +226,7 @@ class DataProvider:
                         market_id=market_id,
                         outcome_id=outcome.id,
                         since=start_date,
-                        limit=100000,
+                        limit=1000,  # Reduced from 100000 - prevent DB overwhelm
                     )
                     
                     # Filter and convert
@@ -714,7 +714,7 @@ class DataProvider:
                 outcome_id=outcome_id,
                 timeframe=timeframe.value,
                 since=start_date,
-                limit=100000,  # Large limit for backtesting
+                limit=1000,  # Reduced from 100000 - use pagination for longer backtests
             )
 
             # Filter by timestamp <= max_timestamp and <= end_date
@@ -799,7 +799,7 @@ class DataProvider:
                 market_id=market_id,
                 outcome_id=outcome_id,
                 since=start_date,
-                limit=100000,  # Large limit for backtesting
+                limit=1000,  # Reduced from 100000 - use pagination for longer backtests
             )
 
             # Filter by timestamp <= max_timestamp and <= end_date
@@ -1193,7 +1193,7 @@ class DataProvider:
                     outcome_id=outcome_id,
                     timeframe=timeframe.value,
                     since=lookback_start,
-                    limit=10000,
+                    limit=1000,  # Reduced from 10000
                 )
 
                 # Filter to only bars <= timestamp
