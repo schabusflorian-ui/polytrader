@@ -64,6 +64,17 @@ class TestRealtimeArbitrageDetector:
         assert detector._opportunities_detected == 0
 
     @pytest.mark.asyncio
+    async def test_invalid_price_returns_none(self, detector):
+        """Invalid price format logs and returns None without updating state."""
+        result = await detector.on_price_update({
+            "market": "market_1",
+            "outcome_id": "outcome_yes",
+            "price": "not_a_number",
+        })
+        assert result is None
+        assert "market_1" not in detector._market_states
+
+    @pytest.mark.asyncio
     async def test_opportunity_detected_when_underpriced(self, detector):
         """Test opportunity detected when market is underpriced (sum < 0.997)."""
         # Pre-populate market state

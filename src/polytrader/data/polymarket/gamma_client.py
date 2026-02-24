@@ -58,18 +58,23 @@ class GammaClient:
 
     BASE_URL = "https://gamma-api.polymarket.com"
 
-    def __init__(self, base_url: Optional[str] = None, timeout: int = 30) -> None:
+    def __init__(
+        self,
+        base_url: Optional[str] = None,
+        timeout: int = 30,
+        http2: bool = True,
+    ) -> None:
         """Initialize Gamma API client.
 
         Args:
             base_url: Override base URL (defaults to production).
             timeout: Request timeout in seconds.
+            http2: Use HTTP/2 (default True). Set False to avoid requiring httpx[http2]/h2.
         """
         self.base_url = base_url or self.BASE_URL
         self.timeout = timeout
-        # Enable HTTP/2 to appear more browser-like
-        # Note: Requires httpx[http2] dependency installed
-        self.client = httpx.Client(timeout=timeout, http2=True)
+        # Enable HTTP/2 to appear more browser-like (optional; requires httpx[http2]/h2)
+        self.client = httpx.Client(timeout=timeout, http2=http2)
         self.cache = get_cache()
         # Use shared rate limiter to coordinate across all GammaClient instances
         # Reduced from 10 req/s to 5 req/s sustained to avoid bot detection patterns

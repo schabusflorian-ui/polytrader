@@ -434,6 +434,35 @@ class Settings(BaseSettings):
         description="Seconds without message before a subscription is stale (PipelineMonitor). Set via PIPELINE_STALE_THRESHOLD_SECONDS. Set higher on Railway if Polymarket streams are slow (e.g. 120–180).",
     )
 
+    # Data Retention Configuration
+    # Application-level retention policies for high-growth tables (orderbook, OHLCV, trades)
+    # See: src/polytrader/data/storage/retention_manager.py
+    # See: docs/audit/F6_RETENTION_POLICY_REPORT.md
+    orderbook_retention_days: int = Field(
+        default=30,
+        ge=7,
+        le=365,
+        description="Orderbook snapshots retention period in days (30 recommended for cost optimization)",
+    )
+    ohlcv_retention_days: int = Field(
+        default=365,
+        ge=30,
+        le=1825,
+        description="OHLCV bars retention period in days (1 year default, 5 years max)",
+    )
+    trades_retention_days: int = Field(
+        default=730,
+        ge=365,
+        le=2555,
+        description="Trades retention period in days (2 years default, 7 years max for compliance)",
+    )
+    market_context_retention_days: int = Field(
+        default=90,
+        ge=7,
+        le=365,
+        description="Market context retention period in days (90 days default)",
+    )
+
     # Intelligence Service Configuration
     intelligence_enabled: bool = Field(
         default=True,

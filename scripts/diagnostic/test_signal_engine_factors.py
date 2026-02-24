@@ -38,8 +38,23 @@ def main():
         db_markets = market_repo.list_open(limit=5)
         print(f"Found {len(db_markets)} open markets")
 
-        # Convert to domain models inside session
-        domain_markets = [market_filter._db_to_domain(m) for m in db_markets]
+        # Skip markets with hex/condition_id as id (domain Market rejects them)
+        def _id_ok(m):
+            sid = str(getattr(m, "id", "") or "").strip().lower()
+            return bool(sid) and not sid.startswith("0x")
+
+        domain_markets = []
+        for m in db_markets:
+            if not _id_ok(m):
+                print(f"  Skipping market with condition_id-style id: {getattr(m, 'id', '?')[:20]}...")
+                continue
+            try:
+                domain_markets.append(market_filter._db_to_domain(m))
+            except Exception as e:
+                print(f"  Skipping market (convert failed): {e}")
+        if not domain_markets:
+            print("No markets with numeric ids; DB may need canonicalization. Exiting.")
+            return
 
     print("\n[2] Testing _enrich_context with pre-computed factors...")
 
@@ -55,7 +70,7 @@ def main():
         ),
     )
 
-    for market in domain_markets[:3]:  # Test first 3 markets
+    for market in domain_markets[:5]:  # Test up to 5 markets
         print(f"\n  Testing market: {market.id[:16]}...")
 
         # Load market data

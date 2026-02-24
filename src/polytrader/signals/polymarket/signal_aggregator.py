@@ -147,7 +147,8 @@ class SignalAggregator:
             if aggregated:
                 aggregated_signals.append(aggregated)
         
-        logger.info(
+        # Downgraded to DEBUG - called frequently per market, operational not business-critical
+        logger.debug(
             "signals_aggregated",
             input_results=len(results),
             input_signals=sum(len(r.signals) for r in results if r.signals),

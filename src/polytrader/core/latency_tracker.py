@@ -40,8 +40,8 @@ class LatencyMeasurement:
     metadata: dict = field(default_factory=dict)
     """Additional metadata."""
 
-    timestamp: datetime = field(default_factory=datetime.utcnow)
-    """Measurement timestamp."""
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    """Measurement timestamp (UTC, timezone-aware)."""
 
 
 @dataclass
@@ -57,7 +57,7 @@ class LatencyBreakdown:
     operation_name: str
     """Operation name."""
 
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass

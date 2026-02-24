@@ -72,6 +72,7 @@ class HeartbeatMonitor:
         stale_threshold_seconds: float = 60.0,
         check_interval_seconds: float = 10.0,
         on_stale: Optional[Callable[[str, float], None]] = None,
+        health_log_throttle_seconds: float = 300.0,
     ) -> None:
         """Initialize heartbeat monitor.
 
@@ -79,10 +80,13 @@ class HeartbeatMonitor:
             stale_threshold_seconds: Seconds of silence before a stream is stale.
             check_interval_seconds: How often to check stream health.
             on_stale: Callback(subscription_id, seconds_since_last) when stale detected.
+            health_log_throttle_seconds: Log subscription_health_check at most this often (default 5 min).
         """
         self.stale_threshold = stale_threshold_seconds
         self.check_interval = check_interval_seconds
         self.on_stale = on_stale
+        self.health_log_throttle_seconds = health_log_throttle_seconds
+        self._last_health_check_log_at: float = 0.0
         self.subscriptions: dict[str, SubscriptionHeartbeat] = {}
         self._check_task: Optional[asyncio.Task] = None
         self.running = False
@@ -178,14 +182,17 @@ class HeartbeatMonitor:
                     stale_count = len(stale)
                     stale_pct = (stale_count / total_subs * 100) if total_subs > 0 else 0
 
-                    # Log summary at WARNING level
-                    logger.warning(
-                        "subscription_health_check",
-                        total_subscriptions=total_subs,
-                        stale_count=stale_count,
-                        stale_percentage=round(stale_pct, 1),
-                        healthy_count=total_subs - stale_count,
-                    )
+                    # Log at WARNING at most every health_log_throttle_seconds (reduce log volume)
+                    now = time.monotonic()
+                    if (now - self._last_health_check_log_at) >= self.health_log_throttle_seconds:
+                        logger.warning(
+                            "subscription_health_check",
+                            total_subscriptions=total_subs,
+                            stale_count=stale_count,
+                            stale_percentage=round(stale_pct, 1),
+                            healthy_count=total_subs - stale_count,
+                        )
+                        self._last_health_check_log_at = now
 
                     # Log individual stale subscriptions at DEBUG level only
                     for hb in stale:

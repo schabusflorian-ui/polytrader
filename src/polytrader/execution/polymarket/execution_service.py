@@ -18,7 +18,7 @@ from typing import Optional
 from polytrader.core.account_service import AccountService
 from polytrader.core.config import get_settings
 from polytrader.core.exceptions import RiskLimitExceededError
-from polytrader.core.logging import get_logger, log_trading_decision
+from polytrader.core.logging import get_logger, log_trading_decision, log_position_update
 from polytrader.core.models import Order, Position, RiskControl, Trade
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot
 from polytrader.core.types import OrderSide, OrderStatus, OrderType, RiskControlStatus, RiskControlType
@@ -130,6 +130,14 @@ class PolymarketExecutionService:
         Raises:
             ExecutionError: If order execution fails (live trading only).
         """
+        # Extract trace_id from order metadata for E2E latency tracking
+        from polytrader.core.latency_tracker import get_e2e_latency_tracker
+        e2e_tracker = get_e2e_latency_tracker()
+        trace_id = order.metadata.get("trace_id") if order.metadata else None
+
+        if trace_id:
+            e2e_tracker.checkpoint(trace_id, "execution_received")
+
         # Track latency
         with self.latency_tracker.measure("order_execution", metadata={"order_id": order.id}):
             # CRITICAL: Capture original order params BEFORE risk adjustment
@@ -141,6 +149,9 @@ class PolymarketExecutionService:
             original_price = order.price
 
             # Risk validation (enforce critical limits)
+            if trace_id:
+                e2e_tracker.checkpoint(trace_id, "risk_validation_started")
+
             with self.latency_tracker.measure_component("risk_validation"):
                 try:
                     # Get current equity for risk validation
@@ -267,7 +278,11 @@ class PolymarketExecutionService:
                     raise RiskLimitExceededError(
                         f"Risk validation failed unexpectedly: {e}. Order blocked for safety."
                     ) from e
-            
+
+            # Risk validation completed successfully
+            if trace_id:
+                e2e_tracker.checkpoint(trace_id, "risk_validation_completed")
+
             # Arbitrage: use adaptive execution (sliced orders by urgency)
             strategy_name = None
             if hasattr(order, "metadata") and order.metadata and isinstance(order.metadata, dict):
@@ -431,6 +446,10 @@ class PolymarketExecutionService:
             order.broker_order_id = response.get("orderId")
             order.status = OrderStatus.SUBMITTED
 
+            # E2E checkpoint: order submitted
+            if trace_id:
+                e2e_tracker.checkpoint(trace_id, "order_submitted")
+
             # CRITICAL: Record idempotency result IMMEDIATELY after successful API call
             # This must happen BEFORE database persistence to minimize the window
             # where a crash could lead to duplicate orders on restart.
@@ -465,6 +484,12 @@ class PolymarketExecutionService:
             if order.status == OrderStatus.FILLED:
                 self._track_slippage(order, order, orderbook, market)
                 self._track_bet_for_expert_metrics(order, market)
+
+                # E2E checkpoint: order filled
+                if trace_id:
+                    e2e_tracker.checkpoint(trace_id, "order_filled")
+                    e2e_tracker.finalize_trace(trace_id)
+
             return order
         except Exception as e:
             logger.error(
@@ -656,7 +681,7 @@ class PolymarketExecutionService:
                     expected_price=order.price,
                 )
             except Exception as e:
-                logger.debug("slippage_tracking_failed", trade_id=trade.id, error=str(e))
+                logger.warning("slippage_tracking_failed", trade_id=trade.id, error=str(e))
         
         with self.database.session() as session:
             trade_repo = TradeRepository(session)
@@ -695,6 +720,18 @@ class PolymarketExecutionService:
                     )
 
                 position.current_price = trade.price
+
+                log_position_update(
+                    logger,
+                    event="position_updated_after_fill",
+                    market_id=trade.market_id,
+                    outcome_id=trade.outcome_id,
+                    old_quantity=old_quantity,
+                    new_quantity=position.quantity,
+                    fill_price=trade.price,
+                    trade_id=trade.id,
+                    side=trade.side.value,
+                )
             else:
                 # Create new position
                 from polytrader.core.models import Position as PositionModel
@@ -712,6 +749,18 @@ class PolymarketExecutionService:
                     strategy_id=strategy_id,
                 )
                 position_repo.create_or_update(new_position)
+
+                log_position_update(
+                    logger,
+                    event="position_opened",
+                    market_id=trade.market_id,
+                    outcome_id=trade.outcome_id,
+                    old_quantity=Decimal("0"),
+                    new_quantity=new_position.quantity,
+                    fill_price=trade.price,
+                    trade_id=trade.id,
+                    side=trade.side.value,
+                )
 
             # Track position lifecycle state (if lifecycle manager available)
             if self.lifecycle_manager:

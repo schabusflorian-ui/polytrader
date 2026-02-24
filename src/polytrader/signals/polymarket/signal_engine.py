@@ -221,11 +221,19 @@ class SignalEngine:
         """
         # Track latency
         with self.latency_tracker.measure("signal_generation_sync"):
-            logger.info(
-                "signal_generation_sync_started",
-                market_count=len(markets),
-                strategy_count=len(strategies),
-            )
+            # Only log INFO for actual batches (>1 market), otherwise DEBUG
+            if len(markets) > 1:
+                logger.info(
+                    "signal_generation_batch_started",
+                    market_count=len(markets),
+                    strategy_count=len(strategies),
+                )
+            else:
+                logger.debug(
+                    "signal_generation_single_market",
+                    market_count=len(markets),
+                    strategy_count=len(strategies),
+                )
 
             results = []
 
@@ -263,13 +271,22 @@ class SignalEngine:
                                 error=str(e),
                             )
         
-            logger.info(
-                "signal_generation_sync_completed",
-                total_results=len(results),
-            )
-            
-            # Record metrics
+            # Only log INFO for actual batches (>1 market), otherwise DEBUG
             total_signals = sum(len(r.signals) for r in results if r.signals)
+            if len(markets) > 1:
+                logger.info(
+                    "signal_generation_batch_completed",
+                    market_count=len(markets),
+                    total_results=len(results),
+                    total_signals=total_signals,
+                )
+            else:
+                logger.debug(
+                    "signal_generation_completed",
+                    total_results=len(results),
+                )
+            
+            # Record metrics (total_signals already calculated above)
             self._record_signal_metrics(len(markets), len(strategies), total_signals, len(results))
             
             # Persist results to database (batch operation for scaling)
@@ -535,10 +552,10 @@ class SignalEngine:
                     factor_scores = None
                     factor_score_date = None
             if factor_scores is None:
-                # Fallback: Query DB and extract inside session (no override, or override was detached).
-                from polytrader.data.storage.repositories import FactorRepository
+                # Fallback: Query DB (with Redis cache) and extract inside session.
+                from polytrader.data.storage.repositories import CachedFactorRepository
                 with self.database.session() as session:
-                    factor_repo = FactorRepository(session)
+                    factor_repo = CachedFactorRepository(session)
                     factor_score_model = factor_repo.get_latest_market_factors(
                         market_id=market.id,
                         max_age_hours=2.0,

@@ -146,10 +146,23 @@ class TradePlanner:
         # Orderbook staleness: 180s threshold matches 60s collection interval + 2x buffer
         # Optional config overrides (paper can set looser limits via env)
         settings = get_settings()
-        _min_net_edge_pct = getattr(settings, "execution_validator_min_net_edge_pct", None) or 1.5
-        _max_spread_pct = getattr(settings, "execution_validator_max_spread_pct", None) or 10.0
-        _min_execution_price = getattr(settings, "execution_validator_min_execution_price", None) or 0.03
-        _max_execution_price = getattr(settings, "execution_validator_max_execution_price", None) or 0.97
+
+        # Config overrides with explicit None checking (0 is valid, None falls back to default)
+        _min_net_edge_pct = getattr(settings, "execution_validator_min_net_edge_pct", None)
+        if _min_net_edge_pct is None:
+            _min_net_edge_pct = 1.5
+
+        _max_spread_pct = getattr(settings, "execution_validator_max_spread_pct", None)
+        if _max_spread_pct is None:
+            _max_spread_pct = 10.0
+
+        _min_execution_price = getattr(settings, "execution_validator_min_execution_price", None)
+        if _min_execution_price is None:
+            _min_execution_price = 0.03
+
+        _max_execution_price = getattr(settings, "execution_validator_max_execution_price", None)
+        if _max_execution_price is None:
+            _max_execution_price = 0.97
         self.execution_validator = ExecutionValidator(
             database=self.database,
             min_net_edge_pct=_min_net_edge_pct,
@@ -852,13 +865,13 @@ class TradePlanner:
         found_targets_basic = target_market_ids & selected_market_ids
         if found_targets_basic:
             logger.debug(
-                "DIAGNOSTIC_target_markets_after_basic_filter",
+                "target_markets_after_basic_filter",
                 found_targets=list(found_targets_basic),
                 total_selected=len(markets),
             )
         else:
             logger.debug(
-                "DIAGNOSTIC_target_markets_not_in_basic_filter",
+                "target_markets_not_in_basic_filter",
                 selected_market_ids=list(selected_market_ids)[:20],  # First 20 for debugging
             )
 
@@ -930,13 +943,13 @@ class TradePlanner:
         found_targets_final = target_market_ids & final_market_ids
         if found_targets_final:
             logger.debug(
-                "DIAGNOSTIC_target_markets_after_all_filters",
+                "target_markets_after_all_filters",
                 found_targets=list(found_targets_final),
                 total_selected=len(markets),
             )
         else:
             logger.debug(
-                "DIAGNOSTIC_target_markets_excluded",
+                "target_markets_excluded",
                 final_market_ids=list(final_market_ids)[:10],  # First 10 for debugging
             )
 
@@ -1094,10 +1107,10 @@ class TradePlanner:
         t0_factors = time.time()
         factor_cache = {}
         try:
-            from polytrader.data.storage.repositories import FactorRepository
+            from polytrader.data.storage.repositories import CachedFactorRepository
             from polytrader.analytics.factors.factor_calculator import MarketFactors
             with self.database.session() as session:
-                factor_repo = FactorRepository(session)
+                factor_repo = CachedFactorRepository(session)
                 orm_cache = factor_repo.get_latest_market_factors_batch(
                     market_ids=market_ids,
                     max_age_hours=2.0,
@@ -1486,10 +1499,10 @@ class TradePlanner:
                 
                 timings["signal_aggregation"] += time.time() - t0
 
-                # DIAGNOSTIC: Log aggregation results when we had signals going in
+                # DIAGNOSTIC: Downgraded to DEBUG - diagnostic information for troubleshooting only
                 if total_signals_in_results > 0:
-                    logger.info(
-                        "DIAGNOSTIC_aggregation_result",
+                    logger.debug(
+                        "aggregation_result_detail",
                         market_id=market.id,
                         input_signals=total_signals_in_results,
                         output_signals=len(aggregated_signals),
@@ -1505,7 +1518,8 @@ class TradePlanner:
                         ] if aggregated_signals else [],
                     )
 
-                logger.info(
+                # Downgraded to DEBUG - called per market, operational not business-critical
+                logger.debug(
                     "aggregation_complete",
                     market_id=market.id,
                     strategy_results_count=len(results),

@@ -186,6 +186,7 @@ class TestCheckTimeDecayRisk:
         """When time_until_close() returns timedelta < 1 hour, raises RiskLimitExceededError."""
         manager = PolymarketRiskManager()
         market = MagicMock(spec=Market)
+        market.id = "test_market"
         market.end_date = None
         market.time_until_close.return_value = timedelta(minutes=30)
         market.is_resolved.return_value = False

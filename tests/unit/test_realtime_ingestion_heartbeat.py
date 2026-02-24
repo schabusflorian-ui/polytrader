@@ -261,3 +261,62 @@ class TestSubscriptionIdAlignmentEndToEnd:
         assert hb["total_messages"] == 2
         assert "price:1349991:tok1" not in (hb.get("stale_ids") or [])
         assert "price:1349992:tok2" not in (hb.get("stale_ids") or [])
+
+
+class TestHeartbeatSkipCounter:
+    """Tests for _heartbeat_skip_count tracking when IDs can't be resolved."""
+
+    @pytest.mark.asyncio
+    async def test_skip_counter_incremented_on_unresolved_condition_id(
+        self, service_with_monitor, mock_db
+    ):
+        """When 0x market_id can't be resolved, _heartbeat_skip_count increments."""
+        with patch(
+            "polytrader.data.storage.repositories.MarketRepository"
+        ) as repo_cls:
+            mock_repo = MagicMock()
+            mock_repo.resolve_to_db_market_id.return_value = None  # Unresolved
+            mock_session = MagicMock()
+            mock_session.__enter__ = MagicMock(return_value=mock_session)
+            mock_session.__exit__ = MagicMock(return_value=None)
+            mock_db.session.return_value = mock_session
+            repo_cls.return_value = mock_repo
+
+            with patch(
+                "polytrader.data.ingestion.realtime_ingestion.OutcomeRepository"
+            ), patch(
+                "polytrader.data.storage.repositories.PositionRepository"
+            ):
+                # Initial count should be 0
+                assert service_with_monitor._heartbeat_skip_count == 0
+
+                # Send message with unresolvable 0x market_id
+                await service_with_monitor._handle_price_update(
+                    {"market": "0xunresolved1", "asset_id": "tok1", "price": 0.55}
+                )
+                assert service_with_monitor._heartbeat_skip_count == 1
+
+                # Send another unresolvable message
+                await service_with_monitor._handle_price_update(
+                    {"market": "0xunresolved2", "asset_id": "tok2", "price": 0.45}
+                )
+                assert service_with_monitor._heartbeat_skip_count == 2
+
+    @pytest.mark.asyncio
+    async def test_skip_counter_not_incremented_for_numeric_ids(
+        self, service_with_monitor, mock_db
+    ):
+        """Numeric market_ids don't increment skip counter."""
+        with patch(
+            "polytrader.data.ingestion.realtime_ingestion.OutcomeRepository"
+        ), patch(
+            "polytrader.data.storage.repositories.PositionRepository"
+        ):
+            initial_count = service_with_monitor._heartbeat_skip_count
+
+            await service_with_monitor._handle_price_update(
+                {"market": "1349991", "asset_id": "tok1", "price": 0.55}
+            )
+
+            # Count should not have changed
+            assert service_with_monitor._heartbeat_skip_count == initial_count

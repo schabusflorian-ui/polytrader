@@ -113,6 +113,26 @@ DATABASE_URL="<railway_db_url>" python3 scripts/diagnostic/plan_trades_one_cycle
 
 ---
 
+## 5c. 100% stale subscription_health_check regression (post–Option B)
+
+**What’s happening:** After deploying Option B (market_id normalization in `record_message`), logs can still show `subscription_health_check` with `stale_percentage: 100` (e.g. 24/24 or 32/32 stale). That indicates heartbeats are still not matching the registered subscription IDs.
+
+**Likely cause:** Option B normalizes **incoming** wire `condition_id` (0x…) to numeric before calling `record_message`. If `MarketRepository.resolve_to_db_market_id(condition_id)` returns **None** (market not in DB, or not yet canonicalized), we **skip** `record_message` and only log DEBUG `heartbeat_skip_unresolved_market`. So the 24/32 **registered** IDs (numeric, from arbitrage handler) never receive a heartbeat → 100% stale.
+
+**How to confirm:** After deploy, look for **INFO** log `heartbeat_skipped_unresolved_market` (throttled every 5 min) with `total_skips` and `hint=...`. If present, resolution is failing for wire condition_ids.
+
+**Options:**
+
+| Action | Effect |
+|--------|--------|
+| **Disable realtime arbitrage on trading loop** | Set `POLYTRADER_REALTIME_ARBITRAGE_ENABLED=false` on paper-trading. Removes duplicate WebSocket and `subscription_health_check` from that service. No code change. |
+| **Fix resolution on Railway** | Ensure arbitrage markets have `condition_id` in DB and numeric `id` (canonicalized). Run data-collection/discovery so `market_aliases` / `markets.condition_id` are populated. Then Option B resolution will succeed and heartbeats will match. |
+| **Keep DEBUG for a short run** | Set `LOG_LEVEL=DEBUG`, capture `heartbeat_skip_unresolved_market` (wire_id) and/or `heartbeat_auto_registered` (subscription_id) to confirm ID mismatch. |
+
+**Code change (this session):** Throttled INFO log `heartbeat_skipped_unresolved_market` added in `realtime_ingestion.py` when we skip heartbeat due to unresolved condition_id, so Railway logs at INFO show the cause without DEBUG.
+
+---
+
 ## 6. Parameters and knobs (from log analysis)
 
 After running `plan_trades_one_cycle.py` with `LOG_LEVEL=INFO` on Railway, the main rejection reasons were:

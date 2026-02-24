@@ -377,6 +377,34 @@ tail -f logs/polytrader.log
 # - No ERROR or CRITICAL level messages
 ```
 
+### 6. E2E Latency Validation
+
+Validate end-to-end arbitrage path latency (WebSocket → detection → handler → execution) using tests and/or production logs.
+
+**Run the full-stack E2E latency test** (requires PostgreSQL and test DB; use when validating after code changes):
+
+```bash
+pytest tests/integration/test_e2e_arbitrage_latency.py -v -s
+```
+
+This runs the full instrumented path (detector → handler with mocked execution) and asserts P95 and jitter against relaxed targets. For performance-only checks:
+
+```bash
+pytest tests/performance/test_e2e_latency.py -v -s -m performance
+```
+
+**Analyze E2E latency from production or staging logs** (no live APIs required):
+
+```bash
+# From a log file
+python scripts/analyze_e2e_latency_from_logs.py --file logs/polytrader.log --targets
+
+# From stdin (e.g. tail or grep)
+tail -n 50000 logs/polytrader.log | python scripts/analyze_e2e_latency_from_logs.py --targets
+```
+
+The script filters for `e2e_trace_completed` or `arbitrage_e2e_latency_complete`, extracts `total_latency_ms`, and prints count, mean, P50/P95/P99, jitter. With `--targets` it compares against ARCHITECTURE.md targets (P95 &lt; 500 ms, jitter &lt; 100 ms).
+
 ---
 
 ## Monitoring Setup
@@ -524,7 +552,32 @@ python -c "from polytrader.core.config import get_settings; print(get_settings()
 - To confirm safety is loaded: look for the **WARNING** event `safety_controls_ready` (emitted once at init).
 - For full audit trail: set `RAILWAY_LOG_LEVEL=INFO` in the service's Railway variables. Use only for short-lived debugging; high-throughput services may hit rate limits. See `docs/ENVIRONMENT_VARIABLES.md` (§ RAILWAY_LOG_LEVEL).
 
-#### 3. Database Connection Errors
+#### 3. API unreachable (health / public URL times out)
+
+**Symptoms:** `curl https://your-api.railway.app/health` or `/health/live` times out from your machine or from the MCP/browser fetch.
+
+**Checks (no public response needed):**
+
+1. **Railway dashboard → API service → Deployments**
+   - Latest deployment status is **Active** (not Building, Crashed, or Restarting). If it keeps restarting, check Logs for crash/exit.
+
+2. **Railway dashboard → API service → Logs**
+   - Confirm sequence: `=== Starting Polytrader API ===` → bootstrap → migrations → `=== Starting uvicorn ===` → `Application startup complete` → `Uvicorn running on http://0.0.0.0:8080` (or `0.0.0.0:${PORT}`).
+   - Then within ~120s you should see `GET /health/live HTTP/1.1 200` (Railway’s healthcheck). If that never appears, the healthcheck may be failing and Railway may not route traffic.
+
+3. **Railway dashboard → API service → Settings → Networking / Domains**
+   - Ensure a **public domain** is set (e.g. **Generate Domain** or a custom domain). If there is no public domain, the service is only reachable inside Railway; external `curl` will always time out.
+   - Copy the **exact public URL** (e.g. `https://api-xxxx.up.railway.app`) and test that in the browser or `curl`; the URL in docs may be outdated or for another environment.
+
+4. **Port and host**
+   - Start command uses `deployment/railway/start-api.sh`, which runs `uvicorn ... --host 0.0.0.0 --port ${PORT:-8000}`. Railway injects `PORT` (often 8080). No change needed if logs show `0.0.0.0:8080`.
+
+5. **Health from inside Railway (optional)**
+   - With Railway CLI: `railway run --service api curl -s http://localhost:$PORT/health/live` (or use the numeric port from logs). If this returns 200, the process is listening; the issue is then public networking or URL.
+
+**Summary:** If logs show startup and `GET /health/live 200`, the service is running. Timeouts from outside are usually due to no public domain or using the wrong public URL.
+
+#### 4. Database Connection Errors
 
 **Symptoms:**
 - "Connection refused" errors
@@ -546,7 +599,7 @@ curl http://localhost:8000/health/database
 - Check firewall rules
 - Increase connection pool size if utilization > 90%
 
-#### 4. API Circuit Breakers Open
+#### 5. API Circuit Breakers Open
 
 **Symptoms:**
 - "Circuit breaker is open" errors
@@ -568,7 +621,7 @@ grep "api_error" logs/polytrader.log
 - Verify API credentials are correct
 - Check network connectivity
 
-#### 5. High Memory Usage
+#### 6. High Memory Usage
 
 **Symptoms:**
 - OOM errors
@@ -590,7 +643,7 @@ curl http://localhost:8000/api/metrics | grep cache_size
 - Restart application to clear caches
 - Check for memory leaks in logs
 
-#### 6. Slow Signal Generation
+#### 7. Slow Signal Generation
 
 **Symptoms:**
 - Trade planning takes > 10 seconds

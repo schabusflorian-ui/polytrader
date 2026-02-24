@@ -74,14 +74,14 @@ def load_threshold_config(config_path: Optional[Path] = None) -> Dict[str, Any]:
 class InsiderSignalStrategy(BaseStrategy):
     """
     Strategy that trades based on insider detection signals.
-    
+
     Signal Logic:
     1. Check for active insider trading signals in the database
     2. Validate signal hasn't expired
     3. Check market liquidity is sufficient
     4. Generate signal in direction of insider activity
     5. Apply conservative position sizing
-    
+
     Parameters:
     - min_signal_strength: Minimum strength for trading (default: 0.6)
     - min_confidence: Minimum confidence level (default: 0.5)
@@ -89,7 +89,10 @@ class InsiderSignalStrategy(BaseStrategy):
     - max_position_pct: Maximum position size as % of portfolio (default: 0.05)
     - min_liquidity_usd: Minimum market liquidity to trade (default: 10000)
     """
-    
+
+    # Class variable to track initialization logging (log once per process)
+    _initialization_logged = False
+
     def __init__(
         self,
         session: Optional[AsyncSession] = None,
@@ -157,14 +160,17 @@ class InsiderSignalStrategy(BaseStrategy):
         self._signal_cache: dict = {}
         self._cache_timestamp: Optional[datetime] = None
         self._cache_ttl_seconds = 30  # Reduced from 60s for faster signal pickup
-        
-        logger.info(
-            "insider_signal_strategy_initialized",
-            version=self._version,
-            min_strength=self.min_signal_strength,
-            min_confidence=self.min_confidence,
-            paper_trading=self._paper_trading_mode,
-        )
+
+        # Log initialization only once per process (not per market)
+        if not InsiderSignalStrategy._initialization_logged:
+            logger.info(
+                "insider_signal_strategy_initialized",
+                version=self._version,
+                min_strength=self.min_signal_strength,
+                min_confidence=self.min_confidence,
+                paper_trading=self._paper_trading_mode,
+            )
+            InsiderSignalStrategy._initialization_logged = True
     
     @property
     def name(self) -> str:

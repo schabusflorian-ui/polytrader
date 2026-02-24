@@ -76,7 +76,10 @@ class FactorCalculationService:
         self.aggregate_interval = aggregate_interval_minutes
         self.tier1_count = tier1_market_count
         self.is_running = False
-        
+
+        # Tier 2 completion tracking for tier-aware health checks
+        self._last_tier2_completion: Optional[datetime] = None
+
         logger.info(
             "factor_calculation_service_initialized",
             tier1_interval=tier1_interval_minutes,
@@ -307,6 +310,18 @@ class FactorCalculationService:
                     store_calc = FactorCalculator(store_session)
                     await store_calc.store_factors(factors_dict, start_time)
 
+                # Warm Redis cache with computed factors (Tier 1 = top 100 markets)
+                from polytrader.core.cache import is_redis_cache
+                from polytrader.data.storage.repositories.cached_factor_repository import CachedFactorRepository
+
+                if is_redis_cache():
+                    warmed = CachedFactorRepository.warm_cache(factors_dict)
+                    logger.debug(
+                        "tier1_cache_warmed",
+                        count=warmed,
+                        market_count=len(factors_dict),
+                    )
+
             duration = (datetime.utcnow() - start_time).total_seconds()
 
             logger.info(
@@ -334,10 +349,17 @@ class FactorCalculationService:
             )
     
     async def _calculate_all_markets(self):
-        """Calculate factors for all active markets (Tier 2) - PARALLELIZED."""
+        """Calculate factors for all active markets (Tier 2) - PARALLELIZED.
+
+        Performance tuning:
+        - max_concurrent=20 tasks running in parallel
+        - Requires DB_ASYNC_POOL_SIZE=10, DB_ASYNC_MAX_OVERFLOW=5 (15 connections)
+        - Without increased pool, tasks will wait for connections (connection starvation)
+        - Set these env vars in Railway for the factor-calculation service
+        """
         logger.info("tier2_job_entered")  # Debug: confirm function is called
         start_time = datetime.utcnow()
-        max_concurrent = 15  # Higher limit for tier2 since it runs less frequently
+        max_concurrent = 20  # Increased from 15; requires DB pool increase to match
 
         try:
             # First, get the list of markets using one session
@@ -407,6 +429,18 @@ class FactorCalculationService:
                     store_calc = FactorCalculator(store_session)
                     await store_calc.store_factors(factors_dict, start_time)
 
+                # Warm Redis cache with computed factors
+                from polytrader.core.cache import is_redis_cache
+                from polytrader.data.storage.repositories.cached_factor_repository import CachedFactorRepository
+
+                if is_redis_cache():
+                    warmed = CachedFactorRepository.warm_cache(factors_dict)
+                    logger.info(
+                        "tier2_cache_warmed",
+                        count=warmed,
+                        market_count=len(factors_dict),
+                    )
+
             duration = (datetime.utcnow() - start_time).total_seconds()
 
             logger.info(
@@ -425,6 +459,9 @@ class FactorCalculationService:
                 failed=failed_count,
                 duration_seconds=round(duration, 1),
             )
+
+            # Record Tier 2 completion for tier-aware health checks
+            self._last_tier2_completion = datetime.now(timezone.utc)
 
         except Exception as e:
             logger.error(
@@ -499,15 +536,17 @@ class FactorCalculationService:
             )
 
     async def _check_factor_health(self):
-        """Monitor factor freshness and alert on low coverage (market coverage).
+        """Monitor factor freshness with tier-aware coverage expectations.
 
         Measures what fraction of *in-scope* markets (status='open', liquidity >= 100)
-        have at least one factor row in the last 2 hours. Total = count of in-scope
-        markets; fresh = count of those markets with a recent factor row. Logs an error
-        if this market coverage drops below 80%.
+        have at least one factor row in the last 2 hours. Uses tier-aware thresholds:
 
-        This is market-based, not row-based: 80% is achievable when Tier 1/2 run,
-        since we count distinct markets with fresh data, not rows in the factor table.
+        - post_tier2: After Tier 2 has completed recently, expect 80% coverage
+        - tier2_overdue: Tier 2 should have run but hasn't - real alert
+        - warmup: Service just started, no Tier 2 yet - expect only Tier 1 coverage
+
+        This prevents false-positive errors between Tier 2 runs when only Tier 1
+        (~100 markets) is fresh.
         """
         try:
             async with self.database.async_session() as session:
@@ -552,19 +591,68 @@ class FactorCalculationService:
                     _newest = row.newest_score.replace(tzinfo=timezone.utc) if getattr(row.newest_score, "tzinfo", None) is None else row.newest_score
                     newest_age_hours = (_now - _newest).total_seconds() / 3600
 
-                # Alert if coverage drops below 80%
-                if fresh_pct < 0.8:
-                    logger.error(
-                        "low_factor_coverage",
-                        fresh_pct=round(fresh_pct, 3),
-                        fresh_count=fresh,
-                        total_count=total,
-                        stale_count=total - fresh,
-                        oldest_factor_hours=round(oldest_age_hours, 1) if oldest_age_hours else None,
-                        newest_factor_hours=round(newest_age_hours, 2) if newest_age_hours else None,
-                        threshold=0.8,
-                        action="Check FactorCalculationService jobs and database health"
-                    )
+                # Tier-aware coverage expectations
+                # Grace period: tier2_interval (60) + buffer (15) = 75 min
+                tier2_overdue_minutes = self.tier2_interval + 15
+                minutes_since_tier2: Optional[float] = None
+
+                if self._last_tier2_completion:
+                    minutes_since_tier2 = (_now - self._last_tier2_completion).total_seconds() / 60
+
+                    if minutes_since_tier2 < tier2_overdue_minutes:
+                        # Tier 2 completed recently - expect high coverage
+                        coverage_window = "post_tier2"
+                        expected_coverage = 0.8
+                    else:
+                        # Tier 2 is overdue - this is a real problem
+                        coverage_window = "tier2_overdue"
+                        expected_coverage = 0.8
+                else:
+                    # Service just started, no Tier 2 has completed yet
+                    coverage_window = "warmup"
+                    expected_coverage = 0.001  # Just expect Tier 1
+
+                # Evaluate coverage based on tier-aware expectations
+                if fresh_pct < expected_coverage:
+                    if coverage_window == "tier2_overdue":
+                        # Real problem: Tier 2 should have run but hasn't
+                        logger.error(
+                            "low_factor_coverage",
+                            fresh_pct=round(fresh_pct, 3),
+                            fresh_count=fresh,
+                            total_count=total,
+                            stale_count=total - fresh,
+                            oldest_factor_hours=round(oldest_age_hours, 1) if oldest_age_hours else None,
+                            newest_factor_hours=round(newest_age_hours, 2) if newest_age_hours else None,
+                            threshold=expected_coverage,
+                            coverage_window=coverage_window,
+                            minutes_since_tier2=round(minutes_since_tier2, 1) if minutes_since_tier2 else None,
+                            action="Tier 2 overdue - check FactorCalculationService jobs and database health"
+                        )
+                    elif coverage_window == "warmup":
+                        # Expected during startup - log at INFO level
+                        logger.info(
+                            "factor_coverage_warmup",
+                            fresh_pct=round(fresh_pct, 3),
+                            fresh_count=fresh,
+                            total_count=total,
+                            message="Waiting for first Tier 2 completion"
+                        )
+                    else:
+                        # post_tier2 but below threshold - might be a real issue
+                        logger.error(
+                            "low_factor_coverage",
+                            fresh_pct=round(fresh_pct, 3),
+                            fresh_count=fresh,
+                            total_count=total,
+                            stale_count=total - fresh,
+                            oldest_factor_hours=round(oldest_age_hours, 1) if oldest_age_hours else None,
+                            newest_factor_hours=round(newest_age_hours, 2) if newest_age_hours else None,
+                            threshold=expected_coverage,
+                            coverage_window=coverage_window,
+                            minutes_since_tier2=round(minutes_since_tier2, 1) if minutes_since_tier2 else None,
+                            action="Tier 2 completed but coverage low - check for failures"
+                        )
                 else:
                     logger.info(
                         "factor_health_ok",
@@ -572,6 +660,7 @@ class FactorCalculationService:
                         fresh_count=fresh,
                         total_count=total,
                         newest_factor_hours=round(newest_age_hours, 2) if newest_age_hours else None,
+                        coverage_window=coverage_window,
                     )
 
         except Exception as e:

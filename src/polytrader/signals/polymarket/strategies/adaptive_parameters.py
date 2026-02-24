@@ -498,7 +498,8 @@ class AdaptiveParameterOptimizer:
         # Get parameters for regime
         parameters = self._regime_parameters[regime]
 
-        logger.info(
+        # Downgraded to DEBUG - called frequently per market, operational not business-critical
+        logger.debug(
             "adaptive_parameters_selected",
             strategy=strategy_name,
             regime=regime.value,

@@ -22,12 +22,9 @@ import math
 import numpy as np
 from scipy import stats
 
-# For non-linear correlation
-try:
-    from sklearn.feature_selection import mutual_info_regression
-    HAS_SKLEARN = True
-except ImportError:
-    HAS_SKLEARN = False
+# NOTE: sklearn is lazy-loaded in compute_mutual_information() to reduce startup memory
+# This defers the ~400-600MB sklearn import until actually needed
+# See: docs/deployment/OPTIMIZATION_FINDINGS_AND_FIXES.md
 
 from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models_polymarket import Market

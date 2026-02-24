@@ -671,7 +671,7 @@ class MarketFilter:
         Returns:
             List of (market, score) tuples sorted by score descending
         """
-        from polytrader.data.storage.repositories import FactorRepository
+        from polytrader.data.storage.repositories import FactorRepository, CachedFactorRepository
 
         logger.info(
             "factor_score_filtering_started",
@@ -698,7 +698,8 @@ class MarketFilter:
         # Primary path: Query pre-computed factors
         # Markets WITHOUT factors are excluded (not assigned neutral scores)
         with self.database.session() as session:
-            factor_repo = FactorRepository(session)
+            # Use CachedFactorRepository for live mode (batch lookups), FactorRepository for backtest
+            factor_repo = CachedFactorRepository(session) if reference_time is None else FactorRepository(session)
 
             if reference_time is not None:
                 # Backtest mode: Point-in-time lookup (per-market queries)

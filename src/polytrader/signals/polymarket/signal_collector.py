@@ -271,11 +271,11 @@ class SignalCollector:
             Whale signal data or None if unavailable/stale.
         """
         try:
-            from polytrader.data.storage.repositories.factor_repository import FactorRepository
+            from polytrader.data.storage.repositories.cached_factor_repository import CachedFactorRepository
 
             def _query_factors():
                 with self.database.session() as session:
-                    factor_repo = FactorRepository(session)
+                    factor_repo = CachedFactorRepository(session)
                     factors = factor_repo.get_latest_market_factors(
                         market_id=market_id,
                         max_age_hours=PRECOMPUTED_FACTOR_MAX_AGE_HOURS,

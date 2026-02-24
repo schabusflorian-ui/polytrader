@@ -40,6 +40,7 @@ from polytrader.data.storage.repositories.uma_repository import (
     ResolutionRiskRepository,
 )
 from polytrader.data.storage.repositories.factor_repository import FactorRepository
+from polytrader.data.storage.repositories.cached_factor_repository import CachedFactorRepository
 from polytrader.data.storage.repositories.system_state_repository import SystemStateRepository
 from polytrader.data.storage.repositories.intelligence_repository import (
     IntelligenceRepository,
@@ -82,6 +83,7 @@ __all__ = [
     "BacktestResultRepository",
     # Factors
     "FactorRepository",
+    "CachedFactorRepository",
     # Intelligence
     "IntelligenceRepository",
     "TradingOpportunityRepository",

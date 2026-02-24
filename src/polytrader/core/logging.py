@@ -427,6 +427,180 @@ def log_state_change(
     logger.info(**log_data)
 
 
+def log_signal_rejection(
+    logger: structlog.stdlib.BoundLogger,
+    reason: str,
+    market_id: str,
+    outcome_id: str,
+    strategy_name: str,
+    threshold_name: str | None = None,
+    threshold_value: float | None = None,
+    actual_value: float | None = None,
+    **kwargs: Any,
+) -> None:
+    """Log when a signal is rejected/filtered out.
+
+    Use this whenever a signal is filtered out by a threshold check.
+    Provides consistent audit trail for debugging signal disappearance.
+
+    Args:
+        logger: Logger instance.
+        reason: Short reason code (e.g., "below_min_strength", "insufficient_data").
+        market_id: Market ID.
+        outcome_id: Outcome ID (empty string if not applicable).
+        strategy_name: Strategy that rejected (e.g., "trend", "momentum", "arbitrage").
+        threshold_name: Name of the threshold (e.g., "min_strength", "min_momentum").
+        threshold_value: The threshold value that was not met.
+        actual_value: The actual value that was compared.
+        **kwargs: Additional context to log.
+
+    Example:
+        ```python
+        log_signal_rejection(
+            logger,
+            reason="below_min_strength",
+            market_id="abc123",
+            outcome_id="yes",
+            strategy_name="trend",
+            threshold_name="min_strength",
+            threshold_value=0.6,
+            actual_value=0.45,
+        )
+        ```
+    """
+    log_data: dict[str, Any] = {
+        "reason": reason,
+        "market_id": market_id,
+        "outcome_id": outcome_id,
+        "strategy_name": strategy_name,
+    }
+
+    if threshold_name is not None:
+        log_data["threshold_name"] = threshold_name
+
+    if threshold_value is not None:
+        log_data["threshold_value"] = threshold_value
+
+    if actual_value is not None:
+        log_data["actual_value"] = actual_value
+
+    log_data.update(kwargs)
+
+    logger.info("signal_rejected", **log_data)
+
+
+def log_risk_block(
+    logger: structlog.stdlib.BoundLogger,
+    rule_name: str,
+    market_id: str,
+    outcome_id: str | None = None,
+    limit_value: Any = None,
+    actual_value: Any = None,
+    **kwargs: Any,
+) -> None:
+    """Log when a trade is blocked by risk limits.
+
+    Call BEFORE raising RiskLimitExceededError to ensure audit trail.
+    Uses WARNING level since risk blocks are business-critical events.
+
+    Args:
+        logger: Logger instance.
+        rule_name: Risk rule that blocked (e.g., "max_position_size", "time_decay").
+        market_id: Market ID (or category for category exposure).
+        outcome_id: Outcome ID (if applicable).
+        limit_value: The limit that was exceeded.
+        actual_value: The actual value that exceeded the limit.
+        **kwargs: Additional context to log.
+
+    Example:
+        ```python
+        log_risk_block(
+            logger,
+            rule_name="max_position_size",
+            market_id="abc123",
+            outcome_id="yes",
+            limit_value=Decimal("1000"),
+            actual_value=Decimal("1500"),
+        )
+        raise RiskLimitExceededError(...)
+        ```
+    """
+    log_data: dict[str, Any] = {
+        "rule_name": rule_name,
+        "market_id": market_id,
+    }
+
+    if outcome_id is not None:
+        log_data["outcome_id"] = outcome_id
+
+    if limit_value is not None:
+        log_data["limit_value"] = str(limit_value) if hasattr(limit_value, "__str__") else limit_value
+
+    if actual_value is not None:
+        log_data["actual_value"] = str(actual_value) if hasattr(actual_value, "__str__") else actual_value
+
+    log_data.update(kwargs)
+
+    logger.warning("trade_blocked_by_risk", **log_data)
+
+
+def log_position_update(
+    logger: structlog.stdlib.BoundLogger,
+    event: str,
+    market_id: str,
+    outcome_id: str,
+    old_quantity: Any = None,
+    new_quantity: Any = None,
+    fill_price: Any = None,
+    **kwargs: Any,
+) -> None:
+    """Log position state change after fill.
+
+    Provides audit trail for position reconciliation and debugging.
+
+    Args:
+        logger: Logger instance.
+        event: Event type (e.g., "position_updated_after_fill", "position_opened").
+        market_id: Market ID.
+        outcome_id: Outcome ID.
+        old_quantity: Previous position quantity.
+        new_quantity: New position quantity.
+        fill_price: Price at which the fill occurred.
+        **kwargs: Additional context (e.g., order_id, trade_id).
+
+    Example:
+        ```python
+        log_position_update(
+            logger,
+            event="position_updated_after_fill",
+            market_id="abc123",
+            outcome_id="yes",
+            old_quantity=Decimal("100"),
+            new_quantity=Decimal("150"),
+            fill_price=Decimal("0.65"),
+            order_id="order123",
+        )
+        ```
+    """
+    log_data: dict[str, Any] = {
+        "market_id": market_id,
+        "outcome_id": outcome_id,
+    }
+
+    if old_quantity is not None:
+        log_data["old_quantity"] = str(old_quantity)
+
+    if new_quantity is not None:
+        log_data["new_quantity"] = str(new_quantity)
+
+    if fill_price is not None:
+        log_data["fill_price"] = str(fill_price)
+
+    log_data.update(kwargs)
+
+    logger.info(event, **log_data)
+
+
 class LogSampler:
     """Sample high-frequency logs to reduce noise.
 

@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Optional
 
 from polytrader.core.exceptions import InsufficientEquityError, RiskLimitExceededError
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, log_risk_block
 from polytrader.core.models import Order, Position
 from polytrader.core.models_polymarket import Market
 from polytrader.core.types import OrderSide
@@ -48,6 +48,10 @@ class PolymarketRiskManager:
         from polytrader.core.config import get_settings
 
         self.settings = get_settings()
+
+        # Latency tracking
+        from polytrader.core.latency_tracker import get_latency_tracker
+        self.latency_tracker = get_latency_tracker()
 
         # Check if drawdown protection is enabled
         self.drawdown_protection_enabled = self.settings.drawdown_protection_enabled
@@ -237,6 +241,14 @@ class PolymarketRiskManager:
         """
         # Check maximum position size (skip if not configured)
         if self.settings.max_position_size is not None and new_position_size > self.settings.max_position_size:
+            log_risk_block(
+                logger,
+                rule_name="max_position_size",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                limit_value=self.settings.max_position_size,
+                actual_value=new_position_size,
+            )
             raise RiskLimitExceededError(
                 f"Position size ({new_position_size}) exceeds maximum ({self.settings.max_position_size})"
             )
@@ -244,6 +256,14 @@ class PolymarketRiskManager:
         # Check total exposure per market (skip if max_position_size not configured)
         total_exposure = self._calculate_market_exposure(market_id)
         if self.settings.max_position_size is not None and total_exposure + new_position_size > self.settings.max_position_size * Decimal("2"):
+            log_risk_block(
+                logger,
+                rule_name="market_exposure",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                limit_value=self.settings.max_position_size * Decimal("2"),
+                actual_value=total_exposure + new_position_size,
+            )
             raise RiskLimitExceededError(
                 f"Total market exposure ({total_exposure + new_position_size}) exceeds limit"
             )
@@ -276,6 +296,13 @@ class PolymarketRiskManager:
         max_category_exposure = self.settings.max_position_size * Decimal("5")  # 5x max position per category
 
         if category_exposure + new_position_size > max_category_exposure:
+            log_risk_block(
+                logger,
+                rule_name="category_exposure",
+                market_id=category,
+                limit_value=max_category_exposure,
+                actual_value=category_exposure + new_position_size,
+            )
             raise RiskLimitExceededError(
                 f"Category exposure ({category_exposure + new_position_size}) exceeds limit ({max_category_exposure})"
             )
@@ -315,6 +342,13 @@ class PolymarketRiskManager:
         min_hours = 1.0  # Minimum hours before resolution to allow trading
 
         if hours_to_close < min_hours:
+            log_risk_block(
+                logger,
+                rule_name="time_decay",
+                market_id=market.id,
+                limit_value=min_hours,
+                actual_value=hours_to_close,
+            )
             raise RiskLimitExceededError(
                 f"Market closes in {hours_to_close:.1f} hours - time decay risk too high"
             )
@@ -362,6 +396,14 @@ class PolymarketRiskManager:
         min_liquidity = position_size / min_liquidity_ratio
 
         if market.liquidity < min_liquidity:
+            log_risk_block(
+                logger,
+                rule_name="liquidity",
+                market_id=market.id,
+                limit_value=min_liquidity,
+                actual_value=market.liquidity,
+                position_size=str(position_size),
+            )
             raise RiskLimitExceededError(
                 f"Market liquidity ({market.liquidity}) insufficient for position size ({position_size})"
             )
@@ -389,86 +431,93 @@ class PolymarketRiskManager:
         Raises:
             RiskLimitExceededError: If order fails risk checks.
         """
-        adjusted_quantity: Optional[Decimal] = None
+        with self.latency_tracker.measure("risk_validation", metadata={"order_id": order.id}):
+            adjusted_quantity: Optional[Decimal] = None
 
-        # Check drawdown protection (if equity provided AND protection enabled)
-        if current_equity is not None and self.drawdown_protection_enabled:
-            drawdown_state = self.drawdown_protection.update_equity(current_equity)
+            # Check drawdown protection (if equity provided AND protection enabled)
+            if current_equity is not None and self.drawdown_protection_enabled:
+                with self.latency_tracker.measure_component("drawdown_check"):
+                    drawdown_state = self.drawdown_protection.update_equity(current_equity)
 
-            if not self.drawdown_protection.should_allow_new_positions(drawdown_state):
-                raise RiskLimitExceededError(
-                    f"Drawdown protection active: {drawdown_state.status.value}. "
-                    f"Current drawdown: {drawdown_state.current_drawdown:.2%}. "
-                    f"New positions not allowed."
-                )
+                    if not self.drawdown_protection.should_allow_new_positions(drawdown_state):
+                        raise RiskLimitExceededError(
+                            f"Drawdown protection active: {drawdown_state.status.value}. "
+                            f"Current drawdown: {drawdown_state.current_drawdown:.2%}. "
+                            f"New positions not allowed."
+                        )
 
-            # Calculate adjusted quantity if in warning (don't mutate order)
-            if self.drawdown_protection.should_reduce_positions(drawdown_state):
-                multiplier = self.drawdown_protection.get_position_size_multiplier(drawdown_state)
-                if multiplier < 1.0:
-                    adjusted_quantity = order.quantity * Decimal(str(multiplier))
-                    logger.warning(
-                        "position_size_reduced_for_drawdown",
-                        order_id=order.id,
-                        original_quantity=str(order.quantity),
-                        adjusted_quantity=str(adjusted_quantity),
-                        multiplier=multiplier,
-                        drawdown=drawdown_state.current_drawdown,
+                    # Calculate adjusted quantity if in warning (don't mutate order)
+                    if self.drawdown_protection.should_reduce_positions(drawdown_state):
+                        multiplier = self.drawdown_protection.get_position_size_multiplier(drawdown_state)
+                        if multiplier < 1.0:
+                            adjusted_quantity = order.quantity * Decimal(str(multiplier))
+                            logger.warning(
+                                "position_size_reduced_for_drawdown",
+                                order_id=order.id,
+                                original_quantity=str(order.quantity),
+                                adjusted_quantity=str(adjusted_quantity),
+                                multiplier=multiplier,
+                                drawdown=drawdown_state.current_drawdown,
+                            )
+            elif current_equity is not None and not self.drawdown_protection_enabled:
+                # Track drawdown for logging purposes but don't block trades
+                with self.latency_tracker.measure_component("drawdown_check"):
+                    drawdown_state = self.drawdown_protection.update_equity(current_equity)
+                    if drawdown_state.current_drawdown > 0.15:  # Log warning above 15%
+                        logger.warning(
+                            "drawdown_tracking_only",
+                            current_drawdown=f"{drawdown_state.current_drawdown:.2%}",
+                            status=drawdown_state.status.value,
+                            reason="Drawdown protection disabled - logging only",
+                        )
+
+            # Check time decay risk
+            with self.latency_tracker.measure_component("time_decay_check"):
+                self.check_time_decay_risk(market, reference_time=reference_time)
+
+            # Check liquidity risk (use adjusted quantity if available)
+            quantity_to_check = adjusted_quantity if adjusted_quantity is not None else order.quantity
+            with self.latency_tracker.measure_component("liquidity_check"):
+                self.check_liquidity_risk(market, quantity_to_check)
+
+            # Check position limits
+            with self.latency_tracker.measure_component("position_limits_check"):
+                with self.database.session() as session:
+                    position_repo = PositionRepository(session)
+                    current_position = position_repo.get(
+                        market_id=order.market_id,
+                        outcome_id=order.outcome_id,
                     )
-        elif current_equity is not None and not self.drawdown_protection_enabled:
-            # Track drawdown for logging purposes but don't block trades
-            drawdown_state = self.drawdown_protection.update_equity(current_equity)
-            if drawdown_state.current_drawdown > 0.15:  # Log warning above 15%
-                logger.warning(
-                    "drawdown_tracking_only",
-                    current_drawdown=f"{drawdown_state.current_drawdown:.2%}",
-                    status=drawdown_state.status.value,
-                    reason="Drawdown protection disabled - logging only",
-                )
 
-        # Check time decay risk
-        self.check_time_decay_risk(market, reference_time=reference_time)
+                    # Calculate new position size (accounting for order side)
+                    if order.side == OrderSide.BUY:
+                        new_position_size = order.quantity
+                        if current_position:
+                            new_position_size = current_position.quantity + order.quantity
+                    else:  # SELL
+                        new_position_size = -order.quantity
+                        if current_position:
+                            new_position_size = current_position.quantity - order.quantity
 
-        # Check liquidity risk (use adjusted quantity if available)
-        quantity_to_check = adjusted_quantity if adjusted_quantity is not None else order.quantity
-        self.check_liquidity_risk(market, quantity_to_check)
+                    self.check_position_limits(
+                        order.market_id,
+                        order.outcome_id,
+                        new_position_size,
+                        current_position,
+                    )
 
-        # Check position limits
-        with self.database.session() as session:
-            position_repo = PositionRepository(session)
-            current_position = position_repo.get(
-                market_id=order.market_id,
-                outcome_id=order.outcome_id,
+            # Check category exposure
+            if market.category:
+                with self.latency_tracker.measure_component("category_exposure_check"):
+                    self.check_category_exposure(market.category, order.quantity)
+
+            logger.info(
+                "order_risk_validated",
+                order_id=order.id,
+                market_id=market.id,
+                adjusted_quantity=str(adjusted_quantity) if adjusted_quantity else None,
             )
-
-            # Calculate new position size (accounting for order side)
-            if order.side == OrderSide.BUY:
-                new_position_size = order.quantity
-                if current_position:
-                    new_position_size = current_position.quantity + order.quantity
-            else:  # SELL
-                new_position_size = -order.quantity
-                if current_position:
-                    new_position_size = current_position.quantity - order.quantity
-
-            self.check_position_limits(
-                order.market_id,
-                order.outcome_id,
-                new_position_size,
-                current_position,
-            )
-
-        # Check category exposure
-        if market.category:
-            self.check_category_exposure(market.category, order.quantity)
-
-        logger.info(
-            "order_risk_validated", 
-            order_id=order.id, 
-            market_id=market.id,
-            adjusted_quantity=str(adjusted_quantity) if adjusted_quantity else None,
-        )
-        return True, adjusted_quantity
+            return True, adjusted_quantity
 
     def _calculate_market_exposure(self, market_id: str) -> Decimal:
         """Calculate total exposure for a market.
@@ -479,22 +528,23 @@ class PolymarketRiskManager:
         Returns:
             Total exposure in base currency.
         """
-        with self.database.session() as session:
-            from polytrader.data.storage.models import PositionModel
+        with self.latency_tracker.measure_component("market_exposure_query"):
+            with self.database.session() as session:
+                from polytrader.data.storage.models import PositionModel
 
-            positions = session.query(PositionModel).filter(
-                PositionModel.market_id == market_id
-            ).all()
+                positions = session.query(PositionModel).filter(
+                    PositionModel.market_id == market_id
+                ).all()
 
-            total = Decimal("0")
-            for pos in positions:
-                # Use current price if available, otherwise entry price, otherwise 0
-                price = pos.current_price if pos.current_price else (pos.entry_price if pos.entry_price else Decimal("0"))
-                # Calculate exposure as absolute value of position value
-                position_value = abs(pos.quantity * price)
-                total += position_value
+                total = Decimal("0")
+                for pos in positions:
+                    # Use current price if available, otherwise entry price, otherwise 0
+                    price = pos.current_price if pos.current_price else (pos.entry_price if pos.entry_price else Decimal("0"))
+                    # Calculate exposure as absolute value of position value
+                    position_value = abs(pos.quantity * price)
+                    total += position_value
 
-            return total
+                return total
 
     def _calculate_category_exposure(self, category: str) -> Decimal:
         """Calculate total exposure for a category.
@@ -505,21 +555,22 @@ class PolymarketRiskManager:
         Returns:
             Total exposure in base currency.
         """
-        with self.database.session() as session:
-            from polytrader.data.storage.models import PositionModel, MarketModel
+        with self.latency_tracker.measure_component("category_exposure_query"):
+            with self.database.session() as session:
+                from polytrader.data.storage.models import PositionModel, MarketModel
 
-            # Join positions with markets to filter by category
-            positions = (
-                session.query(PositionModel)
-                .join(MarketModel, PositionModel.market_id == MarketModel.id)
-                .filter(MarketModel.category == category)
-                .all()
-            )
+                # Join positions with markets to filter by category
+                positions = (
+                    session.query(PositionModel)
+                    .join(MarketModel, PositionModel.market_id == MarketModel.id)
+                    .filter(MarketModel.category == category)
+                    .all()
+                )
 
-            total = Decimal("0")
-            for pos in positions:
-                price = pos.current_price if pos.current_price else (pos.entry_price if pos.entry_price else Decimal("0"))
-                position_value = abs(pos.quantity * price)
-                total += position_value
+                total = Decimal("0")
+                for pos in positions:
+                    price = pos.current_price if pos.current_price else (pos.entry_price if pos.entry_price else Decimal("0"))
+                    position_value = abs(pos.quantity * price)
+                    total += position_value
 
-            return total
+                return total

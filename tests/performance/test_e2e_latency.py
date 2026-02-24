@@ -40,24 +40,7 @@ from polytrader.signals.polymarket.realtime_arbitrage_detector import (
     RealtimeArbitrageDetector,
 )
 
-
-# Latency targets (in milliseconds)
-# These targets are derived from trading requirements documented in ARCHITECTURE.md.
-#
-# Rationale:
-# - Arbitrage opportunities close within 1-5 seconds (based on market cooldown)
-# - Must execute before market self-corrects to capture profit
-# - Reserve ~200-250ms for external CLOB API network latency (measured P95: ~200ms)
-# - Internal processing budget: ~250-300ms to stay under 500ms total
-#
-# See: ARCHITECTURE.md#performance-requirements
-LATENCY_TARGETS = {
-    "arbitrage_p95": 500,  # Arbitrage path P95 (excluding network)
-    "arbitrage_p99": 1000,  # Upper bound before opportunity likely expired
-    "batch_signal_p95": 2000,  # Batch signal path P95 (non-latency-critical)
-    "db_query_p95": 50,  # Database query P95 (part of E2E budget)
-    "jitter_max": 100,  # Maximum acceptable jitter - consistency > raw speed
-}
+from tests.performance.latency_targets import LATENCY_TARGETS
 
 
 class TestE2ELatencyTracker:
@@ -125,6 +108,24 @@ class TestE2ELatencyTracker:
         assert stats["count"] == 5
         assert stats["mean"] >= 10  # At least 10ms mean
         assert stats["p95"] > 0
+
+    def test_checkpoint_orphan_ignored(self):
+        """Checkpoint for unknown trace_id is ignored (no exception)."""
+        tracker = E2ELatencyTracker()
+        tracker.checkpoint("nonexistent_trace_id", "orphan_checkpoint")
+        # Start a real trace and ensure orphan checkpoint did not affect it
+        trace_id = tracker.start_trace("arbitrage")
+        tracker.checkpoint(trace_id, "only_checkpoint")
+        trace = tracker.finalize_trace(trace_id)
+        assert trace is not None
+        assert len(trace.checkpoints) == 1
+        assert trace.checkpoints[0].name == "only_checkpoint"
+
+    def test_finalize_unknown_trace_returns_none(self):
+        """Finalize with unknown trace_id returns None."""
+        tracker = E2ELatencyTracker()
+        result = tracker.finalize_trace("nonexistent_trace_id")
+        assert result is None
 
 
 class TestLatencyTrackerEnhancements:

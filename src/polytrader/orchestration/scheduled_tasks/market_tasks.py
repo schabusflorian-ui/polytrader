@@ -71,8 +71,13 @@ class MarketTasks:
         start = time.perf_counter()
         try:
             # Run in thread since it's sync; cap per run and smaller batch (root cause fix for timeout + connection resets)
-            max_markets = getattr(self.settings, "market_discovery_max_markets_per_run", 400) or None
-            batch_size = getattr(self.settings, "market_discovery_batch_size", 50) or 100
+            max_markets = getattr(self.settings, "market_discovery_max_markets_per_run", 400)
+            if max_markets == 0:  # 0 explicitly means no limit
+                max_markets = None
+
+            batch_size = getattr(self.settings, "market_discovery_batch_size", 50)
+            if batch_size is None or batch_size == 0:  # None or 0 -> use default
+                batch_size = 100
             count = await asyncio.to_thread(
                 self.market_discovery.discover_markets,
                 status="open",

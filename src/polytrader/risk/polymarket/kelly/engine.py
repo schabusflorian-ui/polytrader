@@ -695,9 +695,18 @@ class KellyBetSizingEngine(BetSizingEngine):
                 getattr(self.config, "max_tail_capital_pct", 0) > 0
                 or getattr(self.config, "max_tail_positions", 0) > 0
             ):
-                tail_cap_pct = getattr(self.config, "max_tail_capital_pct", 0.10) or 0
-                tail_max_pos = getattr(self.config, "max_tail_positions", 20) or 0
-                tail_max_pos_pct = getattr(self.config, "max_tail_position_pct", 0.02) or 0
+                # Config with explicit None checking (0 means disabled, None uses default)
+                tail_cap_pct = getattr(self.config, "max_tail_capital_pct", None)
+                if tail_cap_pct is None:
+                    tail_cap_pct = 0.10
+
+                tail_max_pos = getattr(self.config, "max_tail_positions", None)
+                if tail_max_pos is None:
+                    tail_max_pos = 20
+
+                tail_max_pos_pct = getattr(self.config, "max_tail_position_pct", None)
+                if tail_max_pos_pct is None:
+                    tail_max_pos_pct = 0.02
                 # Current tail exposure (other bets only) as fraction of equity
                 tail_exposure_frac = sum(
                     b.current_fraction

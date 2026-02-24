@@ -48,6 +48,7 @@ from polytrader.orchestration.scheduled_tasks import (
     MonitoringTasks,
     ReconciliationTasks,
 )
+from polytrader.orchestration.scheduled_tasks.retention_tasks import RetentionTasks
 
 # Initialization module
 from polytrader.orchestration.initialization import OrchestratorInitializer
@@ -414,6 +415,12 @@ class TradingOrchestrator:
             market_context_service=self.market_context_service,
         )
         logger.info("market_tasks_initialized")
+
+        self.retention_tasks = RetentionTasks(
+            database=self.database,
+            settings=self.settings,
+        )
+        logger.info("retention_tasks_initialized")
 
         self.reconciliation_tasks = ReconciliationTasks(
             database=self.database,
@@ -788,13 +795,38 @@ class TradingOrchestrator:
                 func=self.market_tasks.cleanup_market_context_task,
                 interval_seconds=86400,  # 24 hours
             )
-            
+
             logger.info(
                 "market_context_tasks_scheduled",
                 tier1_interval_minutes=15,
                 tier2_interval_minutes=60,
                 cleanup_interval_hours=24,
             )
+
+        # Data Retention Tasks (daily cleanup at 3 AM UTC)
+        # These implement application-level retention policies for high-growth tables
+        # See: docs/audit/F6_RETENTION_POLICY_REPORT.md
+        # Schedule at 3 AM UTC to avoid interfering with trading hours
+        self.scheduler.add_periodic_task(
+            task_id="retention_cleanup_all",
+            func=self.retention_tasks.cleanup_all_task,
+            interval_seconds=86400,  # 24 hours
+            # Note: First run may take 30-60 minutes for large deletes
+            # Subsequent runs should be faster (only delta cleanup)
+        )
+
+        # Retention stats logging (hourly monitoring)
+        self.scheduler.add_periodic_task(
+            task_id="retention_stats",
+            func=self.retention_tasks.retention_stats_task,
+            interval_seconds=3600,  # 1 hour
+        )
+
+        logger.info(
+            "retention_tasks_scheduled",
+            cleanup_interval_hours=24,
+            stats_interval_hours=1,
+        )
 
         # Daily IC computation (Agent 12 — Information Coefficient)
         if self.ic_service:

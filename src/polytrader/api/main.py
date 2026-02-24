@@ -63,7 +63,14 @@ settings = get_settings()
 _strategy_registry_initialized = False
 
 def init_strategy_registry():
-    """Initialize and register all available strategies."""
+    """Initialize and register all available strategies.
+
+    NOTE: This function is NO LONGER called during API startup (as of Phase 3 optimization).
+    Strategies are now lazy-loaded via routes/strategies.py get_registry().
+    This function remains for backwards compatibility if explicit initialization is needed.
+
+    See: docs/deployment/RIGHT_SIZING_GUIDE.md Phase 3
+    """
     global _strategy_registry_initialized
     if _strategy_registry_initialized:
         return
@@ -124,9 +131,11 @@ async def lifespan(app: FastAPI):
     import asyncio
 
     # --- STARTUP ---
-    logger.info("api_startup_initializing_strategies")
-    init_strategy_registry()
-    logger.info("strategies_initialized")
+    # OPTIMIZATION: Strategy registry is lazy-loaded on first use (see routes/strategies.py get_registry())
+    # This defers ML library imports until needed, reducing API startup memory from ~3GB → <500MB
+    # Strategies are loaded when first API call accesses them
+    # See: docs/deployment/RIGHT_SIZING_GUIDE.md Phase 3
+    logger.info("api_startup_complete_strategies_will_lazy_load")
 
     # Background service tasks - started with delay to allow healthcheck to pass first
     correlation_task = None

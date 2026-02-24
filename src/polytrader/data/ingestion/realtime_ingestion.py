@@ -12,7 +12,7 @@ from collections import OrderedDict
 from typing import Callable, Optional
 
 from polytrader.core.config import get_settings
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.price_message_parsing import parse_orderbook_message, parse_price_message
 from polytrader.data.ingestion.pipeline_monitor import PipelineMonitor
 from polytrader.data.polymarket import WebSocketClient
@@ -47,6 +47,14 @@ class RealtimeIngestionService:
         # Cache wire market_id (e.g. condition_id 0x...) -> numeric for heartbeat subscription_id alignment
         self._market_id_resolve_cache: OrderedDict[str, str] = OrderedDict()
         self._market_id_resolve_cache_max = 1000
+
+        # Heartbeat skip tracking: counts messages where market_id normalization failed.
+        # This is a SESSION-TOTAL counter (never resets during service lifetime).
+        # High counts indicate markets missing from DB - check market discovery service.
+        # INFO log emitted every 300s to surface issue without DEBUG logging.
+        self._heartbeat_skip_count = 0
+        self._last_heartbeat_skip_info_log_at: float = 0.0
+        self._heartbeat_skip_info_interval_seconds = 300.0
 
     def _normalize_market_id_for_heartbeat(self, market_id: Optional[str]) -> Optional[str]:
         """Resolve wire market_id (e.g. condition_id 0x...) to numeric for subscription_id alignment with register."""
@@ -149,11 +157,21 @@ class RealtimeIngestionService:
         normalized_mid = self._normalize_market_id_for_heartbeat(market_id)
         sub_id = f"price:{normalized_mid or market_id}:{outcome_id}"
         if normalized_mid is None and market_id and str(market_id).strip().lower().startswith("0x"):
+            self._heartbeat_skip_count += 1
             logger.debug(
                 "heartbeat_skip_unresolved_market",
                 wire_id=market_id,
                 stream="price",
             )
+            _now = time.monotonic()
+            if _now - self._last_heartbeat_skip_info_log_at >= self._heartbeat_skip_info_interval_seconds:
+                logger.info(
+                    "heartbeat_skipped_unresolved_market",
+                    total_skips=self._heartbeat_skip_count,
+                    stream="price",
+                    hint="condition_id in message not resolved to numeric DB id; subscription_health_check may stay 100% stale",
+                )
+                self._last_heartbeat_skip_info_log_at = _now
         else:
             self.monitor.record_message("price", sub_id)
 
@@ -186,7 +204,8 @@ class RealtimeIngestionService:
 
             latency_ms = (time.monotonic() - t0) * 1000
             self.monitor.record_latency("price", latency_ms)
-            # Removed: price_updated debug log (too verbose, causes Railway rate limiting)
+            # Use 1% sampling to avoid Railway rate limiting while maintaining visibility
+            sampled_debug(logger, "price_updated", market_id=market_id, outcome_id=outcome_id, price=str(price_decimal))
 
             # Call external callback if set
             if self._external_price_callback:
@@ -235,11 +254,21 @@ class RealtimeIngestionService:
         normalized_mid = self._normalize_market_id_for_heartbeat(market_id)
         sub_id = f"orderbook:{normalized_mid or market_id}:{outcome_id}"
         if normalized_mid is None and market_id and str(market_id).strip().lower().startswith("0x"):
+            self._heartbeat_skip_count += 1
             logger.debug(
                 "heartbeat_skip_unresolved_market",
                 wire_id=market_id,
                 stream="orderbook",
             )
+            _now = time.monotonic()
+            if _now - self._last_heartbeat_skip_info_log_at >= self._heartbeat_skip_info_interval_seconds:
+                logger.info(
+                    "heartbeat_skipped_unresolved_market",
+                    total_skips=self._heartbeat_skip_count,
+                    stream="orderbook",
+                    hint="condition_id in message not resolved to numeric DB id; subscription_health_check may stay 100% stale",
+                )
+                self._last_heartbeat_skip_info_log_at = _now
         else:
             self.monitor.record_message("orderbook", sub_id)
 

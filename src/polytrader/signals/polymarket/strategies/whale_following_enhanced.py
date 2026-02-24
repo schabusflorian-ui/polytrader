@@ -52,27 +52,27 @@ logger = get_logger(__name__)
 class EnhancedWhaleFollowingStrategy(BaseStrategy):
     """
     Enhanced whale following with Phase 1 improvements.
-    
+
     Improvements over basic whale following:
-    
+
     1. Dynamic Whale Quality Scoring:
        - Filter whales by recent performance (30d/90d)
        - Weight by Sharpe ratio (risk-adjusted)
        - Account for market-specific expertise
        - Decay old performance
-    
+
     2. Adaptive Position Sizing:
        - Kelly criterion with 0.25 fractional
        - Scale by whale quality
        - Adjust for market liquidity
        - Portfolio heat limits
-    
+
     3. Smart Timing:
        - Wait for price reversion after whale impact
        - Immediate entry for god-tier whales
        - Exit before whale exits (front-run exit)
        - Use limit orders for better fills
-    
+
     Entry Logic:
     1. Get whale positions from smart_money_factor
     2. Calculate quality score for each whale
@@ -81,14 +81,17 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
     5. Determine optimal position size (Kelly + quality)
     6. Determine optimal entry timing
     7. Generate signal if all criteria met
-    
+
     Risk Controls:
     - Stop-loss: Volatility-adjusted (2.0 * ATR, min -8%)
     - Take-profit: +20% (from backtest optimization)
     - Trailing stop: 5% (lock in gains)
     - Time exit: 3 days (or earlier if whale likely to exit)
     """
-    
+
+    # Class variable to track initialization logging (log once per process)
+    _initialization_logged = False
+
     def __init__(
         self,
         min_whale_quality: float = 0.40,          # Minimum quality score
@@ -127,14 +130,17 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             fractional_kelly=fractional_kelly
         )
         self.timing_engine = SmartTimingEngine()
-        
-        logger.info(
-            f"Enhanced Whale Following initialized: "
-            f"min_quality={min_whale_quality}, "
-            f"kelly_fraction={fractional_kelly}, "
-            f"timing={enable_smart_timing}, "
-            f"adaptive_sizing={enable_adaptive_sizing}"
-        )
+
+        # Log initialization only once per process (not per market)
+        if not EnhancedWhaleFollowingStrategy._initialization_logged:
+            logger.info(
+                "enhanced_whale_following_initialized",
+                min_quality=min_whale_quality,
+                kelly_fraction=fractional_kelly,
+                timing=enable_smart_timing,
+                adaptive_sizing=enable_adaptive_sizing,
+            )
+            EnhancedWhaleFollowingStrategy._initialization_logged = True
     
     @property
     def name(self) -> str:

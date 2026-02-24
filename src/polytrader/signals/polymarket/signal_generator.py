@@ -16,7 +16,7 @@ from typing import Optional
 
 import pandas as pd
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, log_signal_rejection
 from polytrader.core.models import Signal
 from polytrader.core.models_polymarket import Market, Outcome
 from polytrader.core.types import SignalDirection
@@ -36,12 +36,18 @@ class PolymarketSignalGenerator:
         """
         self.database = database or get_database()
 
+        # Latency tracking
+        from polytrader.core.latency_tracker import get_latency_tracker, get_e2e_latency_tracker
+        self.latency_tracker = get_latency_tracker()
+        self.e2e_tracker = get_e2e_latency_tracker()
+
     def generate_trend_signal(
         self,
         market_id: str,
         outcome_id: str,
         lookback_periods: int = 20,
         min_strength: float = 0.6,
+        trace_id: Optional[str] = None,
     ) -> Optional[Signal]:
         """Generate signal based on price trend/momentum.
 
@@ -52,66 +58,142 @@ class PolymarketSignalGenerator:
             outcome_id: Outcome ID.
             lookback_periods: Number of periods to look back.
             min_strength: Minimum signal strength to return signal.
+            trace_id: Optional E2E latency trace ID (created if not provided).
 
         Returns:
             Signal if trend detected, None otherwise.
         """
-        logger.debug("generating_trend_signal", market_id=market_id, outcome_id=outcome_id)
+        # Start E2E trace if not provided (batch mode)
+        started_trace = False
+        if trace_id is None:
+            trace_id = self.e2e_tracker.start_trace(
+                "batch_signal",
+                metadata={"market_id": market_id, "strategy": "trend"}
+            )
+            started_trace = True
 
-        # Get recent price data
-        prices = self._get_recent_prices(market_id, outcome_id, lookback_periods * 2)
+        self.e2e_tracker.checkpoint(trace_id, "signal_generation_started")
 
-        if len(prices) < lookback_periods:
-            logger.debug("insufficient_price_data", market_id=market_id, outcome_id=outcome_id)
-            return None
+        logger.debug("generating_trend_signal", market_id=market_id, outcome_id=outcome_id, trace_id=trace_id)
 
-        # Calculate moving averages
-        df = pd.DataFrame({"price": prices})
-        df["ma_short"] = df["price"].rolling(window=5).mean()
-        df["ma_long"] = df["price"].rolling(window=lookback_periods).mean()
+        with self.latency_tracker.measure("signal_generation", metadata={"strategy": "trend"}):
+            # Get recent price data
+            with self.latency_tracker.measure_component("price_data_load"):
+                prices = self._get_recent_prices(market_id, outcome_id, lookback_periods * 2)
 
-        # Get latest values
-        if df["ma_short"].iloc[-1] is None or df["ma_long"].iloc[-1] is None:
-            return None
+            self.e2e_tracker.checkpoint(trace_id, "price_data_loaded")
 
-        ma_short = float(df["ma_short"].iloc[-1])
-        ma_long = float(df["ma_long"].iloc[-1])
-        current_price = float(prices[-1])
+            if len(prices) < lookback_periods:
+                log_signal_rejection(
+                    logger,
+                    reason="insufficient_price_data",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    strategy_name="trend",
+                    threshold_name="min_periods",
+                    threshold_value=float(lookback_periods),
+                    actual_value=float(len(prices)),
+                )
+                # Finalize trace before returning
+                if started_trace:
+                    self.e2e_tracker.finalize_trace(trace_id)
+                return None
 
-        # Determine signal direction
-        if ma_short > ma_long:
-            # Uptrend
-            direction = SignalDirection.LONG
-            strength = min(1.0, abs(ma_short - ma_long) / ma_long)
-        elif ma_short < ma_long:
-            # Downtrend
-            direction = SignalDirection.SHORT
-            strength = min(1.0, abs(ma_short - ma_long) / ma_long)
-        else:
-            # No clear trend
-            return None
+            # Calculate moving averages
+            with self.latency_tracker.measure_component("indicator_calculation"):
+                df = pd.DataFrame({"price": prices})
+                df["ma_short"] = df["price"].rolling(window=5).mean()
+                df["ma_long"] = df["price"].rolling(window=lookback_periods).mean()
 
-        if strength < min_strength:
-            return None
+            self.e2e_tracker.checkpoint(trace_id, "indicators_calculated")
 
-        signal = Signal(
-            market_id=market_id,
-            outcome_id=outcome_id,
-            direction=direction,
-            strength=strength,
-            source="trend_analysis",
-            metadata={
-                "ma_short": str(ma_short),
-                "ma_long": str(ma_long),
-                "current_price": str(current_price),
-                "lookback_periods": str(lookback_periods),
-            },
-        )
-        
-        # NEW: Track signal prediction for expert metrics calibration
-        self._track_signal_prediction(signal, current_price)
-        
-        return signal
+            # Get latest values
+            if df["ma_short"].iloc[-1] is None or df["ma_long"].iloc[-1] is None:
+                log_signal_rejection(
+                    logger,
+                    reason="ma_unavailable",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    strategy_name="trend",
+                )
+                # Finalize trace before returning
+                if started_trace:
+                    self.e2e_tracker.finalize_trace(trace_id)
+                return None
+
+            ma_short = float(df["ma_short"].iloc[-1])
+            ma_long = float(df["ma_long"].iloc[-1])
+            current_price = float(prices[-1])
+
+            # Determine signal direction
+            if ma_short > ma_long:
+                # Uptrend
+                direction = SignalDirection.LONG
+                strength = min(1.0, abs(ma_short - ma_long) / ma_long)
+            elif ma_short < ma_long:
+                # Downtrend
+                direction = SignalDirection.SHORT
+                strength = min(1.0, abs(ma_short - ma_long) / ma_long)
+            else:
+                # No clear trend
+                log_signal_rejection(
+                    logger,
+                    reason="no_clear_trend",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    strategy_name="trend",
+                )
+                # Finalize trace before returning
+                if started_trace:
+                    self.e2e_tracker.finalize_trace(trace_id)
+                return None
+
+            if strength < min_strength:
+                log_signal_rejection(
+                    logger,
+                    reason="below_min_strength",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    strategy_name="trend",
+                    threshold_name="min_strength",
+                    threshold_value=min_strength,
+                    actual_value=strength,
+                )
+                # Finalize trace before returning
+                if started_trace:
+                    self.e2e_tracker.finalize_trace(trace_id)
+                return None
+
+            # Create signal
+            with self.latency_tracker.measure_component("signal_creation"):
+                signal = Signal(
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    direction=direction,
+                    strength=strength,
+                    source="trend_analysis",
+                    metadata={
+                        "ma_short": str(ma_short),
+                        "ma_long": str(ma_long),
+                        "current_price": str(current_price),
+                        "lookback_periods": str(lookback_periods),
+                        "trace_id": trace_id,  # Pass trace_id forward
+                    },
+                )
+
+            self.e2e_tracker.checkpoint(trace_id, "signal_created")
+
+            # Track signal prediction for expert metrics calibration
+            with self.latency_tracker.measure_component("prediction_tracking"):
+                self._track_signal_prediction(signal, current_price)
+
+            self.e2e_tracker.checkpoint(trace_id, "signal_finalized")
+
+            # Finalize trace if we started it
+            if started_trace:
+                self.e2e_tracker.finalize_trace(trace_id)
+
+            return signal
 
     def generate_momentum_signal(
         self,
@@ -119,6 +201,7 @@ class PolymarketSignalGenerator:
         outcome_id: str,
         lookback_periods: int = 10,
         min_momentum: float = 0.02,  # 2% price change
+        trace_id: Optional[str] = None,
     ) -> Optional[Signal]:
         """Generate signal based on price momentum (rate of change).
 
@@ -127,48 +210,110 @@ class PolymarketSignalGenerator:
             outcome_id: Outcome ID.
             lookback_periods: Number of periods to look back.
             min_momentum: Minimum momentum threshold.
+            trace_id: Optional E2E latency trace ID.
 
         Returns:
             Signal if momentum detected, None otherwise.
         """
-        logger.debug("generating_momentum_signal", market_id=market_id, outcome_id=outcome_id)
+        # Start E2E trace if not provided
+        started_trace = False
+        if trace_id is None:
+            trace_id = self.e2e_tracker.start_trace(
+                "batch_signal",
+                metadata={"market_id": market_id, "strategy": "momentum"}
+            )
+            started_trace = True
 
-        prices = self._get_recent_prices(market_id, outcome_id, lookback_periods + 5)
+        self.e2e_tracker.checkpoint(trace_id, "signal_generation_started")
 
-        if len(prices) < lookback_periods + 1:
-            return None
+        logger.debug("generating_momentum_signal", market_id=market_id, outcome_id=outcome_id, trace_id=trace_id)
 
-        # Calculate price change
-        current_price = float(prices[-1])
-        past_price = float(prices[-lookback_periods - 1])
-        if past_price == 0:
-            return None
-        momentum = (current_price - past_price) / past_price
+        with self.latency_tracker.measure("signal_generation", metadata={"strategy": "momentum"}):
+            with self.latency_tracker.measure_component("price_data_load"):
+                prices = self._get_recent_prices(market_id, outcome_id, lookback_periods + 5)
 
-        if abs(momentum) < min_momentum:
-            return None
+            self.e2e_tracker.checkpoint(trace_id, "price_data_loaded")
 
-        # Determine direction
-        if momentum > 0:
-            direction = SignalDirection.LONG
-        else:
-            direction = SignalDirection.SHORT
+            if len(prices) < lookback_periods + 1:
+                log_signal_rejection(
+                    logger,
+                    reason="insufficient_data",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    strategy_name="momentum",
+                    threshold_name="min_periods",
+                    threshold_value=float(lookback_periods + 1),
+                    actual_value=float(len(prices)),
+                )
+                if started_trace:
+                    self.e2e_tracker.finalize_trace(trace_id)
+                return None
 
-        # Strength based on momentum magnitude
-        strength = min(1.0, abs(momentum) / 0.1)  # Normalize to 0-1
+            # Calculate price change
+            with self.latency_tracker.measure_component("indicator_calculation"):
+                current_price = float(prices[-1])
+                past_price = float(prices[-lookback_periods - 1])
+                if past_price == 0:
+                    log_signal_rejection(
+                        logger,
+                        reason="zero_past_price",
+                        market_id=market_id,
+                        outcome_id=outcome_id,
+                        strategy_name="momentum",
+                    )
+                    if started_trace:
+                        self.e2e_tracker.finalize_trace(trace_id)
+                    return None
+                momentum = (current_price - past_price) / past_price
 
-        return Signal(
-            market_id=market_id,
-            outcome_id=outcome_id,
-            direction=direction,
-            strength=strength,
-            source="momentum_analysis",
-            metadata={
-                "momentum": str(momentum),
-                "price_change": str(current_price - past_price),
-                "lookback_periods": str(lookback_periods),
-            },
-        )
+            self.e2e_tracker.checkpoint(trace_id, "indicators_calculated")
+
+            if abs(momentum) < min_momentum:
+                log_signal_rejection(
+                    logger,
+                    reason="below_min_momentum",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    strategy_name="momentum",
+                    threshold_name="min_momentum",
+                    threshold_value=min_momentum,
+                    actual_value=abs(momentum),
+                )
+                if started_trace:
+                    self.e2e_tracker.finalize_trace(trace_id)
+                return None
+
+            # Determine direction
+            if momentum > 0:
+                direction = SignalDirection.LONG
+            else:
+                direction = SignalDirection.SHORT
+
+            # Strength based on momentum magnitude
+            strength = min(1.0, abs(momentum) / 0.1)  # Normalize to 0-1
+
+            with self.latency_tracker.measure_component("signal_creation"):
+                signal = Signal(
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    direction=direction,
+                    strength=strength,
+                    source="momentum_analysis",
+                    metadata={
+                        "momentum": str(momentum),
+                        "price_change": str(current_price - past_price),
+                        "lookback_periods": str(lookback_periods),
+                        "trace_id": trace_id,
+                    },
+                )
+
+            self.e2e_tracker.checkpoint(trace_id, "signal_created")
+            self.e2e_tracker.checkpoint(trace_id, "signal_finalized")
+
+            if started_trace:
+                self.e2e_tracker.finalize_trace(trace_id)
+
+            return signal
 
     def generate_arbitrage_signal(
         self,
@@ -193,10 +338,27 @@ class PolymarketSignalGenerator:
             outcomes = outcome_repo.get_by_market(market.id)
 
             if len(outcomes) < 2:
+                log_signal_rejection(
+                    logger,
+                    reason="insufficient_outcomes",
+                    market_id=market.id,
+                    outcome_id="",
+                    strategy_name="arbitrage",
+                    threshold_name="min_outcomes",
+                    threshold_value=2.0,
+                    actual_value=float(len(outcomes)),
+                )
                 return None
 
             prices = [float(outcome.price) for outcome in outcomes if outcome.price]
             if not prices:
+                log_signal_rejection(
+                    logger,
+                    reason="no_prices",
+                    market_id=market.id,
+                    outcome_id="",
+                    strategy_name="arbitrage",
+                )
                 return None
 
             total_probability = sum(prices)
@@ -207,6 +369,16 @@ class PolymarketSignalGenerator:
             spread = abs(Decimal("1.0") - Decimal(str(total_probability)))
 
             if spread < min_spread:
+                log_signal_rejection(
+                    logger,
+                    reason="spread_too_small",
+                    market_id=market.id,
+                    outcome_id="",
+                    strategy_name="arbitrage",
+                    threshold_name="min_spread",
+                    threshold_value=float(min_spread),
+                    actual_value=float(spread),
+                )
                 return None
 
             # Find outcome with best price (lowest for buying opportunity)
@@ -256,12 +428,29 @@ class PolymarketSignalGenerator:
 
         time_to_close = market.time_until_close()
         if time_to_close is None:
+            log_signal_rejection(
+                logger,
+                reason="no_end_date",
+                market_id=market.id,
+                outcome_id=outcome_id,
+                strategy_name="time_decay",
+            )
             return None
 
         hours_to_close = time_to_close / 3600
 
         # Only generate signal if market is closing soon
         if hours_to_close > time_decay_threshold_hours:
+            log_signal_rejection(
+                logger,
+                reason="time_threshold_not_met",
+                market_id=market.id,
+                outcome_id=outcome_id,
+                strategy_name="time_decay",
+                threshold_name="max_hours",
+                threshold_value=time_decay_threshold_hours,
+                actual_value=hours_to_close,
+            )
             return None
 
         # Get current outcome price
@@ -270,6 +459,13 @@ class PolymarketSignalGenerator:
             outcome = outcome_repo.get(outcome_id)
 
             if not outcome or not outcome.price:
+                log_signal_rejection(
+                    logger,
+                    reason="no_outcome_price",
+                    market_id=market.id,
+                    outcome_id=outcome_id,
+                    strategy_name="time_decay",
+                )
                 return None
 
             current_price = float(outcome.price)
@@ -288,6 +484,14 @@ class PolymarketSignalGenerator:
                 strength = min(1.0, (current_price - 0.7) / 0.3)
             else:
                 # Near 0.5 - no clear signal
+                log_signal_rejection(
+                    logger,
+                    reason="price_near_midpoint",
+                    market_id=market.id,
+                    outcome_id=outcome_id,
+                    strategy_name="time_decay",
+                    actual_value=current_price,
+                )
                 return None
 
             # Adjust strength based on time to close (more weight if closing very soon)
