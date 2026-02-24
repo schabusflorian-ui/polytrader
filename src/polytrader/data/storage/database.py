@@ -38,8 +38,8 @@ DEFAULT_SYNC_MAX_OVERFLOW = 2
 DEFAULT_ASYNC_POOL_SIZE = 3
 DEFAULT_ASYNC_MAX_OVERFLOW = 2
 DEFAULT_POOL_TIMEOUT = 30  # Seconds to wait for a connection before giving up
-# Recycle connections before server idle timeout (e.g. Railway proxy ~10–20 min)
-DEFAULT_POOL_RECYCLE_SECONDS = 600  # 10 min; override with DB_POOL_RECYCLE_SECONDS
+# Recycle connections before server idle timeout (Railway proxy ~5-7 min)
+DEFAULT_POOL_RECYCLE_SECONDS = 300  # 5 min; override with DB_POOL_RECYCLE_SECONDS
 
 # Startup retry configuration
 # Increased for Railway's variable startup times (services may start before PostgreSQL is ready)
