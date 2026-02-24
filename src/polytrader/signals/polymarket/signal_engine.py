@@ -162,9 +162,17 @@ class SignalEngine:
                             market, strategy, context, market_data
                         )
                         tasks.append(task)
-            
-            # Execute in parallel
-            results = await asyncio.gather(*tasks, return_exceptions=True)
+
+            # Execute with concurrency limit to prevent connection pool exhaustion
+            # Phase 3: Batch execution (max 10 concurrent tasks at once)
+            # Rationale: 50+ concurrent tasks (10 markets × 5 strategies) with 250-500 DB queries
+            # overwhelm the connection pool (15 connections). Batching prevents cascade failures.
+            MAX_CONCURRENT_TASKS = 10
+            results = []
+            for i in range(0, len(tasks), MAX_CONCURRENT_TASKS):
+                batch = tasks[i:i + MAX_CONCURRENT_TASKS]
+                batch_results = await asyncio.gather(*batch, return_exceptions=True)
+                results.extend(batch_results)
             
             # Filter out exceptions and log them
             valid_results = []
