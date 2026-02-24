@@ -4,6 +4,7 @@ Retry utilities for API calls and external operations.
 
 from __future__ import annotations
 
+import random
 from functools import wraps
 from typing import Any, Callable, Optional, TypeVar
 
@@ -87,36 +88,46 @@ class RateLimitAwareWait:
         self.exponential_base = exponential_base
 
     def __call__(self, retry_state: RetryCallState) -> float:
-        """Calculate wait time based on error type.
+        """Calculate wait time based on error type with jitter.
+
+        Jitter (±20% randomization) prevents thundering herd when multiple
+        requests hit rate limits simultaneously.
 
         Args:
             retry_state: The current retry state.
 
         Returns:
-            Wait time in seconds.
+            Wait time in seconds (with jitter applied).
         """
         attempt = retry_state.attempt_number
         exception = retry_state.outcome.exception() if retry_state.outcome else None
 
         if exception and _is_rate_limit_error(exception):
             # Use longer backoff for rate limit errors
-            wait_time = min(
+            base_wait = min(
                 self.rate_limit_min_wait * (self.exponential_base ** (attempt - 1)),
                 self.rate_limit_max_wait,
             )
+            # Add ±20% jitter to prevent thundering herd
+            jitter = random.uniform(0.8, 1.2)
+            wait_time = base_wait * jitter
+
             logger.warning(
                 "rate_limit_retry_backoff",
                 attempt=attempt,
-                wait_seconds=wait_time,
+                base_wait=base_wait,
+                actual_wait=round(wait_time, 2),
                 error=str(exception)[:100],
             )
             return wait_time
         else:
-            # Standard exponential backoff for other errors
-            return min(
+            # Standard exponential backoff with jitter for other errors
+            base_wait = min(
                 self.min_wait * (self.exponential_base ** (attempt - 1)),
                 self.max_wait,
             )
+            # Add ±20% jitter
+            return base_wait * random.uniform(0.8, 1.2)
 
 
 class RetryableDataError(retry_base):

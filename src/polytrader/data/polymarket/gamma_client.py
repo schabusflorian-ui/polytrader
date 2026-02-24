@@ -124,7 +124,7 @@ class GammaClient:
             )
             raise
 
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     def _get_markets_impl(
         self,
         status: Optional[str] = None,
@@ -176,6 +176,17 @@ class GammaClient:
                 return markets
             elif response.status_code == 404:
                 raise DataNotFoundError(f"Markets not found with filters: {params}")
+            elif response.status_code == 429:
+                # Enhanced logging for rate limit errors
+                logger.warning(
+                    "gamma_api_rate_limited",
+                    endpoint="/events",
+                    status=429,
+                    response_text=response.text[:200],
+                    cf_ray=response.headers.get("cf-ray"),
+                    retry_after=response.headers.get("retry-after"),
+                )
+                raise DataError(f"Failed to fetch markets: {response.status_code} - {response.text}")
             else:
                 raise DataError(f"Failed to fetch markets: {response.status_code} - {response.text}")
 
@@ -211,7 +222,7 @@ class GammaClient:
             )
             raise
 
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     def _get_active_markets_impl(
         self,
         limit: int = 100,
@@ -248,6 +259,17 @@ class GammaClient:
                 return data if isinstance(data, list) else data.get("data", [])
             elif response.status_code == 404:
                 return []
+            elif response.status_code == 429:
+                # Enhanced logging for rate limit errors
+                logger.warning(
+                    "gamma_api_rate_limited",
+                    endpoint="/markets",
+                    status=429,
+                    response_text=response.text[:200],
+                    cf_ray=response.headers.get("cf-ray"),
+                    retry_after=response.headers.get("retry-after"),
+                )
+                raise DataError(f"Failed to fetch active markets: {response.status_code} - {response.text}")
             else:
                 raise DataError(f"Failed to fetch active markets: {response.status_code} - {response.text}")
 
@@ -295,7 +317,7 @@ class GammaClient:
         
         return result
 
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     def _get_market_from_api(self, market_id: str) -> dict[str, Any]:
         """Internal method to fetch market from API (used by get_market).
 
@@ -331,7 +353,7 @@ class GammaClient:
             logger.error("api_request_failed", endpoint=f"/markets/{market_id}", error=str(e))
             raise BrokerConnectionError(f"Failed to connect to Gamma API: {e}") from e
 
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     def get_market_outcomes(self, market_id: str) -> list[dict[str, Any]]:
         """Fetch outcomes for a market.
 
@@ -501,7 +523,7 @@ class GammaClient:
 
         return result
 
-    @retry_api_call(max_attempts=3, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
+    @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
     def _get_market_by_slug_impl(self, slug: str) -> Optional[dict[str, Any]]:
         """Internal implementation of get_market_by_slug."""
         try:

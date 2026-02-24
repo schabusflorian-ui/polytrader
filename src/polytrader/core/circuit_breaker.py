@@ -207,15 +207,15 @@ class CircuitBreaker:
 
     def call(self, func: Callable[..., T], *args, **kwargs) -> T:
         """Call function with circuit breaker protection (synchronous).
-        
+
         Args:
             func: Function to call.
             *args: Function arguments.
             **kwargs: Function keyword arguments.
-        
+
         Returns:
             Function result.
-        
+
         Raises:
             CircuitBreakerOpenError: If circuit is open.
             Exception: Original exception from function.
@@ -228,21 +228,33 @@ class CircuitBreaker:
             self._on_success()
             return result
         except self.config.expected_exception as e:
+            # Don't count rate limit errors as circuit breaker failures
+            # Rate limiting is a backpressure signal, not a service failure
+            if self._is_rate_limit_error(e):
+                logger.debug(
+                    "circuit_breaker_rate_limit_passthrough",
+                    name=self.name,
+                    error=str(e)[:100],
+                )
+                # Don't call _on_failure() - just re-raise for retry logic
+                raise
+
+            # Normal failure handling
             self._on_failure()
             _circuit_breaker_failures_counter.inc(labels={"service": self.name})
             raise
 
     async def call_async(self, func: Callable[..., Awaitable[T]], *args, **kwargs) -> T:
         """Call async function with circuit breaker protection.
-        
+
         Args:
             func: Async function to call.
             *args: Function arguments.
             **kwargs: Function keyword arguments.
-        
+
         Returns:
             Function result.
-        
+
         Raises:
             CircuitBreakerOpenError: If circuit is open.
             Exception: Original exception from function.
@@ -255,13 +267,40 @@ class CircuitBreaker:
             self._on_success()
             return result
         except self.config.expected_exception as e:
+            # Don't count rate limit errors as circuit breaker failures
+            # Rate limiting is a backpressure signal, not a service failure
+            if self._is_rate_limit_error(e):
+                logger.debug(
+                    "circuit_breaker_rate_limit_passthrough",
+                    name=self.name,
+                    error=str(e)[:100],
+                )
+                # Don't call _on_failure() - just re-raise for retry logic
+                raise
+
+            # Normal failure handling
             self._on_failure()
             _circuit_breaker_failures_counter.inc(labels={"service": self.name})
             raise
 
+    def _is_rate_limit_error(self, exception: BaseException) -> bool:
+        """Check if exception is a rate limit error.
+
+        Rate limit errors (429 Too Many Requests) should not count as
+        circuit breaker failures. They indicate backpressure, not service failure.
+
+        Args:
+            exception: The exception to check.
+
+        Returns:
+            True if this is a rate limit error.
+        """
+        exc_str = str(exception).lower()
+        return "429" in exc_str or "rate limit" in exc_str
+
     def _should_attempt_recovery(self) -> bool:
         """Check if we should attempt recovery (transition to half-open).
-        
+
         Returns:
             True if timeout has passed.
         """
