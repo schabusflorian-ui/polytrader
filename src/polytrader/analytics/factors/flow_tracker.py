@@ -32,6 +32,29 @@ from polytrader.core.logging import get_logger
 logger = get_logger(__name__)
 
 
+def round_to_interval(dt: datetime, interval_minutes: int = 5) -> datetime:
+    """Round datetime down to interval boundary.
+
+    Prevents duplicate rows in market_flow_metrics by ensuring timestamps
+    align with interval boundaries (e.g., 10:20:00, 10:25:00, etc.).
+
+    Args:
+        dt: Datetime to round
+        interval_minutes: Interval size in minutes (default: 5)
+
+    Returns:
+        Datetime rounded down to nearest interval boundary
+    """
+    total_minutes = dt.hour * 60 + dt.minute
+    rounded_minutes = (total_minutes // interval_minutes) * interval_minutes
+    return dt.replace(
+        hour=rounded_minutes // 60,
+        minute=rounded_minutes % 60,
+        second=0,
+        microsecond=0
+    )
+
+
 @dataclass
 class FlowMetrics:
     """Order flow metrics for a market/outcome."""
@@ -555,10 +578,12 @@ class FlowTracker:
         trade_row = result.fetchone()
         
         if not trade_row or trade_row.trade_count == 0:
+            # No trades found - return empty metrics with rounded timestamp
+            rounded_timestamp = round_to_interval(datetime.utcnow(), interval_minutes)
             return FlowMetrics(
                 market_id=market_id,
                 outcome_id=outcome_id,
-                timestamp=datetime.utcnow()
+                timestamp=rounded_timestamp
             )
         
         # Calculate volumes and imbalance
@@ -577,11 +602,14 @@ class FlowTracker:
         # Get orderbook pressure
         ob_pressure = await self.analyze_orderbook_pressure(market_id, outcome_id)
         
-        # Build metrics
+        # Build metrics with rounded timestamp to prevent duplicates
+        # BUG FIX: Round timestamp to interval boundary (see docs/bugs/BUG_MARKET_FLOW_METRICS_DATA_BLOAT.md)
+        rounded_timestamp = round_to_interval(datetime.utcnow(), interval_minutes)
+
         metrics = FlowMetrics(
             market_id=market_id,
             outcome_id=outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=rounded_timestamp,
             buy_volume=buy_vol,
             sell_volume=sell_vol,
             total_volume=total_vol,

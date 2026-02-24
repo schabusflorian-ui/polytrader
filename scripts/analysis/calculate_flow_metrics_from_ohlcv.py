@@ -33,6 +33,30 @@ from polytrader.data.storage.models import OHLCVBarModel, MarketModel
 logger = get_logger(__name__)
 
 
+def round_to_interval(dt: datetime, interval_minutes: int = 5) -> datetime:
+    """Round datetime down to interval boundary.
+
+    Args:
+        dt: Datetime to round
+        interval_minutes: Interval size in minutes (default: 5)
+
+    Returns:
+        Datetime rounded down to nearest interval boundary
+
+    Example:
+        >>> round_to_interval(datetime(2026, 2, 24, 10, 23, 45), 5)
+        datetime(2026, 2, 24, 10, 20, 0)  # Rounded down to 10:20:00
+    """
+    total_minutes = dt.hour * 60 + dt.minute
+    rounded_minutes = (total_minutes // interval_minutes) * interval_minutes
+    return dt.replace(
+        hour=rounded_minutes // 60,
+        minute=rounded_minutes % 60,
+        second=0,
+        microsecond=0
+    )
+
+
 async def calculate_flow_from_ohlcv(
     market_id: str,
     outcome_id: str,
@@ -133,10 +157,18 @@ async def calculate_flow_from_ohlcv(
     else:
         whale_imbalance = 0.0
     
+    # Round timestamp to interval boundary to prevent duplicates
+    # BUG FIX: Previously used datetime.now() without rounding, causing 33x data bloat
+    # See: docs/bugs/BUG_MARKET_FLOW_METRICS_DATA_BLOAT.md
+    rounded_timestamp = round_to_interval(
+        datetime.now(timezone.utc),
+        interval_minutes
+    ).replace(tzinfo=None)
+
     return {
         "market_id": market_id,
         "outcome_id": outcome_id,
-        "timestamp": datetime.now(timezone.utc).replace(tzinfo=None),  # Naive for PostgreSQL
+        "timestamp": rounded_timestamp,
         "buy_volume": buy_volume,
         "sell_volume": sell_volume,
         "total_volume": total_volume,
