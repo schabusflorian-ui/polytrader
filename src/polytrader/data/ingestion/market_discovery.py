@@ -503,6 +503,10 @@ class MarketDiscoveryService:
                     batch_synced = 0
                     batch_skipped = 0
 
+                    # Phase 2: Batch canonicalization integration
+                    # Accumulate markets to process, then batch upsert
+                    markets_to_process: list[tuple[Any, dict, str, bool]] = []  # (market, market_data, market_id, market_exists)
+
                     for event_data in markets_data:
                         # Gamma API returns events, which contain markets
                         # Extract markets from event
@@ -510,23 +514,23 @@ class MarketDiscoveryService:
                         if not event_markets:
                             # If no markets in event, try treating the event itself as a market
                             event_markets = [event_data]
-                        
+
                         for market_data in event_markets:
                             market_id = market_data.get("id") or market_data.get("event_id")
                             if not market_id:
                                 continue
-                            
+
                             # Smart filtering: prioritize markets we need
                             if prioritize_date_ranges or prioritize_missing_condition_id:
                                 if not self._should_prioritize_market(
-                                    market_data, 
-                                    priority_ranges, 
+                                    market_data,
+                                    priority_ranges,
                                     markets_needing_condition_id
                                 ):
                                     # Skip non-priority markets if we have many to process
                                     if synced_count + skipped_count > 1000:
                                         continue
-                            
+
                             # Enhanced incremental check: check by both ID and slug
                             market_exists = False
                             if incremental:
@@ -534,34 +538,43 @@ class MarketDiscoveryService:
                                     market_id in existing_market_ids or
                                     market_data.get("slug") in existing_market_slugs
                                 )
-                            
+
                             try:
                                 # Parse market from API response
                                 market = self.gamma_client.parse_market(market_data)
 
-                                # Upsert market - handles ID/slug conflicts and always updates data
-                                try:
-                                    db_market = market_repo.upsert(market)
-                                    session.commit()
-                                except Exception as upsert_error:
-                                    session.rollback()
-                                    # UniqueViolation / IntegrityError: row may exist from concurrent insert; treat as success if found
-                                    is_integrity = isinstance(upsert_error, IntegrityError) or (
-                                        getattr(upsert_error, "__cause__") is not None
-                                        and isinstance(upsert_error.__cause__, IntegrityError)
-                                    )
-                                    if is_integrity:
-                                        db_market = market_repo.get(market.id)
-                                        if db_market is not None:
-                                            batch_skipped += 1
-                                            continue
-                                    logger.warning(
-                                        "market_upsert_failed",
-                                        market_id=market_id,
-                                        error=str(upsert_error),
-                                    )
-                                    continue
+                                # Collect for batch processing
+                                markets_to_process.append((market, market_data, market_id, market_exists))
 
+                            except Exception as parse_error:
+                                # Rollback on any error to keep session clean
+                                session.rollback()
+                                logger.error(
+                                    "market_parse_failed",
+                                    market_id=market_id,
+                                    error=_truncate_error_message(str(parse_error)),
+                                    exc_info=False  # Disable traceback to reduce log volume
+                                )
+                                continue
+
+                    # Batch upsert all markets with canonicalization
+                    if markets_to_process:
+                        try:
+                            # Extract Market objects for batch upsert
+                            markets_only = [m[0] for m in markets_to_process]
+
+                            # Batch upsert with canonicalization
+                            db_markets = market_repo.upsert_batch(markets_only, batch_canonicalize=True)
+                            session.commit()
+
+                            logger.info(
+                                "batch_upsert_complete",
+                                markets_upserted=len(db_markets),
+                                offset=current_offset
+                            )
+
+                            # Process outcomes for each upserted market
+                            for (market, market_data, market_id, market_exists), db_market in zip(markets_to_process, db_markets):
                                 # If market already existed, count as skipped (but condition_id was updated if needed)
                                 if market_exists:
                                     batch_skipped += 1
@@ -574,13 +587,13 @@ class MarketDiscoveryService:
 
                                     for outcome_data in outcomes_data:
                                         try:
-                                            outcome = self.gamma_client.parse_outcome(outcome_data, market.id)
+                                            outcome = self.gamma_client.parse_outcome(outcome_data, db_market.id)
                                             outcome_repo.get_or_create(outcome)
                                         except Exception as outcome_create_error:
                                             # Log individual outcome failures but continue
                                             logger.warning(
                                                 "outcome_create_failed",
-                                                market_id=market.id,
+                                                market_id=db_market.id,
                                                 outcome_data=outcome_data.get("name", "unknown"),
                                                 error=str(outcome_create_error),
                                             )
@@ -595,14 +608,14 @@ class MarketDiscoveryService:
                                     if "uniqueviolation" in err_str or "duplicate key" in err_str:
                                         logger.debug(
                                             "outcome_sync_failed",
-                                            market_id=market.id,
+                                            market_id=db_market.id,
                                             error=str(outcome_error),
                                             message="Outcome already exists (idempotent)",
                                         )
                                     else:
                                         logger.warning(
                                             "outcome_sync_failed",
-                                            market_id=market.id,
+                                            market_id=db_market.id,
                                             error=str(outcome_error),
                                         )
 
@@ -612,19 +625,103 @@ class MarketDiscoveryService:
                                 if incremental:
                                     existing_market_ids.add(market_id)
                                     self._add_to_cache(market_id, market_data.get("slug"))
-                                
-                                logger.debug("market_synced", market_id=market.id, question=market.question)
 
-                            except Exception as e:
-                                # Rollback on any error to keep session clean
-                                session.rollback()
-                                logger.error(
-                                    "market_sync_failed",
-                                    market_id=market_id,
-                                    error=_truncate_error_message(str(e)),
-                                    exc_info=False  # Disable traceback to reduce log volume
-                                )
-                                continue
+                                logger.debug("market_synced", market_id=db_market.id, question=db_market.question)
+
+                        except Exception as batch_error:
+                            # Batch upsert failed - fall back to individual processing
+                            session.rollback()
+                            logger.error(
+                                "batch_upsert_failed",
+                                batch_size=len(markets_to_process),
+                                error=_truncate_error_message(str(batch_error)),
+                                message="Falling back to individual upserts"
+                            )
+
+                            # Fallback: process markets individually
+                            for market, market_data, market_id, market_exists in markets_to_process:
+                                try:
+                                    # Upsert market - handles ID/slug conflicts and always updates data
+                                    try:
+                                        db_market = market_repo.upsert(market)
+                                        session.commit()
+                                    except Exception as upsert_error:
+                                        session.rollback()
+                                        # UniqueViolation / IntegrityError: row may exist from concurrent insert; treat as success if found
+                                        is_integrity = isinstance(upsert_error, IntegrityError) or (
+                                            getattr(upsert_error, "__cause__") is not None
+                                            and isinstance(upsert_error.__cause__, IntegrityError)
+                                        )
+                                        if is_integrity:
+                                            db_market = market_repo.get(market.id)
+                                            if db_market is not None:
+                                                batch_skipped += 1
+                                                continue
+                                        logger.warning(
+                                            "market_upsert_failed",
+                                            market_id=market_id,
+                                            error=str(upsert_error),
+                                        )
+                                        continue
+
+                                    # If market already existed, count as skipped (but condition_id was updated if needed)
+                                    if market_exists:
+                                        batch_skipped += 1
+                                        continue
+
+                                    # Extract and sync outcomes from the bulk API response
+                                    try:
+                                        outcomes_data = self._extract_outcomes_from_market_data(market_data)
+
+                                        for outcome_data in outcomes_data:
+                                            try:
+                                                outcome = self.gamma_client.parse_outcome(outcome_data, market.id)
+                                                outcome_repo.get_or_create(outcome)
+                                            except Exception as outcome_create_error:
+                                                logger.warning(
+                                                    "outcome_create_failed",
+                                                    market_id=market.id,
+                                                    outcome_data=outcome_data.get("name", "unknown"),
+                                                    error=str(outcome_create_error),
+                                                )
+                                                continue
+
+                                        session.commit()
+                                    except Exception as outcome_error:
+                                        session.rollback()
+                                        err_str = str(outcome_error).lower()
+                                        if "uniqueviolation" in err_str or "duplicate key" in err_str:
+                                            logger.debug(
+                                                "outcome_sync_failed",
+                                                market_id=market.id,
+                                                error=str(outcome_error),
+                                                message="Outcome already exists (idempotent)",
+                                            )
+                                        else:
+                                            logger.warning(
+                                                "outcome_sync_failed",
+                                                market_id=market.id,
+                                                error=str(outcome_error),
+                                            )
+
+                                    batch_synced += 1
+
+                                    # Add to cache and local set to avoid re-processing
+                                    if incremental:
+                                        existing_market_ids.add(market_id)
+                                        self._add_to_cache(market_id, market_data.get("slug"))
+
+                                    logger.debug("market_synced", market_id=market.id, question=market.question)
+
+                                except Exception as e:
+                                    session.rollback()
+                                    logger.error(
+                                        "market_sync_failed",
+                                        market_id=market_id,
+                                        error=_truncate_error_message(str(e)),
+                                        exc_info=False
+                                    )
+                                    continue
                     
                     # Markets are already committed individually above, just update counts
                     synced_count += batch_synced
