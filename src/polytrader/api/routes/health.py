@@ -616,6 +616,39 @@ async def cache_health():
         }
 
 
+@router.get("/orderbook-cache")
+async def orderbook_cache_health():
+    """Orderbook cache health check with spread percentile cache statistics.
+
+    Returns:
+        Orderbook cache statistics including hit rate, queries saved, and TTL config.
+    """
+    try:
+        from polytrader.data.storage.repositories.cached_orderbook_repository import (
+            get_orderbook_cache_stats,
+        )
+
+        stats = get_orderbook_cache_stats()
+
+        return {
+            "status": "healthy",
+            "enabled": stats.get("enabled", False),
+            "cache_hits": stats.get("cache_hits", 0),
+            "cache_misses": stats.get("cache_misses", 0),
+            "hit_rate_pct": stats.get("hit_rate_pct", 0.0),
+            "db_queries": stats.get("db_queries", 0),
+            "db_queries_saved": stats.get("db_queries_saved", 0),
+            "ttl_seconds": 900,  # 15 minutes
+            "description": "Spread percentile cache (reduces DB load for factor calculations)",
+        }
+    except Exception as e:
+        logger.error("orderbook_cache_health_check_failed", error=str(e))
+        return {
+            "status": "unhealthy",
+            "error": str(e),
+        }
+
+
 @router.get("/websocket")
 async def websocket_health():
     """WebSocket connection health check with detailed metrics.
