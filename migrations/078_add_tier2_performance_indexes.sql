@@ -11,7 +11,8 @@
 -- Query pattern: WHERE market_id = ? AND trader_tier IN ('whale', 'smart_money', ...)
 -- Current: idx_trader_market_market on (market_id) requires post-filter on trader_tier
 -- New: Composite index eliminates the filter step
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_trader_market_activity_market_tier
+-- NOTE: Using regular CREATE INDEX (not CONCURRENTLY) as migration runner uses transactions
+CREATE INDEX IF NOT EXISTS idx_trader_market_activity_market_tier
 ON trader_market_activity(market_id, trader_tier);
 
 COMMENT ON INDEX idx_trader_market_activity_market_tier IS
@@ -20,7 +21,7 @@ COMMENT ON INDEX idx_trader_market_activity_market_tier IS
 -- Index 2: Composite index for market category queries
 -- Query pattern: WHERE category = ? AND status = 'open'
 -- Used in category momentum calculations joining markets with factor_scores
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_markets_category_status
+CREATE INDEX IF NOT EXISTS idx_markets_category_status
 ON markets(category, status)
 WHERE category IS NOT NULL;
 
@@ -30,7 +31,7 @@ COMMENT ON INDEX idx_markets_category_status IS
 -- Index 3: Composite index for market metrics lookups
 -- Query pattern: WHERE market_id = ? AND outcome_id = ? ORDER BY timestamp DESC LIMIT 1
 -- Used in _batch_load_factor_data for each market
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_market_metrics_market_outcome_ts
+CREATE INDEX IF NOT EXISTS idx_market_metrics_market_outcome_ts
 ON market_metrics(market_id, outcome_id, timestamp DESC);
 
 COMMENT ON INDEX idx_market_metrics_market_outcome_ts IS
@@ -41,7 +42,7 @@ COMMENT ON INDEX idx_market_metrics_market_outcome_ts IS
 -- Used every 15 min by health check to count fresh markets
 -- NOTE: Full index (not partial) because PostgreSQL partial index WHERE with NOW()
 -- evaluates at index creation time, not query time - would become stale.
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_factor_scores_fresh
+CREATE INDEX IF NOT EXISTS idx_factor_scores_fresh
 ON market_factor_scores(market_id, score_date DESC);
 
 COMMENT ON INDEX idx_factor_scores_fresh IS

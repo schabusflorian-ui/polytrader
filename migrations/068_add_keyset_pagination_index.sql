@@ -4,7 +4,8 @@
 
 -- Index supports: WHERE status = ? AND id > ? ORDER BY id LIMIT ?
 -- This enables efficient cursor-based pagination without scanning/skipping rows
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_markets_status_id
+-- NOTE: Using regular CREATE INDEX (not CONCURRENTLY) as migration runner uses transactions
+CREATE INDEX IF NOT EXISTS idx_markets_status_id
 ON markets(status, id);
 
 COMMENT ON INDEX idx_markets_status_id IS
