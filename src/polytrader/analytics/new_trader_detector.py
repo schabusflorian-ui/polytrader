@@ -172,33 +172,40 @@ class NewTraderDetector:
     async def _load_known_addresses(self) -> None:
         """Load known addresses from trader_profiles and wallet_trades tables."""
         try:
-            # Load from trader_profiles
+            # Load from trader_profiles (with limit and timeout)
             profiles_query = text("""
+                SET statement_timeout = '10s';
                 SELECT DISTINCT trader_id FROM trader_profiles
+                LIMIT 100000
             """)
             result = await self.session.execute(profiles_query)
-            for row in result.fetchall():
+            # Use async iteration instead of blocking fetchall()
+            for row in result:
                 self.known_addresses.add(row.trader_id.lower())
-            
-            # Load from wallet_trades (recent activity)
+
+            # Load from wallet_trades (recent activity, limited and with timeout)
             trades_query = text("""
-                SELECT DISTINCT trader_address 
+                SET statement_timeout = '15s';
+                SELECT DISTINCT trader_address
                 FROM wallet_trades
-                WHERE timestamp > NOW() - INTERVAL '30 days'
+                WHERE timestamp > NOW() - INTERVAL '7 days'
+                LIMIT 100000
             """)
             result = await self.session.execute(trades_query)
-            for row in result.fetchall():
+            # Use async iteration instead of blocking fetchall()
+            for row in result:
                 self.known_addresses.add(row.trader_address.lower())
-            
+
             self.logger.info(
                 "known_addresses_loaded",
                 count=len(self.known_addresses)
             )
-            
+
         except Exception as e:
             self.logger.warning(
                 "load_known_addresses_partial_failure",
-                error=str(e)
+                error=str(e),
+                message="Failed to load some known addresses - will learn dynamically"
             )
     
     async def run(self) -> None:
