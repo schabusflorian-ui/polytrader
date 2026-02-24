@@ -1,0 +1,381 @@
+"""
+Data Retention Manager - Automated cleanup of old data.
+
+Implements application-level retention policies for high-growth tables:
+- orderbook_snapshots: 30 days (default, configurable)
+- ohlcv_bars: 1 year (default, configurable)
+- trades: 2 years (default, configurable)
+
+This is a workaround for Railway Postgres not having TimescaleDB.
+See: migrations/014_add_retention_policies.sql (requires TimescaleDB)
+See: docs/audit/F6_RETENTION_POLICY_REPORT.md
+
+Usage:
+    retention_manager = RetentionManager(database)
+
+    # Clean up all tables
+    result = await retention_manager.cleanup_all()
+
+    # Clean up specific table
+    result = await retention_manager.cleanup_orderbook_snapshots(days=30)
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Dict, Optional, TYPE_CHECKING
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from polytrader.core.config import get_settings
+from polytrader.core.logging import get_logger
+
+if TYPE_CHECKING:
+    from polytrader.data.storage import Database
+
+logger = get_logger(__name__)
+
+
+# Default retention periods (can be overridden via environment variables)
+DEFAULT_ORDERBOOK_RETENTION_DAYS = 30  # Aggressive (576k rows/day → ~17M rows max)
+DEFAULT_OHLCV_RETENTION_DAYS = 365  # 1 year
+DEFAULT_TRADES_RETENTION_DAYS = 730  # 2 years
+
+
+class RetentionManager:
+    """
+    Manages data retention policies for high-growth tables.
+
+    This manager implements application-level retention as a fallback
+    when TimescaleDB automatic retention is not available.
+    """
+
+    def __init__(self, database: "Database"):
+        """
+        Initialize RetentionManager.
+
+        Args:
+            database: Database instance for async operations
+        """
+        self.database = database
+        self.logger = logger
+
+        # Get retention periods from config (with defaults)
+        settings = get_settings()
+        self.orderbook_retention_days = getattr(
+            settings,
+            "orderbook_retention_days",
+            DEFAULT_ORDERBOOK_RETENTION_DAYS
+        )
+        self.ohlcv_retention_days = getattr(
+            settings,
+            "ohlcv_retention_days",
+            DEFAULT_OHLCV_RETENTION_DAYS
+        )
+        self.trades_retention_days = getattr(
+            settings,
+            "trades_retention_days",
+            DEFAULT_TRADES_RETENTION_DAYS
+        )
+
+    async def cleanup_orderbook_snapshots(
+        self,
+        days: Optional[int] = None,
+        session: Optional[AsyncSession] = None,
+    ) -> Dict[str, int]:
+        """
+        Clean up old orderbook snapshots.
+
+        Args:
+            days: Days to retain (overrides config if provided)
+            session: Optional database session
+
+        Returns:
+            Dict with 'deleted' count and 'retention_days'
+        """
+        retention_days = days or self.orderbook_retention_days
+
+        async def _cleanup(sess: AsyncSession) -> Dict[str, int]:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+
+            # First, get count of rows to be deleted (for logging)
+            count_query = text("""
+                SELECT COUNT(*) as count
+                FROM orderbook_snapshots
+                WHERE timestamp < :cutoff
+            """)
+            result = await sess.execute(count_query, {"cutoff": cutoff})
+            to_delete = result.scalar()
+
+            if to_delete == 0:
+                logger.info(
+                    "orderbook_retention_no_old_data",
+                    retention_days=retention_days,
+                    cutoff=cutoff.isoformat()
+                )
+                return {"deleted": 0, "retention_days": retention_days}
+
+            # Delete old records
+            # NOTE: This may take 30-60 minutes for large datasets
+            # Consider adding BATCH size if performance is an issue
+            delete_query = text("""
+                DELETE FROM orderbook_snapshots
+                WHERE timestamp < :cutoff
+            """)
+
+            logger.info(
+                "orderbook_retention_starting",
+                retention_days=retention_days,
+                cutoff=cutoff.isoformat(),
+                rows_to_delete=to_delete
+            )
+
+            result = await sess.execute(delete_query, {"cutoff": cutoff})
+            await sess.commit()
+            deleted_count = result.rowcount
+
+            logger.warning(
+                "orderbook_retention_completed",
+                retention_days=retention_days,
+                cutoff=cutoff.isoformat(),
+                deleted=deleted_count
+            )
+
+            return {"deleted": deleted_count, "retention_days": retention_days}
+
+        if session:
+            return await _cleanup(session)
+        else:
+            async with self.database.async_session() as sess:
+                return await _cleanup(sess)
+
+    async def cleanup_ohlcv_bars(
+        self,
+        days: Optional[int] = None,
+        session: Optional[AsyncSession] = None,
+    ) -> Dict[str, int]:
+        """
+        Clean up old OHLCV bars.
+
+        Args:
+            days: Days to retain (overrides config if provided)
+            session: Optional database session
+
+        Returns:
+            Dict with 'deleted' count and 'retention_days'
+        """
+        retention_days = days or self.ohlcv_retention_days
+
+        async def _cleanup(sess: AsyncSession) -> Dict[str, int]:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+
+            # Get count first
+            count_query = text("""
+                SELECT COUNT(*) as count
+                FROM ohlcv_bars
+                WHERE timestamp < :cutoff
+            """)
+            result = await sess.execute(count_query, {"cutoff": cutoff})
+            to_delete = result.scalar()
+
+            if to_delete == 0:
+                logger.info(
+                    "ohlcv_retention_no_old_data",
+                    retention_days=retention_days,
+                    cutoff=cutoff.isoformat()
+                )
+                return {"deleted": 0, "retention_days": retention_days}
+
+            delete_query = text("""
+                DELETE FROM ohlcv_bars
+                WHERE timestamp < :cutoff
+            """)
+
+            logger.info(
+                "ohlcv_retention_starting",
+                retention_days=retention_days,
+                cutoff=cutoff.isoformat(),
+                rows_to_delete=to_delete
+            )
+
+            result = await sess.execute(delete_query, {"cutoff": cutoff})
+            await sess.commit()
+            deleted_count = result.rowcount
+
+            logger.warning(
+                "ohlcv_retention_completed",
+                retention_days=retention_days,
+                cutoff=cutoff.isoformat(),
+                deleted=deleted_count
+            )
+
+            return {"deleted": deleted_count, "retention_days": retention_days}
+
+        if session:
+            return await _cleanup(session)
+        else:
+            async with self.database.async_session() as sess:
+                return await _cleanup(sess)
+
+    async def cleanup_trades(
+        self,
+        days: Optional[int] = None,
+        session: Optional[AsyncSession] = None,
+    ) -> Dict[str, int]:
+        """
+        Clean up old trades.
+
+        Args:
+            days: Days to retain (overrides config if provided)
+            session: Optional database session
+
+        Returns:
+            Dict with 'deleted' count and 'retention_days'
+        """
+        retention_days = days or self.trades_retention_days
+
+        async def _cleanup(sess: AsyncSession) -> Dict[str, int]:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+
+            # Get count first
+            count_query = text("""
+                SELECT COUNT(*) as count
+                FROM trades
+                WHERE timestamp < :cutoff
+            """)
+            result = await sess.execute(count_query, {"cutoff": cutoff})
+            to_delete = result.scalar()
+
+            if to_delete == 0:
+                logger.info(
+                    "trades_retention_no_old_data",
+                    retention_days=retention_days,
+                    cutoff=cutoff.isoformat()
+                )
+                return {"deleted": 0, "retention_days": retention_days}
+
+            delete_query = text("""
+                DELETE FROM trades
+                WHERE timestamp < :cutoff
+            """)
+
+            logger.info(
+                "trades_retention_starting",
+                retention_days=retention_days,
+                cutoff=cutoff.isoformat(),
+                rows_to_delete=to_delete
+            )
+
+            result = await sess.execute(delete_query, {"cutoff": cutoff})
+            await sess.commit()
+            deleted_count = result.rowcount
+
+            logger.warning(
+                "trades_retention_completed",
+                retention_days=retention_days,
+                cutoff=cutoff.isoformat(),
+                deleted=deleted_count
+            )
+
+            return {"deleted": deleted_count, "retention_days": retention_days}
+
+        if session:
+            return await _cleanup(session)
+        else:
+            async with self.database.async_session() as sess:
+                return await _cleanup(sess)
+
+    async def cleanup_all(
+        self,
+        session: Optional[AsyncSession] = None,
+    ) -> Dict[str, Dict[str, int]]:
+        """
+        Clean up all tables with retention policies.
+
+        Args:
+            session: Optional database session
+
+        Returns:
+            Dict of table_name -> cleanup_result
+        """
+        results = {}
+
+        # Clean up each table
+        # Note: These run sequentially to avoid overwhelming the database
+        # Each DELETE may take significant time for large datasets
+        results["orderbook_snapshots"] = await self.cleanup_orderbook_snapshots(session=session)
+        results["ohlcv_bars"] = await self.cleanup_ohlcv_bars(session=session)
+        results["trades"] = await self.cleanup_trades(session=session)
+
+        total_deleted = sum(r["deleted"] for r in results.values())
+
+        logger.warning(
+            "retention_cleanup_all_completed",
+            total_deleted=total_deleted,
+            orderbook_deleted=results["orderbook_snapshots"]["deleted"],
+            ohlcv_deleted=results["ohlcv_bars"]["deleted"],
+            trades_deleted=results["trades"]["deleted"]
+        )
+
+        return results
+
+    async def get_retention_stats(self) -> Dict[str, Dict]:
+        """
+        Get statistics about current data retention status.
+
+        Returns:
+            Dict of table_name -> {total_rows, old_rows, retention_days, cutoff}
+        """
+        async with self.database.async_session() as session:
+            stats = {}
+
+            # Orderbook snapshots
+            cutoff_orderbook = datetime.now(timezone.utc) - timedelta(days=self.orderbook_retention_days)
+            result = await session.execute(text("""
+                SELECT
+                    COUNT(*) as total_rows,
+                    COUNT(*) FILTER (WHERE timestamp < :cutoff) as old_rows
+                FROM orderbook_snapshots
+            """), {"cutoff": cutoff_orderbook})
+            row = result.one()
+            stats["orderbook_snapshots"] = {
+                "total_rows": row.total_rows,
+                "old_rows": row.old_rows,
+                "retention_days": self.orderbook_retention_days,
+                "cutoff": cutoff_orderbook.isoformat()
+            }
+
+            # OHLCV bars
+            cutoff_ohlcv = datetime.now(timezone.utc) - timedelta(days=self.ohlcv_retention_days)
+            result = await session.execute(text("""
+                SELECT
+                    COUNT(*) as total_rows,
+                    COUNT(*) FILTER (WHERE timestamp < :cutoff) as old_rows
+                FROM ohlcv_bars
+            """), {"cutoff": cutoff_ohlcv})
+            row = result.one()
+            stats["ohlcv_bars"] = {
+                "total_rows": row.total_rows,
+                "old_rows": row.old_rows,
+                "retention_days": self.ohlcv_retention_days,
+                "cutoff": cutoff_ohlcv.isoformat()
+            }
+
+            # Trades
+            cutoff_trades = datetime.now(timezone.utc) - timedelta(days=self.trades_retention_days)
+            result = await session.execute(text("""
+                SELECT
+                    COUNT(*) as total_rows,
+                    COUNT(*) FILTER (WHERE timestamp < :cutoff) as old_rows
+                FROM trades
+            """), {"cutoff": cutoff_trades})
+            row = result.one()
+            stats["trades"] = {
+                "total_rows": row.total_rows,
+                "old_rows": row.old_rows,
+                "retention_days": self.trades_retention_days,
+                "cutoff": cutoff_trades.isoformat()
+            }
+
+            return stats
