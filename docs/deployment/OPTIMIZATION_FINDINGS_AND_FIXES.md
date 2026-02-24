@@ -108,96 +108,86 @@ def compute_mutual_information(self, returns1, returns2):
 
 ## Finding 2: Redis Cache Configuration Issue (Critical!)
 
-### Problem: User set CACHE_TYPE=redis but doesn't see redis_cache_initialized logs
+### Problem: Services have REDISHOST but still use in-memory cache
 
-### Root Cause Analysis
+### Root Cause: Railway Doesn't Auto-Inject CACHE_TYPE
 
-**What the code requires (config.py:465):**
+**THE ISSUE:**
+Railway auto-injects Redis connection details (`REDISHOST`, `REDISPORT`, `REDIS_PASSWORD`) when you connect the Redis service, but it does **NOT** auto-inject `CACHE_TYPE=redis`.
+
+**What the code requires (cache.py:465):**
 ```python
 if settings.cache_type == "redis" and settings.redis_host:
     # Try to create RedisCache
 ```
 
 **Both conditions must be true:**
-1. ✅ `cache_type == "redis"` (user set this)
-2. ❓ `redis_host` must be set
+1. ❌ `cache_type == "redis"` → defaults to "memory" if CACHE_TYPE not set
+2. ✅ `redis_host` → populated from Railway's REDISHOST
 
-**Railway Redis Variables:**
-Railway auto-injects these when Redis service is connected:
-- `REDISHOST` (uppercase)
-- `REDISPORT`
-- `REDIS_PASSWORD`
-- `REDISUSER`
+**Result:** Services see REDISHOST but still use in-memory cache because CACHE_TYPE defaults to "memory".
 
-**Config accepts these aliases (config.py:329):**
-```python
-redis_host: str = Field(
-    default="",
-    description="Redis host (required if cache_type=redis)",
-    validation_alias=AliasChoices("redis_host", "redishost"),  # Accepts BOTH
-)
-```
+### What Railway Auto-Injects (When Redis Service Connected)
 
-**So it SHOULD work with Railway's REDISHOST...**
+✅ Auto-injected:
+- `REDISHOST` → maps to `settings.redis_host`
+- `REDISPORT` → maps to `settings.redis_port`
+- `REDIS_PASSWORD` → maps to `settings.redis_password`
 
-### Investigation: Why isn't it working?
+❌ NOT auto-injected:
+- `CACHE_TYPE` → stays at default value "memory"
 
-**Possible causes:**
+### The Fix: Manually Add CACHE_TYPE
 
-#### Cause 1: Redis service not connected to other services
-Railway requires you to **explicitly connect** the Redis service to each service that needs it.
+For **each service** that should use Redis:
 
-**Fix:**
-1. Go to Railway dashboard
-2. For each service (api, paper-trading, etc.):
-   - Click service → Variables tab
-   - Look for "Add Reference" or "Connect Service"
-   - Select Redis-Q233
-   - Railway will auto-inject REDISHOST, REDISPORT, etc.
+1. Railway dashboard → Select service
+2. Variables tab → "Add Variable"
+3. Name: `CACHE_TYPE`
+4. Value: `redis` (lowercase, exactly)
+5. Click "Add"
+6. Redeploy service
 
-#### Cause 2: REDISHOST is empty string
-Even if connected, Railway might inject `REDISHOST=""` for some reason.
-
-**Check:**
+**IMPORTANT:** Must be exactly `redis` (lowercase):
 ```bash
-# In Railway logs for any service, search for startup logs
-# Should see:
-redis_cache_initialized host=crossover.proxy.rlwy.net port=6379
-
-# If you see:
-in_memory_cache_initialized maxsize=1000
-
-# Then redis_host is empty or CACHE_TYPE not set
-```
-
-#### Cause 3: CACHE_TYPE not actually set
-Pydantic config is case-sensitive for values (not keys).
-
-**Must be exactly:**
-```bash
-CACHE_TYPE=redis  # Lowercase "redis"
-# NOT:
-CACHE_TYPE=Redis  # Won't match
-CACHE_TYPE=REDIS  # Won't match
+CACHE_TYPE=redis  ✅ Correct
+CACHE_TYPE=Redis  ❌ Won't work (case-sensitive)
+CACHE_TYPE=REDIS  ❌ Won't work (case-sensitive)
 ```
 
 ### Verification Steps
 
+**Step 0: Run Diagnostic Script (Recommended)**
+```bash
+# On Railway (recommended):
+railway run python scripts/diagnostic/check_redis_config.py
+
+# Or locally (if you have Railway env vars):
+python scripts/diagnostic/check_redis_config.py
+```
+
+This script checks:
+- Is CACHE_TYPE set to "redis"?
+- Is REDISHOST configured?
+- Will Redis actually be used?
+- Can Redis connection be established?
+
 **Step 1: Check environment variables in Railway**
 ```bash
 # In Railway dashboard → Service → Variables
-# Look for:
-CACHE_TYPE=redis  ← Should be exactly "redis" lowercase
-REDISHOST=crossover.proxy.rlwy.net  ← Should have actual hostname
-REDISPORT=6379
+# You should see:
+CACHE_TYPE=redis                        ← Must be manually added
+REDISHOST=crossover.proxy.rlwy.net      ← Auto-injected by Railway
+REDISPORT=6379                          ← Auto-injected by Railway
+REDIS_PASSWORD=***                      ← Auto-injected by Railway
 ```
 
 **Step 2: Check service logs on startup**
 ```bash
 # Look for one of these:
-redis_cache_initialized  ← SUCCESS: Redis is being used
-in_memory_cache_initialized  ← FAIL: Using in-memory (Redis not configured)
-redis_fallback_to_memory  ← FAIL: Redis configured but can't connect
+redis_cache_initialized host=... port=6379  ← SUCCESS: Redis is being used
+in_memory_cache_initialized maxsize=1000    ← FAIL: Using in-memory (CACHE_TYPE not set)
+redis_fallback_to_memory                    ← FAIL: Redis configured but can't connect
 ```
 
 **Step 3: Check /health/cache endpoint**
@@ -367,46 +357,42 @@ Database: [Postgres service name]
 
 ## Immediate Action Items
 
-### Action 1: Fix Redis Connection (30 minutes)
+### Action 1: Fix Redis Connection (5 minutes per service)
+
+**Root cause identified:** Railway auto-injects REDISHOST but NOT CACHE_TYPE.
 
 **For each service:**
 1. Railway dashboard → Service → Variables
-2. Verify CACHE_TYPE=redis (lowercase)
-3. Verify REDISHOST is populated (if not, connect Redis service)
-4. Redeploy service
-5. Check logs for `redis_cache_initialized`
-6. Check `/health/cache` shows type: "redis"
+2. Click "Add Variable"
+3. Name: `CACHE_TYPE`, Value: `redis` (lowercase)
+4. Click "Add"
+5. Redeploy service
+6. Check logs for `redis_cache_initialized host=... port=6379`
+7. Verify `/health/cache` shows `"type": "redis"`
+
+**Diagnostic tool:**
+```bash
+railway run python scripts/diagnostic/check_redis_config.py
+```
 
 **Expected savings:** $10-15/month
 
-### Action 2: Make sklearn Lazy (15 minutes)
+### Action 2: Make sklearn Lazy ✅ COMPLETE
 
-**Edit correlation_estimator.py:**
-```python
-# Change from:
-try:
-    from sklearn.feature_selection import mutual_info_regression
-    HAS_SKLEARN = True
-except ImportError:
-    HAS_SKLEARN = False
+**Status:** Code committed (commit ecb7842)
 
-# To:
-def compute_mutual_information(self, returns1, returns2):
-    """Compute mutual information (lazy loads sklearn)."""
-    try:
-        from sklearn.feature_selection import mutual_info_regression
-        # ... rest of function
-    except ImportError:
-        logger.debug("sklearn_not_available_for_mi")
-        return None
-```
+**Changes made:**
+- ✅ Moved sklearn import to function-level in `compute_mutual_information()`
+- ✅ Deleted dead code: `pca_discovery.py`
+- ✅ Created diagnostic script: `scripts/diagnostic/check_redis_config.py`
 
-**Remove dead code:**
+**To deploy:**
 ```bash
-git rm src/polytrader/analytics/factors/pca_discovery.py
+git push origin main
+# Railway will auto-deploy
 ```
 
-**Expected savings:** $1-2/month (API: 2GB → 1.5GB)
+**Expected savings:** $1-2/month (API: 2GB → 1.5GB after deployment)
 
 ### Action 3: Verify TimescaleDB (2 minutes)
 
@@ -423,9 +409,9 @@ railway run psql -c "SELECT * FROM pg_available_extensions WHERE name = 'timesca
 
 | Phase | Original Target | New Target | Status |
 |-------|----------------|------------|--------|
-| Phase 1: Redis | $10-15/month | **$10-15/month** | ❌ **BLOCKED - Not connected** |
-| Phase 2: Retention | $20-30/month | **$20-30/month** | ✅ Ready to deploy |
-| Phase 3: Right-sizing | $3-5/month | **$4-7/month** | ✅ Ready + sklearn lazy |
+| Phase 1: Redis | $10-15/month | **$10-15/month** | 🔧 **Root cause identified - CACHE_TYPE missing** |
+| Phase 2: Retention | $20-30/month | **$20-30/month** | ✅ Code complete, ready to deploy |
+| Phase 3: Right-sizing | $3-5/month | **$4-7/month** | ✅ sklearn lazy-load complete |
 | Phase 4: TimescaleDB | $5/month | **$0** (likely N/A) | ⏸️ Verify first |
 | **Total** | **$38-55/month** | **$34-52/month** | - |
 
