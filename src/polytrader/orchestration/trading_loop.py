@@ -579,7 +579,7 @@ class TradingOrchestrator:
     async def _cancel_all_pending_orders(self) -> None:
         """Cancel all pending orders during graceful shutdown."""
         from polytrader.data.storage.repositories import OrderRepository
-        from polytrader.execution.polymarket.models import OrderStatus
+        from polytrader.core.types import OrderStatus
 
         try:
             with self.database.session() as session:
@@ -718,7 +718,7 @@ class TradingOrchestrator:
             task_id="drawdown_protection",
             func=self.monitoring_tasks.check_drawdown_protection_task,
             interval_seconds=30,
-            timeout_seconds=15,
+            timeout_seconds=60,  # Increased from 15s to prevent connection resets
         )
 
         self.scheduler.add_periodic_task(
