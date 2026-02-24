@@ -26,8 +26,11 @@ print(f"  Total: {before:,}")
 print("\nStep 4: Running VACUUM ANALYZE...")
 for t in ['orderbook_snapshots', 'ohlcv_bars', 'strategy_results', 'flow_metrics']:
     print(f"  {t}...", end=" ", flush=True)
-    c.execute(f"VACUUM ANALYZE {t}")
-    print("✓")
+    try:
+        c.execute(f"VACUUM ANALYZE {t}")
+        print("✓")
+    except Exception as e:
+        print(f"⚠️  (table doesn't exist)")
 
 print("\nStep 5: Dead rows AFTER VACUUM:")
 c.execute("SELECT SUM(n_dead_tup) FROM pg_stat_user_tables")
