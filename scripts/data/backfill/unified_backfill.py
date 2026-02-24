@@ -282,8 +282,8 @@ class UnifiedBackfillPipeline:
             async with self.database.async_session() as session:
                 query = text("""
                     SELECT DISTINCT trader_address, COUNT(*) as trade_count,
-                           SUM(quantity) as total_volume
-                    FROM trades
+                           SUM(size_usd) as total_volume
+                    FROM wallet_trades
                     WHERE market_id = :market_id
                       AND timestamp >= :start_date
                       AND timestamp <= :end_date

@@ -191,16 +191,16 @@ class SqueezeDetector:
         """Get current position distribution for a market."""
         # Query positions (simplified - real implementation would use actual position table)
         query = text("""
-            SELECT 
+            SELECT
                 trader_address as address,
-                SUM(CASE WHEN side = 'BUY' THEN quantity * price ELSE -quantity * price END) as net_position,
+                SUM(CASE WHEN UPPER(side) = 'BUY' THEN size_usd ELSE -size_usd END) as net_position,
                 AVG(price) as avg_price
-            FROM trades
+            FROM wallet_trades
             WHERE market_id = :market_id
               AND outcome_id = :outcome_id
               AND timestamp > NOW() - INTERVAL '7 days'
             GROUP BY trader_address
-            HAVING ABS(SUM(CASE WHEN side = 'BUY' THEN quantity * price ELSE -quantity * price END)) > 10
+            HAVING ABS(SUM(CASE WHEN UPPER(side) = 'BUY' THEN size_usd ELSE -size_usd END)) > 10
         """)
         
         result = await self.session.execute(query, {
@@ -583,18 +583,18 @@ class LiquidationCascadeDetector:
     ) -> List[Position]:
         """Get positions with estimated entry prices."""
         query = text("""
-            SELECT 
+            SELECT
                 trader_address as address,
-                SUM(CASE WHEN side = 'BUY' THEN quantity * price ELSE -quantity * price END) as net_position,
+                SUM(CASE WHEN UPPER(side) = 'BUY' THEN size_usd ELSE -size_usd END) as net_position,
                 -- Estimate entry price as VWAP of buys
-                SUM(CASE WHEN side = 'BUY' THEN quantity * price ELSE 0 END) / 
-                    NULLIF(SUM(CASE WHEN side = 'BUY' THEN quantity ELSE 0 END), 0) as entry_price
-            FROM trades
+                SUM(CASE WHEN UPPER(side) = 'BUY' THEN size_usd ELSE 0 END) /
+                    NULLIF(SUM(CASE WHEN UPPER(side) = 'BUY' THEN size_usd / NULLIF(price, 0) ELSE 0 END), 0) as entry_price
+            FROM wallet_trades
             WHERE market_id = :market_id
               AND outcome_id = :outcome_id
               AND timestamp > NOW() - INTERVAL '30 days'
             GROUP BY trader_address
-            HAVING ABS(SUM(CASE WHEN side = 'BUY' THEN quantity * price ELSE -quantity * price END)) > 50
+            HAVING ABS(SUM(CASE WHEN UPPER(side) = 'BUY' THEN size_usd ELSE -size_usd END)) > 50
         """)
         
         result = await self.session.execute(query, {
