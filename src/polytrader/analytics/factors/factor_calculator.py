@@ -75,6 +75,39 @@ class MarketFactorData:
     category_momentum: Optional[float] = None
 
 
+def _json_to_market_metrics(json_data: dict) -> MarketMetricsModel:
+    """Convert JSON dict from database to MarketMetricsModel instance.
+
+    Phase 4 query merging returns JSON objects from row_to_json(). This helper
+    reconstructs a detached MarketMetricsModel instance with proper attributes.
+
+    Args:
+        json_data: JSON dict from PostgreSQL row_to_json()
+
+    Returns:
+        Detached MarketMetricsModel instance (not bound to session)
+    """
+    # Create detached model instance
+    metrics = MarketMetricsModel()
+
+    # Map all fields from JSON to model attributes
+    # Using setattr to handle dynamic field mapping
+    for key, value in json_data.items():
+        if hasattr(metrics, key):
+            # Convert string timestamps back to datetime objects
+            if key == 'timestamp' and isinstance(value, str):
+                value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+            # Convert numeric strings to Decimal where appropriate
+            elif value is not None and hasattr(MarketMetricsModel, key):
+                col = getattr(MarketMetricsModel, key)
+                if hasattr(col, 'type') and hasattr(col.type, 'python_type'):
+                    if col.type.python_type == Decimal and not isinstance(value, Decimal):
+                        value = Decimal(str(value))
+            setattr(metrics, key, value)
+
+    return metrics
+
+
 @dataclass
 class MarketFactors:
     """Factor exposures for a single market."""
@@ -248,8 +281,8 @@ class FactorCalculator:
                 if row.metrics:
                     metrics_data = row.metrics
                     # Reconstruct MarketMetricsModel from JSON
-                    # For now, store as dict - callers expect this structure
-                    data.market_metrics = metrics_data
+                    # Phase 4 fix: Convert JSON dict to proper model object
+                    data.market_metrics = _json_to_market_metrics(metrics_data)
 
                 # Parse price history (JSON array)
                 if row.price_history:
