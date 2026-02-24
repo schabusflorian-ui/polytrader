@@ -24,13 +24,14 @@ before = c.fetchone()[0] or 0
 print(f"  Total: {before:,}")
 
 print("\nStep 4: Running VACUUM ANALYZE...")
-for t in ['orderbook_snapshots', 'ohlcv_bars', 'strategy_results', 'flow_metrics']:
+# Updated with correct table names based on actual bloat analysis
+for t in ['market_flow_metrics', 'outcomes', 'markets', 'orderbook_snapshots', 'ohlcv_bars', 'strategy_results']:
     print(f"  {t}...", end=" ", flush=True)
     try:
         c.execute(f"VACUUM ANALYZE {t}")
         print("✓")
     except Exception as e:
-        print(f"⚠️  (table doesn't exist)")
+        print(f"⚠️  (error: {e})")
 
 print("\nStep 5: Dead rows AFTER VACUUM:")
 c.execute("SELECT SUM(n_dead_tup) FROM pg_stat_user_tables")
