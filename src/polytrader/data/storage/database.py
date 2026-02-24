@@ -31,11 +31,13 @@ logger = get_logger(__name__)
 #   - trading-loop: DB_SYNC_POOL_SIZE=6, DB_SYNC_MAX_OVERFLOW=2 (8 total)
 #   - api: DB_SYNC_POOL_SIZE=4, DB_SYNC_MAX_OVERFLOW=2 (6 total)
 #   - data-collection: DB_SYNC_POOL_SIZE=3, DB_SYNC_MAX_OVERFLOW=2 (5 total)
+#   - factor-calculation: DB_ASYNC_POOL_SIZE=15, DB_ASYNC_MAX_OVERFLOW=10 (25 total)
 #   - background services: use defaults (5 total)
 DEFAULT_SYNC_POOL_SIZE = 3
 DEFAULT_SYNC_MAX_OVERFLOW = 2
 DEFAULT_ASYNC_POOL_SIZE = 3
 DEFAULT_ASYNC_MAX_OVERFLOW = 2
+DEFAULT_POOL_TIMEOUT = 30  # Seconds to wait for a connection before giving up
 # Recycle connections before server idle timeout (e.g. Railway proxy ~10–20 min)
 DEFAULT_POOL_RECYCLE_SECONDS = 600  # 10 min; override with DB_POOL_RECYCLE_SECONDS
 
@@ -113,11 +115,12 @@ class Database:
             if "DB_POOL_RECYCLE_SECONDS" in os.environ:
                 pool_recycle = int(os.environ["DB_POOL_RECYCLE_SECONDS"])
 
+            pool_timeout = int(os.environ.get("DB_POOL_TIMEOUT", DEFAULT_POOL_TIMEOUT))
             engine_kwargs.update({
                 "pool_pre_ping": True,  # Verify connections before using
                 "pool_size": sync_pool_size,
                 "max_overflow": sync_max_overflow,
-                "pool_timeout": 30,  # Reduced from 300s - fail fast if no connections
+                "pool_timeout": pool_timeout,  # Configurable via DB_POOL_TIMEOUT
                 "pool_recycle": pool_recycle,  # Recycle before server idle timeout (Railway ~10–20 min)
             })
             logger.info(
@@ -158,11 +161,12 @@ class Database:
             if "DB_POOL_RECYCLE_SECONDS" in os.environ:
                 pool_recycle = int(os.environ["DB_POOL_RECYCLE_SECONDS"])
 
+            pool_timeout = int(os.environ.get("DB_POOL_TIMEOUT", DEFAULT_POOL_TIMEOUT))
             async_engine_kwargs.update({
                 "pool_pre_ping": True,
                 "pool_size": async_pool_size,
                 "max_overflow": async_max_overflow,
-                "pool_timeout": 30,  # Reduced from 300s - fail fast if no connections
+                "pool_timeout": pool_timeout,  # Configurable via DB_POOL_TIMEOUT
                 "pool_recycle": pool_recycle,  # Recycle before server idle timeout (Railway ~10–20 min)
             })
             logger.info(
