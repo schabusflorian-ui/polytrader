@@ -12,6 +12,7 @@ from collections import OrderedDict
 from typing import Callable, Optional
 
 from polytrader.core.config import get_settings
+from polytrader.core.latency_tracker import get_latency_tracker
 from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.price_message_parsing import parse_orderbook_message, parse_price_message
 from polytrader.data.ingestion.pipeline_monitor import PipelineMonitor
@@ -55,6 +56,9 @@ class RealtimeIngestionService:
         self._heartbeat_skip_count = 0
         self._last_heartbeat_skip_info_log_at: float = 0.0
         self._heartbeat_skip_info_interval_seconds = 300.0
+
+        # Latency tracking for component-level measurement
+        self.latency_tracker = get_latency_tracker()
 
     def _normalize_market_id_for_heartbeat(self, market_id: Optional[str]) -> Optional[str]:
         """Resolve wire market_id (e.g. condition_id 0x...) to numeric for subscription_id alignment with register."""
@@ -141,7 +145,10 @@ class RealtimeIngestionService:
             data: Price update data.
         """
         t0 = time.monotonic()
-        market_id, outcome_id, price = parse_price_message(data)
+
+        # Component: Message parsing
+        with self.latency_tracker.measure_component("websocket_message_parse"):
+            market_id, outcome_id, price = parse_price_message(data)
 
         if not all([market_id, outcome_id, price]):
             logger.debug(
@@ -180,46 +187,49 @@ class RealtimeIngestionService:
 
             price_decimal = Decimal(str(price))
 
-            # Update outcome price in database
-            with self.database.session() as session:
-                repo = OutcomeRepository(session)
-                repo.update_price(outcome_id, price_decimal)
+            # Component: Database update
+            with self.latency_tracker.measure_component("websocket_db_update"):
+                # Update outcome price in database
+                with self.database.session() as session:
+                    repo = OutcomeRepository(session)
+                    repo.update_price(outcome_id, price_decimal)
 
-                # Also update positions with this outcome
-                from polytrader.data.storage.repositories import PositionRepository
+                    # Also update positions with this outcome
+                    from polytrader.data.storage.repositories import PositionRepository
 
-                position_repo = PositionRepository(session)
-                positions = position_repo.get_all_active_positions()
+                    position_repo = PositionRepository(session)
+                    positions = position_repo.get_all_active_positions()
 
-                for position in positions:
-                    if position.outcome_id == outcome_id:
-                        if position.current_price != price_decimal:
-                            position.current_price = price_decimal
-                            logger.debug(
-                                "position_price_updated_from_websocket",
-                                position_id=position.id,
-                                outcome_id=outcome_id,
-                                new_price=str(price_decimal),
-                            )
+                    for position in positions:
+                        if position.outcome_id == outcome_id:
+                            if position.current_price != price_decimal:
+                                position.current_price = price_decimal
+                                logger.debug(
+                                    "position_price_updated_from_websocket",
+                                    position_id=position.id,
+                                    outcome_id=outcome_id,
+                                    new_price=str(price_decimal),
+                                )
 
             latency_ms = (time.monotonic() - t0) * 1000
             self.monitor.record_latency("price", latency_ms)
             # Use 1% sampling to avoid Railway rate limiting while maintaining visibility
             sampled_debug(logger, "price_updated", market_id=market_id, outcome_id=outcome_id, price=str(price_decimal))
 
-            # Call external callback if set
+            # Component: External callback invocation
             if self._external_price_callback:
-                try:
-                    # Pass the data with normalized fields
-                    callback_data = {
-                        "market": market_id,
-                        "outcome_id": outcome_id,
-                        "price": float(price),
-                        "timestamp": data.get("timestamp"),
-                    }
-                    await self._external_price_callback(callback_data)
-                except Exception as callback_error:
-                    logger.debug("external_price_callback_error", error=str(callback_error))
+                with self.latency_tracker.measure_component("websocket_callback_invoke"):
+                    try:
+                        # Pass the data with normalized fields
+                        callback_data = {
+                            "market": market_id,
+                            "outcome_id": outcome_id,
+                            "price": float(price),
+                            "timestamp": data.get("timestamp"),
+                        }
+                        await self._external_price_callback(callback_data)
+                    except Exception as callback_error:
+                        logger.debug("external_price_callback_error", error=str(callback_error))
 
         except Exception as e:
             self.monitor.record_error(sub_id, str(e))
@@ -237,7 +247,10 @@ class RealtimeIngestionService:
             data: Orderbook update data.
         """
         t0 = time.monotonic()
-        market_id, outcome_id = parse_orderbook_message(data)
+
+        # Component: Message parsing
+        with self.latency_tracker.measure_component("websocket_message_parse"):
+            market_id, outcome_id = parse_orderbook_message(data)
 
         if not all([market_id, outcome_id]):
             logger.debug(
@@ -273,11 +286,13 @@ class RealtimeIngestionService:
             self.monitor.record_message("orderbook", sub_id)
 
         try:
-            # Ingest orderbook snapshot
-            from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
+            # Component: Database update (orderbook ingestion)
+            with self.latency_tracker.measure_component("websocket_db_update"):
+                # Ingest orderbook snapshot
+                from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
 
-            ingestion_service = OrderbookIngestionService(self.database)
-            ingestion_service.ingest_snapshot(market_id, outcome_id)
+                ingestion_service = OrderbookIngestionService(self.database)
+                ingestion_service.ingest_snapshot(market_id, outcome_id)
 
             latency_ms = (time.monotonic() - t0) * 1000
             self.monitor.record_latency("orderbook", latency_ms)

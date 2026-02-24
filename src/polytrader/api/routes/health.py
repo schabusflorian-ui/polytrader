@@ -18,6 +18,7 @@ from polytrader.core.database_circuit_breaker import (
     DatabaseHealthCheck,
     get_db_circuit_breaker,
 )
+from polytrader.core.latency_tracker import get_e2e_latency_tracker, get_latency_tracker
 from polytrader.core.logging import get_logger
 from polytrader.core.rate_limiter import _RATE_LIMITER_REGISTRY
 from polytrader.data.storage import get_database
@@ -568,17 +569,23 @@ async def cache_health():
     """Cache health check with detailed status.
 
     Returns:
-        Cache health details including type and stats.
+        Cache health details including type, stats, and factor cache metrics.
     """
     try:
+        from polytrader.data.storage.repositories.cached_factor_repository import (
+            get_factor_cache_stats,
+        )
+
         cache_health_check = CacheHealthCheck()
         status = cache_health_check.get_status()
+        factor_stats = get_factor_cache_stats()
 
         return {
             "status": "healthy" if status["healthy"] else "unhealthy",
             "type": status.get("type", "unknown"),
             "is_redis": is_redis_cache(),
             "stats": status.get("stats", {}),
+            "factor_cache": factor_stats,
         }
     except Exception as e:
         logger.error("cache_health_check_failed", error=str(e))
@@ -1361,6 +1368,153 @@ async def get_rate_limiter_health():
     except Exception as e:
         logger.error("rate_limiter_health_check_failed", error=str(e), exc_info=True)
         return {"ok": False, "error": str(e)}
+
+
+@router.get("/latency")
+async def get_latency_metrics():
+    """Get current latency metrics and budget compliance status.
+
+    Returns comprehensive latency metrics for all tracked operations:
+    - E2E paths (arbitrage, batch_signal)
+    - Component operations (risk_validation, signal_generation)
+    - Database queries (orderbook_get_latest, position_get, ohlcv_get_recent)
+    - WebSocket ingestion (message_parse, db_update, callback_invoke)
+
+    Each metric includes:
+    - Statistics: count, mean, P50, P95, P99, jitter, min, max
+    - Budget: P95 target and compliance status
+    - Violations: highlighted when P95 exceeds budget
+
+    Returns:
+        dict: Latency metrics with budget compliance status
+    """
+    try:
+        from tests.performance.latency_targets import LATENCY_TARGETS
+
+        latency_tracker = get_latency_tracker()
+        e2e_tracker = get_e2e_latency_tracker()
+
+        result = {
+            "ok": True,
+            "targets": LATENCY_TARGETS,
+        }
+
+        # E2E paths
+        arbitrage_stats = e2e_tracker.get_path_statistics("arbitrage")
+        batch_signal_stats = e2e_tracker.get_path_statistics("batch_signal")
+
+        result["e2e_paths"] = {
+            "arbitrage": {
+                "statistics": arbitrage_stats,
+                "budget_p95": LATENCY_TARGETS["arbitrage_p95"],
+                "within_budget": arbitrage_stats["p95"] <= LATENCY_TARGETS["arbitrage_p95"] if arbitrage_stats["count"] > 0 else None,
+                "violation_pct": round(((arbitrage_stats["p95"] / LATENCY_TARGETS["arbitrage_p95"]) - 1) * 100, 1) if arbitrage_stats["count"] > 0 and arbitrage_stats["p95"] > LATENCY_TARGETS["arbitrage_p95"] else None,
+            },
+            "batch_signal": {
+                "statistics": batch_signal_stats,
+                "budget_p95": LATENCY_TARGETS["batch_signal_p95"],
+                "within_budget": batch_signal_stats["p95"] <= LATENCY_TARGETS["batch_signal_p95"] if batch_signal_stats["count"] > 0 else None,
+                "violation_pct": round(((batch_signal_stats["p95"] / LATENCY_TARGETS["batch_signal_p95"]) - 1) * 100, 1) if batch_signal_stats["count"] > 0 and batch_signal_stats["p95"] > LATENCY_TARGETS["batch_signal_p95"] else None,
+            },
+        }
+
+        # Component operations
+        risk_validation_stats = latency_tracker.get_statistics("risk_validation")
+        signal_generation_stats = latency_tracker.get_statistics("signal_generation")
+
+        result["components"] = {
+            "risk_validation": {
+                "statistics": risk_validation_stats,
+                "budget_p95": LATENCY_TARGETS["db_query_p95"],  # Risk validation includes DB queries
+                "within_budget": risk_validation_stats["p95"] <= LATENCY_TARGETS["db_query_p95"] if risk_validation_stats["count"] > 0 else None,
+            },
+            "signal_generation": {
+                "statistics": signal_generation_stats,
+                "budget_p95": 100,  # 100ms target for signal generation
+                "within_budget": signal_generation_stats["p95"] <= 100 if signal_generation_stats["count"] > 0 else None,
+            },
+        }
+
+        # Database queries
+        db_queries = {
+            "orderbook_get_latest": latency_tracker.get_statistics(component="db_orderbook_get_latest"),
+            "position_get": latency_tracker.get_statistics(component="db_position_get"),
+            "position_get_all_open": latency_tracker.get_statistics(component="db_position_get_all_open"),
+            "ohlcv_get_recent": latency_tracker.get_statistics(component="db_ohlcv_get_recent"),
+            "market_exposure_query": latency_tracker.get_statistics(component="db_market_exposure_query"),
+            "category_exposure_query": latency_tracker.get_statistics(component="db_category_exposure_query"),
+        }
+
+        result["database_queries"] = {
+            name: {
+                "statistics": stats,
+                "budget_p95": LATENCY_TARGETS["db_query_p95"],
+                "within_budget": stats["p95"] <= LATENCY_TARGETS["db_query_p95"] if stats["count"] > 0 else None,
+            }
+            for name, stats in db_queries.items()
+        }
+
+        # WebSocket ingestion components
+        websocket_components = {
+            "message_parse": latency_tracker.get_statistics(component="websocket_message_parse"),
+            "db_update": latency_tracker.get_statistics(component="websocket_db_update"),
+            "callback_invoke": latency_tracker.get_statistics(component="websocket_callback_invoke"),
+        }
+
+        result["websocket_ingestion"] = {
+            name: {
+                "statistics": stats,
+                "budget_p95": 50,  # 50ms target for WebSocket components
+                "within_budget": stats["p95"] <= 50 if stats["count"] > 0 else None,
+            }
+            for name, stats in websocket_components.items()
+        }
+
+        # Overall budget compliance summary
+        violations = []
+
+        if arbitrage_stats["count"] > 0 and arbitrage_stats["p95"] > LATENCY_TARGETS["arbitrage_p95"]:
+            violations.append({
+                "path": "arbitrage",
+                "metric": "p95",
+                "actual_ms": round(arbitrage_stats["p95"], 2),
+                "budget_ms": LATENCY_TARGETS["arbitrage_p95"],
+                "violation_pct": round(((arbitrage_stats["p95"] / LATENCY_TARGETS["arbitrage_p95"]) - 1) * 100, 1),
+            })
+
+        if batch_signal_stats["count"] > 0 and batch_signal_stats["p95"] > LATENCY_TARGETS["batch_signal_p95"]:
+            violations.append({
+                "path": "batch_signal",
+                "metric": "p95",
+                "actual_ms": round(batch_signal_stats["p95"], 2),
+                "budget_ms": LATENCY_TARGETS["batch_signal_p95"],
+                "violation_pct": round(((batch_signal_stats["p95"] / LATENCY_TARGETS["batch_signal_p95"]) - 1) * 100, 1),
+            })
+
+        for name, stats in db_queries.items():
+            if stats["count"] > 0 and stats["p95"] > LATENCY_TARGETS["db_query_p95"]:
+                violations.append({
+                    "operation": name,
+                    "metric": "p95",
+                    "actual_ms": round(stats["p95"], 2),
+                    "budget_ms": LATENCY_TARGETS["db_query_p95"],
+                    "violation_pct": round(((stats["p95"] / LATENCY_TARGETS["db_query_p95"]) - 1) * 100, 1),
+                })
+
+        result["budget_compliance"] = {
+            "status": "compliant" if len(violations) == 0 else "violations_detected",
+            "violations": violations,
+            "violation_count": len(violations),
+        }
+
+        return result
+
+    except Exception as e:
+        logger.error("latency_metrics_failed", error=str(e), exc_info=True)
+        return {
+            "ok": False,
+            "error": str(e),
+        }
 
 
 @router.get("/migrations")

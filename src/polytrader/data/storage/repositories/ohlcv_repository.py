@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models import OHLCVBar
+from polytrader.data.storage.latency_wrapper import track_query_latency
 from polytrader.data.storage.models import OHLCVBarModel
 
 logger = get_logger(__name__)
@@ -122,6 +123,7 @@ class OHLCVBarRepository:
                 exc_info=True
             )
 
+    @track_query_latency("ohlcv_get_recent")
     def get_recent(
         self,
         market_id: Optional[str] = None,

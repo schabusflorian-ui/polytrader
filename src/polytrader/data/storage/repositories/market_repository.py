@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from polytrader.core.exceptions import DataNotFoundError
 from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot, Outcome
+from polytrader.data.storage.latency_wrapper import track_query_latency
 from polytrader.data.storage.models import (
     MarketAliasModel,
     MarketModel,
@@ -990,6 +991,7 @@ class OrderbookSnapshotRepository:
         self.session.add(db_snapshot)
         return db_snapshot
 
+    @track_query_latency("orderbook_get_latest")
     def get_latest(
         self, market_id: str, outcome_id: str
     ) -> Optional[OrderbookSnapshotModel]:

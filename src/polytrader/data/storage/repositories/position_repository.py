@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Position
+from polytrader.data.storage.latency_wrapper import track_query_latency
 from polytrader.data.storage.models import PositionModel
 
 logger = get_logger(__name__)
@@ -28,6 +29,7 @@ class PositionRepository:
         """
         self.session = session
 
+    @track_query_latency("position_get")
     def get(
         self,
         market_id: Optional[str] = None,
@@ -81,6 +83,7 @@ class PositionRepository:
             .all()
         )
 
+    @track_query_latency("position_get_all_open")
     def get_all_active_positions(self) -> list[PositionModel]:
         """Get all active positions (non-zero quantity).
 
