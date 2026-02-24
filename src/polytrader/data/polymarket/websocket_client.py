@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import time
 from typing import Any, Callable, Optional
 
 import websockets
@@ -19,6 +21,142 @@ from polytrader.core.exceptions import BrokerConnectionError
 from polytrader.core.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+class WebSocketStats:
+    """Thread-safe statistics for WebSocket operations.
+
+    Tracks connection events, message counts, and errors for observability
+    via /health/websocket endpoint.
+    """
+
+    def __init__(self) -> None:
+        """Initialize statistics counters."""
+        self._lock = threading.Lock()
+        # Connection stats
+        self.total_connects = 0
+        self.total_disconnects = 0
+        self.total_reconnects = 0
+        self.connection_failures = 0
+        # Message stats
+        self.messages_received = 0
+        self.messages_sent = 0
+        self.message_errors = 0
+        # Current state
+        self.connected = False
+        self.connected_at: Optional[float] = None
+        self.active_subscriptions = 0
+        # Reconnection tracking
+        self.current_reconnect_attempt = 0
+        self.last_disconnect_at: Optional[float] = None
+
+    def record_connect(self) -> None:
+        """Record a successful connection."""
+        with self._lock:
+            self.total_connects += 1
+            self.connected = True
+            self.connected_at = time.time()
+            self.current_reconnect_attempt = 0
+
+    def record_disconnect(self) -> None:
+        """Record a disconnection."""
+        with self._lock:
+            self.total_disconnects += 1
+            self.connected = False
+            self.last_disconnect_at = time.time()
+
+    def record_reconnect(self, attempt: int) -> None:
+        """Record a reconnection attempt.
+
+        Args:
+            attempt: Current reconnect attempt number.
+        """
+        with self._lock:
+            self.total_reconnects += 1
+            self.current_reconnect_attempt = attempt
+
+    def record_connection_failure(self) -> None:
+        """Record a connection failure."""
+        with self._lock:
+            self.connection_failures += 1
+
+    def record_message_received(self) -> None:
+        """Record a message received."""
+        with self._lock:
+            self.messages_received += 1
+
+    def record_message_sent(self) -> None:
+        """Record a message sent."""
+        with self._lock:
+            self.messages_sent += 1
+
+    def record_message_error(self) -> None:
+        """Record a message processing error."""
+        with self._lock:
+            self.message_errors += 1
+
+    def update_subscriptions(self, count: int) -> None:
+        """Update active subscription count.
+
+        Args:
+            count: Current number of active subscriptions.
+        """
+        with self._lock:
+            self.active_subscriptions = count
+
+    def to_dict(self) -> dict:
+        """Get statistics as dictionary for health endpoint.
+
+        Returns:
+            Dictionary with all stats including uptime.
+        """
+        with self._lock:
+            uptime_seconds = None
+            if self.connected and self.connected_at:
+                uptime_seconds = round(time.time() - self.connected_at, 1)
+
+            return {
+                "connected": self.connected,
+                "uptime_seconds": uptime_seconds,
+                "active_subscriptions": self.active_subscriptions,
+                "total_connects": self.total_connects,
+                "total_disconnects": self.total_disconnects,
+                "total_reconnects": self.total_reconnects,
+                "connection_failures": self.connection_failures,
+                "current_reconnect_attempt": self.current_reconnect_attempt,
+                "messages_received": self.messages_received,
+                "messages_sent": self.messages_sent,
+                "message_errors": self.message_errors,
+            }
+
+    def reset(self) -> None:
+        """Reset all counters (for testing)."""
+        with self._lock:
+            self.total_connects = 0
+            self.total_disconnects = 0
+            self.total_reconnects = 0
+            self.connection_failures = 0
+            self.messages_received = 0
+            self.messages_sent = 0
+            self.message_errors = 0
+            self.connected = False
+            self.connected_at = None
+            self.active_subscriptions = 0
+            self.current_reconnect_attempt = 0
+            self.last_disconnect_at = None
+
+
+# Global stats instance
+_websocket_stats = WebSocketStats()
+
+
+def get_websocket_stats() -> dict:
+    """Get global WebSocket statistics.
+
+    Returns:
+        Dictionary with WebSocket stats for /health/websocket endpoint.
+    """
+    return _websocket_stats.to_dict()
 
 
 class WebSocketClient:
@@ -99,10 +237,12 @@ class WebSocketClient:
             
             # Record success
             self.circuit_breaker._on_success()
+            _websocket_stats.record_connect()
             logger.info("websocket_connected", url=url, channel=channel)
         except Exception as e:
             # Record failure
             self.circuit_breaker._on_failure()
+            _websocket_stats.record_connection_failure()
             logger.error("websocket_connection_failed", url=url, channel=channel, error=str(e))
             raise BrokerConnectionError(f"Failed to connect to WebSocket: {e}") from e
 
@@ -145,6 +285,7 @@ class WebSocketClient:
         }
 
         await self.websocket.send(json.dumps(message))
+        _websocket_stats.record_message_sent()
         logger.debug("websocket_subscription_sent", message=message)
         self.subscriptions[subscription_id] = callback
         # Store subscription message for reconnection
@@ -153,6 +294,7 @@ class WebSocketClient:
             "subscription_id": subscription_id,
             "callback": callback,
         }
+        _websocket_stats.update_subscriptions(len(self.subscriptions))
         logger.info("websocket_subscribed", subscription=subscription_id)
 
     async def subscribe_orderbook(
@@ -180,6 +322,7 @@ class WebSocketClient:
         }
 
         await self.websocket.send(json.dumps(message))
+        _websocket_stats.record_message_sent()
         logger.debug("websocket_subscription_sent", subscription=subscription_id, asset_id=outcome_id[:16] + "...")
         self.subscriptions[subscription_id] = callback
         # Store subscription message for reconnection
@@ -188,6 +331,7 @@ class WebSocketClient:
             "subscription_id": subscription_id,
             "callback": callback,
         }
+        _websocket_stats.update_subscriptions(len(self.subscriptions))
         logger.info("websocket_subscribed", subscription=subscription_id)
 
     async def subscribe_trades(
@@ -214,6 +358,7 @@ class WebSocketClient:
         }
 
         await self.websocket.send(json.dumps(message))
+        _websocket_stats.record_message_sent()
         self.subscriptions[subscription_id] = callback
         # Store subscription message for reconnection
         self.subscription_messages[subscription_id] = {
@@ -221,6 +366,7 @@ class WebSocketClient:
             "subscription_id": subscription_id,
             "callback": callback,
         }
+        _websocket_stats.update_subscriptions(len(self.subscriptions))
         logger.info("websocket_subscribed", subscription=subscription_id)
 
     async def subscribe_order_status(
@@ -254,6 +400,7 @@ class WebSocketClient:
         }
 
         await self.websocket.send(json.dumps(message))
+        _websocket_stats.record_message_sent()
         self.subscriptions[subscription_id] = callback
         # Store subscription message for reconnection
         self.subscription_messages[subscription_id] = {
@@ -261,6 +408,7 @@ class WebSocketClient:
             "subscription_id": subscription_id,
             "callback": callback,
         }
+        _websocket_stats.update_subscriptions(len(self.subscriptions))
         logger.info("websocket_subscribed", subscription=subscription_id)
 
     def _find_callback_by_asset_id(self, prefix: str, asset_id: str):
@@ -306,16 +454,20 @@ class WebSocketClient:
                         # If response is a list, process each item
                         for item in data:
                             if isinstance(item, dict):
+                                _websocket_stats.record_message_received()
                                 await self._handle_message(item)
                     elif isinstance(data, dict):
+                        _websocket_stats.record_message_received()
                         await self._handle_message(data)
                     else:
                         logger.debug("websocket_unexpected_message_type", type=type(data).__name__)
                 except json.JSONDecodeError as e:
                     # Only log if message is not empty (empty messages are normal keep-alives)
                     if message and message.strip():
+                        _websocket_stats.record_message_error()
                         logger.debug("websocket_invalid_json", error=str(e), message_preview=message[:50])
                 except (KeyError, ValueError, TypeError) as e:
+                    _websocket_stats.record_message_error()
                     logger.error("websocket_message_error", error=str(e), exc_info=True)
 
         except websockets.exceptions.ConnectionClosed as e:
@@ -523,6 +675,9 @@ class WebSocketClient:
         self.reconnect_attempts += 1
         delay = min(self.reconnect_delay * (2 ** (self.reconnect_attempts - 1)), 60.0)  # Max 60 seconds
 
+        # Record reconnect attempt
+        _websocket_stats.record_reconnect(self.reconnect_attempts)
+
         logger.info(
             "websocket_reconnecting",
             attempt=self.reconnect_attempts,
@@ -604,6 +759,8 @@ class WebSocketClient:
             self._listen_task = None
         if self.websocket:
             await self.websocket.close()
+            _websocket_stats.record_disconnect()
+            _websocket_stats.update_subscriptions(0)
             logger.info("websocket_disconnected")
 
     async def close(self) -> None:

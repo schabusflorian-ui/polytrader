@@ -103,3 +103,137 @@ class TestWebSocketClientConnectionClosedLogging:
         assert call[0][0] == "websocket_connection_closed"
         assert "code" in call[1]
         assert "reason" in call[1]
+
+
+class TestWebSocketStats:
+    """Tests for WebSocketStats tracking."""
+
+    @pytest.fixture(autouse=True)
+    def reset_stats(self):
+        """Reset stats before and after each test."""
+        from polytrader.data.polymarket.websocket_client import _websocket_stats
+        _websocket_stats.reset()
+        yield
+        _websocket_stats.reset()
+
+    def test_stats_record_connect(self):
+        """Test that connection is recorded correctly."""
+        from polytrader.data.polymarket.websocket_client import (
+            _websocket_stats,
+            get_websocket_stats,
+        )
+
+        _websocket_stats.record_connect()
+
+        stats = get_websocket_stats()
+        assert stats["total_connects"] == 1
+        assert stats["connected"] is True
+        assert stats["uptime_seconds"] is not None
+        assert stats["current_reconnect_attempt"] == 0
+
+    def test_stats_record_disconnect(self):
+        """Test that disconnection is recorded correctly."""
+        from polytrader.data.polymarket.websocket_client import (
+            _websocket_stats,
+            get_websocket_stats,
+        )
+
+        _websocket_stats.record_connect()
+        _websocket_stats.record_disconnect()
+
+        stats = get_websocket_stats()
+        assert stats["total_connects"] == 1
+        assert stats["total_disconnects"] == 1
+        assert stats["connected"] is False
+        assert stats["uptime_seconds"] is None
+
+    def test_stats_record_reconnect(self):
+        """Test that reconnection attempts are tracked."""
+        from polytrader.data.polymarket.websocket_client import (
+            _websocket_stats,
+            get_websocket_stats,
+        )
+
+        _websocket_stats.record_reconnect(1)
+        _websocket_stats.record_reconnect(2)
+
+        stats = get_websocket_stats()
+        assert stats["total_reconnects"] == 2
+        assert stats["current_reconnect_attempt"] == 2
+
+    def test_stats_record_messages(self):
+        """Test that message stats are tracked correctly."""
+        from polytrader.data.polymarket.websocket_client import (
+            _websocket_stats,
+            get_websocket_stats,
+        )
+
+        _websocket_stats.record_message_received()
+        _websocket_stats.record_message_received()
+        _websocket_stats.record_message_sent()
+        _websocket_stats.record_message_error()
+
+        stats = get_websocket_stats()
+        assert stats["messages_received"] == 2
+        assert stats["messages_sent"] == 1
+        assert stats["message_errors"] == 1
+
+    def test_stats_record_connection_failure(self):
+        """Test that connection failures are tracked."""
+        from polytrader.data.polymarket.websocket_client import (
+            _websocket_stats,
+            get_websocket_stats,
+        )
+
+        _websocket_stats.record_connection_failure()
+        _websocket_stats.record_connection_failure()
+
+        stats = get_websocket_stats()
+        assert stats["connection_failures"] == 2
+
+    def test_stats_update_subscriptions(self):
+        """Test that subscription count is updated."""
+        from polytrader.data.polymarket.websocket_client import (
+            _websocket_stats,
+            get_websocket_stats,
+        )
+
+        _websocket_stats.update_subscriptions(5)
+
+        stats = get_websocket_stats()
+        assert stats["active_subscriptions"] == 5
+
+    def test_stats_accumulate(self):
+        """Test that stats accumulate across multiple operations."""
+        from polytrader.data.polymarket.websocket_client import (
+            _websocket_stats,
+            get_websocket_stats,
+        )
+
+        # Simulate a connection lifecycle
+        _websocket_stats.record_connect()
+        _websocket_stats.update_subscriptions(3)
+        _websocket_stats.record_message_received()
+        _websocket_stats.record_message_received()
+        _websocket_stats.record_message_sent()
+        _websocket_stats.record_disconnect()
+        _websocket_stats.record_reconnect(1)
+        _websocket_stats.record_connect()
+        _websocket_stats.update_subscriptions(3)
+
+        stats = get_websocket_stats()
+        assert stats["total_connects"] == 2
+        assert stats["total_disconnects"] == 1
+        assert stats["total_reconnects"] == 1
+        assert stats["messages_received"] == 2
+        assert stats["messages_sent"] == 1
+        assert stats["active_subscriptions"] == 3
+        assert stats["connected"] is True
+
+    def test_stats_uptime_none_when_disconnected(self):
+        """Test that uptime is None when not connected."""
+        from polytrader.data.polymarket.websocket_client import get_websocket_stats
+
+        stats = get_websocket_stats()
+        assert stats["connected"] is False
+        assert stats["uptime_seconds"] is None

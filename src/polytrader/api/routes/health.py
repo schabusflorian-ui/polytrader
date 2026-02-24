@@ -595,6 +595,68 @@ async def cache_health():
         }
 
 
+@router.get("/websocket")
+async def websocket_health():
+    """WebSocket connection health check with detailed metrics.
+
+    Returns:
+        WebSocket health details including connection state, message stats,
+        and circuit breaker status.
+    """
+    try:
+        from polytrader.data.polymarket.websocket_client import get_websocket_stats
+
+        ws_stats = get_websocket_stats()
+
+        # Get circuit breaker status for WebSocket
+        cb_status = "unknown"
+        cb_failure_count = 0
+        try:
+            cb = get_circuit_breaker("websocket")
+            state = cb.get_state()
+            cb_status = state.state.value
+            cb_failure_count = state.failure_count
+        except Exception:
+            pass
+
+        # Determine overall status
+        if ws_stats["connected"] and cb_status == "closed":
+            status = "healthy"
+        elif cb_status == "half_open" or (not ws_stats["connected"] and ws_stats["total_connects"] > 0):
+            status = "degraded"
+        else:
+            status = "unhealthy" if cb_status == "open" else "unknown"
+
+        return {
+            "status": status,
+            "connected": ws_stats["connected"],
+            "uptime_seconds": ws_stats["uptime_seconds"],
+            "active_subscriptions": ws_stats["active_subscriptions"],
+            "circuit_breaker": {
+                "state": cb_status,
+                "failure_count": cb_failure_count,
+            },
+            "connection_stats": {
+                "total_connects": ws_stats["total_connects"],
+                "total_disconnects": ws_stats["total_disconnects"],
+                "total_reconnects": ws_stats["total_reconnects"],
+                "connection_failures": ws_stats["connection_failures"],
+                "current_reconnect_attempt": ws_stats["current_reconnect_attempt"],
+            },
+            "message_stats": {
+                "received": ws_stats["messages_received"],
+                "sent": ws_stats["messages_sent"],
+                "errors": ws_stats["message_errors"],
+            },
+        }
+    except Exception as e:
+        logger.error("websocket_health_check_failed", error=str(e))
+        return {
+            "status": "unhealthy",
+            "error": str(e),
+        }
+
+
 @router.post("/cache/clear")
 async def clear_cache():
     """Clear all entries from the cache.
