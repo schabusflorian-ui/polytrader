@@ -45,6 +45,9 @@ E2E_SIGNAL_OUTCOME_NO = "e2e_signal_no"
 
 def _create_test_market_with_ohlcv(test_database):
     """Create test market with OHLCV bars for signal generation."""
+    # Clean up any existing test data first
+    _teardown_test_market(test_database)
+
     with test_database.session() as session:
         market_repo = MarketRepository(session)
         outcome_repo = OutcomeRepository(session)
@@ -72,6 +75,9 @@ def _create_test_market_with_ohlcv(test_database):
                 price=Decimal("0.5"),
             )
             outcome_repo.create(outcome)
+
+        # Flush to ensure market and outcomes exist before creating OHLCV bars
+        session.flush()
 
         # Create OHLCV bars for trend signal (uptrend pattern)
         base_time = datetime.now(timezone.utc) - timedelta(hours=50)
@@ -144,27 +150,31 @@ def test_signal_to_execution_e2e_latency(
         successful_traces = 0
 
         for i in range(n_runs):
-            # Generate trend signal (will create E2E trace)
+            # Create E2E trace (execution path owns the trace)
+            trace_id = e2e_tracker.start_trace(
+                "batch_signal",
+                metadata={"market_id": E2E_SIGNAL_MARKET_ID, "test_run": i}
+            )
+
+            # Generate trend signal (pass trace_id so it doesn't finalize)
             signal = signal_gen.generate_trend_signal(
                 market_id=E2E_SIGNAL_MARKET_ID,
                 outcome_id=E2E_SIGNAL_OUTCOME_YES,
                 lookback_periods=20,
                 min_strength=0.1,  # Low threshold to ensure signal generation
+                trace_id=trace_id,  # Pass trace_id so signal gen doesn't finalize
             )
 
-            # If signal generated successfully, verify trace
+            # If signal generated successfully, complete execution path
             if signal:
                 successful_traces += 1
 
                 # Verify trace_id is in signal metadata
                 assert signal.metadata is not None, "Signal metadata should not be None"
-                assert "trace_id" in signal.metadata, "Signal metadata should contain trace_id"
-
-                trace_id = signal.metadata["trace_id"]
+                assert signal.metadata.get("trace_id") == trace_id, "Signal should preserve trace_id"
 
                 # Simulate execution path (mock execution service)
                 # In real scenario, execution service would extract trace_id and add checkpoints
-                # For this test, we'll manually add the execution checkpoints
                 e2e_tracker.checkpoint(trace_id, "execution_received")
                 e2e_tracker.checkpoint(trace_id, "risk_validation_started")
                 e2e_tracker.checkpoint(trace_id, "risk_validation_completed")
@@ -176,7 +186,10 @@ def test_signal_to_execution_e2e_latency(
 
                 # Verify trace structure
                 assert trace is not None, f"Trace {trace_id} should be finalized"
-                assert len(trace.checkpoints) >= 5, f"Expected at least 5 checkpoints, got {len(trace.checkpoints)}"
+                assert len(trace.checkpoints) >= 10, f"Expected at least 10 checkpoints, got {len(trace.checkpoints)}"
+            else:
+                # Signal not generated, finalize trace anyway to clean up
+                e2e_tracker.finalize_trace(trace_id)
 
         # Get statistics
         stats = e2e_tracker.get_path_statistics("batch_signal")
@@ -220,17 +233,19 @@ def test_signal_to_execution_breakdown(
         signal_gen = PolymarketSignalGenerator(database=test_database)
 
         # Run a few iterations
-        for _ in range(5):
+        for i in range(5):
+            # Create trace (execution path owns it)
+            trace_id = e2e_tracker.start_trace("batch_signal", metadata={"test_run": i})
+
             signal = signal_gen.generate_trend_signal(
                 market_id=E2E_SIGNAL_MARKET_ID,
                 outcome_id=E2E_SIGNAL_OUTCOME_YES,
                 lookback_periods=20,
                 min_strength=0.1,
+                trace_id=trace_id,  # Pass trace_id so signal gen doesn't finalize
             )
 
-            if signal and "trace_id" in signal.metadata:
-                trace_id = signal.metadata["trace_id"]
-
+            if signal:
                 # Add execution checkpoints
                 e2e_tracker.checkpoint(trace_id, "execution_received")
                 e2e_tracker.checkpoint(trace_id, "risk_validation_started")
@@ -238,13 +253,11 @@ def test_signal_to_execution_breakdown(
                 e2e_tracker.checkpoint(trace_id, "order_submitted")
                 e2e_tracker.checkpoint(trace_id, "order_filled")
 
-                # Note: trace already finalized by signal_gen.generate_trend_signal
-                # We need to get the completed trace
-                traces = e2e_tracker.get_completed_traces(path="batch_signal", limit=1)
-                if traces:
-                    # Re-finalize with updated checkpoints
-                    # Actually, we can't re-finalize. Let me check the trace
-                    pass
+                # Finalize trace
+                e2e_tracker.finalize_trace(trace_id)
+            else:
+                # No signal, clean up trace
+                e2e_tracker.finalize_trace(trace_id)
 
         print("\nCheckpoint Breakdown (P95):")
 
