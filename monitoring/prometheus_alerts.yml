@@ -259,3 +259,300 @@ groups:
           summary: "Daily PnL is negative"
           description: "Daily PnL is {{ $value | humanize }}"
           action: "Review trading performance and market conditions"
+
+  # ==========================================================================
+  # Skip Metrics Alerts - Track intentional skips/rejections across pipeline
+  # ==========================================================================
+  - name: skip_metrics_alerts
+    interval: 30s
+    rules:
+      # ============================================
+      # HIGH PRIORITY ALERTS
+      # ============================================
+
+      # Component rejecting >95% of items (CRITICAL)
+      - alert: ComponentRejectingEverything
+        expr: |
+          (
+            sum by (component) (rate(polytrader_skips_total[10m])) /
+            (sum by (component) (rate(polytrader_processed_total[10m])) +
+             sum by (component) (rate(polytrader_skips_total[10m])))
+          ) > 0.95
+        for: 5m
+        labels:
+          severity: critical
+          category: skip_metrics
+          component: "{{ $labels.component }}"
+        annotations:
+          summary: "{{ $labels.component }} rejecting >95% of items"
+          description: |
+            Component {{ $labels.component }} is rejecting 95%+ of items (current: {{ $value | humanizePercentage }}).
+            This likely indicates a misconfiguration or data quality issue.
+
+            Action: Check Grafana dashboard for rejection breakdown.
+          dashboard: "http://grafana/d/polytrader-skip-metrics"
+
+      # ExecutionValidator rejection spike (HIGH)
+      - alert: ExecutionValidatorRejectionSpike
+        expr: |
+          rate(polytrader_skips_total{component="execution_validator"}[5m]) * 60 > 10
+        for: 2m
+        labels:
+          severity: warning
+          category: skip_metrics
+          component: execution_validator
+          reason: "{{ $labels.reason }}"
+        annotations:
+          summary: "ExecutionValidator rejection spike ({{ $labels.reason }})"
+          description: |
+            ExecutionValidator is rejecting >10 signals/min (reason: {{ $labels.reason }}).
+            Current rate: {{ $value | humanize }}/min
+
+            Common causes:
+            - spread_too_wide: Increase max_spread_pct threshold
+            - price_too_high: Adjust max_execution_price
+            - insufficient_net_edge: Lower min_net_edge_pct
+          dashboard: "http://grafana/d/polytrader-skip-metrics"
+
+      # No signals passing validation for extended period (CRITICAL)
+      - alert: NoSignalsPassingValidation
+        expr: |
+          (
+            sum(rate(polytrader_skips_total{component="execution_validator"}[10m])) /
+            (sum(rate(polytrader_processed_total{component="execution_validator"}[10m])) +
+             sum(rate(polytrader_skips_total{component="execution_validator"}[10m])))
+          ) == 1
+        for: 15m
+        labels:
+          severity: critical
+          category: skip_metrics
+          component: execution_validator
+        annotations:
+          summary: "No signals passing ExecutionValidator for 15+ minutes"
+          description: |
+            ExecutionValidator is rejecting 100% of signals for 15+ minutes.
+            No trades can be placed in this state.
+
+            Action: Immediately check threshold configuration.
+          dashboard: "http://grafana/d/polytrader-skip-metrics"
+
+      # ============================================
+      # MEDIUM PRIORITY ALERTS
+      # ============================================
+
+      # High skip rate for any component (WARNING)
+      - alert: HighSkipRate
+        expr: |
+          (
+            sum by (component) (rate(polytrader_skips_total[5m])) /
+            (sum by (component) (rate(polytrader_processed_total[5m])) +
+             sum by (component) (rate(polytrader_skips_total[5m])))
+          ) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          category: skip_metrics
+          component: "{{ $labels.component }}"
+        annotations:
+          summary: "High skip rate for {{ $labels.component }}"
+          description: |
+            {{ $labels.component }} is rejecting >80% of items (current: {{ $value | humanizePercentage }}).
+
+            Action: Review threshold configuration or data quality.
+          dashboard: "http://grafana/d/polytrader-skip-metrics"
+
+      # MarketFilter rejecting too many markets (WARNING)
+      - alert: MarketFilterHighRejectionRate
+        expr: |
+          sum(rate(polytrader_skips_total{component="market_filter"}[5m])) * 60 > 20
+        for: 10m
+        labels:
+          severity: warning
+          category: skip_metrics
+          component: market_filter
+        annotations:
+          summary: "MarketFilter rejecting >20 markets/min"
+          description: |
+            MarketFilter is rejecting {{ $value | humanize }} markets per minute.
+
+            Common reasons:
+            - hex_id: Run canonicalization script
+            - arbitrage_dominated: Normal (avoiding bot markets)
+            - too_efficient: Consider lowering efficiency threshold
+          dashboard: "http://grafana/d/polytrader-skip-metrics"
+
+      # ============================================
+      # DATA QUALITY ALERTS
+      # ============================================
+
+      # Canonicalization stalled (INFO)
+      - alert: CanonicalizationStalled
+        expr: |
+          increase(polytrader_skips_total{reason=~".*hex.*|.*condition_id.*"}[1h]) > 100
+        for: 30m
+        labels:
+          severity: info
+          category: skip_metrics
+          data_quality: canonicalization
+        annotations:
+          summary: "Hex ID canonicalization may be stalled"
+          description: |
+            Still seeing {{ $value }} hex ID skips in the last hour.
+            Canonicalization should reduce this number over time.
+
+            Action: Check canonicalization service status or run manual script.
+          dashboard: "http://grafana/d/polytrader-skip-metrics"
+
+      # Hex ID skip rate not decreasing (WARNING)
+      - alert: HexIdSkipRateNotDecreasing
+        expr: |
+          deriv(
+            sum(increase(polytrader_skips_total{reason=~".*hex.*"}[1h]))[6h:1h]
+          ) >= 0
+        for: 6h
+        labels:
+          severity: warning
+          category: skip_metrics
+          data_quality: canonicalization
+        annotations:
+          summary: "Hex ID skip rate not decreasing over 6 hours"
+          description: |
+            Hex ID skip rate should trend down as canonicalization runs.
+            Rate has been flat or increasing for 6+ hours.
+
+            Action: Investigate canonicalization service.
+          dashboard: "http://grafana/d/polytrader-skip-metrics"
+
+      # RealtimeIngestion heartbeat skips (WARNING)
+      - alert: RealtimeIngestionHeartbeatSkips
+        expr: |
+          rate(polytrader_skips_total{
+            component="realtime_ingestion",
+            reason="heartbeat_unresolved_market"
+          }[5m]) * 60 > 5
+        for: 10m
+        labels:
+          severity: warning
+          category: skip_metrics
+          component: realtime_ingestion
+        annotations:
+          summary: "RealtimeIngestion skipping >5 heartbeats/min"
+          description: |
+            RealtimeIngestion is skipping {{ $value | humanize }} unresolved market heartbeats per minute.
+            This indicates markets in WebSocket stream are not in database.
+
+            Action: Check market discovery service.
+          dashboard: "http://grafana/d/polytrader-skip-metrics"
+
+      # OrderbookStreaming missing markets (WARNING)
+      - alert: OrderbookStreamingMissingMarkets
+        expr: |
+          rate(polytrader_skips_total{
+            component="orderbook_streaming",
+            reason=~"market_not_found|outcome_not_found"
+          }[5m]) * 60 > 5
+        for: 10m
+        labels:
+          severity: warning
+          category: skip_metrics
+          component: orderbook_streaming
+        annotations:
+          summary: "OrderbookStreaming skipping >5 snapshots/min (missing data)"
+          description: |
+            OrderbookStreaming is skipping {{ $value | humanize }} snapshots per minute due to missing markets/outcomes.
+
+            Reasons:
+            - market_not_found: Markets in feed not in database
+            - outcome_not_found: Outcomes not in database or wrong token_id
+
+            Action: Check market/outcome discovery services.
+          dashboard: "http://grafana/d/polytrader-skip-metrics"
+
+      # ============================================
+      # THRESHOLD TUNING SUGGESTIONS
+      # ============================================
+
+      # Spread rejection dominates (INFO - tuning suggestion)
+      - alert: SpreadRejectionDominates
+        expr: |
+          (
+            sum(rate(polytrader_skips_total{
+              component="execution_validator",
+              reason="spread_too_wide"
+            }[1h])) /
+            sum(rate(polytrader_skips_total{component="execution_validator"}[1h]))
+          ) > 0.7
+        for: 1h
+        labels:
+          severity: info
+          category: skip_metrics
+          tuning_suggestion: increase_spread_threshold
+        annotations:
+          summary: "70%+ of ExecutionValidator rejections are spread_too_wide"
+          description: |
+            Spread rejections account for {{ $value | humanizePercentage }} of all ExecutionValidator rejections.
+
+            Suggestion: Consider increasing max_spread_pct threshold.
+            Current default: 10%
+            Suggested test: 15%
+
+            Config:
+            export EXECUTION_VALIDATOR_MAX_SPREAD_PCT=15.0
+          dashboard: "http://grafana/d/polytrader-skip-metrics"
+
+      # Insufficient edge dominates (INFO - tuning suggestion)
+      - alert: InsufficientEdgeDominates
+        expr: |
+          (
+            sum(rate(polytrader_skips_total{
+              component="execution_validator",
+              reason="insufficient_net_edge"
+            }[1h])) /
+            sum(rate(polytrader_skips_total{component="execution_validator"}[1h]))
+          ) > 0.5
+        for: 1h
+        labels:
+          severity: info
+          category: skip_metrics
+          tuning_suggestion: lower_edge_requirement
+        annotations:
+          summary: "50%+ of ExecutionValidator rejections are insufficient_net_edge"
+          description: |
+            Insufficient edge rejections account for {{ $value | humanizePercentage }} of rejections.
+
+            Suggestion: Consider lowering min_net_edge_pct.
+            Current default: 1.5%
+            Suggested test: 1.0%
+
+            Config:
+            export EXECUTION_VALIDATOR_MIN_NET_EDGE_PCT=1.0
+          dashboard: "http://grafana/d/polytrader-skip-metrics"
+
+      # ============================================
+      # RECOVERY DETECTION
+      # ============================================
+
+      # Skip rate returned to normal (INFO - recovery)
+      - alert: SkipRateRecovered
+        expr: |
+          (
+            sum by (component) (rate(polytrader_skips_total[5m])) /
+            (sum by (component) (rate(polytrader_processed_total[5m])) +
+             sum by (component) (rate(polytrader_skips_total[5m])))
+          ) < 0.3
+          and
+          (
+            sum by (component) (rate(polytrader_skips_total[5m] offset 30m)) /
+            (sum by (component) (rate(polytrader_processed_total[5m] offset 30m)) +
+             sum by (component) (rate(polytrader_skips_total[5m] offset 30m)))
+          ) > 0.7
+        for: 5m
+        labels:
+          severity: info
+          category: skip_metrics
+          recovery: "true"
+        annotations:
+          summary: "{{ $labels.component }} skip rate recovered"
+          description: |
+            {{ $labels.component }} skip rate dropped from 70%+ to <30%.
+            System appears to have recovered.
