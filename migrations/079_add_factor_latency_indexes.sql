@@ -7,13 +7,18 @@
 -- Priority 1: Factor Calculation Hot Paths
 -- =========================================================================
 
--- Composite index for category aggregation queries (Tier 3)
--- Used in: factor_calculator.py _batch_load_factor_data() Query 4
--- Query pattern: SELECT AVG(momentum_factor) FROM market_factor_scores
---                WHERE category = ? AND score_date > NOW() - INTERVAL '7 days'
-CREATE INDEX IF NOT EXISTS idx_market_factor_scores_category_date
-    ON market_factor_scores(category, score_date DESC)
-    WHERE category IS NOT NULL;
+-- NOTE: Original index on market_factor_scores(category, score_date) REMOVED
+-- Reason: market_factor_scores table has NO category column. It uses one-hot
+-- encoded columns (category_politics, category_crypto, category_sports).
+-- The category column exists in the markets table.
+--
+-- The actual query pattern (factor_calculator.py lines 362-368) uses:
+--   FROM market_factor_scores mfs JOIN markets m ON mfs.market_id = m.id
+--   WHERE m.category = :category AND mfs.score_date > NOW() - INTERVAL '7 days'
+--
+-- This JOIN is already optimized by:
+--   - Migration 078: idx_markets_category_status on markets(category, status)
+--   - Migration 016: idx_market_factor_scores_market_date on market_factor_scores(market_id, score_date)
 
 -- =========================================================================
 -- Priority 2: Real-time Ingestion Hot Paths
@@ -57,7 +62,7 @@ DO $$
 BEGIN
     -- Log migration execution
     RAISE NOTICE 'Migration 079: Factor latency indexes created';
-    RAISE NOTICE 'Added composite index on market_factor_scores(category, score_date DESC)';
+    RAISE NOTICE 'Skipped invalid index on market_factor_scores(category) - column does not exist';
     RAISE NOTICE 'Added partial index on positions(outcome_id) WHERE status = open';
     RAISE NOTICE 'Added covering index on outcomes(id) INCLUDE (price) [PostgreSQL only]';
 EXCEPTION
@@ -71,18 +76,12 @@ END $$;
 -- Verify indexes were created:
 -- SELECT indexname, tablename, indexdef
 -- FROM pg_indexes
--- WHERE tablename IN ('market_factor_scores', 'positions', 'outcomes')
--- AND indexname LIKE '%_079%' OR indexname IN (
---     'idx_market_factor_scores_category_date',
+-- WHERE tablename IN ('positions', 'outcomes')
+-- AND indexname IN (
 --     'idx_positions_outcome_active',
 --     'idx_outcomes_id_price'
 -- );
 
 -- Test query performance (should use new indexes):
--- EXPLAIN ANALYZE
--- SELECT AVG(momentum_factor)
--- FROM market_factor_scores
--- WHERE category = 'Politics' AND score_date > NOW() - INTERVAL '7 days';
-
 -- EXPLAIN ANALYZE
 -- SELECT * FROM positions WHERE outcome_id = 'test' AND status = 'open';
