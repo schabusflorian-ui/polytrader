@@ -367,23 +367,35 @@ class RedisCache(Cache):
 
     def get_stats(self) -> dict:
         """Get cache statistics.
-        
+
         Returns:
-            Dictionary with cache stats
+            Dictionary with cache stats including memory details
         """
         try:
             info = self.client.info()
             pool_info = self.pool.connection_kwargs
-            
+
+            # Memory stats for alerting thresholds
+            used_memory_bytes = info.get("used_memory", 0)
+            maxmemory_bytes = info.get("maxmemory", 0)
+            memory_utilization = None
+            if maxmemory_bytes > 0:
+                memory_utilization = round(used_memory_bytes / maxmemory_bytes, 4)
+
             return {
                 "healthy": self._healthy,
                 "connected_clients": info.get("connected_clients", 0),
                 "used_memory": info.get("used_memory_human", "unknown"),
+                "used_memory_bytes": used_memory_bytes,
+                "maxmemory_bytes": maxmemory_bytes,
+                "maxmemory_human": info.get("maxmemory_human", "unlimited"),
+                "memory_utilization": memory_utilization,
+                "used_memory_peak": info.get("used_memory_peak_human", "unknown"),
                 "keyspace_hits": info.get("keyspace_hits", 0),
                 "keyspace_misses": info.get("keyspace_misses", 0),
                 "total_keys": sum(
-                    int(v.get("keys", 0)) 
-                    for k, v in info.items() 
+                    int(v.get("keys", 0))
+                    for k, v in info.items()
                     if k.startswith("db") and isinstance(v, dict)
                 ),
                 "pool_max_connections": pool_info.get("max_connections", 0),
@@ -552,14 +564,14 @@ class CacheHealthCheck:
     
     def get_status(self) -> dict:
         """Get detailed cache status.
-        
+
         Returns:
             Dictionary with health status
         """
         try:
             cache = get_cache()
             stats = get_cache_stats()
-            
+
             return {
                 "healthy": self.is_healthy(),
                 "type": "redis" if isinstance(cache, RedisCache) else "memory",
@@ -570,3 +582,177 @@ class CacheHealthCheck:
                 "healthy": False,
                 "error": str(e),
             }
+
+
+class CacheMemoryMonitor:
+    """Monitor cache memory usage and create alerts when thresholds exceeded.
+
+    Thresholds:
+    - If maxmemory is configured: warn at 80%, critical at 90% utilization
+    - If maxmemory not configured: warn at 500MB, critical at 1GB absolute
+
+    Usage:
+        monitor = CacheMemoryMonitor()
+        monitor.check_memory()  # Creates alerts if thresholds exceeded
+    """
+
+    # Utilization thresholds (when maxmemory is configured)
+    UTILIZATION_WARNING = 0.80
+    UTILIZATION_CRITICAL = 0.90
+
+    # Absolute thresholds in bytes (when maxmemory is not configured)
+    ABSOLUTE_WARNING_BYTES = 500 * 1024 * 1024  # 500 MB
+    ABSOLUTE_CRITICAL_BYTES = 1024 * 1024 * 1024  # 1 GB
+
+    def __init__(self) -> None:
+        """Initialize cache memory monitor."""
+        self._last_check_result: Optional[dict] = None
+
+    def check_memory(self) -> dict:
+        """Check cache memory and create alerts if thresholds exceeded.
+
+        Returns:
+            Dictionary with check results including status and any alerts created.
+        """
+        from polytrader.observability.alerts import get_alert_manager
+
+        result = {
+            "status": "healthy",
+            "memory_bytes": 0,
+            "maxmemory_bytes": 0,
+            "utilization": None,
+            "alerts_created": [],
+            "alerts_resolved": [],
+        }
+
+        cache = get_cache()
+        if not isinstance(cache, RedisCache):
+            result["status"] = "skipped"
+            result["reason"] = "not_redis"
+            return result
+
+        try:
+            stats = cache.get_stats()
+        except Exception as e:
+            logger.warning("cache_memory_check_failed", error=str(e))
+            result["status"] = "error"
+            result["error"] = str(e)
+            return result
+
+        memory_bytes = stats.get("used_memory_bytes", 0)
+        maxmemory_bytes = stats.get("maxmemory_bytes", 0)
+        utilization = stats.get("memory_utilization")
+
+        result["memory_bytes"] = memory_bytes
+        result["maxmemory_bytes"] = maxmemory_bytes
+        result["utilization"] = utilization
+        result["memory_human"] = stats.get("used_memory", "unknown")
+
+        alert_manager = get_alert_manager()
+
+        # Determine severity based on thresholds
+        severity = None
+        alert_rule = None
+        message = None
+
+        if maxmemory_bytes > 0 and utilization is not None:
+            # Use utilization-based thresholds
+            if utilization >= self.UTILIZATION_CRITICAL:
+                severity = "critical"
+                alert_rule = "cache_memory_critical"
+                message = f"Redis memory at {utilization:.1%} of maxmemory ({stats.get('used_memory', 'unknown')} / {stats.get('maxmemory_human', 'unknown')})"
+            elif utilization >= self.UTILIZATION_WARNING:
+                severity = "warning"
+                alert_rule = "cache_memory_warning"
+                message = f"Redis memory at {utilization:.1%} of maxmemory ({stats.get('used_memory', 'unknown')} / {stats.get('maxmemory_human', 'unknown')})"
+        else:
+            # Use absolute thresholds (no maxmemory configured)
+            if memory_bytes >= self.ABSOLUTE_CRITICAL_BYTES:
+                severity = "critical"
+                alert_rule = "cache_memory_critical"
+                message = f"Redis memory usage high: {stats.get('used_memory', 'unknown')} (no maxmemory limit configured)"
+            elif memory_bytes >= self.ABSOLUTE_WARNING_BYTES:
+                severity = "warning"
+                alert_rule = "cache_memory_warning"
+                message = f"Redis memory usage elevated: {stats.get('used_memory', 'unknown')} (no maxmemory limit configured)"
+
+        # Create or resolve alerts
+        if severity:
+            result["status"] = severity
+            # Check if alert already exists
+            existing = alert_manager.get_active_alerts(
+                component="cache",
+                alert_rule=alert_rule,
+            )
+            if not existing:
+                alert_manager.create_alert(
+                    severity=severity,
+                    title=f"Redis Cache Memory {severity.title()}",
+                    message=message,
+                    component="cache",
+                    alert_rule=alert_rule,
+                    metadata={
+                        "memory_bytes": memory_bytes,
+                        "maxmemory_bytes": maxmemory_bytes,
+                        "utilization": utilization,
+                        "total_keys": stats.get("total_keys", 0),
+                    },
+                )
+                result["alerts_created"].append(alert_rule)
+                logger.warning(
+                    "cache_memory_alert_created",
+                    severity=severity,
+                    memory_bytes=memory_bytes,
+                    utilization=utilization,
+                )
+        else:
+            # Auto-resolve any existing memory alerts
+            for rule in ["cache_memory_warning", "cache_memory_critical"]:
+                active_alerts = alert_manager.get_active_alerts(
+                    component="cache",
+                    alert_rule=rule,
+                )
+                for alert in active_alerts:
+                    alert_manager.resolve_alert(alert.id)
+                    result["alerts_resolved"].append(rule)
+                    logger.info(
+                        "cache_memory_alert_resolved",
+                        alert_rule=rule,
+                        memory_bytes=memory_bytes,
+                    )
+
+        self._last_check_result = result
+        return result
+
+    def get_last_check(self) -> Optional[dict]:
+        """Get result of last memory check.
+
+        Returns:
+            Last check result or None if never checked.
+        """
+        return self._last_check_result
+
+
+# Global memory monitor instance
+_cache_memory_monitor: Optional[CacheMemoryMonitor] = None
+
+
+def get_cache_memory_monitor() -> CacheMemoryMonitor:
+    """Get or create the global cache memory monitor.
+
+    Returns:
+        CacheMemoryMonitor instance
+    """
+    global _cache_memory_monitor
+    if _cache_memory_monitor is None:
+        _cache_memory_monitor = CacheMemoryMonitor()
+    return _cache_memory_monitor
+
+
+def check_cache_memory() -> dict:
+    """Convenience function to check cache memory health.
+
+    Returns:
+        Dictionary with memory check results
+    """
+    return get_cache_memory_monitor().check_memory()

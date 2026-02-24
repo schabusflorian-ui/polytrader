@@ -569,23 +569,44 @@ async def cache_health():
     """Cache health check with detailed status.
 
     Returns:
-        Cache health details including type, stats, and factor cache metrics.
+        Cache health details including type, stats, factor cache metrics,
+        and memory health status.
     """
     try:
         from polytrader.data.storage.repositories.cached_factor_repository import (
             get_factor_cache_stats,
         )
+        from polytrader.core.cache import check_cache_memory
 
         cache_health_check = CacheHealthCheck()
         status = cache_health_check.get_status()
         factor_stats = get_factor_cache_stats()
 
+        # Check memory health and create alerts if thresholds exceeded
+        memory_status = check_cache_memory()
+
+        # Determine overall status (worst of base health and memory health)
+        overall_status = "healthy"
+        if not status["healthy"]:
+            overall_status = "unhealthy"
+        elif memory_status.get("status") == "critical":
+            overall_status = "critical"
+        elif memory_status.get("status") == "warning":
+            overall_status = "warning"
+
         return {
-            "status": "healthy" if status["healthy"] else "unhealthy",
+            "status": overall_status,
             "type": status.get("type", "unknown"),
             "is_redis": is_redis_cache(),
             "stats": status.get("stats", {}),
             "factor_cache": factor_stats,
+            "memory": {
+                "status": memory_status.get("status", "unknown"),
+                "used_bytes": memory_status.get("memory_bytes", 0),
+                "used_human": memory_status.get("memory_human", "unknown"),
+                "maxmemory_bytes": memory_status.get("maxmemory_bytes", 0),
+                "utilization": memory_status.get("utilization"),
+            },
         }
     except Exception as e:
         logger.error("cache_health_check_failed", error=str(e))
