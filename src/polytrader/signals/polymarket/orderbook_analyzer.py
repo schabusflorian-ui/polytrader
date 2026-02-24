@@ -374,11 +374,12 @@ class OrderbookAnalyzer:
         if not current_spread:
             return None
 
-        # Get historical spreads (last 24 hours)
+        # Get historical spreads (last 1 hour, reduced from 24h to prevent DB overload)
+        # 100 samples is statistically sufficient for percentile calculation
         with self.database.session() as session:
             repo = OrderbookSnapshotRepository(session)
-            since = datetime.utcnow() - timedelta(hours=24)
-            historical = repo.get_recent(market_id, outcome_id, limit=1000, since=since)
+            since = datetime.utcnow() - timedelta(hours=1)  # Reduced from 24h
+            historical = repo.get_recent(market_id, outcome_id, limit=100, since=since)  # Reduced from 1000
 
             if len(historical) < 10:
                 return None
