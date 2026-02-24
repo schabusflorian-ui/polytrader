@@ -190,7 +190,22 @@ class InsiderDetectionPipeline:
         async with self.database.async_session() as session:
             # Pass database for session-per-operation writes (prevents concurrency issues)
             detector = NewTraderDetector(session, database=self.database)
-            await detector.initialize()  # Load known addresses from DB
+
+            # Initialize with timeout to prevent indefinite hang on slow DB queries
+            try:
+                await asyncio.wait_for(detector.initialize(), timeout=30.0)
+                logger.info(
+                    "detector_initialized_successfully",
+                    known_addresses_count=len(detector.known_addresses)
+                )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "detector_initialization_timeout",
+                    timeout_seconds=30,
+                    message="Database queries timed out - starting with empty known_addresses set. "
+                            "Addresses will be learned dynamically as trades are processed."
+                )
+                # Continue without pre-loaded addresses - they'll be learned at runtime
 
             while self._running:
                 # Clear mode switch event at start of each iteration
