@@ -35,6 +35,29 @@ EXCEPTION
         RAISE NOTICE 'Could not drop old constraint: %', SQLERRM;
 END $$;
 
+-- Clean up duplicate data before adding constraint
+-- Keep only the most recent correlation for each (position_id_1, position_id_2, lookback_hours) tuple
+DO $$
+DECLARE
+    deleted_count INT;
+BEGIN
+    WITH duplicates AS (
+        SELECT id,
+               ROW_NUMBER() OVER (
+                   PARTITION BY position_id_1, position_id_2, lookback_hours
+                   ORDER BY calculation_timestamp DESC
+               ) as rn
+        FROM portfolio_correlations
+    )
+    DELETE FROM portfolio_correlations
+    WHERE id IN (
+        SELECT id FROM duplicates WHERE rn > 1
+    );
+
+    GET DIAGNOSTICS deleted_count = ROW_COUNT;
+    RAISE NOTICE 'Cleaned up % duplicate correlation entries', deleted_count;
+END $$;
+
 -- Add the properly named constraint
 -- Use IF NOT EXISTS-style logic via DO block
 DO $$
@@ -46,7 +69,7 @@ BEGIN
     ) THEN
         ALTER TABLE portfolio_correlations
         ADD CONSTRAINT uq_portfolio_correlation
-        UNIQUE (position_id_1, position_id_2, calculation_timestamp);
+        UNIQUE (position_id_1, position_id_2, lookback_hours);
 
         RAISE NOTICE 'Added constraint uq_portfolio_correlation';
     ELSE
