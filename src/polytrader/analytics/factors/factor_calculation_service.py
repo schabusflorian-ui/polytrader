@@ -438,6 +438,34 @@ class FactorCalculationService:
             # Get latency statistics for this tier run
             latency_stats = latency_tracker.get_statistics("tier1_single_market")
 
+            # Defensive: Verify all required keys exist (should always be present, but be paranoid)
+            # This protects against future changes to get_statistics() and makes debugging easier
+            required_keys = ["p50", "p95", "p99", "jitter", "count"]
+            for key in required_keys:
+                if key not in latency_stats:
+                    logger.error(
+                        "latency_statistics_missing_key",
+                        operation="tier1_single_market",
+                        missing_key=key,
+                        available_keys=list(latency_stats.keys()),
+                    )
+                    # Provide fallback zero values
+                    latency_stats = {
+                        "mean": 0.0, "p50": 0.0, "p95": 0.0, "p99": 0.0,
+                        "jitter": 0.0, "min": 0.0, "max": 0.0, "count": 0,
+                    }
+                    break
+
+            # Log when no measurements exist (all markets skipped or failed)
+            if latency_stats.get("count", 0) == 0:
+                logger.info(
+                    "tier1_no_latency_measurements",
+                    reason="all_markets_skipped_or_failed",
+                    skipped_count=skipped_count,
+                    failed_count=failed_count,
+                    total_markets=len(market_pairs),
+                )
+
             # Calculate cache hit rate (Phase 4 incremental updates)
             total_processed = len(market_pairs)
             cache_hit_rate = (skipped_count / total_processed * 100) if total_processed > 0 else 0
@@ -451,10 +479,11 @@ class FactorCalculationService:
                 cache_hit_rate_pct=round(cache_hit_rate, 1),
                 duration_seconds=duration,
                 parallelized=True,
-                latency_p50_ms=round(latency_stats["p50"], 2),
-                latency_p95_ms=round(latency_stats["p95"], 2),
-                latency_p99_ms=round(latency_stats["p99"], 2),
-                latency_jitter_ms=round(latency_stats["jitter"], 2),
+                latency_p50_ms=round(latency_stats.get("p50", 0.0), 2),
+                latency_p95_ms=round(latency_stats.get("p95", 0.0), 2),
+                latency_p99_ms=round(latency_stats.get("p99", 0.0), 2),
+                latency_jitter_ms=round(latency_stats.get("jitter", 0.0), 2),
+                measurement_count=latency_stats.get("count", 0),  # Add for visibility
             )
             # WARNING so it appears on Railway when INFO is dropped (default RAILWAY_LOG_LEVEL)
             logger.warning(
@@ -465,8 +494,8 @@ class FactorCalculationService:
                 failed=failed_count,
                 cache_hit_rate_pct=round(cache_hit_rate, 1),
                 duration_seconds=round(duration, 1),
-                p95_ms=round(latency_stats["p95"], 2),
-                p99_ms=round(latency_stats["p99"], 2),
+                p95_ms=round(latency_stats.get("p95", 0.0), 2),
+                p99_ms=round(latency_stats.get("p99", 0.0), 2),
             )
 
         except Exception as e:
@@ -604,6 +633,34 @@ class FactorCalculationService:
             # Get latency statistics for this tier run
             latency_stats = latency_tracker.get_statistics("tier2_single_market")
 
+            # Defensive: Verify all required keys exist (should always be present, but be paranoid)
+            # This protects against future changes to get_statistics() and makes debugging easier
+            required_keys = ["p50", "p95", "p99", "jitter", "count"]
+            for key in required_keys:
+                if key not in latency_stats:
+                    logger.error(
+                        "latency_statistics_missing_key",
+                        operation="tier2_single_market",
+                        missing_key=key,
+                        available_keys=list(latency_stats.keys()),
+                    )
+                    # Provide fallback zero values
+                    latency_stats = {
+                        "mean": 0.0, "p50": 0.0, "p95": 0.0, "p99": 0.0,
+                        "jitter": 0.0, "min": 0.0, "max": 0.0, "count": 0,
+                    }
+                    break
+
+            # Log when no measurements exist (all markets skipped or failed)
+            if latency_stats.get("count", 0) == 0:
+                logger.info(
+                    "tier2_no_latency_measurements",
+                    reason="all_markets_skipped_or_failed",
+                    skipped_count=skipped_count,
+                    failed_count=failed_count,
+                    total_markets=len(market_pairs),
+                )
+
             # Calculate cache hit rate (Phase 4 incremental updates)
             total_processed = len(market_pairs)
             cache_hit_rate = (skipped_count / total_processed * 100) if total_processed > 0 else 0
@@ -617,10 +674,11 @@ class FactorCalculationService:
                 cache_hit_rate_pct=round(cache_hit_rate, 1),
                 duration_seconds=duration,
                 parallelized=True,
-                latency_p50_ms=round(latency_stats["p50"], 2),
-                latency_p95_ms=round(latency_stats["p95"], 2),
-                latency_p99_ms=round(latency_stats["p99"], 2),
-                latency_jitter_ms=round(latency_stats["jitter"], 2),
+                latency_p50_ms=round(latency_stats.get("p50", 0.0), 2),
+                latency_p95_ms=round(latency_stats.get("p95", 0.0), 2),
+                latency_p99_ms=round(latency_stats.get("p99", 0.0), 2),
+                latency_jitter_ms=round(latency_stats.get("jitter", 0.0), 2),
+                measurement_count=latency_stats.get("count", 0),  # Add for visibility
             )
             # WARNING so it appears on Railway when INFO is dropped (default RAILWAY_LOG_LEVEL)
             logger.warning(
@@ -631,8 +689,8 @@ class FactorCalculationService:
                 failed=failed_count,
                 cache_hit_rate_pct=round(cache_hit_rate, 1),
                 duration_seconds=round(duration, 1),
-                p95_ms=round(latency_stats["p95"], 2),
-                p99_ms=round(latency_stats["p99"], 2),
+                p95_ms=round(latency_stats.get("p95", 0.0), 2),
+                p99_ms=round(latency_stats.get("p99", 0.0), 2),
             )
 
             # Record Tier 2 completion for tier-aware health checks
@@ -886,13 +944,12 @@ class FactorCalculationService:
                             component="factor_calculation_service",
                             alert_rule=alert_rule,
                         )
-                        # Extract IDs immediately to avoid DetachedInstanceError when session closes
-                        alert_ids = [alert.id for alert in active_alerts]
-                        for alert_id in alert_ids:
-                            alert_manager.resolve_alert(alert_id)
+                        # DTOs are safe to access - no more DetachedInstanceError
+                        for alert in active_alerts:
+                            alert_manager.resolve_alert(alert.id)
                             logger.info(
                                 "factor_staleness_alert_auto_resolved",
-                                alert_id=alert_id,
+                                alert_id=alert.id,
                                 alert_rule=alert_rule,
                                 fresh_pct=round(fresh_pct, 3),
                             )

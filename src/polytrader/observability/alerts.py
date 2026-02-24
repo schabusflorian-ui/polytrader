@@ -4,6 +4,7 @@ Alert management system for in-app notifications.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
@@ -16,6 +17,61 @@ from polytrader.core.logging import get_logger
 logger = get_logger(__name__)
 
 _alert_manager: Optional["AlertManager"] = None
+
+
+@dataclass(frozen=True)  # Immutable for safety
+class AlertDTO:
+    """Data transfer object for alerts. Decoupled from ORM lifecycle.
+
+    This DTO prevents DetachedInstanceError by extracting all alert data
+    before the database session closes. Use this instead of AlertModel
+    when returning alerts from methods.
+    """
+
+    id: int
+    severity: str
+    title: str
+    message: str
+    strategy_name: Optional[str]
+    component: Optional[str]
+    alert_rule: Optional[str]
+    metadata: Optional[dict]
+    acknowledged: bool
+    acknowledged_at: Optional[datetime]
+    resolved: bool
+    resolved_at: Optional[datetime]
+    created_at: datetime
+    updated_at: Optional[datetime]
+
+    @classmethod
+    def from_model(cls, model: AlertModel) -> "AlertDTO":
+        """Convert AlertModel ORM instance to DTO.
+
+        IMPORTANT: All model attributes are accessed immediately,
+        before the database session closes. This prevents DetachedInstanceError.
+
+        Args:
+            model: AlertModel ORM instance.
+
+        Returns:
+            AlertDTO with all data copied from the model.
+        """
+        return cls(
+            id=model.id,
+            severity=model.severity,
+            title=model.title,
+            message=model.message,
+            strategy_name=model.strategy_name,
+            component=model.component,
+            alert_rule=model.alert_rule,
+            metadata=model.alert_metadata,  # Note: ORM column name is alert_metadata
+            acknowledged=model.acknowledged,
+            acknowledged_at=model.acknowledged_at,
+            resolved=model.resolved,
+            resolved_at=model.resolved_at,
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+        )
 
 
 class AlertManager:
@@ -42,9 +98,9 @@ class AlertManager:
         component: Optional[str] = None,
         alert_rule: Optional[str] = None,
         metadata: Optional[dict] = None,
-    ) -> AlertModel:
+    ) -> AlertDTO:
         """Create a new alert.
-        
+
         Args:
             severity: Alert severity (critical, warning, info).
             title: Alert title.
@@ -53,9 +109,9 @@ class AlertManager:
             component: Component name (optional).
             alert_rule: Alert rule name (optional).
             metadata: Additional metadata (optional).
-        
+
         Returns:
-            Created alert model.
+            Created alert DTO.
         """
         with self.database.session() as session:
             alert = AlertModel(
@@ -65,21 +121,24 @@ class AlertManager:
                 strategy_name=strategy_name,
                 component=component,
                 alert_rule=alert_rule,
-                metadata=metadata,
+                alert_metadata=metadata,  # ORM attribute is alert_metadata
             )
             session.add(alert)
             session.commit()
             session.refresh(alert)
 
+            # Convert to DTO BEFORE session closes
+            alert_dto = AlertDTO.from_model(alert)
+
             logger.info(
                 "alert_created",
-                alert_id=alert.id,
+                alert_id=alert_dto.id,
                 severity=severity,
                 title=title,
                 strategy_name=strategy_name,
             )
 
-            return alert
+            return alert_dto
 
     def get_active_alerts(
         self,
@@ -88,18 +147,18 @@ class AlertManager:
         component: Optional[str] = None,
         alert_rule: Optional[str] = None,
         limit: int = 100,
-    ) -> list[AlertModel]:
+    ) -> list[AlertDTO]:
         """Get active (unresolved) alerts.
-        
+
         Args:
             severity: Filter by severity (optional).
             strategy_name: Filter by strategy (optional).
             component: Filter by component (optional).
             alert_rule: Filter by alert rule (optional).
             limit: Maximum number of results.
-        
+
         Returns:
-            List of active alerts.
+            List of active alert DTOs.
         """
         with self.database.session() as session:
             from sqlalchemy import desc
@@ -115,7 +174,10 @@ class AlertManager:
             if alert_rule:
                 query = query.filter(AlertModel.alert_rule == alert_rule)
 
-            return query.order_by(desc(AlertModel.created_at)).limit(limit).all()
+            alerts = query.order_by(desc(AlertModel.created_at)).limit(limit).all()
+
+            # Convert ALL to DTOs BEFORE session closes
+            return [AlertDTO.from_model(alert) for alert in alerts]
 
     def get_alert_summary(self) -> dict:
         """Get alert summary by severity.
@@ -143,14 +205,14 @@ class AlertManager:
 
             return summary
 
-    def acknowledge_alert(self, alert_id: int) -> Optional[AlertModel]:
+    def acknowledge_alert(self, alert_id: int) -> Optional[AlertDTO]:
         """Acknowledge an alert.
-        
+
         Args:
             alert_id: Alert ID.
-        
+
         Returns:
-            Updated alert model or None if not found.
+            Updated alert DTO or None if not found.
         """
         with self.database.session() as session:
             alert = session.query(AlertModel).filter(AlertModel.id == alert_id).first()
@@ -162,17 +224,20 @@ class AlertManager:
             session.commit()
             session.refresh(alert)
 
-            logger.info("alert_acknowledged", alert_id=alert_id)
-            return alert
+            # Convert to DTO BEFORE session closes
+            alert_dto = AlertDTO.from_model(alert)
 
-    def resolve_alert(self, alert_id: int) -> Optional[AlertModel]:
+            logger.info("alert_acknowledged", alert_id=alert_id)
+            return alert_dto
+
+    def resolve_alert(self, alert_id: int) -> Optional[AlertDTO]:
         """Resolve an alert.
-        
+
         Args:
             alert_id: Alert ID.
-        
+
         Returns:
-            Updated alert model or None if not found.
+            Updated alert DTO or None if not found.
         """
         with self.database.session() as session:
             alert = session.query(AlertModel).filter(AlertModel.id == alert_id).first()
@@ -184,8 +249,11 @@ class AlertManager:
             session.commit()
             session.refresh(alert)
 
+            # Convert to DTO BEFORE session closes
+            alert_dto = AlertDTO.from_model(alert)
+
             logger.info("alert_resolved", alert_id=alert_id)
-            return alert
+            return alert_dto
 
     def get_all_alerts(
         self,
@@ -194,18 +262,18 @@ class AlertManager:
         component: Optional[str] = None,
         resolved: Optional[bool] = None,
         limit: int = 100,
-    ) -> list[AlertModel]:
+    ) -> list[AlertDTO]:
         """Get all alerts with filters.
-        
+
         Args:
             severity: Filter by severity (optional).
             strategy_name: Filter by strategy (optional).
             component: Filter by component (optional).
             resolved: Filter by resolved status (optional).
             limit: Maximum number of results.
-        
+
         Returns:
-            List of alerts.
+            List of alert DTOs.
         """
         with self.database.session() as session:
             from sqlalchemy import desc
@@ -221,7 +289,10 @@ class AlertManager:
             if resolved is not None:
                 query = query.filter(AlertModel.resolved == resolved)
 
-            return query.order_by(desc(AlertModel.created_at)).limit(limit).all()
+            alerts = query.order_by(desc(AlertModel.created_at)).limit(limit).all()
+
+            # Convert ALL to DTOs BEFORE session closes
+            return [AlertDTO.from_model(alert) for alert in alerts]
 
 
 def get_alert_manager() -> AlertManager:

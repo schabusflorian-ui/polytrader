@@ -104,6 +104,14 @@ class AlertDeliveryService:
         # Delivery statistics
         self._stats = defaultdict(int)
 
+        # Log initialization
+        logger.info(
+            "alert_delivery_service_initialized",
+            slack_enabled=self.config.slack_enabled,
+            email_enabled=self.config.email_enabled,
+            pagerduty_enabled=self.config.pagerduty_enabled,
+        )
+
     @property
     def database(self) -> "Database":
         """Get database instance (lazy initialization)."""
@@ -111,13 +119,6 @@ class AlertDeliveryService:
             from polytrader.data.storage import get_database
             self._database = get_database()
         return self._database
-
-        logger.info(
-            "alert_delivery_service_initialized",
-            slack_enabled=self.config.slack_enabled,
-            email_enabled=self.config.email_enabled,
-            pagerduty_enabled=self.config.pagerduty_enabled,
-        )
 
     def _load_config_from_settings(self) -> AlertDeliveryConfig:
         """Load configuration from settings.
@@ -142,11 +143,11 @@ class AlertDeliveryService:
             pagerduty_integration_key=settings.pagerduty_integration_key if hasattr(settings, 'pagerduty_integration_key') else None,
         )
 
-    async def deliver_alert(self, alert: "AlertModel") -> dict[str, bool]:
+    async def deliver_alert(self, alert: "AlertDTO") -> dict[str, bool]:
         """Deliver alert to configured channels.
 
         Args:
-            alert: Alert model to deliver.
+            alert: Alert DTO to deliver.
 
         Returns:
             Dictionary of channel: success status.
@@ -209,67 +210,87 @@ class AlertDeliveryService:
         return results
 
     async def deliver_pending_alerts(self) -> dict:
-        """Deliver all pending (undelivered) alerts from the database.
+        """Deliver all pending (undelivered) alerts from the database (async-safe).
+
+        This method wraps the synchronous database query in asyncio.to_thread()
+        to prevent blocking the event loop.
 
         This method should be called periodically by a background task.
 
         Returns:
             Dictionary with statistics: {delivered: int, failed: int, skipped: int}
         """
-        from polytrader.observability.alerts import get_alert_manager
+        import asyncio
 
         stats = {"delivered": 0, "failed": 0, "skipped": 0}
 
         try:
-            # Get alert manager to query undelivered alerts
-            alert_manager = get_alert_manager()
+            # Get undelivered alerts (async-safe via thread wrapper)
+            undelivered_alerts = await asyncio.to_thread(
+                self._get_undelivered_alerts_sync
+            )
 
-            # Get recent unacknowledged critical/warning alerts
-            # (Limit to recent alerts to avoid flooding on startup)
-            with self.database.session() as session:
-                from polytrader.data.storage.repositories import AlertRepository
-                alert_repo = AlertRepository(session)
+            for alert in undelivered_alerts:
+                try:
+                    results = await self.deliver_alert(alert)
 
-                # Get unacknowledged alerts from last 24 hours
-                cutoff_time = datetime.utcnow() - timedelta(hours=24)
-                undelivered_alerts = alert_repo.get_unacknowledged_since(
-                    since=cutoff_time,
-                    limit=100  # Process max 100 alerts per batch
-                )
-
-                for alert in undelivered_alerts:
-                    try:
-                        results = await self.deliver_alert(alert)
-
-                        if any(results.values()):
-                            stats["delivered"] += 1
-                            logger.debug("alert_delivered", alert_id=alert.id, channels=list(results.keys()))
-                        elif results:  # Attempted but all failed
-                            stats["failed"] += 1
-                        else:  # Skipped (rate limited or deduplicated)
-                            stats["skipped"] += 1
-
-                    except Exception as e:
-                        logger.error(
-                            "alert_delivery_exception",
-                            alert_id=alert.id,
-                            error=str(e),
-                            exc_info=True
-                        )
+                    if any(results.values()):
+                        stats["delivered"] += 1
+                        logger.debug("alert_delivered", alert_id=alert.id, channels=list(results.keys()))
+                    elif results:  # Attempted but all failed
                         stats["failed"] += 1
+                    else:  # Skipped (rate limited or deduplicated)
+                        stats["skipped"] += 1
 
-                if stats["delivered"] > 0 or stats["failed"] > 0:
-                    logger.info(
-                        "alert_delivery_batch_completed",
-                        delivered=stats["delivered"],
-                        failed=stats["failed"],
-                        skipped=stats["skipped"]
+                except Exception as e:
+                    logger.error(
+                        "alert_delivery_exception",
+                        alert_id=alert.id,
+                        error=str(e),
+                        exc_info=True
                     )
+                    stats["failed"] += 1
+
+            if stats["delivered"] > 0 or stats["failed"] > 0:
+                logger.info(
+                    "alert_delivery_batch_completed",
+                    delivered=stats["delivered"],
+                    failed=stats["failed"],
+                    skipped=stats["skipped"]
+                )
 
         except Exception as e:
             logger.error("alert_delivery_batch_failed", error=str(e), exc_info=True)
 
         return stats
+
+    def _get_undelivered_alerts_sync(self) -> list["AlertDTO"]:
+        """Get undelivered alerts from database (sync helper for async wrapper).
+
+        This method is called via asyncio.to_thread() to prevent blocking
+        the event loop in deliver_pending_alerts().
+
+        CRITICAL: Returns AlertDTOs instead of AlertModel instances to prevent
+        DetachedInstanceError when accessed in async context.
+
+        Returns:
+            List of undelivered AlertDTOs.
+        """
+        from polytrader.data.storage.repositories import AlertRepository
+        from polytrader.observability.alerts import AlertDTO
+
+        with self.database.session() as session:
+            alert_repo = AlertRepository(session)
+
+            # Get unacknowledged alerts from last 24 hours
+            cutoff_time = datetime.utcnow() - timedelta(hours=24)
+            alerts = alert_repo.get_unacknowledged_since(
+                since=cutoff_time,
+                limit=100  # Process max 100 alerts per batch
+            )
+
+            # Convert to DTOs BEFORE session closes (prevents DetachedInstanceError)
+            return [AlertDTO.from_model(alert) for alert in alerts]
 
     def _check_rate_limit(self) -> bool:
         """Check if rate limit allows sending.
@@ -346,7 +367,7 @@ class AlertDeliveryService:
         else:
             return self.config.info_channels
 
-    async def _deliver_to_slack(self, alert: "AlertModel") -> bool:
+    async def _deliver_to_slack(self, alert: "AlertDTO") -> bool:
         """Deliver alert to Slack.
 
         Args:
@@ -438,7 +459,7 @@ class AlertDeliveryService:
             )
             return False
 
-    async def _deliver_to_email(self, alert: "AlertModel") -> bool:
+    async def _deliver_to_email(self, alert: "AlertDTO") -> bool:
         """Deliver alert to email.
 
         Args:
@@ -553,7 +574,7 @@ class AlertDeliveryService:
         logger.warning("aws_ses_not_yet_implemented")
         return False
 
-    async def _deliver_to_pagerduty(self, alert: "AlertModel") -> bool:
+    async def _deliver_to_pagerduty(self, alert: "AlertDTO") -> bool:
         """Deliver alert to PagerDuty.
 
         Args:
