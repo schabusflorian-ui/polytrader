@@ -93,16 +93,40 @@ def _json_to_market_metrics(json_data: dict) -> MarketMetricsModel:
     # Map all fields from JSON to model attributes
     # Using setattr to handle dynamic field mapping
     for key, value in json_data.items():
-        if hasattr(metrics, key):
+        if hasattr(metrics, key) and value is not None:
             # Convert string timestamps back to datetime objects
             if key == 'timestamp' and isinstance(value, str):
-                value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+                # Handle various PostgreSQL timestamp formats
+                try:
+                    # Try ISO format with 'Z' (UTC)
+                    value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+                except ValueError:
+                    try:
+                        # Try without timezone
+                        value = datetime.fromisoformat(value)
+                        # Make timezone-aware (assume UTC)
+                        if value.tzinfo is None:
+                            from datetime import timezone
+                            value = value.replace(tzinfo=timezone.utc)
+                    except ValueError:
+                        # If all else fails, log and skip this field
+                        logger.warning(
+                            "timestamp_conversion_failed",
+                            timestamp_str=value,
+                            market_metrics_json=json_data.get('id', 'unknown')
+                        )
+                        continue
             # Convert numeric strings to Decimal where appropriate
-            elif value is not None and hasattr(MarketMetricsModel, key):
+            elif hasattr(MarketMetricsModel, key):
                 col = getattr(MarketMetricsModel, key)
                 if hasattr(col, 'type') and hasattr(col.type, 'python_type'):
                     if col.type.python_type == Decimal and not isinstance(value, Decimal):
-                        value = Decimal(str(value))
+                        try:
+                            value = Decimal(str(value))
+                        except (ValueError, TypeError):
+                            # Skip invalid Decimal conversions
+                            continue
+
             setattr(metrics, key, value)
 
     return metrics
@@ -287,10 +311,24 @@ class FactorCalculator:
                 # Parse price history (JSON array)
                 if row.price_history:
                     price_data = row.price_history
-                    data.price_history = [
-                        (item['timestamp'], item['close'])
-                        for item in price_data
-                    ]
+                    data.price_history = []
+                    for item in price_data:
+                        # Convert timestamp string to datetime object
+                        ts_str = item['timestamp']
+                        try:
+                            if isinstance(ts_str, str):
+                                # Handle PostgreSQL timestamp formats
+                                ts = datetime.fromisoformat(ts_str.replace('Z', '+00:00'))
+                            elif isinstance(ts_str, datetime):
+                                ts = ts_str
+                            else:
+                                # Skip invalid timestamps
+                                continue
+
+                            data.price_history.append((ts, item['close']))
+                        except (ValueError, KeyError):
+                            # Skip rows with invalid timestamps
+                            continue
                 else:
                     data.price_history = []
         except Exception as e:
