@@ -30,14 +30,28 @@ class OrderRepository:
         self.session = session
 
     def create(self, order: Order) -> OrderModel:
-        """Create a new order.
+        """Create a new order with FK validation.
 
         Args:
             order: Order model.
 
         Returns:
             Created order model.
+
+        Raises:
+            ValueError: If market_id is hex format (condition_id) instead of numeric DB ID.
         """
+        # CRITICAL: Validate market_id format before persistence
+        # Reject hex condition_ids - they cannot be foreign keys
+        if order.market_id:
+            market_id_str = str(order.market_id).strip().lower()
+            if market_id_str.startswith("0x"):
+                raise ValueError(
+                    f"Cannot create order with hex market_id '{order.market_id[:42] if len(str(order.market_id)) > 42 else order.market_id}'. "
+                    f"Market must be resolved to numeric DB ID first. "
+                    f"This indicates a bug in order creation logic."
+                )
+
         db_order = OrderModel(
             id=order.id or f"order_{datetime.utcnow().timestamp()}",
             symbol=order.symbol,

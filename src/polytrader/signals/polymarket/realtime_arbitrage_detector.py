@@ -135,6 +135,16 @@ class RealtimeArbitrageDetector:
         outcome_id = data.get("outcome_id")
         price = data.get("price")
 
+        # Reject hex market IDs (condition_id format) - must be canonicalized first
+        # Hex IDs cannot be used as foreign keys and indicate the market hasn't been discovered yet
+        if market_id and str(market_id).strip().lower().startswith("0x"):
+            logger.debug(
+                "arbitrage_detector_skipped_hex_market_id",
+                market_id=market_id[:42] if len(str(market_id)) > 42 else market_id,  # Log safely
+                reason="Condition IDs must be canonicalized to numeric market ID before trading"
+            )
+            return None
+
         # Parse server timestamp if available (for external latency calculation)
         server_timestamp = None
         if "timestamp" in data:

@@ -220,6 +220,19 @@ class ArbitrageHandler:
                     e2e_tracker.finalize_trace(trace_id)
                 return
 
+            # Validate market ID is numeric (not hex condition_id)
+            # Hex IDs cannot be used as foreign keys in orders table
+            if str(market.id).strip().lower().startswith("0x"):
+                logger.warning(
+                    "arbitrage_market_not_canonicalized",
+                    market_id=market.id[:42] if len(str(market.id)) > 42 else market.id,
+                    reason="Market still has hex ID - waiting for canonicalization"
+                )
+                if trace_id:
+                    e2e_tracker.checkpoint(trace_id, "market_not_canonicalized")
+                    e2e_tracker.finalize_trace(trace_id)
+                return
+
             if trace_id:
                 e2e_tracker.checkpoint(trace_id, "market_loaded")
 
