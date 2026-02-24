@@ -1520,12 +1520,12 @@ async def get_latency_metrics():
 
         # Database queries
         db_queries = {
-            "orderbook_get_latest": latency_tracker.get_statistics(component="db_orderbook_get_latest"),
-            "position_get": latency_tracker.get_statistics(component="db_position_get"),
-            "position_get_all_open": latency_tracker.get_statistics(component="db_position_get_all_open"),
-            "ohlcv_get_recent": latency_tracker.get_statistics(component="db_ohlcv_get_recent"),
-            "market_exposure_query": latency_tracker.get_statistics(component="db_market_exposure_query"),
-            "category_exposure_query": latency_tracker.get_statistics(component="db_category_exposure_query"),
+            "orderbook_get_latest": latency_tracker.get_statistics("db_orderbook_get_latest"),
+            "position_get": latency_tracker.get_statistics("db_position_get"),
+            "position_get_all_open": latency_tracker.get_statistics("db_position_get_all_open"),
+            "ohlcv_get_recent": latency_tracker.get_statistics("db_ohlcv_get_recent"),
+            "market_exposure_query": latency_tracker.get_statistics("db_market_exposure_query"),
+            "category_exposure_query": latency_tracker.get_statistics("db_category_exposure_query"),
         }
 
         result["database_queries"] = {
@@ -1539,9 +1539,9 @@ async def get_latency_metrics():
 
         # WebSocket ingestion components
         websocket_components = {
-            "message_parse": latency_tracker.get_statistics(component="websocket_message_parse"),
-            "db_update": latency_tracker.get_statistics(component="websocket_db_update"),
-            "callback_invoke": latency_tracker.get_statistics(component="websocket_callback_invoke"),
+            "message_parse": latency_tracker.get_statistics("websocket_message_parse"),
+            "db_update": latency_tracker.get_statistics("websocket_db_update"),
+            "callback_invoke": latency_tracker.get_statistics("websocket_callback_invoke"),
         }
 
         result["websocket_ingestion"] = {
