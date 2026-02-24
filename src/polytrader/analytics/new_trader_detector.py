@@ -172,9 +172,11 @@ class NewTraderDetector:
     async def _load_known_addresses(self) -> None:
         """Load known addresses from trader_profiles and wallet_trades tables."""
         try:
-            # Load from trader_profiles (with limit and timeout)
+            # Set timeout for the session
+            await self.session.execute(text("SET statement_timeout = '10s'"))
+
+            # Load from trader_profiles (with limit)
             profiles_query = text("""
-                SET statement_timeout = '10s';
                 SELECT DISTINCT trader_id FROM trader_profiles
                 LIMIT 100000
             """)
@@ -183,9 +185,11 @@ class NewTraderDetector:
             for row in result:
                 self.known_addresses.add(row.trader_id.lower())
 
-            # Load from wallet_trades (recent activity, limited and with timeout)
+            # Set timeout for wallet_trades query (larger table)
+            await self.session.execute(text("SET statement_timeout = '15s'"))
+
+            # Load from wallet_trades (recent activity, limited)
             trades_query = text("""
-                SET statement_timeout = '15s';
                 SELECT DISTINCT trader_address
                 FROM wallet_trades
                 WHERE timestamp > NOW() - INTERVAL '7 days'
