@@ -479,6 +479,14 @@ cpu = 0.5      # 0.5 vCPU
 # migrations, then start_unified_collection.py with tiered orderbook config.
 # NOTE: scripts/core/start/start_data_collection.py does not exist; the
 # canonical entry is start_unified_collection.py via start-data-collection.sh.
+#
+# Health Monitoring:
+# Exposes health endpoints on port 8001:
+#   - /health - Overall health (database + websocket)
+#   - /health/websocket - WebSocket connection status
+#   - /health/live - Liveness probe
+#
+# Configure health port via HEALTH_PORT environment variable (default: 8001)
 
 [[services]]
 name = "data-collection"
@@ -501,7 +509,8 @@ numReplicas = 1
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
 startCommand = "bash deployment/railway/start-data-collection.sh"
-healthcheckPath = ""
+healthcheckPath = "/health/live"
+healthcheckTimeout = 30
 
 [services.resources]
 memory = 768   # 768MB RAM (reduced from 1GB - cost optimization)

@@ -1371,12 +1371,37 @@ Examples:
         tiered_orderbook_config=tiered_config,
     )
 
+    # Start health server for monitoring
+    # Railway exposes services via $PORT - use it if available, otherwise 8001
+    from polytrader.data.ingestion.health_server import run_health_server
+    import os
+
+    health_port = int(os.getenv("PORT", os.getenv("HEALTH_PORT", "8001")))
+    health_server = None
+
+    try:
+        health_server = await run_health_server(port=health_port)
+        logger.info(
+            "data_collection_health_server_started",
+            port=health_port,
+            endpoints=["/health", "/health/websocket", "/health/live"],
+            message=f"Health endpoints accessible at http://localhost:{health_port}/health",
+        )
+    except Exception as e:
+        logger.warning(
+            "health_server_start_failed_continuing_without_health_endpoint",
+            error=str(e),
+            port=health_port,
+        )
+
     # Handle shutdown signals
     loop = asyncio.get_event_loop()
 
     def shutdown_handler(sig):
         print(f"\nReceived {sig.name}, shutting down...")
         asyncio.create_task(service.stop())
+        if health_server:
+            asyncio.create_task(health_server.stop())
 
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, lambda s=sig: shutdown_handler(s))
@@ -1388,6 +1413,8 @@ Examples:
         pass
     finally:
         await service.stop()
+        if health_server:
+            await health_server.stop()
 
     return 0
 
