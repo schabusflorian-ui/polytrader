@@ -157,10 +157,119 @@ async def database_health():
         }
 
 
+@router.get("/database/connections")
+async def database_connections():
+    """Monitor active database connections and detect idle-in-transaction issues.
+
+    This endpoint helps identify connection leaks and idle-in-transaction
+    connections that can exhaust the connection pool and cause bloat.
+
+    Returns:
+        Connection statistics including:
+        - Connection states (active, idle, idle in transaction)
+        - Idle-in-transaction connection details (PID, duration, query preview)
+        - Connection pool utilization
+        - Alert severity (ok/warning/critical)
+    """
+    try:
+        db = get_database()
+
+        with db.engine.connect() as conn:
+            # Get connection states summary
+            result = conn.execute(text("""
+                SELECT
+                    state,
+                    COUNT(*) as count,
+                    MAX(EXTRACT(EPOCH FROM (NOW() - state_change))) as max_duration_sec
+                FROM pg_stat_activity
+                WHERE datname = current_database()
+                  AND pid != pg_backend_pid()
+                GROUP BY state
+            """)).fetchall()
+
+            states = {
+                row[0]: {
+                    "count": row[1],
+                    "max_duration_sec": float(row[2]) if row[2] else 0
+                }
+                for row in result
+            }
+
+            # Get idle-in-transaction connections (the problem!)
+            idle_in_tx_result = conn.execute(text("""
+                SELECT
+                    pid,
+                    usename,
+                    application_name,
+                    state,
+                    EXTRACT(EPOCH FROM (NOW() - state_change)) as duration_sec,
+                    EXTRACT(EPOCH FROM (NOW() - query_start)) as query_age_sec,
+                    LEFT(query, 100) as query_preview
+                FROM pg_stat_activity
+                WHERE state = 'idle in transaction'
+                  AND datname = current_database()
+                  AND pid != pg_backend_pid()
+                ORDER BY state_change
+            """)).fetchall()
+
+            idle_connections = [
+                {
+                    "pid": row[0],
+                    "user": row[1],
+                    "app": row[2],
+                    "duration_sec": float(row[4]) if row[4] else 0,
+                    "query_age_sec": float(row[5]) if row[5] else 0,
+                    "query_preview": row[6]
+                }
+                for row in idle_in_tx_result
+            ]
+
+            # Determine severity based on idle-in-transaction count
+            idle_count = len(idle_connections)
+            if idle_count > 5:
+                severity = "critical"
+                alert = f"CRITICAL: {idle_count} idle-in-transaction connections detected!"
+            elif idle_count > 0:
+                severity = "warning"
+                alert = f"WARNING: {idle_count} idle-in-transaction connection(s) detected"
+            else:
+                severity = "ok"
+                alert = None
+
+            max_idle_duration = max([c["duration_sec"] for c in idle_connections], default=0)
+
+            # Get pool status
+            pool_status = db.get_pool_status()
+
+            return {
+                "status": severity,
+                "connection_states": states,
+                "pool": pool_status,
+                "idle_in_transaction": {
+                    "count": idle_count,
+                    "max_duration_sec": max_idle_duration,
+                    "connections": idle_connections
+                },
+                "alert": alert,
+                "recommendations": [
+                    "Check application code for unclosed database sessions",
+                    "Look for long-running transactions without commits",
+                    "Review FastAPI endpoint exception handling"
+                ] if idle_count > 0 else []
+            }
+
+    except Exception as e:
+        logger.error("connection_monitoring_failed", error=str(e), exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e)
+        }
+
+
 @router.get("/apis")
 async def apis_health():
     """API health check for all external APIs.
-    
+
     Returns:
         Health status for each API with circuit breaker states.
     """

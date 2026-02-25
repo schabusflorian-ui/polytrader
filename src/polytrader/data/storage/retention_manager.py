@@ -22,6 +22,7 @@ Usage:
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional, TYPE_CHECKING
 
@@ -83,13 +84,18 @@ class RetentionManager:
         self,
         days: Optional[int] = None,
         session: Optional[AsyncSession] = None,
+        batch_size: int = 10000,
     ) -> Dict[str, int]:
         """
-        Clean up old orderbook snapshots.
+        Clean up old orderbook snapshots with batching.
+
+        Deletes old records in batches to avoid long-running transactions
+        that can cause idle-in-transaction connections.
 
         Args:
             days: Days to retain (overrides config if provided)
             session: Optional database session
+            batch_size: Number of rows to delete per batch (default 10,000)
 
         Returns:
             Dict with 'deleted' count and 'retention_days'
@@ -106,9 +112,9 @@ class RetentionManager:
                 WHERE timestamp < :cutoff
             """)
             result = await sess.execute(count_query, {"cutoff": cutoff})
-            to_delete = result.scalar()
+            total_to_delete = result.scalar()
 
-            if to_delete == 0:
+            if total_to_delete == 0:
                 logger.info(
                     "orderbook_retention_no_old_data",
                     retention_days=retention_days,
@@ -116,33 +122,67 @@ class RetentionManager:
                 )
                 return {"deleted": 0, "retention_days": retention_days}
 
-            # Delete old records
-            # NOTE: This may take 30-60 minutes for large datasets
-            # Consider adding BATCH size if performance is an issue
-            delete_query = text("""
-                DELETE FROM orderbook_snapshots
-                WHERE timestamp < :cutoff
-            """)
-
+            # Delete old records in batches to release locks between operations
             logger.info(
                 "orderbook_retention_starting",
                 retention_days=retention_days,
                 cutoff=cutoff.isoformat(),
-                rows_to_delete=to_delete
+                total_rows=total_to_delete,
+                batch_size=batch_size,
+                estimated_batches=total_to_delete // batch_size + 1
             )
 
-            result = await sess.execute(delete_query, {"cutoff": cutoff})
-            await sess.commit()
-            deleted_count = result.rowcount
+            total_deleted = 0
+            batch_num = 0
+
+            while True:
+                batch_num += 1
+
+                # Delete one batch using CTID for efficient batching
+                delete_query = text("""
+                    DELETE FROM orderbook_snapshots
+                    WHERE ctid IN (
+                        SELECT ctid FROM orderbook_snapshots
+                        WHERE timestamp < :cutoff
+                        LIMIT :batch_size
+                    )
+                """)
+
+                result = await sess.execute(delete_query, {
+                    "cutoff": cutoff,
+                    "batch_size": batch_size
+                })
+                deleted_count = result.rowcount
+                total_deleted += deleted_count
+
+                # Commit after each batch to release locks
+                await sess.commit()
+
+                logger.info(
+                    "orderbook_retention_batch",
+                    batch=batch_num,
+                    deleted=deleted_count,
+                    total_deleted=total_deleted,
+                    remaining=total_to_delete - total_deleted
+                )
+
+                # Stop if no more rows deleted
+                if deleted_count == 0:
+                    break
+
+                # Brief pause every 10 batches to prevent overwhelming DB
+                if batch_num % 10 == 0:
+                    await asyncio.sleep(0.1)
 
             logger.warning(
                 "orderbook_retention_completed",
                 retention_days=retention_days,
                 cutoff=cutoff.isoformat(),
-                deleted=deleted_count
+                total_deleted=total_deleted,
+                batches=batch_num
             )
 
-            return {"deleted": deleted_count, "retention_days": retention_days}
+            return {"deleted": total_deleted, "retention_days": retention_days}
 
         if session:
             return await _cleanup(session)
@@ -154,13 +194,18 @@ class RetentionManager:
         self,
         days: Optional[int] = None,
         session: Optional[AsyncSession] = None,
+        batch_size: int = 10000,
     ) -> Dict[str, int]:
         """
-        Clean up old OHLCV bars.
+        Clean up old OHLCV bars with batching.
+
+        Deletes old records in batches to avoid long-running transactions
+        that can cause idle-in-transaction connections.
 
         Args:
             days: Days to retain (overrides config if provided)
             session: Optional database session
+            batch_size: Number of rows to delete per batch (default 10,000)
 
         Returns:
             Dict with 'deleted' count and 'retention_days'
@@ -177,9 +222,9 @@ class RetentionManager:
                 WHERE timestamp < :cutoff
             """)
             result = await sess.execute(count_query, {"cutoff": cutoff})
-            to_delete = result.scalar()
+            total_to_delete = result.scalar()
 
-            if to_delete == 0:
+            if total_to_delete == 0:
                 logger.info(
                     "ohlcv_retention_no_old_data",
                     retention_days=retention_days,
@@ -187,30 +232,67 @@ class RetentionManager:
                 )
                 return {"deleted": 0, "retention_days": retention_days}
 
-            delete_query = text("""
-                DELETE FROM ohlcv_bars
-                WHERE timestamp < :cutoff
-            """)
-
+            # Delete old records in batches to release locks between operations
             logger.info(
                 "ohlcv_retention_starting",
                 retention_days=retention_days,
                 cutoff=cutoff.isoformat(),
-                rows_to_delete=to_delete
+                total_rows=total_to_delete,
+                batch_size=batch_size,
+                estimated_batches=total_to_delete // batch_size + 1
             )
 
-            result = await sess.execute(delete_query, {"cutoff": cutoff})
-            await sess.commit()
-            deleted_count = result.rowcount
+            total_deleted = 0
+            batch_num = 0
+
+            while True:
+                batch_num += 1
+
+                # Delete one batch using CTID for efficient batching
+                delete_query = text("""
+                    DELETE FROM ohlcv_bars
+                    WHERE ctid IN (
+                        SELECT ctid FROM ohlcv_bars
+                        WHERE timestamp < :cutoff
+                        LIMIT :batch_size
+                    )
+                """)
+
+                result = await sess.execute(delete_query, {
+                    "cutoff": cutoff,
+                    "batch_size": batch_size
+                })
+                deleted_count = result.rowcount
+                total_deleted += deleted_count
+
+                # Commit after each batch to release locks
+                await sess.commit()
+
+                logger.info(
+                    "ohlcv_retention_batch",
+                    batch=batch_num,
+                    deleted=deleted_count,
+                    total_deleted=total_deleted,
+                    remaining=total_to_delete - total_deleted
+                )
+
+                # Stop if no more rows deleted
+                if deleted_count == 0:
+                    break
+
+                # Brief pause every 10 batches to prevent overwhelming DB
+                if batch_num % 10 == 0:
+                    await asyncio.sleep(0.1)
 
             logger.warning(
                 "ohlcv_retention_completed",
                 retention_days=retention_days,
                 cutoff=cutoff.isoformat(),
-                deleted=deleted_count
+                total_deleted=total_deleted,
+                batches=batch_num
             )
 
-            return {"deleted": deleted_count, "retention_days": retention_days}
+            return {"deleted": total_deleted, "retention_days": retention_days}
 
         if session:
             return await _cleanup(session)
@@ -222,13 +304,18 @@ class RetentionManager:
         self,
         days: Optional[int] = None,
         session: Optional[AsyncSession] = None,
+        batch_size: int = 10000,
     ) -> Dict[str, int]:
         """
-        Clean up old trades.
+        Clean up old trades with batching.
+
+        Deletes old records in batches to avoid long-running transactions
+        that can cause idle-in-transaction connections.
 
         Args:
             days: Days to retain (overrides config if provided)
             session: Optional database session
+            batch_size: Number of rows to delete per batch (default 10,000)
 
         Returns:
             Dict with 'deleted' count and 'retention_days'
@@ -245,9 +332,9 @@ class RetentionManager:
                 WHERE timestamp < :cutoff
             """)
             result = await sess.execute(count_query, {"cutoff": cutoff})
-            to_delete = result.scalar()
+            total_to_delete = result.scalar()
 
-            if to_delete == 0:
+            if total_to_delete == 0:
                 logger.info(
                     "trades_retention_no_old_data",
                     retention_days=retention_days,
@@ -255,30 +342,67 @@ class RetentionManager:
                 )
                 return {"deleted": 0, "retention_days": retention_days}
 
-            delete_query = text("""
-                DELETE FROM trades
-                WHERE timestamp < :cutoff
-            """)
-
+            # Delete old records in batches to release locks between operations
             logger.info(
                 "trades_retention_starting",
                 retention_days=retention_days,
                 cutoff=cutoff.isoformat(),
-                rows_to_delete=to_delete
+                total_rows=total_to_delete,
+                batch_size=batch_size,
+                estimated_batches=total_to_delete // batch_size + 1
             )
 
-            result = await sess.execute(delete_query, {"cutoff": cutoff})
-            await sess.commit()
-            deleted_count = result.rowcount
+            total_deleted = 0
+            batch_num = 0
+
+            while True:
+                batch_num += 1
+
+                # Delete one batch using CTID for efficient batching
+                delete_query = text("""
+                    DELETE FROM trades
+                    WHERE ctid IN (
+                        SELECT ctid FROM trades
+                        WHERE timestamp < :cutoff
+                        LIMIT :batch_size
+                    )
+                """)
+
+                result = await sess.execute(delete_query, {
+                    "cutoff": cutoff,
+                    "batch_size": batch_size
+                })
+                deleted_count = result.rowcount
+                total_deleted += deleted_count
+
+                # Commit after each batch to release locks
+                await sess.commit()
+
+                logger.info(
+                    "trades_retention_batch",
+                    batch=batch_num,
+                    deleted=deleted_count,
+                    total_deleted=total_deleted,
+                    remaining=total_to_delete - total_deleted
+                )
+
+                # Stop if no more rows deleted
+                if deleted_count == 0:
+                    break
+
+                # Brief pause every 10 batches to prevent overwhelming DB
+                if batch_num % 10 == 0:
+                    await asyncio.sleep(0.1)
 
             logger.warning(
                 "trades_retention_completed",
                 retention_days=retention_days,
                 cutoff=cutoff.isoformat(),
-                deleted=deleted_count
+                total_deleted=total_deleted,
+                batches=batch_num
             )
 
-            return {"deleted": deleted_count, "retention_days": retention_days}
+            return {"deleted": total_deleted, "retention_days": retention_days}
 
         if session:
             return await _cleanup(session)

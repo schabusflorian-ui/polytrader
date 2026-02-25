@@ -77,10 +77,25 @@ class RiskControlListResponse(BaseModel):
 
 
 def get_db_session():
-    """Dependency to get database session."""
+    """Dependency to get database session with explicit cleanup.
+
+    Uses explicit try/except/finally to guarantee session cleanup
+    even if HTTPException is raised before endpoint exception handlers.
+    This prevents idle-in-transaction connections.
+    """
     db = get_database()
-    with db.session() as session:
+    session = None
+    try:
+        session = db.SessionLocal()
         yield session
+        session.commit()
+    except Exception:
+        if session:
+            session.rollback()
+        raise
+    finally:
+        if session:
+            session.close()
 
 
 @router.post("/", response_model=RiskControlResponse, status_code=201)
