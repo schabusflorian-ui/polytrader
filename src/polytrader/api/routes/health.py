@@ -1534,6 +1534,190 @@ async def trading_diagnostic():
         return {"ok": False, "error": str(e)}
 
 
+@router.get("/trade-planning-debug")
+async def trade_planning_debug():
+    """Debug endpoint for trade planning - shows why signals aren't converting to orders.
+
+    Returns:
+        - Kill switch status
+        - Paper account balance
+        - Recent orders (last 24h)
+        - Trade planner skip counters (if available)
+        - Signal-to-order conversion metrics
+    """
+    try:
+        from sqlalchemy import create_engine, text
+        from polytrader.core.config import get_settings
+
+        settings = get_settings()
+        database_url = getattr(settings, "database_url", None) or ""
+        if not database_url:
+            return {"ok": False, "error": "DATABASE_URL not configured"}
+        if database_url.startswith("postgres://"):
+            database_url = database_url.replace("postgres://", "postgresql://", 1)
+
+        engine = create_engine(database_url)
+        result = {"ok": True}
+
+        with engine.connect() as conn:
+            # 1. Check kill switch status
+            try:
+                row = conn.execute(text("""
+                    SELECT is_active, activated_at, activation_reason, activated_by
+                    FROM kill_switch_state
+                    WHERE id = 1
+                """)).fetchone()
+
+                if row:
+                    result["kill_switch"] = {
+                        "is_active": row[0],
+                        "activated_at": row[1].isoformat() if row[1] else None,
+                        "activation_reason": row[2],
+                        "activated_by": row[3],
+                        "status": "BLOCKING" if row[0] else "OK"
+                    }
+                else:
+                    result["kill_switch"] = {"status": "NOT_CONFIGURED"}
+            except Exception as e:
+                result["kill_switch"] = {"status": "ERROR", "error": str(e)}
+
+            # 2. Check paper account balance
+            try:
+                row = conn.execute(text("""
+                    SELECT account_id, cash, equity, unrealized_pnl, updated_at
+                    FROM account_balances
+                    WHERE account_id = 'default'
+                    ORDER BY updated_at DESC
+                    LIMIT 1
+                """)).fetchone()
+
+                if row:
+                    equity = float(row[2]) if row[2] else 0
+                    # Check if equity < 10% of initial capital (bankruptcy protection)
+                    initial_capital = 10000.0  # Default for paper trading
+                    bankruptcy_threshold = initial_capital * 0.10
+
+                    result["account_balance"] = {
+                        "account_id": row[0],
+                        "cash": float(row[1]) if row[1] else 0,
+                        "equity": equity,
+                        "unrealized_pnl": float(row[3]) if row[3] else 0,
+                        "updated_at": row[4].isoformat() if row[4] else None,
+                        "bankruptcy_threshold": bankruptcy_threshold,
+                        "would_trigger_bankruptcy": equity <= bankruptcy_threshold,
+                        "status": "BANKRUPTCY_PROTECTION" if equity <= bankruptcy_threshold else "OK"
+                    }
+                else:
+                    result["account_balance"] = {"status": "NOT_FOUND"}
+            except Exception as e:
+                result["account_balance"] = {"status": "ERROR", "error": str(e)}
+
+            # 3. Check recent orders (last 24h)
+            try:
+                rows = conn.execute(text("""
+                    SELECT
+                        created_at,
+                        status,
+                        error_message,
+                        quantity,
+                        side,
+                        market_id
+                    FROM orders
+                    WHERE created_at > NOW() - INTERVAL '24 hours'
+                    ORDER BY created_at DESC
+                    LIMIT 20
+                """)).fetchall()
+
+                result["recent_orders"] = {
+                    "count": len(rows),
+                    "orders": [
+                        {
+                            "created_at": r[0].isoformat() if r[0] else None,
+                            "status": r[1],
+                            "error_message": r[2],
+                            "quantity": float(r[3]) if r[3] else 0,
+                            "side": r[4],
+                            "market_id": r[5]
+                        }
+                        for r in rows
+                    ]
+                }
+            except Exception as e:
+                result["recent_orders"] = {"status": "ERROR", "error": str(e)}
+
+            # 4. Signal-to-unified-signal conversion
+            try:
+                # Raw signals
+                row = conn.execute(text("""
+                    SELECT COUNT(*), MAX(timestamp)
+                    FROM signals
+                    WHERE timestamp > NOW() - INTERVAL '12 hours'
+                """)).fetchone()
+                raw_signals_count = row[0] if row else 0
+                raw_signals_latest = row[1].isoformat() if row and row[1] else None
+
+                # Unified signals
+                row = conn.execute(text("""
+                    SELECT COUNT(*), MAX(created_at)
+                    FROM unified_signals
+                    WHERE created_at > NOW() - INTERVAL '12 hours'
+                """)).fetchone()
+                unified_signals_count = row[0] if row else 0
+                unified_signals_latest = row[1].isoformat() if row and row[1] else None
+
+                # Unified signal quality
+                row = conn.execute(text("""
+                    SELECT
+                        COUNT(*),
+                        AVG(confidence::float),
+                        AVG(expected_edge::float),
+                        COUNT(DISTINCT market_id)
+                    FROM unified_signals
+                    WHERE created_at > NOW() - INTERVAL '12 hours'
+                """)).fetchone()
+
+                result["signal_conversion"] = {
+                    "raw_signals_12h": raw_signals_count,
+                    "raw_signals_latest": raw_signals_latest,
+                    "unified_signals_12h": unified_signals_count,
+                    "unified_signals_latest": unified_signals_latest,
+                    "conversion_rate": f"{unified_signals_count / raw_signals_count * 100:.1f}%" if raw_signals_count > 0 else "0%",
+                    "avg_confidence": f"{row[1]:.2%}" if row and row[1] else None,
+                    "avg_edge": f"{row[2]:.2%}" if row and row[2] else None,
+                    "unique_markets": row[3] if row else 0,
+                }
+            except Exception as e:
+                result["signal_conversion"] = {"status": "ERROR", "error": str(e)}
+
+            # 5. Check for trade planner timings and skip counters (stored in-memory)
+            # This will be populated once we add logging to trade_planner.py
+            result["trade_planner_diagnostics"] = {
+                "status": "NOT_INSTRUMENTED",
+                "note": "Add skip_counters logging to trade_planner.py to populate this section"
+            }
+
+            # 6. Summary of blockers
+            blockers = []
+            if result.get("kill_switch", {}).get("is_active"):
+                blockers.append("KILL_SWITCH_ACTIVE")
+            if result.get("account_balance", {}).get("would_trigger_bankruptcy"):
+                blockers.append("BANKRUPTCY_PROTECTION")
+            if result.get("recent_orders", {}).get("count", 0) == 0 and raw_signals_count > 0:
+                blockers.append("SIGNAL_TO_ORDER_CONVERSION_FAILURE")
+
+            result["blockers"] = {
+                "count": len(blockers),
+                "list": blockers,
+                "status": "BLOCKED" if blockers else "NO_BLOCKERS_DETECTED"
+            }
+
+        return result
+
+    except Exception as e:
+        logger.error("trade_planning_debug_failed", error=str(e), exc_info=True)
+        return {"ok": False, "error": str(e)}
+
+
 @router.get("/rate-limiters")
 async def get_rate_limiter_health():
     """Get rate limiter token availability and health status.

@@ -1300,6 +1300,15 @@ class TradePlanner:
 
                 timings["exploitability_check"] += time.time() - t0_context
 
+                # DIAGNOSTIC: Log market details before strategy selection
+                logger.info(
+                    "processing_market_for_strategies",
+                    market_id=market.id,
+                    market_liquidity=float(market.liquidity) if market.liquidity else None,
+                    market_volume_24h=float(market.volume_24h) if market.volume_24h else None,
+                    time_to_close_hours=float((market.end_date - datetime.now(timezone.utc)).total_seconds() / 3600) if market.end_date else None,
+                )
+
                 # Step 3: Select optimal strategies
                 t0 = time.time()
                 strategy_selections = self.strategy_selector.select_strategies(
@@ -1308,8 +1317,21 @@ class TradePlanner:
                 )
                 timings["strategy_selection"] += time.time() - t0
 
+                # DIAGNOSTIC: Log strategy selection results
+                logger.info(
+                    "strategies_selected_for_market",
+                    market_id=market.id,
+                    strategy_count=len(strategy_selections) if strategy_selections else 0,
+                    strategy_names=[s.strategy_name for s in strategy_selections[:5]] if strategy_selections else [],
+                )
+
                 if not strategy_selections:
                     skip_counters["no_strategies_selected"] += 1
+                    logger.warning(
+                        "no_strategies_selected_for_market",
+                        market_id=market.id,
+                        skip_counter_value=skip_counters["no_strategies_selected"],
+                    )
                     continue
 
                 # Step 4: Filter markets per strategy and generate signals
@@ -1329,8 +1351,22 @@ class TradePlanner:
                         strategy_instance = self.strategy_registry.create_instance(selection.strategy_name)
                         selected_strategies.append(strategy_instance)
                 
+                # DIAGNOSTIC: Log filtered strategy results
+                logger.info(
+                    "strategies_after_preference_filter",
+                    market_id=market.id,
+                    before_filter=len(strategy_selections) if strategy_selections else 0,
+                    after_filter=len(selected_strategies),
+                    filtered_out=len(strategy_selections) - len(selected_strategies) if strategy_selections else 0,
+                )
+
                 if not selected_strategies:
                     skip_counters["no_strategies_match_preferences"] += 1
+                    logger.warning(
+                        "no_strategies_match_market_preferences",
+                        market_id=market.id,
+                        skip_counter_value=skip_counters["no_strategies_match_preferences"],
+                    )
                     continue
 
                 t0 = time.time()
@@ -1346,13 +1382,39 @@ class TradePlanner:
                 )
                 timings["signal_generation"] += time.time() - t0
 
-                if not results:
-                    skip_counters["no_signals_generated"] += 1
-                    continue
-
                 # Trace signal flow from generation to aggregation
                 total_signals_in_results = sum(len(r.signals) for r in results if r.signals)
                 results_with_signals = [r for r in results if r.signals and len(r.signals) > 0]
+
+                # DIAGNOSTIC: Log signal generation results (INFO level for investigation)
+                logger.info(
+                    "signals_generated_for_market",
+                    market_id=market.id,
+                    strategy_count=len(selected_strategies),
+                    result_count=len(results),
+                    total_signals=total_signals_in_results,
+                    results_with_signals=len(results_with_signals),
+                )
+
+                if not results:
+                    skip_counters["no_signals_generated"] += 1
+                    logger.warning(
+                        "no_results_from_strategies",
+                        market_id=market.id,
+                        strategy_count=len(selected_strategies),
+                        skip_counter_value=skip_counters["no_signals_generated"],
+                    )
+                    continue
+
+                if total_signals_in_results == 0:
+                    skip_counters["no_signals_generated"] += 1
+                    logger.warning(
+                        "no_signals_in_results",
+                        market_id=market.id,
+                        result_count=len(results),
+                        skip_counter_value=skip_counters["no_signals_generated"],
+                    )
+                    continue
 
                 # NOTE: Removed per-market INFO logging that caused Railway rate limiting
                 # (500+ logs/sec when evaluating 1000+ markets)
@@ -1518,8 +1580,8 @@ class TradePlanner:
                         ] if aggregated_signals else [],
                     )
 
-                # Downgraded to DEBUG - called per market, operational not business-critical
-                logger.debug(
+                # DIAGNOSTIC: Log aggregation results (upgraded to INFO for investigation)
+                logger.info(
                     "aggregation_complete",
                     market_id=market.id,
                     strategy_results_count=len(results),
@@ -1530,16 +1592,37 @@ class TradePlanner:
                 # Step 6: Convert signals to orders
                 t0 = time.time()
                 for aggregated_signal in aggregated_signals:
+                    # DIAGNOSTIC: Log each aggregated signal evaluation
+                    logger.info(
+                        "evaluating_aggregated_signal",
+                        market_id=market.id,
+                        outcome_id=aggregated_signal.outcome_id,
+                        strength=aggregated_signal.strength,
+                        confidence=aggregated_signal.confidence,
+                        min_threshold=min_signal_strength,
+                        has_strength=aggregated_signal.strength is not None,
+                        meets_threshold=aggregated_signal.strength >= min_signal_strength if aggregated_signal.strength is not None else False,
+                    )
+
                     # Skip signals with None or insufficient strength
                     if aggregated_signal.strength is None:
-                        logger.debug(
+                        logger.warning(
                             "signal_skipped_no_strength",
                             market_id=market.id,
                             outcome_id=aggregated_signal.outcome_id,
                         )
+                        skip_counters["signals_rejected"] += 1
                         continue
                     if aggregated_signal.strength < min_signal_strength:
                         skip_counters["signals_below_threshold"] += 1
+                        logger.warning(
+                            "signal_below_threshold",
+                            market_id=market.id,
+                            outcome_id=aggregated_signal.outcome_id,
+                            strength=aggregated_signal.strength,
+                            min_threshold=min_signal_strength,
+                            skip_counter_value=skip_counters["signals_below_threshold"],
+                        )
                         continue
 
                     # Entry timing (Agent 08): ENTER / WAIT / SKIP
