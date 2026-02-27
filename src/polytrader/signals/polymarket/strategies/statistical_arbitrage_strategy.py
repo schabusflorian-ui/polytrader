@@ -8,7 +8,7 @@ indicating arbitrage opportunities.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -67,9 +67,9 @@ class StatisticalArbitrageStrategy(BaseStrategy):
     Example:
         ```python
         strategy = StatisticalArbitrageStrategy(
-            min_deviation=0.02,  # 2% minimum deviation
-            min_liquidity=10000.0,  # $10k minimum
-            max_time_to_close_hours=168,  # 1 week max
+            min_deviation=0.005,  # 0.5% minimum deviation
+            min_liquidity=100.0,  # $100 minimum
+            max_time_to_close_hours=2160,  # 90 days max
         )
         
         result = strategy.analyze(market, market_data, context)
@@ -78,18 +78,18 @@ class StatisticalArbitrageStrategy(BaseStrategy):
 
     def __init__(
         self,
-        min_deviation: float = 0.02,
-        min_liquidity: float = 1000.0,  # Reduced from $10000 - data provider already filters
-        max_time_to_close_hours: float = 168.0,
+        min_deviation: float = 0.005,  # 0.5% — Polymarket binary markets deviate 0.3-1.5%
+        min_liquidity: float = 100.0,  # Align with BacktestConfig.min_liquidity
+        max_time_to_close_hours: float = 2160.0,  # 90 days — Polymarket markets resolve over weeks/months
         min_outcomes: int = 2,
         enable_dynamic_thresholds: bool = True,
     ):
         """Initialize statistical arbitrage strategy.
         
         Args:
-            min_deviation: Minimum deviation from 1.0 to trade (default 2%).
-            min_liquidity: Minimum market liquidity in USD.
-            max_time_to_close_hours: Maximum hours before market close.
+            min_deviation: Minimum deviation from 1.0 to trade (default 0.5%).
+            min_liquidity: Minimum market liquidity in USD (default $100).
+            max_time_to_close_hours: Maximum hours before market close (default 90 days).
             min_outcomes: Minimum number of outcomes required.
             enable_dynamic_thresholds: Enable volatility-adjusted thresholds (default True).
         """
@@ -149,7 +149,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"error": "no_outcomes"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # ENHANCEMENT: Handle binary markets with implied outcomes
@@ -174,7 +174,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"error": "insufficient_outcomes"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Filter 1: Check liquidity (ex-ante filter - no look-ahead bias)
@@ -185,12 +185,12 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"filtered": True, "reason": "low_liquidity"},
                 metadata={"liquidity": str(market.liquidity)},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Filter 2: Check time to close (ex-ante filter)
         if market.end_date:
-            reference_time = context.current_time or market_data.timestamp or datetime.utcnow()
+            reference_time = context.current_time or market_data.timestamp or datetime.now(timezone.utc)
             hours_to_close = (market.end_date - reference_time).total_seconds() / 3600
             if hours_to_close > self.max_time_to_close_hours or hours_to_close < 1:
                 return StrategyResult(
@@ -199,7 +199,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"filtered": True, "reason": "time_window"},
                     metadata={"hours_to_close": str(hours_to_close)},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
         
         # PROFESSIONAL ENHANCEMENT: Dynamic threshold based on volatility regime
@@ -247,7 +247,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                             "reason": reason,
                         },
                         metadata={"regime_filter": reason},
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                     )
                 
                 # Calculate dynamic threshold
@@ -364,7 +364,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                     "effective_threshold": str(effective_threshold),
                     "microstructure_boost": microstructure_boost,
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         total_price = Decimal(str(arb_opportunity["total_probability"]))
@@ -491,7 +491,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                 "deviation": float(deviation),
             },
             metadata=signal_metadata,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def get_risk_controls_for_signal(
@@ -529,7 +529,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-float(controls.stop_loss_pct),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -539,7 +539,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=float(controls.take_profit_pct),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -549,7 +549,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                 control_type=RiskControlType.TIME_BASED_EXIT,
                 time_based_exit_at=controls.time_exit_at,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
         ]
         if controls.trailing_stop_pct is not None:
@@ -562,7 +562,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                     control_type=RiskControlType.TRAILING_STOP,
                     trigger_pnl_pct=-float(controls.trailing_stop_pct),
                     status=RiskControlStatus.ACTIVE,
-                    created_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
                 )
             )
         logger.debug(
