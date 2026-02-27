@@ -980,79 +980,46 @@ class TradePlanner:
         min_signal_strength: float,
     ) -> list[Order]:
         """Plan trades using new strategy framework with strategy-specific market filtering."""
-        import time
 
         # Stage 1: Initialize pipeline (positions, regime, context, caches)
-        timings, skip_counters, current_positions, regime_position_scale, context, \
-            market_data_cache, factor_cache, markets_to_process = \
-            await self._stage_init_pipeline(markets, account_equity, max_trades)
+        state = await self._stage_init_pipeline(
+            markets, account_equity, max_trades, min_signal_strength,
+        )
 
-        planned_orders = []
+        planned_orders: list[Order] = []
+        processed_markets: set[str] = set()
 
-        # Track which markets we've already processed to avoid duplicates
-        processed_markets = set()
-
-        for market in markets_to_process:
-            if len(planned_orders) >= max_trades:
+        for market in state.markets_to_process:
+            if len(planned_orders) >= state.max_trades:
                 break
-            
+
             if market.id in processed_markets:
                 continue
-            
+
             processed_markets.add(market.id)
 
             try:
-                # Stage 2: Enrich market context (conditions, market context, OI factors)
-                conditions = await self._stage_enrich_market(
-                    market=market,
-                    context=context,
-                    timings=timings,
-                )
+                # Stage 2: Enrich market context
+                enriched = await self._stage_enrich_market(market=market, state=state)
 
                 # Stage 3: Select and filter strategies
-                selected_strategies = self._stage_select_strategies(
-                    market=market,
-                    conditions=conditions,
-                    skip_counters=skip_counters,
-                    timings=timings,
-                )
-                if selected_strategies is None:
+                selected = self._stage_select_strategies(enriched=enriched, state=state)
+                if selected is None:
                     continue
 
                 # Stage 4: Generate signals
-                results, total_signals_in_results = self._stage_generate_signals(
-                    market=market,
-                    selected_strategies=selected_strategies,
-                    context=context,
-                    market_data_cache=market_data_cache,
-                    factor_cache=factor_cache,
-                    skip_counters=skip_counters,
-                    timings=timings,
-                )
-                if results is None:
+                generated = self._stage_generate_signals(selected=selected, state=state)
+                if generated is None:
                     continue
 
                 # Stage 5: Aggregate signals
-                aggregated_signals = await self._stage_aggregate_signals(
-                    market=market,
-                    results=results,
-                    total_signals_in_results=total_signals_in_results,
-                    planned_orders=planned_orders,
-                    timings=timings,
+                aggregated = await self._stage_aggregate_signals(
+                    generated=generated, planned_orders=planned_orders, state=state,
                 )
 
                 # Stage 6: Convert signals to orders
                 self._stage_create_orders(
-                    market=market,
-                    aggregated_signals=aggregated_signals,
-                    results=results,
-                    context=context,
-                    regime_position_scale=regime_position_scale,
-                    skip_counters=skip_counters,
-                    timings=timings,
-                    planned_orders=planned_orders,
-                    max_trades=max_trades,
-                    min_signal_strength=min_signal_strength,
+                    aggregated=aggregated, planned_orders=planned_orders, state=state,
                 )
 
             except Exception as e:
@@ -1064,30 +1031,23 @@ class TradePlanner:
                     traceback=traceback.format_exc(),
                 )
                 continue
-        
+
         planned_orders = self._stage_hrp_optimization(
-            planned_orders=planned_orders,
-            account_equity=account_equity,
-            current_positions=current_positions,
-            timings=timings,
-            markets=markets,
+            planned_orders=planned_orders, state=state,
         )
 
         return self._stage_finalize(
             planned_orders=planned_orders,
-            timings=timings,
-            skip_counters=skip_counters,
+            state=state,
             markets_processed_count=len(processed_markets),
         )
 
     async def _stage_aggregate_signals(
         self,
-        market: Any,
-        results: list,
-        total_signals_in_results: int,
+        generated: "GeneratedSignals",
         planned_orders: list[Order],
-        timings: dict[str, float],
-    ) -> list:
+        state: "PipelineState",
+    ) -> "AggregatedSignals":
         """Stage 5: Aggregate signals with optional orderbook, UMA, and unified signals.
 
         1. Collects orderbook signals (if orderbook_analyzer available)
@@ -1096,9 +1056,15 @@ class TradePlanner:
         4. Appends UMA signals to final aggregated list
 
         Returns:
-            List of aggregated signals ready for order creation.
+            AggregatedSignals ready for order creation.
         """
         import time
+        from polytrader.signals.polymarket.pipeline_types import AggregatedSignals
+
+        market = generated.market
+        results = generated.results
+        total_signals_in_results = generated.total_signals
+        timings = state.accumulators.timings
 
         t0 = time.time()
 
@@ -1261,35 +1227,41 @@ class TradePlanner:
             planned_orders_so_far=len(planned_orders),
         )
 
-        return aggregated_signals
+        return AggregatedSignals(
+            market=market,
+            context=generated.context,
+            aggregated_signals=aggregated_signals,
+            results=results,
+        )
 
     def _stage_generate_signals(
         self,
-        market: Any,
-        selected_strategies: list,
-        context: "StrategyContext",
-        market_data_cache: dict[str, Any],
-        factor_cache: dict[str, Any],
-        skip_counters: dict[str, int],
-        timings: dict[str, float],
-    ) -> tuple:
+        selected: "SelectedStrategies",
+        state: "PipelineState",
+    ) -> Optional["GeneratedSignals"]:
         """Stage 4: Generate signals using selected strategies.
 
         Uses pre-loaded market data and factor caches for performance.
         Filters out empty results.
 
         Returns:
-            (results, total_signals) tuple, or (None, 0) if market should be skipped.
+            GeneratedSignals, or None if market should be skipped.
         """
         import time
+        from polytrader.signals.polymarket.pipeline_types import GeneratedSignals
+
+        market = selected.market
+        context = selected.context
+        skip_counters = state.accumulators.skip_counters
+        timings = state.accumulators.timings
 
         t0 = time.time()
         # Use pre-loaded market data AND factors from batch cache for performance
-        market_data_for_signal = {market.id: market_data_cache.get(market.id)} if market.id in market_data_cache else None
-        factor_for_signal = {market.id: factor_cache.get(market.id)} if market.id in factor_cache else None
+        market_data_for_signal = {market.id: state.market_data_cache.get(market.id)} if market.id in state.market_data_cache else None
+        factor_for_signal = {market.id: state.factor_cache.get(market.id)} if market.id in state.factor_cache else None
         results = self.signal_engine.generate_signals_sync(
             markets=[market],
-            strategies=selected_strategies,
+            strategies=selected.strategies,
             context=context,
             market_data_override=market_data_for_signal,
             factor_cache=factor_for_signal,
@@ -1304,7 +1276,7 @@ class TradePlanner:
         logger.info(
             "signals_generated_for_market",
             market_id=market.id,
-            strategy_count=len(selected_strategies),
+            strategy_count=len(selected.strategies),
             result_count=len(results),
             total_signals=total_signals_in_results,
             results_with_signals=len(results_with_signals),
@@ -1315,10 +1287,10 @@ class TradePlanner:
             logger.warning(
                 "no_results_from_strategies",
                 market_id=market.id,
-                strategy_count=len(selected_strategies),
+                strategy_count=len(selected.strategies),
                 skip_counter_value=skip_counters["no_signals_generated"],
             )
-            return None, 0
+            return None
 
         if total_signals_in_results == 0:
             skip_counters["no_signals_generated"] += 1
@@ -1328,7 +1300,7 @@ class TradePlanner:
                 result_count=len(results),
                 skip_counter_value=skip_counters["no_signals_generated"],
             )
-            return None, 0
+            return None
 
         # Keep debug-level for troubleshooting only
         if total_signals_in_results > 0:
@@ -1339,15 +1311,18 @@ class TradePlanner:
                 results_with_signals=len(results_with_signals),
             )
 
-        return results, total_signals_in_results
+        return GeneratedSignals(
+            market=market,
+            context=context,
+            results=results,
+            total_signals=total_signals_in_results,
+        )
 
     def _stage_select_strategies(
         self,
-        market: Any,
-        conditions: Any,
-        skip_counters: dict[str, int],
-        timings: dict[str, float],
-    ) -> Optional[list]:
+        enriched: "EnrichedMarketContext",
+        state: "PipelineState",
+    ) -> Optional["SelectedStrategies"]:
         """Stage 3: Select and filter strategies for a market.
 
         1. Uses strategy_selector to pick strategies matching market conditions
@@ -1355,9 +1330,15 @@ class TradePlanner:
         3. Creates strategy instances for those that pass
 
         Returns:
-            List of strategy instances, or None if market should be skipped.
+            SelectedStrategies, or None if market should be skipped.
         """
         import time
+        from polytrader.signals.polymarket.pipeline_types import SelectedStrategies
+
+        market = enriched.market
+        conditions = enriched.conditions
+        skip_counters = state.accumulators.skip_counters
+        timings = state.accumulators.timings
 
         t0 = time.time()
         strategy_selections = self.strategy_selector.select_strategies(
@@ -1417,24 +1398,32 @@ class TradePlanner:
             )
             return None
 
-        return selected_strategies
+        return SelectedStrategies(
+            market=market,
+            context=enriched.context,
+            strategies=selected_strategies,
+            strategy_selections=strategy_selections,
+        )
 
     async def _stage_enrich_market(
         self,
         market: Any,
-        context: "StrategyContext",
-        timings: dict[str, float],
-    ) -> Any:
+        state: "PipelineState",
+    ) -> "EnrichedMarketContext":
         """Stage 2: Enrich market with conditions, context, and OI factors.
 
         Analyzes market conditions, then fetches market context (or
         exploitability fallback) and OI factors in parallel. Mutates
-        context in place with per-market fields.
+        state.context in place with per-market fields.
 
         Returns:
-            MarketConditions object for use in strategy selection.
+            EnrichedMarketContext with market, conditions, and enriched context.
         """
         import time
+        from polytrader.signals.polymarket.pipeline_types import EnrichedMarketContext
+
+        context = state.context
+        timings = state.accumulators.timings
 
         # Analyze market conditions
         conditions = self.market_condition_analyzer.analyze(market)
@@ -1557,20 +1546,17 @@ class TradePlanner:
             time_to_close_hours=float((market.end_date - datetime.now(timezone.utc)).total_seconds() / 3600) if market.end_date else None,
         )
 
-        return conditions
+        return EnrichedMarketContext(
+            market=market,
+            conditions=conditions,
+            context=context,
+        )
 
     def _stage_create_orders(
         self,
-        market: Any,
-        aggregated_signals: list,
-        results: list,
-        context: "StrategyContext",
-        regime_position_scale: float,
-        skip_counters: dict[str, int],
-        timings: dict[str, float],
+        aggregated: "AggregatedSignals",
         planned_orders: list[Order],
-        max_trades: int,
-        min_signal_strength: float,
+        state: "PipelineState",
     ) -> None:
         """Stage 6: Convert aggregated signals to orders.
 
@@ -1584,12 +1570,21 @@ class TradePlanner:
         7. Wires exit timing metadata (Agent 08)
         8. Appends to planned_orders, breaks if >= max_trades
 
-        Mutates planned_orders and skip_counters in place.
+        Mutates planned_orders and state.accumulators in place.
         """
         import time
 
+        market = aggregated.market
+        results = aggregated.results
+        context = aggregated.context
+        regime_position_scale = state.regime_position_scale
+        skip_counters = state.accumulators.skip_counters
+        timings = state.accumulators.timings
+        max_trades = state.max_trades
+        min_signal_strength = state.min_signal_strength
+
         t0 = time.time()
-        for aggregated_signal in aggregated_signals:
+        for aggregated_signal in aggregated.aggregated_signals:
             # DIAGNOSTIC: Log each aggregated signal evaluation
             logger.info(
                 "evaluating_aggregated_signal",
@@ -1775,31 +1770,23 @@ class TradePlanner:
         markets: list[Market],
         account_equity: Decimal,
         max_trades: int,
-    ) -> tuple:
+        min_signal_strength: float,
+    ) -> "PipelineState":
         """Stage 1: Initialize pipeline — load positions, compute regime scale,
         create base context, batch pre-load market data and factors.
 
-        Returns a tuple of all pipeline-level state needed by the market loop:
-            (timings, skip_counters, current_positions, regime_position_scale,
-             context, market_data_cache, factor_cache, markets_to_process)
+        Returns PipelineState with all pipeline-level state needed by the market loop.
         """
+        from polytrader.signals.polymarket.pipeline_types import PipelineAccumulators, PipelineState
         import time
         from polytrader.signals.polymarket.strategies.strategy_context import RiskLimits
         from polytrader.data.storage import PositionRepository
 
         # ===== PERFORMANCE PROFILING =====
-        timings: dict[str, float] = {
-            "total": time.time(),
-            "position_loading": 0,
-            "strategy_selection": 0,
-            "signal_generation": 0,
-            "signal_aggregation": 0,
-            "order_creation": 0,
-            "hrp_optimization": 0,
-            "exploitability_check": 0,
-            "batch_market_data_load": 0,
-            "batch_factor_load": 0,
-        }
+        acc = PipelineAccumulators()
+        timings = acc.timings
+        skip_counters = acc.skip_counters
+        timings["total"] = time.time()
 
         # Initialize ExploitabilityService if configured but not yet initialized
         if self.exploitability_service and not self.exploitability_service.is_initialized():
@@ -1956,49 +1943,29 @@ class TradePlanner:
             factor_latency_ms=(timings["batch_factor_load"]) * 1000,
         )
 
-        # Initialize skip counters
-        skip_counters: dict[str, int] = {
-            "no_strategies_selected": 0,
-            "no_strategies_match_preferences": 0,
-            "no_signals_generated": 0,
-            "signals_below_threshold": 0,
-            "signals_rejected": 0,
-            "signals_processed": 0,
-        }
-
-        return (
-            timings,
-            skip_counters,
-            current_positions,
-            regime_position_scale,
-            context,
-            market_data_cache,
-            factor_cache,
-            markets_to_process,
+        return PipelineState(
+            current_positions=current_positions,
+            regime_position_scale=regime_position_scale,
+            context=context,
+            market_data_cache=market_data_cache,
+            factor_cache=factor_cache,
+            markets_to_process=markets_to_process,
+            account_equity=account_equity,
+            max_trades=max_trades,
+            min_signal_strength=min_signal_strength,
+            markets=markets,
+            accumulators=acc,
         )
 
     def _stage_hrp_optimization(
         self,
         planned_orders: list[Order],
-        account_equity: Decimal,
-        current_positions: dict[str, Any],
-        timings: dict[str, float],
-        markets: list[Any],
+        state: "PipelineState",
     ) -> list[Order]:
         """Stage 7: Apply HRP portfolio optimization if enabled and >1 order.
 
         Returns (possibly modified) order list. Passthrough when HRP is
         disabled or when there's only a single order.
-
-        Args:
-            planned_orders: Orders to optimize.
-            account_equity: Account equity for sizing.
-            current_positions: Current position dict.
-            timings: Timing dict (mutated: hrp_optimization recorded).
-            markets: Full markets list for market lookup.
-
-        Returns:
-            Optimized order list (or original if HRP not applicable).
         """
         import time
 
@@ -2014,7 +1981,7 @@ class TradePlanner:
             markets_dict = {}
             for order in planned_orders:
                 if order.market_id and order.market_id not in markets_dict:
-                    for m in markets:
+                    for m in state.markets:
                         if m.id == order.market_id:
                             markets_dict[m.id] = m
                             break
@@ -2022,11 +1989,11 @@ class TradePlanner:
             orders_before_hrp = len(planned_orders)
             planned_orders = self._apply_hrp_reweighting(
                 orders=planned_orders,
-                account_equity=account_equity,
-                current_positions=current_positions,
+                account_equity=state.account_equity,
+                current_positions=state.current_positions,
                 markets=markets_dict if markets_dict else None,
             )
-            timings["hrp_optimization"] = time.time() - t0
+            state.accumulators.timings["hrp_optimization"] = time.time() - t0
 
             logger.info(
                 "hrp_optimization_completed",
@@ -2046,8 +2013,7 @@ class TradePlanner:
     def _stage_finalize(
         self,
         planned_orders: list[Order],
-        timings: dict[str, float],
-        skip_counters: dict[str, int],
+        state: "PipelineState",
         markets_processed_count: int,
     ) -> list[Order]:
         """Stage 8: Calculate total time, log performance metrics, store diagnostics.
@@ -2055,16 +2021,13 @@ class TradePlanner:
         This is the final pipeline stage. It logs the trade_planning_completed
         summary and exposes diagnostics for scripts and monitoring.
 
-        Args:
-            planned_orders: Orders produced by the pipeline.
-            timings: Timing breakdown dict (mutated: total is finalized here).
-            skip_counters: Skip reason counters accumulated during the pipeline.
-            markets_processed_count: Number of markets processed in this cycle.
-
         Returns:
             The planned_orders list (unchanged).
         """
         import time
+
+        timings = state.accumulators.timings
+        skip_counters = state.accumulators.skip_counters
 
         # Calculate total time
         timings["total"] = time.time() - timings["total"]

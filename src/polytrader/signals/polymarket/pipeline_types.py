@@ -93,6 +93,15 @@ class PipelineState:
     account_equity: Decimal
     """Account equity for this pipeline run."""
 
+    max_trades: int
+    """Maximum number of trades to plan this cycle."""
+
+    min_signal_strength: float
+    """Minimum signal strength threshold for order creation."""
+
+    markets: list[Any]
+    """Original unsliced market list (needed by HRP optimization)."""
+
     accumulators: PipelineAccumulators
     """Mutable accumulators for timings and skip counters."""
 

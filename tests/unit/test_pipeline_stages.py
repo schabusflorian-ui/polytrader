@@ -132,10 +132,15 @@ class TestPipelineTypes:
             factor_cache={},
             markets_to_process=[],
             account_equity=Decimal("10000"),
+            max_trades=5,
+            min_signal_strength=0.3,
+            markets=[],
             accumulators=PipelineAccumulators(),
         )
         assert state.regime_position_scale == 1.0
         assert state.account_equity == Decimal("10000")
+        assert state.max_trades == 5
+        assert state.min_signal_strength == 0.3
 
     def test_enriched_market_context(self, mock_market, mock_strategy_context):
         enriched = EnrichedMarketContext(
