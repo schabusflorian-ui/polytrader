@@ -226,7 +226,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
                 )
 
             # Ex-ante: time to resolution (optional - skip timing filters if no end_date)
-            now = datetime.utcnow()
+            now = context.current_time or market_data.timestamp or datetime.utcnow()
             time_to_close = None
             has_end_date = bool(market.end_date)
             

@@ -361,7 +361,8 @@ class ImbalanceReversionStrategy(BaseStrategy):
         # 1. Check time to close (skip if end_date not set)
         from datetime import datetime
         if market.end_date:
-            hours_to_close = (market.end_date - datetime.utcnow()).total_seconds() / 3600
+            reference_time = getattr(market_data, 'timestamp', None) or datetime.utcnow()
+            hours_to_close = (market.end_date - reference_time).total_seconds() / 3600
             
             if hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
                 reasoning.append(f"Too close to resolution ({hours_to_close:.1f}h)")
@@ -772,7 +773,8 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         # 1. Check time to close (skip if end_date not set)
         from datetime import datetime
         if market.end_date:
-            hours_to_close = (market.end_date - datetime.utcnow()).total_seconds() / 3600
+            reference_time = getattr(market_data, 'timestamp', None) or datetime.utcnow()
+            hours_to_close = (market.end_date - reference_time).total_seconds() / 3600
             
             if hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
                 reasoning.append(f"Too close to resolution ({hours_to_close:.1f}h)")

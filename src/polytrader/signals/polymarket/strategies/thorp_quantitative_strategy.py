@@ -29,17 +29,17 @@ class ThorpQuantitativeStrategy(BaseStrategy):
 
     def __init__(
         self,
-        lookback_bars: int = 20,
+        lookback_bars: int = 10,  # Was 20 — prediction markets have fewer bars
         lookback_short: Optional[int] = None,
         lookback_medium: Optional[int] = None,
-        min_bars: int = 10,
+        min_bars: int = 5,  # Was 10 — allow sparser data
         min_vol: float = 0.01,
         max_strength: float = 0.5,
         max_strength_high_edge: float = 0.6,
         kelly_fraction: float = 0.25,
         max_edge_for_cap: float = 0.15,
-        min_abs_return_for_signal: float = 0.015,
-        require_medium_alignment: bool = True,
+        min_abs_return_for_signal: float = 0.005,  # Was 0.015 — prediction market prices move less
+        require_medium_alignment: bool = False,  # Was True — too restrictive for research
         stop_loss_pct: float = -0.10,
         take_profit_pct: float = 0.40,
         time_exit_hours: float = 24.0,

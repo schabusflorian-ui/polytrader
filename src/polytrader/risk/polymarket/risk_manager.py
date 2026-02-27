@@ -339,7 +339,11 @@ class PolymarketRiskManager:
             else float(time_to_close)
         )
         hours_to_close = seconds_to_close / 3600
-        min_hours = 1.0  # Minimum hours before resolution to allow trading
+        # In backtest/research mode, allow trading right up to resolution
+        # (contrarian strategies deliberately target near-resolution markets)
+        import os
+        backtest_mode = os.environ.get("BACKTEST_RUN_MODE", "").lower()
+        min_hours = 0.0 if backtest_mode in ("research", "q4", "backtest") else 1.0
 
         if hours_to_close < min_hours:
             log_risk_block(

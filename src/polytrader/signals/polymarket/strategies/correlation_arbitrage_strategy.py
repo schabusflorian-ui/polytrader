@@ -118,7 +118,8 @@ class CorrelationArbitrageStrategy(BaseStrategy):
 
         # Filter 2: Check time to close (ex-ante filter)
         if market.end_date:
-            hours_to_close = (market.end_date - datetime.utcnow()).total_seconds() / 3600
+            reference_time = context.current_time or market_data.timestamp or datetime.utcnow()
+            hours_to_close = (market.end_date - reference_time).total_seconds() / 3600
             if hours_to_close > self.max_time_to_close_hours or hours_to_close < 1:
                 return StrategyResult(
                     strategy_name=self.name,

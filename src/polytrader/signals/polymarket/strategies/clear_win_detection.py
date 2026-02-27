@@ -61,7 +61,7 @@ class ClearWinDetection(BaseStrategy):
 
     def __init__(
         self,
-        max_margin: float = 0.15,
+        max_margin: float = 0.60,  # Was 0.15 — must allow binary markets where YES≥0.75
         min_probability: float = 0.75,
         min_edge_threshold: float = 0.05,
         min_liquidity: Decimal = Decimal("10"),  # Lowered from 10000 for testing

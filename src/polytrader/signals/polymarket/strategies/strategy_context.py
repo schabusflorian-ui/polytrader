@@ -189,6 +189,15 @@ class StrategyContext:
     - Better liquidity
     """
 
+    # Simulation time (critical for backtesting)
+    current_time: Optional[datetime] = None
+    """Current simulation time (backtest) or wall-clock time (live).
+
+    Strategies MUST use this instead of datetime.utcnow() for time-based
+    filters (e.g., time-to-close calculations). Falls back to datetime.utcnow()
+    when None (live trading).
+    """
+
     # Unified Market Context (NEW - combines factors, metrics, exploitability)
     market_context: Optional["MarketContext"] = None
     """Unified market context combining all contextual information.

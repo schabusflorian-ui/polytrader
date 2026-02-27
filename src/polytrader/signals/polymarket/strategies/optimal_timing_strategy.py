@@ -241,7 +241,8 @@ class OptimalTimingStrategy(BaseStrategy):
                 )
             
             # Calculate time to close
-            time_to_close = market.end_date - datetime.utcnow()
+            reference_time = context.current_time or market_data.timestamp or datetime.utcnow()
+            time_to_close = market.end_date - reference_time
             hours_to_close = time_to_close.total_seconds() / 3600
             
             # Skip if too close (< 2 hours)

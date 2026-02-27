@@ -128,7 +128,8 @@ class BondingStrategy(BaseStrategy):
                     timestamp=datetime.utcnow(),
                 )
 
-            hours_to_close = (market.end_date - datetime.utcnow()).total_seconds() / 3600
+            reference_time = context.current_time or market_data.timestamp or datetime.utcnow()
+            hours_to_close = (market.end_date - reference_time).total_seconds() / 3600
             metadata["hours_to_close"] = hours_to_close
 
             # Must be within time window

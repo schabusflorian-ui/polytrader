@@ -507,6 +507,7 @@ class BacktestEngine:
                         max_drawdown=Decimal("0.20"),
                     ),
                     available_capital=cash,
+                    current_time=current_time,
                 )
 
                 # Generate signals

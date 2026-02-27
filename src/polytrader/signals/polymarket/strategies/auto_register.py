@@ -449,4 +449,35 @@ def get_default_registry() -> StrategyRegistry:
         except Exception as e:
             logger.warning("microstructure_registration_failed", error=str(e))
 
+        # Register strategies that were missing from registry (discovered during research pipeline)
+        try:
+            from polytrader.signals.polymarket.strategies.sum_of_prob_arbitrage_strategy import SumOfProbArbitrageStrategy
+            _default_registry_instance.register(
+                SumOfProbArbitrageStrategy,
+                description="Sum-of-probabilities arbitrage: exploit mispricing when outcome probabilities don't sum to 1",
+                tags=["arbitrage", "agent03"],
+            )
+        except Exception as e:
+            logger.warning("sum_of_prob_arbitrage_registration_failed", error=str(e))
+
+        try:
+            from polytrader.signals.polymarket.strategies.bias_exploitation_strategy import BiasExploitationStrategy
+            _default_registry_instance.register(
+                BiasExploitationStrategy,
+                description="Exploit systematic behavioral biases (FLB, recency, herding)",
+                tags=["bias", "behavioral", "exploitability"],
+            )
+        except Exception as e:
+            logger.warning("bias_exploitation_registration_failed", error=str(e))
+
+        try:
+            from polytrader.signals.polymarket.strategies.technical_pattern_strategy import TechnicalPatternStrategy
+            _default_registry_instance.register(
+                TechnicalPatternStrategy,
+                description="Technical pattern recognition for prediction markets",
+                tags=["technical", "patterns", "agent10"],
+            )
+        except Exception as e:
+            logger.warning("technical_pattern_registration_failed", error=str(e))
+
     return _default_registry_instance

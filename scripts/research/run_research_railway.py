@@ -62,6 +62,7 @@ STRATEGIES_EXCLUDED_FROM_BACKTEST = frozenset({
     "insider_signal",        # Requires live insider_trading_signals table
     "whale_following",       # Requires live whale alerts from Polymarket
     "whale_following_enhanced",  # Requires live whale quality metrics
+    "triangular_arbitrage",  # Requires analyze_cluster() not supported by backtest engine
 })
 
 
