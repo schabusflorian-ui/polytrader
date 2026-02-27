@@ -303,6 +303,7 @@ class TrendFollowingStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy
         # Add timing metadata if available
         if self.use_timing_optimization:
             signal_metadata["timing"] = self.get_timing_metadata(market_data)
+        signal_metadata["fair_value"] = str(self.estimate_fair_value(current_price, direction, strength))
 
         # Create signal
         # Use outcome ID from market_data.all_outcomes
