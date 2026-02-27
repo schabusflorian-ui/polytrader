@@ -234,8 +234,8 @@ class Settings(BaseSettings):
         description="Maximum total exposure across all active bets (50% for paper trading)",
     )
     kelly_min_edge_threshold: float = Field(
-        default=0.01,
-        description="Minimum edge required to place a bet (1%)",
+        default=0.005,
+        description="Minimum edge required to place a bet (0.5%, lowered from 1% for Polymarket spreads)",
     )
     kelly_rebalance_interval_seconds: int = Field(
         default=300,

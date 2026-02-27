@@ -336,7 +336,7 @@ class ExecutionValidator:
     def __init__(
         self,
         database: Optional[Database] = None,
-        min_net_edge_pct: float = 0.5,  # Paper trading: allow trades with small edge
+        min_net_edge_pct: float = 0.25,  # Lowered from 0.5: Polymarket spreads consume most gross edge
         max_spread_pct: float = 10.0,
         max_orderbook_age_seconds: float = 90.0,  # Increased from 30s to 90s (orderbook collected every 60s)
         fee_rate: float = 0.02,  # 2% on profits (Polymarket fee structure)

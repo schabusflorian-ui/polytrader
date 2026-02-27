@@ -97,7 +97,7 @@ class TestEntryTimingOptimizerShouldEnterNow:
         assert decision.recommended_time is not None
 
     def test_strong_signal_early_entry_before_window(self):
-        """Very strong signal (>=0.85) before optimal window -> ENTER (own-money enhancement)."""
+        """Very strong signal (>=0.65) before optimal window -> ENTER (own-money enhancement)."""
         optimizer = EntryTimingOptimizer()
         # Sports: 12h to close = before optimal window (4h–1h)
         market = _market(end_date=datetime.utcnow() + timedelta(hours=12))

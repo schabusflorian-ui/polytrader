@@ -90,7 +90,13 @@ class TimeDecayAnalyzer:
             "crypto": (timedelta(hours=2), timedelta(minutes=15)),
             "politics": (timedelta(days=7), timedelta(days=1)),
             "entertainment": (timedelta(days=3), timedelta(hours=12)),
-            "default": (timedelta(days=2), timedelta(hours=6)),
+            # Polymarket common categories (aliases)
+            "pop culture": (timedelta(days=3), timedelta(hours=12)),
+            "science": (timedelta(days=7), timedelta(days=1)),
+            "business": (timedelta(days=3), timedelta(hours=12)),
+            # Default shrunk from (2d, 6h) — most Polymarket markets resolve
+            # within days, and WAIT=DROP until a re-queue mechanism exists.
+            "default": (timedelta(hours=12), timedelta(hours=2)),
         }
     
     def calculate_convergence_rate(
