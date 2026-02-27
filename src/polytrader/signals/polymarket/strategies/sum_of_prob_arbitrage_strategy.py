@@ -16,7 +16,7 @@ MUST win and the other MUST lose.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -64,25 +64,26 @@ class SumOfProbArbitrageStrategy(BaseStrategy):
     
     def __init__(
         self,
-        min_deviation: float = 0.01,  # 1% minimum deviation
+        min_deviation: float = 0.003,  # 0.3% — Polymarket binary spreads are 0.3-1.5%
         max_deviation: float = 0.20,  # 20% max (beyond this, suspicious)
-        min_liquidity: Decimal = Decimal("1000"),  # Minimum $1k liquidity
-        min_liquidity_per_side: Decimal = Decimal("500"),  # Each side needs liquidity
-        spread_threshold: float = 0.02,  # Max 2% spread to account for
-        min_volume_24h: Decimal = Decimal("100"),  # Minimum $100 24h volume
+        min_liquidity: Decimal = Decimal("100"),  # Align with BacktestConfig threshold
+        min_liquidity_per_side: Decimal = Decimal("50"),  # Each side needs liquidity
+        spread_threshold: float = 0.003,  # 0.3% — Polymarket CLOB has tight spreads
+        min_volume_24h: Decimal = Decimal("10"),  # $10 minimum 24h volume
     ):
         """
         Initialize sum-of-probability arbitrage strategy.
         
         Args:
-            min_deviation: Minimum sum deviation from 1.0 to trigger (default 1%).
-                          Lower = more opportunities but may be noise/spread.
+            min_deviation: Minimum sum deviation from 1.0 to trigger (default 0.3%).
+                          Polymarket binary markets deviate 0.3-1.5%.
             max_deviation: Maximum deviation to consider (default 20%).
                           Beyond this, likely bad data or illiquid market.
-            min_liquidity: Minimum total market liquidity (default $1000).
-            min_liquidity_per_side: Minimum liquidity per outcome (default $500).
-            spread_threshold: Spread to subtract from apparent edge (default 2%).
-            min_volume_24h: Minimum 24h volume to ensure activity.
+            min_liquidity: Minimum total market liquidity (default $100).
+            min_liquidity_per_side: Minimum liquidity per outcome (default $50).
+            spread_threshold: Spread to subtract from apparent edge (default 0.3%).
+                            Polymarket CLOB has tighter spreads than traditional markets.
+            min_volume_24h: Minimum 24h volume to ensure activity (default $10).
         """
         self.min_deviation = min_deviation
         self.max_deviation = max_deviation
@@ -372,7 +373,7 @@ class SumOfProbArbitrageStrategy(BaseStrategy):
                 "net_edge": net_edge,
                 "arbitrage_type": arbitrage_type,
             },
-            timestamp=market_data.timestamp or datetime.utcnow(),
+            timestamp=market_data.timestamp or datetime.now(timezone.utc),
         )
     
     def get_risk_controls_for_signal(
@@ -401,7 +402,7 @@ class SumOfProbArbitrageStrategy(BaseStrategy):
             control_type=RiskControlType.STOP_LOSS,
             trigger_pnl_pct=-0.08,  # 8% stop loss
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
             metadata={
                 "strategy": self.name,
                 "risk_profile": "arbitrage_conservative",
@@ -418,7 +419,7 @@ class SumOfProbArbitrageStrategy(BaseStrategy):
             control_type=RiskControlType.TAKE_PROFIT,
             trigger_pnl_pct=0.10,  # 10% take profit
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
             metadata={
                 "strategy": self.name,
                 "risk_profile": "arbitrage_conservative",
@@ -433,9 +434,9 @@ class SumOfProbArbitrageStrategy(BaseStrategy):
             market_id=signal.market_id,
             outcome_id=signal.outcome_id,
             control_type=RiskControlType.TIME_BASED_EXIT,
-            time_based_exit_at=datetime.utcnow() + timedelta(days=7),
+            time_based_exit_at=datetime.now(timezone.utc) + timedelta(days=7),
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
             metadata={
                 "strategy": self.name,
                 "risk_profile": "arbitrage_time_limit",
