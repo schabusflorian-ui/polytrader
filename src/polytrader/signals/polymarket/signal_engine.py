@@ -527,6 +527,10 @@ class SignalEngine:
                     _pol = getattr(_m, "is_politics", None) or getattr(_m, "category_politics", None) or 0.0
                     _crypto = getattr(_m, "is_crypto", None) or getattr(_m, "category_crypto", None) or 0.0
                     _sports = getattr(_m, "is_sports", None) or getattr(_m, "category_sports", None) or 0.0
+                    _score_date = getattr(_m, "score_date", None)
+                    # Ensure computed_at is timezone-aware
+                    if _score_date is not None and getattr(_score_date, "tzinfo", None) is None:
+                        _score_date = _score_date.replace(tzinfo=timezone.utc)
                     factor_scores = MarketFactors(
                         market_id=market.id,
                         liquidity_factor=getattr(_m, "liquidity_factor", None),
@@ -553,8 +557,9 @@ class SignalEngine:
                         crowding_risk_factor=getattr(_m, "crowding_risk_factor", None),
                         smart_money_momentum_factor=getattr(_m, "smart_money_momentum_factor", None),
                         tier_performance_factor=getattr(_m, "tier_performance_factor", None),
+                        computed_at=_score_date,
                     )
-                    factor_score_date = getattr(_m, "score_date", None)
+                    factor_score_date = _score_date
                 except Exception:
                     # Missing attr or detached ORM: fall back to DB query.
                     factor_scores = None
@@ -570,6 +575,10 @@ class SignalEngine:
                     )
                     if factor_score_model is not None:
                         _m = factor_score_model
+                        _db_score_date = getattr(_m, "score_date", None)
+                        # Ensure computed_at is timezone-aware
+                        if _db_score_date is not None and getattr(_db_score_date, "tzinfo", None) is None:
+                            _db_score_date = _db_score_date.replace(tzinfo=timezone.utc)
                         factor_scores = MarketFactors(
                             market_id=market.id,
                             liquidity_factor=_m.liquidity_factor,
@@ -596,8 +605,9 @@ class SignalEngine:
                             crowding_risk_factor=_m.crowding_risk_factor,
                             smart_money_momentum_factor=_m.smart_money_momentum_factor,
                             tier_performance_factor=_m.tier_performance_factor,
+                            computed_at=_db_score_date,
                         )
-                        factor_score_date = getattr(_m, "score_date", None)
+                        factor_score_date = _db_score_date
 
             if factor_scores is not None:
                     from dataclasses import replace
@@ -609,15 +619,29 @@ class SignalEngine:
                         _fd = _fd.replace(tzinfo=timezone.utc)
                     age_minutes = ((_now - _fd).total_seconds() / 60.0) if _fd else 0.0
 
-                    # Use sampled logging to reduce volume (1% sample rate)
-                    sampled_debug(
-                        logger,
-                        "context_enriched_with_precomputed_factors",
-                        market_id=market.id,
-                        age_minutes=age_minutes,
-                        liquidity=factor_scores.liquidity_factor,
-                        momentum=factor_scores.momentum_factor,
-                    )
+                    # Staleness circuit breaker: warn and null out stale factors
+                    # so strategies that depend on factors will skip this market
+                    _max_age = getattr(context, "max_factor_age_minutes", 30.0)
+                    if age_minutes > _max_age:
+                        logger.warning(
+                            "factor_staleness_circuit_breaker",
+                            market_id=market.id,
+                            age_minutes=round(age_minutes, 1),
+                            max_age_minutes=_max_age,
+                            action="nullifying_stale_factors",
+                        )
+                        # Null out factors -- strategies will get no_signal for this market
+                        enriched_context = replace(context, factor_scores=None)
+                    else:
+                        # Use sampled logging to reduce volume (1% sample rate)
+                        sampled_debug(
+                            logger,
+                            "context_enriched_with_precomputed_factors",
+                            market_id=market.id,
+                            age_minutes=age_minutes,
+                            liquidity=factor_scores.liquidity_factor,
+                            momentum=factor_scores.momentum_factor,
+                        )
                     # Don't return early - continue to intelligence enrichment below
 
             # NOTE: On-demand factor calculation disabled for performance.
@@ -891,51 +915,6 @@ class SignalEngine:
                     ohlcv_data = ohlcv_data.sort_values("timestamp")
                     ohlcv_data = ohlcv_data.set_index("timestamp")
 
-                    # Pre-compute indicators using extended library
-                    if len(ohlcv_data) >= 20:
-                        # Simple Moving Average
-                        ohlcv_data["sma_20"] = ohlcv_data["close"].rolling(window=20).mean()
-                        indicators["sma_20"] = float(ohlcv_data["sma_20"].iloc[-1]) if not ohlcv_data["sma_20"].isna().iloc[-1] else None
-
-                        # RSI
-                        if len(ohlcv_data) >= 14:
-                            rsi_series = calculate_rsi(ohlcv_data["close"], period=14)
-                            if not rsi_series.empty:
-                                ohlcv_data["rsi"] = rsi_series
-                                indicators["rsi"] = float(rsi_series.iloc[-1]) if not rsi_series.isna().iloc[-1] else None
-
-                        # Bollinger Bands
-                        bb = calculate_bollinger_bands(ohlcv_data["close"], period=20, num_std=2.0)
-                        if not bb["upper"].empty:
-                            ohlcv_data["bb_upper"] = bb["upper"]
-                            ohlcv_data["bb_lower"] = bb["lower"]
-                            indicators["bb_upper"] = float(bb["upper"].iloc[-1]) if not bb["upper"].isna().iloc[-1] else None
-                            indicators["bb_lower"] = float(bb["lower"].iloc[-1]) if not bb["lower"].isna().iloc[-1] else None
-
-                        # MACD
-                        if len(ohlcv_data) >= 26:
-                            macd_result = calculate_macd(ohlcv_data["close"], fast_period=12, slow_period=26, signal_period=9)
-                            if not macd_result["macd"].empty:
-                                ohlcv_data["macd"] = macd_result["macd"]
-                                ohlcv_data["macd_signal"] = macd_result["signal"]
-                                ohlcv_data["macd_histogram"] = macd_result["histogram"]
-                                indicators["macd"] = float(macd_result["macd"].iloc[-1]) if not macd_result["macd"].isna().iloc[-1] else None
-
-                        # Stochastic
-                        if len(ohlcv_data) >= 14:
-                            stoch_result = calculate_stochastic(
-                                ohlcv_data["high"],
-                                ohlcv_data["low"],
-                                ohlcv_data["close"],
-                                k_period=14,
-                                d_period=3,
-                            )
-                            if not stoch_result["k"].empty:
-                                ohlcv_data["stoch_k"] = stoch_result["k"]
-                                ohlcv_data["stoch_d"] = stoch_result["d"]
-                                indicators["stoch_k"] = float(stoch_result["k"].iloc[-1]) if not stoch_result["k"].isna().iloc[-1] else None
-                                indicators["stoch_d"] = float(stoch_result["d"].iloc[-1]) if not stoch_result["d"].isna().iloc[-1] else None
-
             # Load OHLCV for all outcomes if enabled
             if self.load_all_outcomes:
                 for outcome in all_outcomes_list:
@@ -1048,6 +1027,52 @@ class SignalEngine:
                             bids=snapshot.bids,
                             asks=snapshot.asks,
                         )
+
+        # Pre-compute indicators OUTSIDE the session (CPU-heavy, no DB access needed).
+        # This avoids holding a DB connection idle-in-transaction during computation.
+        if ohlcv_data is not None and len(ohlcv_data) >= 20:
+            # Simple Moving Average
+            ohlcv_data["sma_20"] = ohlcv_data["close"].rolling(window=20).mean()
+            indicators["sma_20"] = float(ohlcv_data["sma_20"].iloc[-1]) if not ohlcv_data["sma_20"].isna().iloc[-1] else None
+
+            # RSI
+            if len(ohlcv_data) >= 14:
+                rsi_series = calculate_rsi(ohlcv_data["close"], period=14)
+                if not rsi_series.empty:
+                    ohlcv_data["rsi"] = rsi_series
+                    indicators["rsi"] = float(rsi_series.iloc[-1]) if not rsi_series.isna().iloc[-1] else None
+
+            # Bollinger Bands
+            bb = calculate_bollinger_bands(ohlcv_data["close"], period=20, num_std=2.0)
+            if not bb["upper"].empty:
+                ohlcv_data["bb_upper"] = bb["upper"]
+                ohlcv_data["bb_lower"] = bb["lower"]
+                indicators["bb_upper"] = float(bb["upper"].iloc[-1]) if not bb["upper"].isna().iloc[-1] else None
+                indicators["bb_lower"] = float(bb["lower"].iloc[-1]) if not bb["lower"].isna().iloc[-1] else None
+
+            # MACD
+            if len(ohlcv_data) >= 26:
+                macd_result = calculate_macd(ohlcv_data["close"], fast_period=12, slow_period=26, signal_period=9)
+                if not macd_result["macd"].empty:
+                    ohlcv_data["macd"] = macd_result["macd"]
+                    ohlcv_data["macd_signal"] = macd_result["signal"]
+                    ohlcv_data["macd_histogram"] = macd_result["histogram"]
+                    indicators["macd"] = float(macd_result["macd"].iloc[-1]) if not macd_result["macd"].isna().iloc[-1] else None
+
+            # Stochastic
+            if len(ohlcv_data) >= 14:
+                stoch_result = calculate_stochastic(
+                    ohlcv_data["high"],
+                    ohlcv_data["low"],
+                    ohlcv_data["close"],
+                    k_period=14,
+                    d_period=3,
+                )
+                if not stoch_result["k"].empty:
+                    ohlcv_data["stoch_k"] = stoch_result["k"]
+                    ohlcv_data["stoch_d"] = stoch_result["d"]
+                    indicators["stoch_k"] = float(stoch_result["k"].iloc[-1]) if not stoch_result["k"].isna().iloc[-1] else None
+                    indicators["stoch_d"] = float(stoch_result["d"].iloc[-1]) if not stoch_result["d"].isna().iloc[-1] else None
 
         return MarketData(
             market=market,

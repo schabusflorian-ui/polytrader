@@ -21,25 +21,26 @@ from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerC
 
 logger = get_logger(__name__)
 
-# Default pool sizes - tuned for Railway PostgreSQL performance
-# Railway Pro: ~50-100 max connections shared across ALL services
-# With 11 services, each service can use ~4-5 connections safely
-# Pool: 3 base + 2 overflow = 5 max connections per service (default)
-# Total: 11 services × 5 = 55 connections max (within Railway limits)
+# Default pool sizes - conservative for Railway PostgreSQL
+# Railway Pro: ~100 max connections shared across ALL 9 services
+# Defaults are conservative (5 per pool type); high-concurrency services
+# MUST override via env vars in Railway dashboard.
 #
-# Override via environment variables for critical services:
-#   - trading-loop: DB_SYNC_POOL_SIZE=6, DB_SYNC_MAX_OVERFLOW=2 (8 total)
-#   - api: DB_SYNC_POOL_SIZE=4, DB_SYNC_MAX_OVERFLOW=2 (6 total)
-#   - data-collection: DB_SYNC_POOL_SIZE=3, DB_SYNC_MAX_OVERFLOW=2 (5 total)
-#   - factor-calculation: DB_ASYNC_POOL_SIZE=15, DB_ASYNC_MAX_OVERFLOW=10 (25 total)
-#   - background services: use defaults (5 total)
-DEFAULT_SYNC_POOL_SIZE = 10  # Increased from 3 (signal generation needs more)
-DEFAULT_SYNC_MAX_OVERFLOW = 5  # Increased from 2
-DEFAULT_ASYNC_POOL_SIZE = 10  # Increased from 3
-DEFAULT_ASYNC_MAX_OVERFLOW = 5  # Increased from 2
+# Required Railway env vars per service (set in dashboard, not in code):
+#   - paper-trading:    DB_SYNC_POOL_SIZE=8  DB_SYNC_MAX_OVERFLOW=4  DB_ASYNC_POOL_SIZE=5  DB_ASYNC_MAX_OVERFLOW=3
+#   - polytrader-factors: DB_SYNC_POOL_SIZE=3 DB_SYNC_MAX_OVERFLOW=2 DB_ASYNC_POOL_SIZE=15 DB_ASYNC_MAX_OVERFLOW=10
+#   - api:              DB_SYNC_POOL_SIZE=3  DB_SYNC_MAX_OVERFLOW=2  DB_ASYNC_POOL_SIZE=5  DB_ASYNC_MAX_OVERFLOW=3
+#   - data-collection:  DB_SYNC_POOL_SIZE=3  DB_SYNC_MAX_OVERFLOW=2  DB_ASYNC_POOL_SIZE=1  DB_ASYNC_MAX_OVERFLOW=0
+#   - orderbook-collection: (same as data-collection)
+#   - polytrader-whales: (same as data-collection)
+#   - whale-monitoring, insider-detection, intelligence: DB_SYNC_POOL_SIZE=3 DB_ASYNC_POOL_SIZE=3
+DEFAULT_SYNC_POOL_SIZE = 3   # Conservative default; override via DB_SYNC_POOL_SIZE env var
+DEFAULT_SYNC_MAX_OVERFLOW = 2
+DEFAULT_ASYNC_POOL_SIZE = 3   # Conservative default; factor service needs 15+10 via env var
+DEFAULT_ASYNC_MAX_OVERFLOW = 2
 DEFAULT_POOL_TIMEOUT = 30  # Seconds to wait for a connection before giving up
 # Recycle connections before server idle timeout (Railway proxy ~5-7 min)
-DEFAULT_POOL_RECYCLE_SECONDS = 300  # 5 min; override with DB_POOL_RECYCLE_SECONDS
+DEFAULT_POOL_RECYCLE_SECONDS = 280  # Safely under Railway's ~5 min proxy timeout
 
 # Startup retry configuration
 # Increased for Railway's variable startup times (services may start before PostgreSQL is ready)
@@ -99,9 +100,9 @@ class Database:
             connect_args = {
                 "connect_timeout": 10,  # Connection timeout in seconds
                 "application_name": "polytrader",  # Identify connections in pg_stat_activity
-                "options": "-c statement_timeout=300000 -c lock_timeout=10000",  # Query timeouts (5 min for backfills)
+                "options": "-c statement_timeout=300000 -c lock_timeout=10000 -c idle_in_transaction_session_timeout=60000",  # 5 min statement, 10s lock, 60s idle-in-tx kill
                 "keepalives": 1,
-                "keepalives_idle": 30,
+                "keepalives_idle": 60,
                 "keepalives_interval": 10,
                 "keepalives_count": 3,
             }

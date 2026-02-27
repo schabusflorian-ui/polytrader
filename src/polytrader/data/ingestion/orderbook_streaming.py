@@ -457,55 +457,61 @@ class OrderbookStreamingService:
             return None
 
     async def _store_snapshot(self, snapshot: OrderbookSnapshot) -> None:
-        """Store snapshot in database (async).
+        """Store snapshot in database.
 
         Resolves WebSocket identifiers (condition_id, token_id) to DB market_id and
         outcome_id so orderbook_snapshots FKs are satisfied. Skips persist if market
         or outcome is not in DB (avoids FK violations).
+
+        Offloads sync DB I/O to a thread to avoid blocking the async event loop.
         """
         try:
-            with self.database.session() as session:
-                # Resolve market: WebSocket "market" is condition_id; we need markets.id
-                market = session.query(MarketModel).filter(
-                    or_(
-                        MarketModel.id == snapshot.market_id,
-                        MarketModel.condition_id == snapshot.market_id,
-                    )
-                ).first()
-                if not market:
-                    logger.info(
-                        "orderbook_stream_skip_market_not_found",
-                        market_id=snapshot.market_id[:32] + "..." if len(snapshot.market_id) > 32 else snapshot.market_id,
-                    )
-                    record_orderbook_streaming_skip("market_not_found", wire_id=snapshot.market_id)
-                    return
-                db_market_id = market.id
-                if str(market.id).strip().lower().startswith("0x"):
-                    logger.info(
-                        "orderbook_stream_skip_market_not_canonicalized",
-                        market_id=market.id[:32] + "..." if len(market.id) > 32 else market.id,
-                    )
-                    record_orderbook_streaming_skip("market_not_canonicalized", wire_id=market.id)
-                    return
-                # Resolve outcome: WebSocket "asset_id" is token_id; we need outcomes.id
-                outcome_repo = OutcomeRepository(session)
-                db_outcome = outcome_repo.get_by_clob_token_id(snapshot.outcome_id)
-                if not db_outcome or db_outcome.market_id != db_market_id:
-                    logger.info(
-                        "orderbook_stream_skip_outcome_not_found",
-                        market_id=db_market_id[:32] + "..." if len(db_market_id) > 32 else db_market_id,
-                        outcome_id=snapshot.outcome_id[:32] + "..." if len(str(snapshot.outcome_id)) > 32 else snapshot.outcome_id,
-                    )
-                    record_orderbook_streaming_skip("outcome_not_found", wire_id=snapshot.outcome_id)
-                    return
-                db_outcome_id = db_outcome.id
-                snapshot_for_db = snapshot.model_copy(
-                    update={"market_id": db_market_id, "outcome_id": db_outcome_id}
-                )
-                repo = OrderbookSnapshotRepository(session)
-                repo.create(snapshot_for_db)
+            await asyncio.to_thread(self._store_snapshot_sync, snapshot)
         except Exception as e:
             logger.error("snapshot_storage_failed", error=str(e))
+
+    def _store_snapshot_sync(self, snapshot: OrderbookSnapshot) -> None:
+        """Sync implementation of snapshot storage (runs in thread pool)."""
+        with self.database.session() as session:
+            # Resolve market: WebSocket "market" is condition_id; we need markets.id
+            market = session.query(MarketModel).filter(
+                or_(
+                    MarketModel.id == snapshot.market_id,
+                    MarketModel.condition_id == snapshot.market_id,
+                )
+            ).first()
+            if not market:
+                logger.info(
+                    "orderbook_stream_skip_market_not_found",
+                    market_id=snapshot.market_id[:32] + "..." if len(snapshot.market_id) > 32 else snapshot.market_id,
+                )
+                record_orderbook_streaming_skip("market_not_found", wire_id=snapshot.market_id)
+                return
+            db_market_id = market.id
+            if str(market.id).strip().lower().startswith("0x"):
+                logger.info(
+                    "orderbook_stream_skip_market_not_canonicalized",
+                    market_id=market.id[:32] + "..." if len(market.id) > 32 else market.id,
+                )
+                record_orderbook_streaming_skip("market_not_canonicalized", wire_id=market.id)
+                return
+            # Resolve outcome: WebSocket "asset_id" is token_id; we need outcomes.id
+            outcome_repo = OutcomeRepository(session)
+            db_outcome = outcome_repo.get_by_clob_token_id(snapshot.outcome_id)
+            if not db_outcome or db_outcome.market_id != db_market_id:
+                logger.info(
+                    "orderbook_stream_skip_outcome_not_found",
+                    market_id=db_market_id[:32] + "..." if len(db_market_id) > 32 else db_market_id,
+                    outcome_id=snapshot.outcome_id[:32] + "..." if len(str(snapshot.outcome_id)) > 32 else snapshot.outcome_id,
+                )
+                record_orderbook_streaming_skip("outcome_not_found", wire_id=snapshot.outcome_id)
+                return
+            db_outcome_id = db_outcome.id
+            snapshot_for_db = snapshot.model_copy(
+                update={"market_id": db_market_id, "outcome_id": db_outcome_id}
+            )
+            repo = OrderbookSnapshotRepository(session)
+            repo.create(snapshot_for_db)
 
     def get_latest_snapshot(self, market_id: str, outcome_id: str) -> Optional[OrderbookSnapshot]:
         """Get latest orderbook snapshot from memory.
