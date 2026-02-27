@@ -552,7 +552,7 @@ class RetentionManager:
             count_query = text("""
                 SELECT COUNT(*) as count
                 FROM strategy_results
-                WHERE created_at < :cutoff
+                WHERE timestamp < :cutoff
             """)
             result = await sess.execute(count_query, {"cutoff": cutoff})
             total_to_delete = result.scalar()
@@ -584,7 +584,7 @@ class RetentionManager:
                     DELETE FROM strategy_results
                     WHERE ctid IN (
                         SELECT ctid FROM strategy_results
-                        WHERE created_at < :cutoff
+                        WHERE timestamp < :cutoff
                         LIMIT :batch_size
                     )
                 """)
