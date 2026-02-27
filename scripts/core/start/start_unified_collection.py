@@ -244,6 +244,12 @@ class UnifiedCollectionService:
         # Sync event - triggered after discovery to refresh subscriptions
         self._refresh_subscriptions_event = asyncio.Event()
 
+        # Shared WebSocket client — connected eagerly at startup so the health
+        # endpoint reports connection status immediately, even before markets
+        # are discovered.  The OHLCV collector reuses this client for subscriptions.
+        self._websocket_client = None  # type: ignore[assignment]  # set in start()
+        self._ws_listen_task: Optional[asyncio.Task] = None
+
         logger.info(
             "unified_collection_initialized",
             ohlcv_enabled=ohlcv_enabled,
@@ -274,6 +280,21 @@ class UnifiedCollectionService:
         print("=" * 80)
         print()
 
+        # Connect WebSocket eagerly so the /health/websocket endpoint reports
+        # connection status immediately, before markets are discovered.
+        if self.collectors.get("ohlcv", CollectorConfig(name="", enabled=False)).enabled:
+            try:
+                from polytrader.data.polymarket.websocket_client import WebSocketClient
+                self._websocket_client = WebSocketClient()
+                await self._websocket_client.connect(channel="market")
+                self._ws_listen_task = asyncio.create_task(self._websocket_client.listen())
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] WebSocket connected eagerly (ready for subscriptions)", flush=True)
+                logger.info("websocket_connected_eagerly", message="WebSocket connected at startup; subscriptions will be added when markets are discovered")
+            except Exception as e:
+                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] WebSocket eager connect failed: {e} (will retry in OHLCV collector)", flush=True)
+                logger.warning("websocket_eager_connect_failed", error=str(e))
+                self._websocket_client = None
+
         # Start collectors
         tasks = []
         for name, config in self.collectors.items():
@@ -303,6 +324,15 @@ class UnifiedCollectionService:
                     await asyncio.wait_for(task, timeout=5.0)
                 except (asyncio.CancelledError, asyncio.TimeoutError):
                     pass
+
+        # Disconnect shared WebSocket
+        if self._ws_listen_task and not self._ws_listen_task.done():
+            self._ws_listen_task.cancel()
+        if self._websocket_client:
+            try:
+                await self._websocket_client.disconnect()
+            except Exception:
+                pass
 
         logger.info("unified_collection_stopped")
         self._print_final_stats()
@@ -624,7 +654,7 @@ class UnifiedCollectionService:
         from polytrader.core.types import Timeframe
         from polytrader.data.storage import OHLCVBarRepository, OutcomeRepository
 
-        ingestion = RealtimeIngestionService(self.database)
+        ingestion = RealtimeIngestionService(self.database, websocket_client=self._websocket_client)
         price_buffer: dict[str, list[tuple[datetime, Decimal]]] = defaultdict(list)
         MAX_BUFFER_PER_OUTCOME = 10000  # Cap to prevent OOM if saves stall
         # Track last close price per outcome for gap-fill bars (illiquid markets)

@@ -30,15 +30,20 @@ class RealtimeIngestionService:
         self,
         database: Optional[Database] = None,
         monitor: Optional[PipelineMonitor] = None,
+        websocket_client: Optional[WebSocketClient] = None,
     ) -> None:
         """Initialize real-time ingestion service.
 
         Args:
             database: Database instance (uses global if None).
             monitor: Pipeline monitor (creates default if None).
+            websocket_client: Existing WebSocket client to reuse. If provided,
+                the service subscribes on this client without creating a new
+                connection or starting a listen loop.
         """
         self.database = database or get_database()
-        self.websocket_client: Optional[WebSocketClient] = None
+        self.websocket_client: Optional[WebSocketClient] = websocket_client
+        self._owns_websocket = websocket_client is None
         self.running = False
         self._listen_task: Optional[asyncio.Task] = None
         self._external_price_callback = None
@@ -68,9 +73,27 @@ class RealtimeIngestionService:
         cache = self._market_id_resolve_cache
         if market_id in cache:
             return cache[market_id]
+        resolved = self._resolve_market_id_sync(market_id)
+        if resolved is not None:
+            if len(cache) >= self._market_id_resolve_cache_max:
+                cache.popitem(last=False)
+            cache[market_id] = resolved
+        return resolved
+
+    def _resolve_market_id_sync(self, market_id: str) -> Optional[str]:
+        """Resolve market ID via sync session (called from thread pool in async context)."""
         with self.database.session() as session:
             from polytrader.data.storage.repositories import MarketRepository
-            resolved = MarketRepository(session).resolve_to_db_market_id(market_id)
+            return MarketRepository(session).resolve_to_db_market_id(market_id)
+
+    async def _normalize_market_id_async(self, market_id: Optional[str]) -> Optional[str]:
+        """Async version of _normalize_market_id_for_heartbeat (runs DB lookup in thread pool)."""
+        if not market_id or not str(market_id).strip().lower().startswith("0x"):
+            return market_id
+        cache = self._market_id_resolve_cache
+        if market_id in cache:
+            return cache[market_id]
+        resolved = await asyncio.to_thread(self._resolve_market_id_sync, market_id)
         if resolved is not None:
             if len(cache) >= self._market_id_resolve_cache_max:
                 cache.popitem(last=False)
@@ -92,10 +115,10 @@ class RealtimeIngestionService:
             on_orderbook_update: Optional callback for orderbook updates.
             on_order_update: Optional callback for order status updates.
         """
-        self.websocket_client = WebSocketClient()
-        # Use "market" channel for price and orderbook updates
-        # "user" channel is only needed for authenticated order status updates
-        await self.websocket_client.connect(channel="market")
+        # Use existing WebSocket if provided, otherwise create and connect a new one
+        if self._owns_websocket:
+            self.websocket_client = WebSocketClient()
+            await self.websocket_client.connect(channel="market")
 
         # Store external callbacks for forwarding
         self._external_price_callback = on_price_update
@@ -141,8 +164,10 @@ class RealtimeIngestionService:
 
         logger.info("realtime_ingestion_started", subscriptions=len(market_outcomes))
 
-        # Start listening in background (store ref to prevent silent GC)
-        self._listen_task = asyncio.create_task(self.websocket_client.listen())
+        # Start listening in background only if we own the WebSocket.
+        # When a shared client is provided, the caller manages the listen loop.
+        if self._owns_websocket:
+            self._listen_task = asyncio.create_task(self.websocket_client.listen())
 
     async def _handle_price_update(self, data: dict) -> None:
         """Handle price update from WebSocket.
@@ -167,7 +192,7 @@ class RealtimeIngestionService:
             return
 
         # Normalize wire market_id (e.g. condition_id) to numeric so subscription_id matches register (Option B alignment).
-        normalized_mid = self._normalize_market_id_for_heartbeat(market_id)
+        normalized_mid = await self._normalize_market_id_async(market_id)
         sub_id = f"price:{normalized_mid or market_id}:{outcome_id}"
         if normalized_mid is None and market_id and str(market_id).strip().lower().startswith("0x"):
             self._heartbeat_skip_count += 1
@@ -194,29 +219,9 @@ class RealtimeIngestionService:
 
             price_decimal = Decimal(str(price))
 
-            # Component: Database update
+            # Component: Database update (run sync DB ops in thread pool to avoid blocking event loop)
             with self.latency_tracker.measure_component("websocket_db_update"):
-                # Update outcome price in database
-                with self.database.session() as session:
-                    repo = OutcomeRepository(session)
-                    repo.update_price(outcome_id, price_decimal)
-
-                    # Also update positions with this outcome
-                    from polytrader.data.storage.repositories import PositionRepository
-
-                    position_repo = PositionRepository(session)
-                    positions = position_repo.get_all_active_positions()
-
-                    for position in positions:
-                        if position.outcome_id == outcome_id:
-                            if position.current_price != price_decimal:
-                                position.current_price = price_decimal
-                                logger.debug(
-                                    "position_price_updated_from_websocket",
-                                    position_id=position.id,
-                                    outcome_id=outcome_id,
-                                    new_price=str(price_decimal),
-                                )
+                await asyncio.to_thread(self._update_price_sync, outcome_id, price_decimal)
 
             latency_ms = (time.monotonic() - t0) * 1000
             self.monitor.record_latency("price", latency_ms)
@@ -271,7 +276,7 @@ class RealtimeIngestionService:
             return
 
         # Normalize wire market_id (e.g. condition_id) to numeric so subscription_id matches register (Option B alignment).
-        normalized_mid = self._normalize_market_id_for_heartbeat(market_id)
+        normalized_mid = await self._normalize_market_id_async(market_id)
         sub_id = f"orderbook:{normalized_mid or market_id}:{outcome_id}"
         if normalized_mid is None and market_id and str(market_id).strip().lower().startswith("0x"):
             self._heartbeat_skip_count += 1
@@ -294,13 +299,12 @@ class RealtimeIngestionService:
             self.monitor.record_message("orderbook", sub_id)
 
         try:
-            # Component: Database update (orderbook ingestion)
+            # Component: Database update (run sync DB ops in thread pool to avoid blocking event loop)
             with self.latency_tracker.measure_component("websocket_db_update"):
-                # Ingest orderbook snapshot
                 from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
 
                 ingestion_service = OrderbookIngestionService(self.database)
-                ingestion_service.ingest_snapshot(market_id, outcome_id)
+                await asyncio.to_thread(ingestion_service.ingest_snapshot, market_id, outcome_id)
 
             latency_ms = (time.monotonic() - t0) * 1000
             self.monitor.record_latency("orderbook", latency_ms)
@@ -346,27 +350,9 @@ class RealtimeIngestionService:
             new_status = status_map.get(broker_status)
 
             if new_status:
-                # Find order by broker_order_id
-                with self.database.session() as session:
-                    from polytrader.data.storage.repositories import OrderRepository
-
-                    order_repo = OrderRepository(session)
-                    order = order_repo.get_by_broker_order_id(order_id)
-
-                    if order:
-                        execution_service.update_order_status(order.id, new_status)
-                        logger.info(
-                            "order_status_updated_from_websocket",
-                            order_id=order.id,
-                            broker_order_id=order_id,
-                            new_status=new_status.value,
-                        )
-                    else:
-                        logger.warning(
-                            "order_not_found_for_websocket_update",
-                            broker_order_id=order_id,
-                            status=status,
-                        )
+                await asyncio.to_thread(
+                    self._update_order_status_sync, execution_service, order_id, new_status
+                )
 
         except Exception as e:
             logger.error(
@@ -374,6 +360,51 @@ class RealtimeIngestionService:
                 order_id=order_id,
                 error=str(e),
             )
+
+    def _update_price_sync(self, outcome_id: str, price_decimal) -> None:
+        """Update outcome price and positions in a sync session (called from thread pool)."""
+        with self.database.session() as session:
+            repo = OutcomeRepository(session)
+            repo.update_price(outcome_id, price_decimal)
+
+            from polytrader.data.storage.repositories import PositionRepository
+
+            position_repo = PositionRepository(session)
+            positions = position_repo.get_all_active_positions()
+
+            for position in positions:
+                if position.outcome_id == outcome_id:
+                    if position.current_price != price_decimal:
+                        position.current_price = price_decimal
+                        logger.debug(
+                            "position_price_updated_from_websocket",
+                            position_id=position.id,
+                            outcome_id=outcome_id,
+                            new_price=str(price_decimal),
+                        )
+
+    def _update_order_status_sync(self, execution_service, order_id: str, new_status) -> None:
+        """Update order status in a sync session (called from thread pool)."""
+        with self.database.session() as session:
+            from polytrader.data.storage.repositories import OrderRepository
+
+            order_repo = OrderRepository(session)
+            order = order_repo.get_by_broker_order_id(order_id)
+
+            if order:
+                execution_service.update_order_status(order.id, new_status)
+                logger.info(
+                    "order_status_updated_from_websocket",
+                    order_id=order.id,
+                    broker_order_id=order_id,
+                    new_status=new_status.value,
+                )
+            else:
+                logger.warning(
+                    "order_not_found_for_websocket_update",
+                    broker_order_id=order_id,
+                    status=str(new_status),
+                )
 
     def health_check(self) -> dict:
         """Return pipeline health status.
@@ -389,6 +420,8 @@ class RealtimeIngestionService:
         self._external_price_callback = None
         self._external_orderbook_callback = None
         await self.monitor.stop()
-        if self.websocket_client:
+        # Only disconnect if we created the WebSocket; shared clients are
+        # managed by the caller (e.g. UnifiedCollectionService).
+        if self.websocket_client and self._owns_websocket:
             await self.websocket_client.disconnect()
         logger.info("realtime_ingestion_stopped")
