@@ -34,11 +34,11 @@ class ThorpQuantitativeStrategy(BaseStrategy):
         lookback_medium: Optional[int] = None,
         min_bars: int = 5,  # Was 10 — allow sparser data
         min_vol: float = 0.01,
-        max_strength: float = 0.5,
+        max_strength: float = 0.65,  # Was 0.5 — allow stronger signals for research
         max_strength_high_edge: float = 0.6,
         kelly_fraction: float = 0.25,
         max_edge_for_cap: float = 0.15,
-        min_abs_return_for_signal: float = 0.005,  # Was 0.015 — prediction market prices move less
+        min_abs_return_for_signal: float = 0.002,  # Was 0.005 — Polymarket has tight spreads, smaller moves
         require_medium_alignment: bool = False,  # Was True — too restrictive for research
         stop_loss_pct: float = -0.10,
         take_profit_pct: float = 0.40,

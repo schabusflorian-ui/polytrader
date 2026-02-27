@@ -47,7 +47,7 @@ class TimeDecayStrategy(BaseStrategy):
         self,
         min_signal_strength: Optional[float] = None,
         min_time_to_close_hours: Optional[float] = None,
-        early_entry_days: float = 7.0,  # Enter up to 7 days before resolution
+        early_entry_days: float = 90.0,  # Enter up to 90 days before resolution (Polymarket markets resolve over weeks/months)
         exit_before_hours: float = 1.0,  # Exit 1 hour before settlement
         time_decay_threshold: Optional[float] = None,
         use_config_thresholds: bool = True,
@@ -517,7 +517,7 @@ class TimeDecayStrategy(BaseStrategy):
         """
         days_to_close = hours_to_close / 24
         
-        # Optimal window: 1-7 days before resolution
+        # Proximity score: closer to resolution = higher urgency
         if days_to_close <= 1:
             # Very close to resolution - highest score
             return 1.0
@@ -527,6 +527,12 @@ class TimeDecayStrategy(BaseStrategy):
         elif days_to_close <= 7:
             # Good timing - medium-high score
             return 0.85
-        else:
-            # Too early - lower score
+        elif days_to_close <= 30:
+            # Medium timing - decent score
             return 0.70
+        elif days_to_close <= 60:
+            # Early entry - lower score
+            return 0.60
+        else:
+            # Very early - lowest score
+            return 0.50

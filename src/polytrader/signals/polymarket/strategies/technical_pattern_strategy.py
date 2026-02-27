@@ -74,8 +74,8 @@ class TechnicalPatternStrategy(BaseStrategy):
         macd_slow_period: int = 26,
         macd_signal_period: int = 9,
         adx_period: int = 14,
-        min_adx_trend: float = 22.0,
-        adx_max: float = 45.0,
+        min_adx_trend: float = 15.0,  # Was 22 — allow weaker trend confirmation for prediction markets
+        adx_max: float = 60.0,  # Was 45 — allow stronger trending without rejection
         min_histogram_magnitude: Optional[float] = None,
         macd_strength_scale: float = 0.05,
         min_ohlcv_bars: int = 35,
@@ -88,7 +88,7 @@ class TechnicalPatternStrategy(BaseStrategy):
         min_liquidity: float = 0.0,
         min_volume_24h: float = 0.0,
         min_hours_to_close: float = 1.0,
-        max_hours_to_close: float = 336.0,
+        max_hours_to_close: float = 2160.0,  # Was 336 (14d) — Polymarket markets resolve over weeks/months
         min_atr_pct: Optional[float] = None,
         max_atr_pct: Optional[float] = None,
         atr_period: int = 14,
