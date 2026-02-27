@@ -9,7 +9,7 @@ Implements Task 8 from the Factor Analysis Agent prompt:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional
 
 import numpy as np
@@ -131,7 +131,7 @@ class FactorDiscovery:
         n_train = n_total - n_test
         
         # Use chronological split (older = train, newer = test)
-        markets_sorted = sorted(markets, key=lambda m: m.resolution_date or datetime.min)
+        markets_sorted = sorted(markets, key=lambda m: m.resolution_date or datetime.min.replace(tzinfo=timezone.utc))
         train_markets = markets_sorted[:n_train]
         test_markets = markets_sorted[n_train:]
         

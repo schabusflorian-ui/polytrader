@@ -17,7 +17,7 @@ from __future__ import annotations
 import gc
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -322,7 +322,7 @@ class StrategyResearchRunner:
             StrategyResearchResult with all findings.
         """
         research_run_id = str(uuid4())
-        research_timestamp = datetime.utcnow()
+        research_timestamp = datetime.now(timezone.utc)
 
         logger.info(
             "strategy_research_started",

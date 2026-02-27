@@ -33,7 +33,7 @@ import psutil
 import signal
 import time
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -433,8 +433,8 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
     )
 
     # Parse dates
-    start_date = datetime.strptime(config.start_date, "%Y-%m-%d")
-    end_date = datetime.strptime(config.end_date, "%Y-%m-%d")
+    start_date = datetime.strptime(config.start_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    end_date = datetime.strptime(config.end_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     initial_capital = Decimal(str(config.capital))
 
     # Research configuration (memory-optimized)
