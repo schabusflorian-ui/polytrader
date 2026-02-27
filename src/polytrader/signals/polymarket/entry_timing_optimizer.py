@@ -248,7 +248,7 @@ class EntryTimingOptimizer:
                     reason="strong_signal_early_entry",
                     recommended_time=None,
                 )
-            if signal_score >= 0.7:
+            if signal_score >= self.strong_wait_threshold:
                 # Strong but not exceptional: wait to avoid tying capital too long
                 return TimingDecision(
                     action="WAIT",
