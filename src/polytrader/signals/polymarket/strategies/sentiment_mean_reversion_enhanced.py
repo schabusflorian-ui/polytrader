@@ -276,6 +276,9 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
         final_confidence = base_confidence * mtf_boost
         final_confidence = min(0.90, max(0.5, final_confidence))
         
+        # Fair value is the mean (reversion target)
+        fair_value_estimate = max(0.01, min(0.99, mean_val))
+
         # Create signal
         signal = Signal(
             signal_id=str(uuid.uuid4()),
@@ -299,6 +302,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 "lookback_period": str(lookback),
                 "std_multiplier": str(std_multiplier),
                 "mtf_boost": str(mtf_boost),
+                "fair_value": str(fair_value_estimate),
             }
         )
         

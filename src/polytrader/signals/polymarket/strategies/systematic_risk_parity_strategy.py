@@ -256,6 +256,7 @@ class SystematicRiskParityStrategy(BaseStrategy):
             effective_cap = self.max_strength_high_edge
         strength = min(strength, effective_cap)
 
+        current_price = float(close.iloc[-1])
         signal = Signal(
             market_id=market.id,
             outcome_id=outcome_id,
@@ -268,6 +269,7 @@ class SystematicRiskParityStrategy(BaseStrategy):
                 "sharpe_ex_ante": str(sharpe),
                 "lookback_short": str(self.lookback_short),
                 "lookback_medium": str(self.lookback_medium),
+                "fair_value": str(self.estimate_fair_value(current_price, direction, strength)),
             },
         )
         return StrategyResult(

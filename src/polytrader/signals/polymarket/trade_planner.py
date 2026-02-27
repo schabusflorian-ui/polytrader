@@ -1669,7 +1669,7 @@ class TradePlanner:
             )
             validation_result = self.execution_validator.validate(
                 signal=aggregated_signal,
-                fair_value=None,  # Will extract from signal metadata
+                fair_value=getattr(aggregated_signal, "fair_value", None),
                 orderbook=None,   # Will fetch latest
                 skip_spread_check=_is_market_making,
                 skip_edge_check=_is_market_making,
@@ -1744,7 +1744,7 @@ class TradePlanner:
                 if order.quantity and order.quantity > 0:
                     slippage_validation = self.execution_validator.validate(
                         signal=aggregated_signal,
-                        fair_value=None,
+                        fair_value=getattr(aggregated_signal, "fair_value", None),
                         orderbook=None,
                         order_size=order.quantity,
                     )

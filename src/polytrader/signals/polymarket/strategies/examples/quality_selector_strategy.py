@@ -189,9 +189,10 @@ class QualityMarketSelectorStrategy(BaseStrategy):
                 "market_profitability_factor": factors.market_profitability_factor,
                 "estimated_probability": estimated_probability,
                 "market_price": market_price,
+                "fair_value": str(self.estimate_fair_value(market_price, direction, confidence)),
             },
         )
-        
+
         logger.info(
             "quality_selector_signal_generated",
             market_id=market.id,

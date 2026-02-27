@@ -303,6 +303,7 @@ class InformationFlowStrategy(BaseStrategy):
                 "cascade_direction": cascade_direction,
                 "flow_strength": flow_strength,
                 "has_acceleration": has_acceleration,
+                "fair_value": str(self.estimate_fair_value(float(primary_outcome.price or 0.5), direction, confidence)),
             },
         )
         

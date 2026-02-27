@@ -498,6 +498,7 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 strength=min(1.0, abs(edge_calc.edge) * 5),
                 source=self.name,
                 metadata={
+                    "fair_value": str(convergence_target),
                     "convergence_target": str(convergence_target),
                     "current_price": str(current_price),
                     "time_to_close_hours": str(time_to_close),

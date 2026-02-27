@@ -361,6 +361,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
                     "strategy": "tail_risk_optionality",
                     "agent": "universa_tail_risk",
                     "market_end_date_iso": end_date_iso,
+                    "fair_value": str(self.estimate_fair_value(float(tail_price), SignalDirection.LONG, round(strength, 4))),
                 },
             )
 

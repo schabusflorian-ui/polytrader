@@ -278,6 +278,13 @@ class ContrarianStrategyEnhanced(BaseStrategy):
         edge_estimate = min(0.25, abs(deviation) * 0.5) if deviation else 0.1
         regime_str = regime.value if regime else "unknown"
         
+        # Calculate fair value (partial reversion toward mean)
+        if is_extreme_high:
+            fair_value_estimate = current_price - abs(float(deviation)) * 0.5
+        else:
+            fair_value_estimate = current_price + abs(float(deviation)) * 0.5
+        fair_value_estimate = max(0.01, min(0.99, fair_value_estimate))
+
         # Create signal
         signal = Signal(
             market_id=market.id,
@@ -302,6 +309,7 @@ class ContrarianStrategyEnhanced(BaseStrategy):
                 "edge_estimate_for_sizing": str(round(edge_estimate, 4)),
                 "confidence": str(final_confidence),  # Store original confidence in metadata
                 "entry_price": str(current_price),
+                "fair_value": str(fair_value_estimate),
             }
         )
         

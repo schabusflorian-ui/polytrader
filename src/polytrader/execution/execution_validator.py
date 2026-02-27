@@ -656,7 +656,7 @@ class ExecutionValidator:
         Returns:
             ValidationResult indicating if trade should proceed.
         """
-        # Get fair value from signal metadata if not provided
+        # Get fair value from signal metadata if not provided explicitly
         if fair_value is None:
             signal_metadata = getattr(signal, "metadata", None)
             if signal_metadata and "fair_value" in signal_metadata:
@@ -664,19 +664,8 @@ class ExecutionValidator:
                     fair_value = float(signal_metadata["fair_value"])
                 except (ValueError, TypeError):
                     pass
-
-        if fair_value is None:
-            # Fall back to using strength as a fair value proxy for paper trading
-            logger.debug(
-                "estimating_fair_value_from_strength",
-                market_id=signal.market_id,
-                outcome_id=signal.outcome_id,
-                strength=signal.strength,
-                direction=signal.direction,
-            )
-            direction_value = signal.direction if isinstance(signal.direction, int) else signal.direction.value
-            fair_value = 0.5 + (direction_value * signal.strength * 0.3)
-            fair_value = max(0.01, min(0.99, fair_value))
+        # NOTE: if fair_value is still None after metadata check, we compute
+        # the fallback AFTER obtaining exec_price_float (see below).
 
         # Fetch orderbook if not provided
         if orderbook is None:
@@ -812,6 +801,29 @@ class ExecutionValidator:
                     fillable=float(estimate.slippage.fillable_quantity),
                 )
                 # Don't reject, but log the warning
+
+        # Fallback: estimate fair_value from execution price + signal strength
+        # if no strategy or aggregator provided one. Uses actual market price
+        # (not a hardcoded 0.5) so it works at any price level.
+        if fair_value is None:
+            signal_strength = getattr(signal, "strength", 0.5)
+            if direction == SignalDirection.LONG:
+                headroom = 1.0 - exec_price_float
+                displacement = signal_strength * min(0.15, headroom * 0.3)
+                fair_value = exec_price_float + displacement
+            else:
+                headroom = exec_price_float
+                displacement = signal_strength * min(0.15, headroom * 0.3)
+                fair_value = exec_price_float - displacement
+            fair_value = max(0.01, min(0.99, fair_value))
+            logger.warning(
+                "fair_value_fallback_used",
+                market_id=signal.market_id,
+                outcome_id=signal.outcome_id,
+                exec_price=exec_price_float,
+                computed_fair_value=round(fair_value, 4),
+                signal_strength=signal_strength,
+            )
 
         # Calculate gross edge (fair_value vs execution_price)
         if direction == SignalDirection.LONG:

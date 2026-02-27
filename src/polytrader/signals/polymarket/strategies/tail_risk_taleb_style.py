@@ -631,7 +631,7 @@ class TalebStyleTailRiskStrategy(BaseStrategy):
                     # Price info
                     "tail_price": str(tail_price),
                     "payoff_multiplier": str(round(1.0 / tail_price, 2)),
-                    
+
                     # Convexity metrics (KEY DATA)
                     "convexity_ratio": str(round(convexity.convexity_ratio, 2)),
                     "gamma": str(round(greeks.gamma, 3)),
@@ -639,25 +639,28 @@ class TalebStyleTailRiskStrategy(BaseStrategy):
                     "vega": str(round(greeks.vega, 3)),
                     "optionality_value": str(round(convexity.optionality_value, 2)),
                     "gain_loss_ratio": str(round(convexity.gain_loss_ratio, 2)),
-                    
+
                     # Mispricing (Volatility Smile Analysis)
                     "is_mispriced": str(is_mispriced),
                     "mispricing_score": str(round(mispricing_score, 4)),
                     "vol_premium": str(round(vol_premium, 3)),
-                    
+
                     # Regime
                     "volatility_regime": vol_regime,
                     "historical_volatility": str(round(historical_vol, 3)) if historical_vol else "unknown",
-                    
+
                     # Strategy info
                     "strategy": "tail_risk_taleb_style",
                     "agent": "universa_tail_risk",
                     "market_end_date_iso": end_date_iso,
                     "time_to_resolution_days": str(round(time_to_resolution_days, 1)),
-                    
+
                     # Risk controls info
                     "stop_loss_enabled": str(self.enable_stop_loss),
                     "take_profit_enabled": str(self.enable_take_profit),
+
+                    # Fair value
+                    "fair_value": str(self.estimate_fair_value(float(tail_price), SignalDirection.LONG, round(strength, 4))),
                 },
             )
             

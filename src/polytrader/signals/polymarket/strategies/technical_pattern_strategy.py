@@ -477,6 +477,7 @@ class TechnicalPatternStrategy(BaseStrategy):
                 "pattern": "macd_crossover",
                 "edge_estimate_for_sizing": rough_edge_pct,
                 "size_multiplier": strength,
+                "fair_value": str(self.estimate_fair_value(current_price, direction, strength)),
             },
         )
 

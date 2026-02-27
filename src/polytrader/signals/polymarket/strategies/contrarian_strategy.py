@@ -267,6 +267,13 @@ class ContrarianStrategy(BaseStrategy):
         priority = min(1.0, max(0.0, confidence * category_boost * regime_boost))
         edge_estimate = min(0.25, abs(deviation) / 0.20 * 0.5) if deviation else 0.1
 
+        # Calculate fair value (partial reversion toward mean)
+        if is_extreme_high:
+            fair_value_estimate = current_price - abs(float(deviation)) * 0.5
+        else:
+            fair_value_estimate = current_price + abs(float(deviation)) * 0.5
+        fair_value_estimate = max(0.01, min(0.99, fair_value_estimate))
+
         # Build metadata (convert all to strings for Pydantic)
         metadata = {
             "current_price": str(current_price),
@@ -279,6 +286,7 @@ class ContrarianStrategy(BaseStrategy):
             "priority": str(round(priority, 4)),
             "regime": regime.value if regime else "unknown",
             "edge_estimate_for_sizing": str(round(edge_estimate, 4)),
+            "fair_value": str(fair_value_estimate),
         }
 
         # Create signal

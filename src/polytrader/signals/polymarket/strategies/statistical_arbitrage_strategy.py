@@ -425,6 +425,13 @@ class StatisticalArbitrageStrategy(BaseStrategy):
                 final_confidence=confidence,
             )
 
+        # Calculate fair value: normalized probability for the best outcome
+        best_outcome_price = float(best_outcome.price) if best_outcome.price else 0.0
+        if float(total_price) > 0:
+            fair_value_estimate = max(0.01, min(0.99, best_outcome_price / float(total_price)))
+        else:
+            fair_value_estimate = max(0.01, min(0.99, best_outcome_price))
+
         # Build metadata (all values must be strings for Signal model)
         signal_metadata = {
             "total_price": str(total_price),
@@ -440,6 +447,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
             "urgency": urgency,
             **regime_info,  # Include regime analysis
             "microstructure_boost": str(microstructure_boost),
+            "fair_value": str(fair_value_estimate),
         }
         
         # Add regime information if available

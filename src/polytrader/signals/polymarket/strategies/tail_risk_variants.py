@@ -239,6 +239,7 @@ class TailRiskVolScaledStrategy(BaseStrategy):
                     "regime": regime_label,
                     "strategy": "tail_risk_vol_scaled",
                     "market_end_date_iso": end_date_iso,
+                    "fair_value": str(self.estimate_fair_value(float(tail_price), SignalDirection.LONG, round(strength, 4))),
                 },
             )
 
@@ -470,6 +471,7 @@ class FavoriteOverpricingStrategy(BaseStrategy):
                     "edge_estimate": str(round(edge_estimate, 4)),
                     "strategy": "favorite_overpricing",
                     "market_end_date_iso": end_date_iso,
+                    "fair_value": str(self.estimate_fair_value(float(underdog_price), SignalDirection.LONG, round(strength, 4))),
                 },
             )
 
@@ -690,6 +692,7 @@ class TailRiskFinancedStrategy(BaseStrategy):
                             "signal_type": "tail",
                             "strategy": "tail_risk_financed",
                             "market_end_date_iso": end_date_iso,
+                            "fair_value": str(self.estimate_fair_value(float(tail_price), SignalDirection.LONG, round(strength, 4))),
                         },
                     )
                     logger.info("tail_risk_financed_tail_signal", market_id=market.id, tail_price=tail_price, payoff_mult=payoff_mult)
@@ -724,6 +727,7 @@ class TailRiskFinancedStrategy(BaseStrategy):
                             "signal_type": "financing",
                             "strategy": "tail_risk_financed",
                             "market_end_date_iso": end_date_iso,
+                            "fair_value": str(self.estimate_fair_value(float(underdog_price), SignalDirection.LONG, round(strength, 4))),
                         },
                     )
                     logger.info("tail_risk_financed_financing_signal", market_id=market.id, underdog_price=underdog_price, favorite_price=favorite_price)

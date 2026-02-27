@@ -22,7 +22,7 @@ import uuid
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Signal, RiskControl
 from polytrader.core.models_polymarket import Market
-from polytrader.core.types import OrderSide, RiskControlType, RiskControlStatus
+from polytrader.core.types import OrderSide, RiskControlType, RiskControlStatus, SignalDirection
 from polytrader.signals.polymarket.strategies.base_strategy import (
     BaseStrategy,
     TradeOutcome,
@@ -383,6 +383,7 @@ class OptimalTimingStrategy(BaseStrategy):
             expected_hold_time = optimal_timing.expected_hold_time
             expected_hold_hours = expected_hold_time.total_seconds() / 3600
             
+            _direction = SignalDirection.LONG if side == OrderSide.BUY else SignalDirection.SHORT
             signal = Signal(
                 market_id=market.id,
                 outcome_id=market_data.all_outcomes[0].id,
@@ -404,6 +405,7 @@ class OptimalTimingStrategy(BaseStrategy):
                     "price_change": price_change,
                     "strategy": "optimal_timing",
                     "agent": "agent_05_timing_master",
+                    "fair_value": str(self.estimate_fair_value(float(current_price), _direction, signal_strength)),
                 },
                 timestamp=datetime.now(timezone.utc),
             )

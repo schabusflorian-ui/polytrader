@@ -319,6 +319,7 @@ class WhaleFollowingStrategy(BaseStrategy):
                 "flow_imbalance_factor": flow_imbalance,
                 "flow_strength": flow_strength,
                 "whale_direction": "buying" if direction == SignalDirection.LONG else "selling",
+                "fair_value": str(self.estimate_fair_value(float(primary_outcome.price or 0.5), direction, confidence)),
             },
         )
         

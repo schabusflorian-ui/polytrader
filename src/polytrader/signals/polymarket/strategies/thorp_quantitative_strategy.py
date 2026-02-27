@@ -222,6 +222,9 @@ class ThorpQuantitativeStrategy(BaseStrategy):
             effective_cap = self.max_strength_high_edge
         strength = min(strength, effective_cap)
 
+        price = float(close.iloc[-1])
+        fair_value_estimate = self.estimate_fair_value(price, direction, strength, edge_estimate=abs(edge_proxy))
+
         signal = Signal(
             market_id=market.id,
             outcome_id=outcome_id,
@@ -233,6 +236,7 @@ class ThorpQuantitativeStrategy(BaseStrategy):
                 "volatility": str(vol),
                 "return_short": str(ret_short),
                 "return_medium": str(ret_medium),
+                "fair_value": str(fair_value_estimate),
             },
         )
         return StrategyResult(

@@ -58,6 +58,20 @@ class AggregatedSignal:
     strategy_weights: dict[str, float]
     """Weight of each contributing strategy."""
 
+    fair_value: Optional[float] = None
+    """Confidence-weighted average of contributing strategies' fair value estimates."""
+
+
+def _extract_fair_value(signal: Signal) -> Optional[float]:
+    """Extract fair_value from signal metadata, returning None if absent or invalid."""
+    fv = signal.metadata.get("fair_value") if signal.metadata else None
+    if fv is None:
+        return None
+    try:
+        return float(fv)
+    except (ValueError, TypeError):
+        return None
+
 
 class SignalAggregator:
     """Aggregate signals from multiple strategies.
@@ -230,6 +244,8 @@ class SignalAggregator:
         weighted_direction = 0.0
         weighted_strength = 0.0
         weighted_confidence = 0.0
+        weighted_fair_value = 0.0
+        fair_value_weight = 0.0
         contributing_strategies = []
         effective_weights = {}
 
@@ -247,6 +263,12 @@ class SignalAggregator:
             weighted_direction += direction_value * weight
             weighted_strength += signal.strength * weight
             weighted_confidence += result.confidence * weight
+
+            # Aggregate fair_value from strategies that provide it
+            fv = _extract_fair_value(signal)
+            if fv is not None:
+                weighted_fair_value += fv * weight
+                fair_value_weight += weight
 
             contributing_strategies.append(result.strategy_name)
             effective_weights[result.strategy_name] = weight
@@ -282,6 +304,7 @@ class SignalAggregator:
             confidence=avg_confidence,
             contributing_strategies=contributing_strategies,
             strategy_weights=effective_weights,
+            fair_value=(weighted_fair_value / fair_value_weight) if fair_value_weight > 0 else None,
         )
 
     def _majority_vote(
@@ -301,8 +324,10 @@ class SignalAggregator:
         long_count = 0
         short_count = 0
         total_confidence = 0.0
+        fair_value_sum = 0.0
+        fair_value_count = 0
         contributing_strategies = []
-        
+
         for signal, result in signal_group:
             if signal.direction == SignalDirection.LONG:
                 long_count += 1
@@ -310,12 +335,17 @@ class SignalAggregator:
                 short_count += 1
             total_confidence += result.confidence
             contributing_strategies.append(result.strategy_name)
-        
+
+            fv = _extract_fair_value(signal)
+            if fv is not None:
+                fair_value_sum += fv
+                fair_value_count += 1
+
         avg_confidence = total_confidence / len(signal_group)
-        
+
         if avg_confidence < min_confidence:
             return None
-        
+
         # Determine direction by majority
         if long_count > short_count:
             direction = SignalDirection.LONG
@@ -325,7 +355,7 @@ class SignalAggregator:
             strength = short_count / len(signal_group)
         else:
             return None  # No clear majority
-        
+
         return AggregatedSignal(
             market_id=market_id,
             outcome_id=outcome_id,
@@ -334,6 +364,7 @@ class SignalAggregator:
             confidence=avg_confidence,
             contributing_strategies=contributing_strategies,
             strategy_weights={},
+            fair_value=(fair_value_sum / fair_value_count) if fair_value_count > 0 else None,
         )
 
     def _max_confidence(
@@ -354,10 +385,10 @@ class SignalAggregator:
         best_signal, best_result = max(
             signal_group, key=lambda x: x[1].confidence
         )
-        
+
         if best_result.confidence < min_confidence:
             return None
-        
+
         return AggregatedSignal(
             market_id=market_id,
             outcome_id=outcome_id,
@@ -366,6 +397,7 @@ class SignalAggregator:
             confidence=best_result.confidence,
             contributing_strategies=[best_result.strategy_name],
             strategy_weights={best_result.strategy_name: 1.0},
+            fair_value=_extract_fair_value(best_signal),
         )
 
     def _consensus(
@@ -402,11 +434,14 @@ class SignalAggregator:
         avg_strength = sum(
             signal.strength for signal, _ in signal_group
         ) / len(signal_group)
-        
+
+        # Average fair_value from strategies that provide it
+        fair_values = [fv for fv in (_extract_fair_value(s) for s, _ in signal_group) if fv is not None]
+
         contributing_strategies = [
             result.strategy_name for _, result in signal_group
         ]
-        
+
         return AggregatedSignal(
             market_id=market_id,
             outcome_id=outcome_id,
@@ -415,6 +450,7 @@ class SignalAggregator:
             confidence=avg_confidence,
             contributing_strategies=contributing_strategies,
             strategy_weights={},
+            fair_value=(sum(fair_values) / len(fair_values)) if fair_values else None,
         )
     
     def _enhance_with_orderbook(

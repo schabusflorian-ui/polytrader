@@ -331,7 +331,8 @@ class MeanReversionStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy)
         # Add timing metadata if available
         if self.use_timing_optimization:
             signal_metadata["timing"] = self.get_timing_metadata(market_data)
-        
+        signal_metadata["fair_value"] = str(self.estimate_fair_value(current_price, direction, strength))
+
         signal = Signal(
             market_id=market.id,
             outcome_id=outcome.id,  # Use actual outcome ID, not market.id!

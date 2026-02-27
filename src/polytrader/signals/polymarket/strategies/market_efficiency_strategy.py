@@ -626,6 +626,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                     f"Dev={deviation:.2%}, thresh={effective_thresh:.2%}, edge_pct={edge_pct:.2%}, vol={vol:.4f}"
                 ),
             }
+            signal_meta["fair_value"] = str(self.estimate_fair_value(current_price, direction, confidence))
             if self.max_hold_hours is not None:
                 signal_meta["max_hold_hours"] = str(self.max_hold_hours)
             signal = Signal(

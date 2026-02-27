@@ -283,6 +283,7 @@ class SpreadCaptureStrategy(BaseStrategy):
                 timestamp=datetime.now(timezone.utc),
                 source=self.name,
                 metadata={
+                    "fair_value": str(mid_price),
                     "spread_pct": spread_pct,
                     "mid_price": str(mid_price),
                     "target_profit_pct": 0.02,  # 2% target

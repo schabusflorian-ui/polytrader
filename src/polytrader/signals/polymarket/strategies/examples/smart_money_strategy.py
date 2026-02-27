@@ -191,9 +191,10 @@ class SmartMoneyFollowingStrategy(BaseStrategy):
                 "flow_imbalance_factor": factors.flow_imbalance_factor,
                 "estimated_probability": estimated_probability,
                 "market_price": market_price,
+                "fair_value": str(self.estimate_fair_value(market_price, direction, confidence)),
             },
         )
-        
+
         logger.info(
             "smart_money_signal_generated",
             market_id=market.id,

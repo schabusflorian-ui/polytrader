@@ -430,6 +430,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
         confidence = max(0.4, min(confidence, 0.9))
         
         # Create signal
+        _price = float(getattr(outcome, 'price', None) or 0.5)
         signal = Signal(
             market_id=market_id,
             outcome_id=outcome_id,
@@ -441,7 +442,8 @@ class ImbalanceReversionStrategy(BaseStrategy):
                 "imbalance_ratio": str(imbalance),
                 "spread_pct": str(ob_signals.spread_pct),
                 "toxicity_score": str(toxicity.toxicity_score) if toxicity else "None",
-                "signal_type": "ENTRY"
+                "signal_type": "ENTRY",
+                "fair_value": str(self.estimate_fair_value(_price, direction, confidence)),
             }
         )
         
@@ -483,7 +485,8 @@ class ImbalanceReversionStrategy(BaseStrategy):
             
             # Exit with opposite direction
             exit_direction = SignalDirection.LONG if entry_signal.signal.direction == SignalDirection.SHORT else SignalDirection.SHORT
-            
+            _price = float(getattr(outcome, 'price', None) or 0.5)
+
             signal = Signal(
                 market_id=market_id,
                 outcome_id=outcome_id,
@@ -493,7 +496,8 @@ class ImbalanceReversionStrategy(BaseStrategy):
                 timestamp=datetime.now(timezone.utc),
                 metadata={
                     "signal_type": "EXIT",
-                    "exit_reason": "imbalance_normalized"
+                    "exit_reason": "imbalance_normalized",
+                    "fair_value": str(self.estimate_fair_value(_price, exit_direction, 0.8)),
                 }
             )
             
@@ -512,7 +516,8 @@ class ImbalanceReversionStrategy(BaseStrategy):
             reasoning.append(f"✓ Toxicity spike ({toxicity.toxicity_score:.2f}) - exit")
             
             exit_direction = SignalDirection.LONG if entry_signal.signal.direction == SignalDirection.SHORT else SignalDirection.SHORT
-            
+            _price = float(getattr(outcome, 'price', None) or 0.5)
+
             signal = Signal(
                 market_id=market_id,
                 outcome_id=outcome_id,
@@ -522,7 +527,8 @@ class ImbalanceReversionStrategy(BaseStrategy):
                 timestamp=datetime.now(timezone.utc),
                 metadata={
                     "signal_type": "EXIT",
-                    "exit_reason": "toxicity_spike"
+                    "exit_reason": "toxicity_spike",
+                    "fair_value": str(self.estimate_fair_value(_price, exit_direction, 0.9)),
                 }
             )
             
@@ -550,7 +556,8 @@ class ImbalanceReversionStrategy(BaseStrategy):
             reasoning.append(f"✓ Large liquidity event ({large_events[0].event_type})")
             
             exit_direction = SignalDirection.LONG if entry_signal.signal.direction == SignalDirection.SHORT else SignalDirection.SHORT
-            
+            _price = float(getattr(outcome, 'price', None) or 0.5)
+
             signal = Signal(
                 market_id=market_id,
                 outcome_id=outcome_id,
@@ -560,7 +567,8 @@ class ImbalanceReversionStrategy(BaseStrategy):
                 timestamp=datetime.now(timezone.utc),
                 metadata={
                     "signal_type": "EXIT",
-                    "exit_reason": "liquidity_event"
+                    "exit_reason": "liquidity_event",
+                    "fair_value": str(self.estimate_fair_value(_price, exit_direction, 0.7)),
                 }
             )
             
@@ -834,6 +842,7 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         reasoning.append(f"  - Confidence: {confidence:.2f}")
         
         # Create signal
+        _price = float(getattr(outcome, 'price', None) or 0.5)
         signal = Signal(
             market_id=market_id,
             outcome_id=outcome_id,
@@ -846,7 +855,8 @@ class InformedFlowFollowingStrategy(BaseStrategy):
                 "net_flow": str(ob_signals.net_flow),
                 "large_orders": str(ob_signals.large_order_count),
                 "hidden_orders": str(len(hidden_orders)),
-                "signal_type": "ENTRY"
+                "signal_type": "ENTRY",
+                "fair_value": str(self.estimate_fair_value(_price, direction, confidence)),
             }
         )
         
@@ -883,7 +893,8 @@ class InformedFlowFollowingStrategy(BaseStrategy):
             reasoning.append(f"✓ Informed score dropped ({ob_signals.informed_score:.2f})")
             
             exit_direction = SignalDirection.LONG if entry_signal.signal.direction == SignalDirection.SHORT else SignalDirection.SHORT
-            
+            _price = float(getattr(outcome, 'price', None) or 0.5)
+
             signal = Signal(
                 market_id=market_id,
                 outcome_id=outcome_id,
@@ -893,7 +904,8 @@ class InformedFlowFollowingStrategy(BaseStrategy):
                 timestamp=datetime.now(timezone.utc),
                 metadata={
                     "signal_type": "EXIT",
-                    "exit_reason": "informed_score_dropped"
+                    "exit_reason": "informed_score_dropped",
+                    "fair_value": str(self.estimate_fair_value(_price, exit_direction, 0.8)),
                 }
             )
             
@@ -914,7 +926,8 @@ class InformedFlowFollowingStrategy(BaseStrategy):
             reasoning.append(f"✓ Flow reversed ({ob_signals.net_flow:.2f})")
             
             exit_direction = SignalDirection.LONG if entry_direction == SignalDirection.SHORT else SignalDirection.SHORT
-            
+            _price = float(getattr(outcome, 'price', None) or 0.5)
+
             signal = Signal(
                 market_id=market_id,
                 outcome_id=outcome_id,
@@ -924,7 +937,8 @@ class InformedFlowFollowingStrategy(BaseStrategy):
                 timestamp=datetime.now(timezone.utc),
                 metadata={
                     "signal_type": "EXIT",
-                    "exit_reason": "flow_reversed"
+                    "exit_reason": "flow_reversed",
+                    "fair_value": str(self.estimate_fair_value(_price, exit_direction, 0.9)),
                 }
             )
             

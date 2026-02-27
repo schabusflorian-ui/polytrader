@@ -329,6 +329,9 @@ class SentimentMeanReversionStrategy(BaseStrategy):
         edge_estimate = min(0.25, abs(z_score) * 0.05)
         regime_str = regime.value if regime else "unknown"
         
+        # Fair value is the mean (reversion target)
+        fair_value_estimate = max(0.01, min(0.99, mean_val))
+
         # Build metadata (convert all to strings for Pydantic)
         metadata = {
             "current_price": str(current_price),
@@ -343,6 +346,7 @@ class SentimentMeanReversionStrategy(BaseStrategy):
             "priority": str(round(priority, 4)),
             "regime": regime_str,
             "edge_estimate_for_sizing": str(round(edge_estimate, 4)),
+            "fair_value": str(fair_value_estimate),
         }
         
         # Create signal

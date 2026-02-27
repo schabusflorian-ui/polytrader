@@ -318,6 +318,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                     "has_reward_program": self.reward_tracker.has_active_program(market.id) if self.reward_tracker else False,
                     "expected_reward_roi": f"{expected_reward_roi:.2%}" if self.reward_tracker else None,
                     "reward_bonus": reward_bonus if self.reward_tracker else 0.0,
+                    "fair_value": str(self.estimate_fair_value(float(mid_price), direction, confidence)),
                 },
             )
 

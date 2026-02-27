@@ -395,6 +395,7 @@ class InsiderSignalStrategy(BaseStrategy):
                     "min_confidence": thresholds["min_confidence"],
                     "max_position_pct": thresholds["max_position_pct"],
                 },
+                "fair_value": str(self.estimate_fair_value(current_price, direction, confidence)),
             }
         )
         

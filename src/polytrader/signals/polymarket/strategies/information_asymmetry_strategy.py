@@ -296,6 +296,7 @@ class InformationAsymmetryStrategy(BaseStrategy):
                 "whale_implied_probability": whale_implied_probability,
                 "divergence": divergence,
                 "abs_divergence": abs_divergence,
+                "fair_value": str(self.estimate_fair_value(current_price, direction, confidence)),
             },
         )
         

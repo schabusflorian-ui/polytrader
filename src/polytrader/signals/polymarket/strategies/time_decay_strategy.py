@@ -23,7 +23,7 @@ from polytrader.core.logging import get_logger
 from polytrader.core.models import Signal, RiskControl
 from polytrader.core.models_polymarket import Market
 from polytrader.core.threshold_config import get_threshold_config
-from polytrader.core.types import OrderSide, RiskControlType, RiskControlStatus
+from polytrader.core.types import OrderSide, RiskControlType, RiskControlStatus, SignalDirection
 from polytrader.signals.polymarket.strategies.base_strategy import (
     BaseStrategy,
     TradeOutcome,
@@ -435,6 +435,7 @@ class TimeDecayStrategy(BaseStrategy):
             # Determine side based on trend direction
             side = OrderSide.BUY if price_change > 0 else OrderSide.SELL
             
+            _direction = SignalDirection.LONG if side == OrderSide.BUY else SignalDirection.SHORT
             signal = Signal(
                 market_id=market.id,
                 outcome_id=market_data.all_outcomes[0].id,
@@ -454,6 +455,7 @@ class TimeDecayStrategy(BaseStrategy):
                     "days_to_close": days_to_close,
                     "strategy": "time_decay",
                     "agent": "agent_05_timing_master",
+                    "fair_value": str(self.estimate_fair_value(float(current_price), _direction, signal_strength)),
                 },
                 timestamp=current_time,
             )

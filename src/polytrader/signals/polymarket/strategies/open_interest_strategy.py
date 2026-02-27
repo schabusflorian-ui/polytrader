@@ -24,7 +24,7 @@ import uuid
 
 from polytrader.core.models import Signal
 from polytrader.core.models_polymarket import Market
-from polytrader.core.types import OrderSide
+from polytrader.core.types import OrderSide, SignalDirection
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
@@ -235,7 +235,8 @@ class OpenInterestStrategy(BaseStrategy):
             
             if confidence < self.min_confidence:
                 return None
-            
+
+            _direction = SignalDirection.LONG if side == OrderSide.BUY else SignalDirection.SHORT
             return Signal(
                 id=str(uuid.uuid4()),
                 market_id=market.id,
@@ -249,6 +250,7 @@ class OpenInterestStrategy(BaseStrategy):
                     "signal_type": "oi_momentum",
                     "oi_change_24h": oi.oi_change_rate_24h,
                     "current_oi_usd": float(oi.current_oi_usd),
+                    "fair_value": str(self.estimate_fair_value(current_price, _direction, confidence)),
                 },
             )
         
@@ -287,7 +289,8 @@ class OpenInterestStrategy(BaseStrategy):
         
         if confidence < self.min_confidence:
             return None
-        
+
+        _direction = SignalDirection.LONG if side == OrderSide.BUY else SignalDirection.SHORT
         return Signal(
             id=str(uuid.uuid4()),
             market_id=market.id,
@@ -302,6 +305,7 @@ class OpenInterestStrategy(BaseStrategy):
                 "crowding_score": oi.crowding_score,
                 "current_price": current_price,
                 "fade_direction": "short" if side == OrderSide.SELL else "long",
+                "fair_value": str(self.estimate_fair_value(current_price, _direction, confidence)),
             },
         )
 

@@ -495,6 +495,9 @@ class ClearWinDetection(BaseStrategy):
                 final_confidence=confidence,
             )
 
+        # Fair value is the estimated true probability
+        fair_value_estimate = max(0.01, min(0.99, estimated_true_prob))
+
         # Build signal metadata
         signal_metadata = {
             "estimated_prob": str(estimated_true_prob),
@@ -503,6 +506,7 @@ class ClearWinDetection(BaseStrategy):
             "edge": str(edge_calc.edge),
             "edge_pct": str(edge_calc.edge_percentage),
             "expected_value": str(edge_calc.expected_value),
+            "fair_value": str(fair_value_estimate),
         }
         
         # Add calibration info if available

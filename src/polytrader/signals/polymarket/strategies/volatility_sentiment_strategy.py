@@ -283,6 +283,7 @@ class VolatilitySentimentStrategy(BaseStrategy):
         }
         
         # Create signal
+        metadata["fair_value"] = str(self.estimate_fair_value(float(outcome.price or 0.5), direction, strength))
         signal = Signal(
             market_id=market.id,
             outcome_id=outcome.id,

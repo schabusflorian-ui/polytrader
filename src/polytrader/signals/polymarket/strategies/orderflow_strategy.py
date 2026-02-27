@@ -365,6 +365,7 @@ class OrderFlowStrategy(BaseStrategy):
                     "slippage_1000": str(ob_signals.slippage_1000) if ob_signals.slippage_1000 is not None else None,
                     "recommend_exit_at": (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat(),
                     "recommend_entry_after": (datetime.now(timezone.utc) + timedelta(seconds=random.randint(0, 120))).isoformat(),
+                    "fair_value": str(self.estimate_fair_value(float(outcome.price or 0.5), SignalDirection.LONG, ob_signals.confidence)),
                 },
             )
 
@@ -421,6 +422,7 @@ class OrderFlowStrategy(BaseStrategy):
                     "slippage_1000": str(ob_signals.slippage_1000) if ob_signals.slippage_1000 is not None else None,
                     "recommend_exit_at": (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat(),
                     "recommend_entry_after": (datetime.now(timezone.utc) + timedelta(seconds=random.randint(0, 120))).isoformat(),
+                    "fair_value": str(self.estimate_fair_value(float(outcome.price or 0.5), SignalDirection.SHORT, ob_signals.confidence)),
                 },
             )
 
@@ -504,6 +506,7 @@ class OrderFlowStrategy(BaseStrategy):
             exit_metadata["toxicity_score"] = toxicity.toxicity_score
 
         # Generate exit signal
+        exit_metadata["fair_value"] = str(self.estimate_fair_value(float(outcome.price or 0.5), SignalDirection.FLAT, 0.0))
         exit_signal = Signal(
             symbol=None,
             market_id=market.id,

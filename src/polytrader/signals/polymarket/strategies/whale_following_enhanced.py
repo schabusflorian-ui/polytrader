@@ -272,7 +272,8 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
                 "position_size": position_size,
                 "timing_strategy": timing_decision.strategy.value if timing_decision else "immediate",
                 "timing_delay_minutes": timing_decision.delay_minutes if timing_decision else 0,
-                "phase1_enhanced": True
+                "phase1_enhanced": True,
+                "fair_value": str(self.estimate_fair_value(float(market_data.current_price), signal_direction, signal_strength)),
             }
         )
         

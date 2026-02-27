@@ -271,6 +271,7 @@ class BondingStrategy(BaseStrategy):
                     "hours_to_close": hours_to_close,
                     "strategy_type": "bonding",
                     "target_profit_pct": 0.01,  # 1% target
+                    "fair_value": str(self.estimate_fair_value(current_price, direction, confidence)),
                 },
             )
 

@@ -327,6 +327,7 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
                 "predicted_impact": predicted_impact,
                 "target_price": target_price,
                 "flow_strength": flow_strength,
+                "fair_value": str(self.estimate_fair_value(current_price, direction, confidence)),
             },
         )
         

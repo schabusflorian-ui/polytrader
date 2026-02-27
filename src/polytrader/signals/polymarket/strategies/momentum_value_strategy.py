@@ -382,6 +382,9 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             if self.should_skip_by_orderbook(market.id, outcome.id):
                 continue
             
+            # Fair value is the momentum target price
+            fair_value_estimate = max(0.01, min(0.99, target_price))
+
             signal = Signal(
                 market_id=market.id,
                 outcome_id=outcome.id,
@@ -398,6 +401,7 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                     "expected_value": str(edge_calc.expected_value),
                     "confidence": str(confidence),
                     "volume_spike": str(features.volume_spike) if features.volume_spike is not None else "None",
+                    "fair_value": str(fair_value_estimate),
                 },
             )
             

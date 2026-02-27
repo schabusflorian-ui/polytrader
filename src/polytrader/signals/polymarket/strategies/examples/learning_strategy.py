@@ -231,6 +231,7 @@ class StatefulLearningStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrate
                                     "learned_confidence": str(confidence),
                                     "efficiency_adjusted": self.use_efficiency_filter,
                                     "timing_adjusted": self.use_timing_optimization,
+                                    "fair_value": str(self.estimate_fair_value(current_price, direction, strength)),
                                 },
                             )
                             signals.append(signal)

@@ -823,6 +823,9 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
         signal_strength = min(1.0, abs(edge_calc.edge_percentage) / 20.0)  # Scale to [0, 1]
         confidence = min(1.0, prob_confidence * signal_strength)
 
+        # Fair value is the estimated probability
+        fair_value_estimate = max(0.01, min(0.99, estimated_prob))
+
         signal = Signal(
             market_id=market.id,
             outcome_id=primary_outcome.id,  # Use actual outcome ID!
@@ -836,6 +839,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                 "edge_pct": str(edge_calc.edge_percentage),
                 "expected_value": str(edge_calc.expected_value),
                 "margin_of_safety": str(self.margin_of_safety),
+                "fair_value": str(fair_value_estimate),
             },
         )
 

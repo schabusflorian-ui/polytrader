@@ -271,13 +271,16 @@ class TriangularArbitrageStrategy(BaseStrategy):
         signals = []
         involved_markets = opportunity["markets"]
         
+        edge_estimate = opportunity.get("edge_estimate", 0.03)
+
         if opportunity["type"] == "logical_subset_violation":
             # P(A) > P(B) but A implies B
             # Trade: Sell A (overpriced), Buy B (underpriced)
             market_a_id = involved_markets[0]
             market_b_id = involved_markets[1]
-            
+
             # Sell signal for market A
+            fv_a = self.estimate_fair_value(0.5, SignalDirection.SHORT, 0.8, edge_estimate=abs(float(edge_estimate)))
             signals.append(Signal(
                 market_id=market_a_id,
                 outcome_id=f"{market_a_id}_yes",  # Assume yes outcome
@@ -287,13 +290,15 @@ class TriangularArbitrageStrategy(BaseStrategy):
                 metadata={
                     "arbitrage_type": "triangular_logical",
                     "opportunity_type": opportunity["type"],
-                    "edge": opportunity["edge_estimate"],
+                    "edge": edge_estimate,
                     "explanation": opportunity["explanation"],
                     "trade_leg": "short_overpriced",
+                    "fair_value": str(fv_a),
                 },
             ))
-            
+
             # Buy signal for market B
+            fv_b = self.estimate_fair_value(0.5, SignalDirection.LONG, 0.8, edge_estimate=abs(float(edge_estimate)))
             signals.append(Signal(
                 market_id=market_b_id,
                 outcome_id=f"{market_b_id}_yes",
@@ -303,16 +308,18 @@ class TriangularArbitrageStrategy(BaseStrategy):
                 metadata={
                     "arbitrage_type": "triangular_logical",
                     "opportunity_type": opportunity["type"],
-                    "edge": opportunity["edge_estimate"],
+                    "edge": edge_estimate,
                     "explanation": opportunity["explanation"],
                     "trade_leg": "long_underpriced",
+                    "fair_value": str(fv_b),
                 },
             ))
-        
+
         elif opportunity["type"] == "mutex_overpriced":
             # P(A) + P(B) > 1 but A and B are mutually exclusive
             # Trade: Sell both A and B
             for market_id in involved_markets:
+                fv = self.estimate_fair_value(0.5, SignalDirection.SHORT, 0.8, edge_estimate=abs(float(edge_estimate)))
                 signals.append(Signal(
                     market_id=market_id,
                     outcome_id=f"{market_id}_yes",
@@ -322,9 +329,10 @@ class TriangularArbitrageStrategy(BaseStrategy):
                     metadata={
                         "arbitrage_type": "triangular_mutex",
                         "opportunity_type": opportunity["type"],
-                        "edge": opportunity["edge_estimate"],
+                        "edge": edge_estimate,
                         "explanation": opportunity["explanation"],
                         "trade_leg": "short_overpriced_basket",
+                        "fair_value": str(fv),
                     },
                 ))
         

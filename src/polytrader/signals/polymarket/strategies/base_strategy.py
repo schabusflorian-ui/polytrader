@@ -15,7 +15,7 @@ import uuid
 
 from polytrader.core.models import RiskControl, Signal
 from polytrader.core.models_polymarket import Market
-from polytrader.core.types import RiskControlStatus, RiskControlType
+from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
@@ -215,11 +215,55 @@ class BaseStrategy(ABC):
 
     def reset_state(self) -> None:
         """Reset strategy state.
-        
+
         Only called for stateful strategies (is_stateful = True).
         Useful for backtesting or resetting learning state.
         """
         pass
+
+    @staticmethod
+    def estimate_fair_value(
+        price: float,
+        direction: SignalDirection,
+        strength: float,
+        edge_estimate: float | None = None,
+    ) -> float:
+        """Estimate fair value from price, direction, and signal strength.
+
+        Provides a consistent default for strategies that don't compute their
+        own probability estimate. Strategies with explicit fair value calculations
+        (value, arbitrage, mean reversion) should compute their own fair_value
+        directly instead of using this helper.
+
+        Args:
+            price: Current market price (probability, 0 to 1).
+            direction: Signal direction (LONG or SHORT).
+            strength: Signal strength [0, 1].
+            edge_estimate: Optional explicit edge magnitude to use instead
+                of the strength-based formula.
+
+        Returns:
+            Estimated fair value clamped to [0.01, 0.99].
+        """
+        if edge_estimate is not None:
+            if direction == SignalDirection.LONG:
+                fv = price + abs(edge_estimate)
+            else:
+                fv = price - abs(edge_estimate)
+            return max(0.01, min(0.99, fv))
+
+        if direction == SignalDirection.LONG:
+            headroom = 1.0 - price
+            displacement = strength * min(0.15, headroom * 0.3)
+            fv = price + displacement
+        elif direction == SignalDirection.SHORT:
+            headroom = price
+            displacement = strength * min(0.15, headroom * 0.3)
+            fv = price - displacement
+        else:
+            fv = price
+
+        return max(0.01, min(0.99, fv))
 
     def get_risk_controls_for_signal(
         self,

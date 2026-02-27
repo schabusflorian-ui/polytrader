@@ -23,7 +23,7 @@ import uuid
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Signal, RiskControl
 from polytrader.core.models_polymarket import Market
-from polytrader.core.types import OrderSide, RiskControlType, RiskControlStatus
+from polytrader.core.types import OrderSide, RiskControlType, RiskControlStatus, SignalDirection
 from polytrader.signals.polymarket.strategies.base_strategy import (
     BaseStrategy,
     TradeOutcome,
@@ -306,6 +306,7 @@ class TemporalPatternStrategy(BaseStrategy):
                 side = OrderSide.SELL if price_change > 0 else OrderSide.BUY
                 reasoning_type = "mean_reversion"
             
+            _direction = SignalDirection.LONG if side == OrderSide.BUY else SignalDirection.SHORT
             signal = Signal(
                 market_id=market.id,
                 outcome_id=market_data.all_outcomes[0].id,
@@ -327,6 +328,7 @@ class TemporalPatternStrategy(BaseStrategy):
                     "reasoning_type": reasoning_type,
                     "strategy": "temporal_pattern",
                     "agent": "agent_05_timing_master",
+                    "fair_value": str(self.estimate_fair_value(float(current_price), _direction, signal_strength)),
                 },
                 timestamp=datetime.now(timezone.utc),
             )

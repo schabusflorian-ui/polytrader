@@ -299,6 +299,10 @@ class SumOfProbArbitrageStrategy(BaseStrategy):
         # Capped at 1.0 for very large deviations
         strength = min(1.0, net_edge * 10.0)  # 10% edge = full strength
         
+        # Calculate fair values: normalized probabilities
+        fair_value_yes = max(0.01, min(0.99, price_yes / prob_sum)) if prob_sum > 0 else price_yes
+        fair_value_no = max(0.01, min(0.99, price_no / prob_sum)) if prob_sum > 0 else price_no
+
         # Generate YES leg signal
         signals.append(Signal(
             market_id=market.id,
@@ -316,9 +320,10 @@ class SumOfProbArbitrageStrategy(BaseStrategy):
                 "net_edge": str(net_edge),
                 "paired_with": outcome_no.id,
                 "execution_note": "MUST execute both legs simultaneously",
+                "fair_value": str(fair_value_yes),
             },
         ))
-        
+
         # Generate NO leg signal
         signals.append(Signal(
             market_id=market.id,
@@ -336,6 +341,7 @@ class SumOfProbArbitrageStrategy(BaseStrategy):
                 "net_edge": str(net_edge),
                 "paired_with": outcome_yes.id,
                 "execution_note": "MUST execute both legs simultaneously",
+                "fair_value": str(fair_value_no),
             },
         ))
         
