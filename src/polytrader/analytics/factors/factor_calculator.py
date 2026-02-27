@@ -646,6 +646,8 @@ class FactorCalculator:
             # NEW: Phase 5 Sharp Money Intelligence factors (Cross-Domain Alpha)
             steam_move_factor=steam_move,
             reverse_line_factor=reverse_line,
+            # Market structure factors
+            market_age_factor=self._calculate_market_age_factor(market, reference_date or datetime.now(timezone.utc)),
         )
 
     async def _get_market_metrics(
