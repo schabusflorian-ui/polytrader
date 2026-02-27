@@ -207,6 +207,9 @@ class MarketFactors:
     
     # Composite score
     composite_score: Optional[float] = None
+    # Per-factor weighted contribution to composite (e.g. {"momentum": 56.2, "liquidity": 19.1, ...})
+    # Values are percentages summing to ~100, computed during percentile ranking.
+    factor_contributions: Optional[Dict[str, float]] = None
 
 
 class FactorCalculator:
@@ -1286,9 +1289,10 @@ class FactorCalculator:
             factors_dict[market_id].momentum_percentile = momentum_percentiles[i]
             factors_dict[market_id].volatility_percentile = volatility_percentiles[i]
 
-            # IC-weighted composite score
+            # IC-weighted composite score with per-factor attribution
             weighted_sum = 0.0
             total_weight = 0.0
+            contributions = {}
 
             for config_key, pctile_list, default_w in weighted_factors:
                 w = config_weights.get(config_key, default_w)
@@ -1296,9 +1300,14 @@ class FactorCalculator:
                 if w > 0 and p is not None and not np.isnan(p):
                     weighted_sum += w * p
                     total_weight += w
+                    contributions[config_key] = w * p
 
             if total_weight > 0:
                 factors_dict[market_id].composite_score = float(weighted_sum / total_weight)
+                # Store each factor's percentage contribution to composite
+                factors_dict[market_id].factor_contributions = {
+                    k: round((v / weighted_sum) * 100, 1) for k, v in contributions.items()
+                }
 
         return factors_dict
 
