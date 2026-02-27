@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -111,7 +111,6 @@ def _json_to_market_metrics(json_data: dict) -> MarketMetricsModel:
                         value = datetime.fromisoformat(value)
                         # Make timezone-aware (assume UTC)
                         if value.tzinfo is None:
-                            from datetime import timezone
                             value = value.replace(tzinfo=timezone.utc)
                     except ValueError:
                         # If all else fails, log and skip this field

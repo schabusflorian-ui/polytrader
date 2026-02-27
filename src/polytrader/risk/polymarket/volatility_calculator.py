@@ -7,7 +7,7 @@ annualized for consistency with financial metrics.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import numpy as np
