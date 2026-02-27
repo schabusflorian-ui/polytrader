@@ -787,8 +787,9 @@ class TradePlanner:
             
             # Time to close filters
             if market.end_date:
-                now = datetime.utcnow()
-                time_to_close = (market.end_date - now).total_seconds() / 3600  # hours
+                now = datetime.now(timezone.utc)
+                end_date_aware = market.end_date.replace(tzinfo=timezone.utc) if market.end_date.tzinfo is None else market.end_date
+                time_to_close = (end_date_aware - now).total_seconds() / 3600  # hours
                 
                 if strategy_metadata.max_time_to_close_hours:
                     if time_to_close > strategy_metadata.max_time_to_close_hours:
@@ -1553,7 +1554,7 @@ class TradePlanner:
             market_id=market.id,
             market_liquidity=float(market.liquidity) if market.liquidity else None,
             market_volume_24h=float(market.volume_24h) if market.volume_24h else None,
-            time_to_close_hours=float((market.end_date - datetime.now(timezone.utc)).total_seconds() / 3600) if market.end_date else None,
+            time_to_close_hours=float(((market.end_date.replace(tzinfo=timezone.utc) if market.end_date.tzinfo is None else market.end_date) - datetime.now(timezone.utc)).total_seconds() / 3600) if market.end_date else None,
         )
 
         return EnrichedMarketContext(
@@ -2677,7 +2678,7 @@ class TradePlanner:
             from datetime import timedelta
             
             price_history = {}
-            cutoff = datetime.utcnow() - timedelta(days=days)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
             
             with self.database.session() as session:
                 price_repo = PriceRepository(session)
