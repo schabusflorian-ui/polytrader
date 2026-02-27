@@ -85,17 +85,36 @@ class TimeDecayAnalyzer:
     def __init__(self):
         """Initialize time decay analyzer."""
         # Category-specific convergence windows (earliest, latest)
+        # Keys are matched via `if key in category.lower()` — use substrings.
+        # Polymarket DB categories: Sports, Crypto, Pop-Culture, Business,
+        # Science, Global Politics, US-current-affairs, Coronavirus, NBA Playoffs,
+        # NFTs, Art, Tech, Space, Olympics, Chess, Poker, etc.
         self.category_windows = {
-            "sports": (timedelta(hours=4), timedelta(hours=1)),
-            "crypto": (timedelta(hours=2), timedelta(minutes=15)),
-            "politics": (timedelta(days=7), timedelta(days=1)),
-            "entertainment": (timedelta(days=3), timedelta(hours=12)),
-            # Polymarket common categories (aliases)
-            "pop culture": (timedelta(days=3), timedelta(hours=12)),
+            "sports": (timedelta(hours=4), timedelta(hours=1)),       # Sports
+            "nba": (timedelta(hours=4), timedelta(hours=1)),          # NBA Playoffs
+            "playoff": (timedelta(hours=4), timedelta(hours=1)),      # *Playoffs
+            "olympic": (timedelta(hours=4), timedelta(hours=1)),      # Olympics
+            "chess": (timedelta(hours=4), timedelta(hours=1)),         # Chess
+            "poker": (timedelta(hours=4), timedelta(hours=1)),         # Poker
+            "crypto": (timedelta(hours=2), timedelta(minutes=15)),    # Crypto
+            "nft": (timedelta(hours=2), timedelta(minutes=15)),       # NFTs
+            "politics": (timedelta(days=7), timedelta(days=1)),       # Global Politics, Politics
+            "current-affairs": (timedelta(days=7), timedelta(days=1)),# US-current-affairs
+            "election": (timedelta(days=7), timedelta(days=1)),       # election markets
+            "ukraine": (timedelta(days=7), timedelta(days=1)),        # Ukraine & Russia
+            "russia": (timedelta(days=7), timedelta(days=1)),         # Ukraine & Russia
+            "coronavirus": (timedelta(days=7), timedelta(days=1)),    # Coronavirus
             "science": (timedelta(days=7), timedelta(days=1)),
+            "space": (timedelta(days=7), timedelta(days=1)),
+            "entertainment": (timedelta(days=3), timedelta(hours=12)),
+            "pop-culture": (timedelta(days=3), timedelta(hours=12)),  # Pop-Culture (hyphenated in DB)
+            "culture": (timedelta(days=3), timedelta(hours=12)),      # fallback for culture variants
             "business": (timedelta(days=3), timedelta(hours=12)),
+            "tech": (timedelta(days=3), timedelta(hours=12)),
+            "art": (timedelta(days=3), timedelta(hours=12)),
             # Default shrunk from (2d, 6h) — most Polymarket markets resolve
             # within days, and WAIT=DROP until a re-queue mechanism exists.
+            # Only Testing/test (89) and empty (2) categories hit this now.
             "default": (timedelta(hours=12), timedelta(hours=2)),
         }
     

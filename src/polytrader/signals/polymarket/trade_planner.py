@@ -1635,7 +1635,7 @@ class TradePlanner:
                     market=market,
                     current_positions=context.current_positions,
                     account_equity=context.account_equity,
-                    market_data=None,
+                    market_data=state.market_data_cache.get(market.id),
                 )
                 if timing_decision.action == "WAIT":
                     skip_counters["timing_deferred"] += 1
