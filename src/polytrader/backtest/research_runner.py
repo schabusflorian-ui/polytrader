@@ -290,6 +290,11 @@ class StrategyResearchRunner:
             enable_factors=False,  # Disabled for historical backtesting
             enable_intelligence=False,  # Disabled for historical backtesting
             enable_indicators=False,  # Disabled for speed
+            # Research mode: lower signal thresholds so individual strategies
+            # aren't blocked by aggregator defaults designed for multi-strategy
+            # consensus. Walk-forward OOS validation catches false positives.
+            min_confidence=0.05,  # 5% — let strategies speak, validate in OOS
+            direction_threshold=0.05,  # 5% — capture weak directional signals
         )
 
     def run_strategy_research(
