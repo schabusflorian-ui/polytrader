@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -561,7 +561,8 @@ class MarketMetricsCalculator:
         
         # 1. Days to Resolution
         if market.end_date:
-            days_remaining = (market.end_date - datetime.utcnow()).days
+            end_date_aware = market.end_date.replace(tzinfo=timezone.utc) if market.end_date.tzinfo is None else market.end_date
+            days_remaining = (end_date_aware - datetime.now(timezone.utc)).days
             metrics['days_to_resolution'] = max(0, days_remaining)
         
         # 2. Calibration Accuracy (would need historical resolution data)
