@@ -1088,7 +1088,11 @@ class SignalEngine:
 
     def _persist_results(self, results: list[StrategyResult]) -> None:
         """Persist strategy results to database (batch operation for scaling).
-        
+
+        Only persists results that generated at least one signal.
+        Empty results (no signals, NULL market_id) are skipped to avoid
+        writing millions of junk rows per day.
+
         Args:
             results: List of strategy results to persist.
         """
@@ -1096,8 +1100,12 @@ class SignalEngine:
             return
 
         try:
-            # Batch persist every 50 results or immediately if critical
-            self._pending_results.extend(results)
+            # Skip results with no signals — these have NULL market_id,
+            # zero confidence, and no useful data (96% of historical rows)
+            meaningful_results = [r for r in results if r.signals]
+            if not meaningful_results:
+                return
+            self._pending_results.extend(meaningful_results)
             
             if len(self._pending_results) >= 50:
                 with self.database.session() as session:
