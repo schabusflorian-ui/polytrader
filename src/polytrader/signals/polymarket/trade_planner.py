@@ -1773,6 +1773,11 @@ class TradePlanner:
                             market_quality=slippage_validation.market_quality.tier if slippage_validation.market_quality else "unknown",
                         )
 
+                # Wire factor attribution into order metadata for per-trade analysis
+                if context.factor_scores and getattr(context.factor_scores, "factor_contributions", None):
+                    order.metadata["factor_contributions"] = context.factor_scores.factor_contributions
+                    order.metadata["factor_composite_score"] = context.factor_scores.composite_score
+
                 # Wire recommend_exit_time into order metadata for execution (Agent 08 / expert panel)
                 if self.entry_timing_optimizer and market.end_date:
                     exit_time = self.entry_timing_optimizer.recommend_exit_time_for_market(market)
@@ -1788,6 +1793,8 @@ class TradePlanner:
                     signal_strength=aggregated_signal.strength,
                     confidence=aggregated_signal.confidence,
                     regime_position_scale=regime_position_scale,
+                    factor_contributions=order.metadata.get("factor_contributions"),
+                    factor_composite_score=order.metadata.get("factor_composite_score"),
                 )
 
                 if len(planned_orders) >= max_trades:
