@@ -10,6 +10,11 @@ Calculates factor scores for individual markets based on:
 - Volatility: 7-day price volatility
 
 Adapted from the Investment Project's factorCalculator.js with Polymarket-specific factors.
+
+Future interaction terms to IC-validate (from deleted FactorInteractionGenerator):
+- momentum / volatility  (risk-adjusted momentum, Sharpe-like)
+- flow_imbalance aligned with momentum  (order flow confirming price trend)
+- momentum²  (acceleration / strong trend detection)
 """
 
 from __future__ import annotations
