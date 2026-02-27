@@ -336,10 +336,10 @@ class ExecutionValidator:
     def __init__(
         self,
         database: Optional[Database] = None,
-        min_net_edge_pct: float = 1.5,  # Lowered from 3.0 for paper trading
+        min_net_edge_pct: float = 0.5,  # Paper trading: allow trades with small edge
         max_spread_pct: float = 10.0,
         max_orderbook_age_seconds: float = 90.0,  # Increased from 30s to 90s (orderbook collected every 60s)
-        fee_rate: float = 0.025,
+        fee_rate: float = 0.02,  # 2% on profits (Polymarket fee structure)
         min_execution_price: float = 0.03,
         max_execution_price: float = 0.97,
         min_liquidity_ratio: float = 1.0,
@@ -823,7 +823,13 @@ class ExecutionValidator:
 
         # Calculate costs
         spread_cost_pct = estimate.spread_cost_pct / 2  # Half-spread to cross
-        fee_cost_pct = self.fee_rate * 100
+        # Polymarket charges fee on profits (1-price for LONG, price for SHORT),
+        # not on notional. Express as % of notional for apples-to-apples comparison.
+        if direction == SignalDirection.LONG:
+            profit_per_share = 1.0 - exec_price_float
+        else:
+            profit_per_share = exec_price_float
+        fee_cost_pct = (self.fee_rate * profit_per_share / exec_price_float * 100) if exec_price_float > 0 else 0
 
         # Net edge after ALL costs (including slippage)
         total_cost_pct = spread_cost_pct + fee_cost_pct + slippage_cost_pct

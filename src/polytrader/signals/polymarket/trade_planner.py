@@ -151,7 +151,7 @@ class TradePlanner:
         # Config overrides with explicit None checking (0 is valid, None falls back to default)
         _min_net_edge_pct = getattr(settings, "execution_validator_min_net_edge_pct", None)
         if _min_net_edge_pct is None:
-            _min_net_edge_pct = 1.5
+            _min_net_edge_pct = 0.5
 
         _max_spread_pct = getattr(settings, "execution_validator_max_spread_pct", None)
         if _max_spread_pct is None:
@@ -169,7 +169,7 @@ class TradePlanner:
             min_net_edge_pct=_min_net_edge_pct,
             max_spread_pct=_max_spread_pct,
             max_orderbook_age_seconds=180.0,  # 3 min - matches 60s collection + buffer
-            fee_rate=0.025,               # 2.5% trading fee
+            fee_rate=0.02,                # 2% on profits (Polymarket fee structure)
             min_execution_price=_min_execution_price,
             max_execution_price=_max_execution_price,
             min_liquidity_ratio=1.0,      # Require 1x liquidity vs order size
