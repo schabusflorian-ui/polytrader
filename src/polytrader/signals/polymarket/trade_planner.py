@@ -898,16 +898,18 @@ class TradePlanner:
         except Exception as e:
             logger.warning("statistical_arbitrage_scan_failed", error=str(e))
 
-        # Apply factor-based filtering if enabled
-        # Only markets with real precomputed factors are included (no neutral scores)
-        # Factor-dependent strategies require real factor data to generate signals
+        # Apply factor-based sorting if enabled
+        # Markets WITH factors are prioritized (sorted to top) but markets WITHOUT
+        # factors are NOT excluded — only 6 of ~35 strategies use factors, and those
+        # handle missing factors gracefully via _analyze_without_factors() fallbacks.
+        pre_factor_count = len(markets)
         if self.enable_factor_analysis and markets:
             try:
                 market_scores = self.market_filter.filter_by_factor_score(
                     markets,
-                    min_score=60.0,  # Only trade markets with score >= 60
+                    min_score=0.0,  # Don't exclude by score; top_n limits count
                     top_n=max_trades * 3,  # Get 3x candidates for strategy selection
-                    use_neutral_for_missing=False,  # Exclude markets without real factors
+                    use_neutral_for_missing=True,  # Assign neutral score, let strategies decide
                 )
 
                 if market_scores:
@@ -918,26 +920,27 @@ class TradePlanner:
                         "markets_filtered_by_factors",
                         count=len(markets),
                         avg_score=f"{avg_score:.2f}",
-                        min_score=60.0,
+                        min_score=0.0,
                         top_score=f"{market_scores[0][1]:.2f}" if market_scores else "N/A",
                         bottom_score=f"{market_scores[-1][1]:.2f}" if market_scores else "N/A"
                     )
                 else:
-                    # No markets have pre-computed factors - continue in degraded mode
-                    # This allows trading to proceed while FactorCalculationService is started
+                    # No markets available - continue in degraded mode
                     logger.warning(
                         "no_markets_passed_factor_filter",
-                        original_count=len(markets),
+                        original_count=pre_factor_count,
                         hint="FactorCalculationService may not be running. Continuing with unfiltered markets.",
                         degraded_mode=True,
                     )
-                    # Don't clear markets - continue with basic-filtered markets
-                    # markets = []  # REMOVED: was blocking all trading
             except Exception as e:
                 logger.error("factor_filtering_failed", error=str(e), exc_info=True)
                 # Continue with unfiltered markets on error
 
-        logger.debug("markets_after_all_filters", count=len(markets))
+        logger.info(
+            "market_filter_funnel",
+            pre_factor_count=pre_factor_count,
+            post_factor_count=len(markets),
+        )
 
         # DIAGNOSTIC: Check which target markets made it through all filters
         final_market_ids = {m.id for m in markets}
@@ -978,11 +981,814 @@ class TradePlanner:
     ) -> list[Order]:
         """Plan trades using new strategy framework with strategy-specific market filtering."""
         import time
+
+        # Stage 1: Initialize pipeline (positions, regime, context, caches)
+        timings, skip_counters, current_positions, regime_position_scale, context, \
+            market_data_cache, factor_cache, markets_to_process = \
+            await self._stage_init_pipeline(markets, account_equity, max_trades)
+
+        planned_orders = []
+
+        # Track which markets we've already processed to avoid duplicates
+        processed_markets = set()
+
+        for market in markets_to_process:
+            if len(planned_orders) >= max_trades:
+                break
+            
+            if market.id in processed_markets:
+                continue
+            
+            processed_markets.add(market.id)
+
+            try:
+                # Stage 2: Enrich market context (conditions, market context, OI factors)
+                conditions = await self._stage_enrich_market(
+                    market=market,
+                    context=context,
+                    timings=timings,
+                )
+
+                # Stage 3: Select and filter strategies
+                selected_strategies = self._stage_select_strategies(
+                    market=market,
+                    conditions=conditions,
+                    skip_counters=skip_counters,
+                    timings=timings,
+                )
+                if selected_strategies is None:
+                    continue
+
+                # Stage 4: Generate signals
+                results, total_signals_in_results = self._stage_generate_signals(
+                    market=market,
+                    selected_strategies=selected_strategies,
+                    context=context,
+                    market_data_cache=market_data_cache,
+                    factor_cache=factor_cache,
+                    skip_counters=skip_counters,
+                    timings=timings,
+                )
+                if results is None:
+                    continue
+
+                # Stage 5: Aggregate signals
+                aggregated_signals = await self._stage_aggregate_signals(
+                    market=market,
+                    results=results,
+                    total_signals_in_results=total_signals_in_results,
+                    planned_orders=planned_orders,
+                    timings=timings,
+                )
+
+                # Stage 6: Convert signals to orders
+                self._stage_create_orders(
+                    market=market,
+                    aggregated_signals=aggregated_signals,
+                    results=results,
+                    context=context,
+                    regime_position_scale=regime_position_scale,
+                    skip_counters=skip_counters,
+                    timings=timings,
+                    planned_orders=planned_orders,
+                    max_trades=max_trades,
+                    min_signal_strength=min_signal_strength,
+                )
+
+            except Exception as e:
+                import traceback
+                logger.warning(
+                    "market_processing_failed",
+                    market_id=market.id,
+                    error=str(e),
+                    traceback=traceback.format_exc(),
+                )
+                continue
+        
+        planned_orders = self._stage_hrp_optimization(
+            planned_orders=planned_orders,
+            account_equity=account_equity,
+            current_positions=current_positions,
+            timings=timings,
+            markets=markets,
+        )
+
+        return self._stage_finalize(
+            planned_orders=planned_orders,
+            timings=timings,
+            skip_counters=skip_counters,
+            markets_processed_count=len(processed_markets),
+        )
+
+    async def _stage_aggregate_signals(
+        self,
+        market: Any,
+        results: list,
+        total_signals_in_results: int,
+        planned_orders: list[Order],
+        timings: dict[str, float],
+    ) -> list:
+        """Stage 5: Aggregate signals with optional orderbook, UMA, and unified signals.
+
+        1. Collects orderbook signals (if orderbook_analyzer available)
+        2. Collects UMA signals (if uma_signal_service available)
+        3. Uses unified signal path (if enabled) with fallback to standard aggregation
+        4. Appends UMA signals to final aggregated list
+
+        Returns:
+            List of aggregated signals ready for order creation.
+        """
+        import time
+
+        t0 = time.time()
+
+        # Collect orderbook signals if available
+        orderbook_signals = {}
+        if self.orderbook_analyzer:
+            try:
+                for outcome in (market.outcomes or []):
+                    ob_signal = self.orderbook_analyzer.analyze(
+                        market_id=market.id,
+                        outcome_id=outcome.id,
+                    )
+                    if ob_signal:
+                        orderbook_signals[(market.id, outcome.id)] = ob_signal
+
+                if orderbook_signals:
+                    logger.debug(
+                        "orderbook_signals_collected",
+                        market_id=market.id,
+                        outcome_count=len(orderbook_signals),
+                    )
+            except Exception as e:
+                logger.warning(
+                    "orderbook_signal_collection_failed",
+                    market_id=market.id,
+                    error=str(e),
+                )
+
+        # Collect UMA signals if available
+        uma_signals_list = []
+        if self.uma_signal_service:
+            try:
+                from polytrader.data.storage import ResolutionRiskRepository
+
+                # Get resolution risk assessment for this market
+                with self.database.session() as session:
+                    risk_repo = ResolutionRiskRepository(session)
+                    risk_assessment = risk_repo.get_latest_for_market(market.id)
+
+                if risk_assessment:
+                    # Convert to domain model
+                    from polytrader.data.uma.models import ResolutionRiskAssessment
+                    assessment = ResolutionRiskAssessment(
+                        market_id=risk_assessment.market_id,
+                        assessed_at=risk_assessment.assessed_at,
+                        dispute_probability=risk_assessment.dispute_probability,
+                        ambiguity_score=risk_assessment.ambiguity_score,
+                        controversy_level=risk_assessment.controversy_level,
+                        predicted_outcome=risk_assessment.predicted_outcome,
+                        outcome_confidence=risk_assessment.outcome_confidence,
+                        risk_factors=risk_assessment.risk_factors or [],
+                        protective_actions=risk_assessment.protective_actions or [],
+                        objectivity_score=risk_assessment.objectivity_score,
+                        measurability_score=risk_assessment.measurability_score,
+                        data_availability_score=risk_assessment.data_availability_score,
+                        precedent_score=risk_assessment.precedent_score,
+                        metadata=risk_assessment.metadata or {},
+                    )
+
+                    # Generate UMA signals for each outcome
+                    for outcome in (market.outcomes or []):
+                        uma_signals = self.uma_signal_service.generate_signals_for_risk_assessment(
+                            market_id=market.id,
+                            outcome_id=outcome.id,
+                            risk_assessment=assessment,
+                            current_position=None,  # Would need to get from position repo
+                        )
+                        uma_signals_list.extend(uma_signals)
+
+                if uma_signals_list:
+                    logger.debug(
+                        "uma_signals_collected",
+                        market_id=market.id,
+                        count=len(uma_signals_list),
+                    )
+            except Exception as e:
+                logger.warning(
+                    "uma_signal_collection_failed",
+                    market_id=market.id,
+                    error=str(e),
+                )
+
+        if self.enable_unified_signals and self.signal_fusion_engine:
+            # Generate unified signals for this market
+            unified_signals_list = []
+            for outcome in (market.outcomes or []):
+                try:
+                    unified_signal = await self.signal_fusion_engine.generate_unified_signal(
+                        market_id=market.id,
+                        outcome_id=outcome.id,
+                        timeout_ms=750,
+                    )
+                    if unified_signal and unified_signal.is_actionable():
+                        unified_signals_list.append(unified_signal)
+                except Exception as e:
+                    logger.warning(
+                        "unified_signal_generation_failed",
+                        market_id=market.id,
+                        outcome_id=outcome.id,
+                        error=str(e),
+                    )
+
+            # Convert unified signals to aggregated format
+            if unified_signals_list:
+                aggregated_signals = [us.to_aggregated_signal() for us in unified_signals_list]
+                logger.debug(
+                    "using_unified_signals",
+                    market_id=market.id,
+                    count=len(aggregated_signals),
+                )
+            else:
+                # Fallback to strategy aggregation if no unified signals
+                aggregated_signals = self.signal_aggregator.aggregate(
+                    results,
+                    orderbook_signals=orderbook_signals if orderbook_signals else None,
+                )
+        else:
+            # Standard aggregation
+            aggregated_signals = self.signal_aggregator.aggregate(
+                results,
+                orderbook_signals=orderbook_signals if orderbook_signals else None,
+            )
+
+        # Add UMA signals to the aggregated signals
+        if uma_signals_list:
+            aggregated_signals.extend(uma_signals_list)
+            logger.debug(
+                "uma_signals_added_to_aggregation",
+                uma_signals=len(uma_signals_list),
+                total_signals=len(aggregated_signals),
+            )
+
+        timings["signal_aggregation"] += time.time() - t0
+
+        # DIAGNOSTIC: Downgraded to DEBUG - diagnostic information for troubleshooting only
+        if total_signals_in_results > 0:
+            logger.debug(
+                "aggregation_result_detail",
+                market_id=market.id,
+                input_signals=total_signals_in_results,
+                output_signals=len(aggregated_signals),
+                aggregated_details=[
+                    {
+                        "market_id": sig.market_id,
+                        "outcome_id": sig.outcome_id,
+                        "direction": sig.direction.value if hasattr(sig.direction, 'value') else str(sig.direction),
+                        "strength": sig.strength,
+                        "confidence": sig.confidence,
+                    }
+                    for sig in aggregated_signals
+                ] if aggregated_signals else [],
+            )
+
+        # DIAGNOSTIC: Log aggregation results (upgraded to INFO for investigation)
+        logger.info(
+            "aggregation_complete",
+            market_id=market.id,
+            strategy_results_count=len(results),
+            aggregated_signals_count=len(aggregated_signals),
+            planned_orders_so_far=len(planned_orders),
+        )
+
+        return aggregated_signals
+
+    def _stage_generate_signals(
+        self,
+        market: Any,
+        selected_strategies: list,
+        context: "StrategyContext",
+        market_data_cache: dict[str, Any],
+        factor_cache: dict[str, Any],
+        skip_counters: dict[str, int],
+        timings: dict[str, float],
+    ) -> tuple:
+        """Stage 4: Generate signals using selected strategies.
+
+        Uses pre-loaded market data and factor caches for performance.
+        Filters out empty results.
+
+        Returns:
+            (results, total_signals) tuple, or (None, 0) if market should be skipped.
+        """
+        import time
+
+        t0 = time.time()
+        # Use pre-loaded market data AND factors from batch cache for performance
+        market_data_for_signal = {market.id: market_data_cache.get(market.id)} if market.id in market_data_cache else None
+        factor_for_signal = {market.id: factor_cache.get(market.id)} if market.id in factor_cache else None
+        results = self.signal_engine.generate_signals_sync(
+            markets=[market],
+            strategies=selected_strategies,
+            context=context,
+            market_data_override=market_data_for_signal,
+            factor_cache=factor_for_signal,
+        )
+        timings["signal_generation"] += time.time() - t0
+
+        # Trace signal flow from generation to aggregation
+        total_signals_in_results = sum(len(r.signals) for r in results if r.signals)
+        results_with_signals = [r for r in results if r.signals and len(r.signals) > 0]
+
+        # DIAGNOSTIC: Log signal generation results (INFO level for investigation)
+        logger.info(
+            "signals_generated_for_market",
+            market_id=market.id,
+            strategy_count=len(selected_strategies),
+            result_count=len(results),
+            total_signals=total_signals_in_results,
+            results_with_signals=len(results_with_signals),
+        )
+
+        if not results:
+            skip_counters["no_signals_generated"] += 1
+            logger.warning(
+                "no_results_from_strategies",
+                market_id=market.id,
+                strategy_count=len(selected_strategies),
+                skip_counter_value=skip_counters["no_signals_generated"],
+            )
+            return None, 0
+
+        if total_signals_in_results == 0:
+            skip_counters["no_signals_generated"] += 1
+            logger.warning(
+                "no_signals_in_results",
+                market_id=market.id,
+                result_count=len(results),
+                skip_counter_value=skip_counters["no_signals_generated"],
+            )
+            return None, 0
+
+        # Keep debug-level for troubleshooting only
+        if total_signals_in_results > 0:
+            logger.debug(
+                "signals_before_aggregation",
+                market_id=market.id,
+                total_signals=total_signals_in_results,
+                results_with_signals=len(results_with_signals),
+            )
+
+        return results, total_signals_in_results
+
+    def _stage_select_strategies(
+        self,
+        market: Any,
+        conditions: Any,
+        skip_counters: dict[str, int],
+        timings: dict[str, float],
+    ) -> Optional[list]:
+        """Stage 3: Select and filter strategies for a market.
+
+        1. Uses strategy_selector to pick strategies matching market conditions
+        2. Filters top-10 through per-strategy market preference checks
+        3. Creates strategy instances for those that pass
+
+        Returns:
+            List of strategy instances, or None if market should be skipped.
+        """
+        import time
+
+        t0 = time.time()
+        strategy_selections = self.strategy_selector.select_strategies(
+            market=market,
+            market_conditions=conditions,
+        )
+        timings["strategy_selection"] += time.time() - t0
+
+        # DIAGNOSTIC: Log strategy selection results
+        logger.info(
+            "strategies_selected_for_market",
+            market_id=market.id,
+            strategy_count=len(strategy_selections) if strategy_selections else 0,
+            strategy_names=[s.strategy_name for s in strategy_selections[:5]] if strategy_selections else [],
+        )
+
+        if not strategy_selections:
+            skip_counters["no_strategies_selected"] += 1
+            logger.warning(
+                "no_strategies_selected_for_market",
+                market_id=market.id,
+                skip_counter_value=skip_counters["no_strategies_selected"],
+            )
+            return None
+
+        # Filter markets per strategy and check preferences
+        selected_strategies = []
+        # NOTE: Increased from 3 to 10 for paper trading to allow more strategy diversity
+        for selection in strategy_selections[:10]:  # Top 10 strategies
+            metadata = self.strategy_registry.get_metadata(selection.strategy_name)
+            if metadata:
+                # Filter this single market through strategy preferences
+                filtered = self._filter_markets_for_strategy([market], metadata)
+                if filtered:  # If market passes strategy filters
+                    strategy_instance = self.strategy_registry.create_instance(selection.strategy_name)
+                    selected_strategies.append(strategy_instance)
+            else:
+                # No metadata, use strategy anyway (backward compatibility)
+                strategy_instance = self.strategy_registry.create_instance(selection.strategy_name)
+                selected_strategies.append(strategy_instance)
+
+        # DIAGNOSTIC: Log filtered strategy results
+        logger.info(
+            "strategies_after_preference_filter",
+            market_id=market.id,
+            before_filter=len(strategy_selections) if strategy_selections else 0,
+            after_filter=len(selected_strategies),
+            filtered_out=len(strategy_selections) - len(selected_strategies) if strategy_selections else 0,
+        )
+
+        if not selected_strategies:
+            skip_counters["no_strategies_match_preferences"] += 1
+            logger.warning(
+                "no_strategies_match_market_preferences",
+                market_id=market.id,
+                skip_counter_value=skip_counters["no_strategies_match_preferences"],
+            )
+            return None
+
+        return selected_strategies
+
+    async def _stage_enrich_market(
+        self,
+        market: Any,
+        context: "StrategyContext",
+        timings: dict[str, float],
+    ) -> Any:
+        """Stage 2: Enrich market with conditions, context, and OI factors.
+
+        Analyzes market conditions, then fetches market context (or
+        exploitability fallback) and OI factors in parallel. Mutates
+        context in place with per-market fields.
+
+        Returns:
+            MarketConditions object for use in strategy selection.
+        """
+        import time
+
+        # Analyze market conditions
+        conditions = self.market_condition_analyzer.analyze(market)
+        context.market_conditions = conditions
+
+        # Enrich context IN PARALLEL (market context + OI factors)
+        t0_context = time.time()
+
+        # Define async enrichment tasks
+        async def fetch_market_context() -> Tuple[Any, Any]:
+            """Fetch market context (or exploitability fallback)."""
+            market_ctx = None
+            exploit_metrics = None
+
+            if self.market_context_service:
+                try:
+                    if not self.market_context_service.is_initialized():
+                        await self.market_context_service.initialize()
+                    market_ctx = await self.market_context_service.get_context(
+                        market_id=market.id,
+                        use_cache=True,
+                    )
+                except Exception as e:
+                    logger.warning("market_context_enrichment_failed", market_id=market.id, error=str(e))
+
+            elif self.exploitability_service and self.exploitability_service.is_initialized():
+                try:
+                    outcome_id = market.outcomes[0].id if market.outcomes else None
+                    exploit_metrics = await self.exploitability_service.get_market_exploitability(
+                        market_id=market.id,
+                        outcome_id=outcome_id,
+                        category=getattr(market, 'category', None),
+                    )
+                except Exception as e:
+                    logger.warning("exploitability_enrichment_failed", market_id=market.id, error=str(e))
+
+            return market_ctx, exploit_metrics
+
+        async def fetch_oi_factors() -> Any:
+            """Fetch Open Interest factors."""
+            if not self.oi_factor_service:
+                return None
+            try:
+                condition_id = getattr(market, 'condition_id', None)
+                if not condition_id or not condition_id.startswith('0x'):
+                    return None
+
+                volume_24h = getattr(market, 'volume_24h', None)
+                current_price = float(market.outcomes[0].price or 0.5) if market.outcomes else None
+
+                return await self.oi_factor_service.get_factors(
+                    condition_id=condition_id,
+                    volume_24h=volume_24h,
+                    current_price=current_price,
+                )
+            except Exception as e:
+                logger.warning("oi_factor_enrichment_failed", market_id=market.id, error=str(e))
+                return None
+
+        # Run both enrichment calls in PARALLEL
+        (market_ctx, exploit_metrics), oi_factors = await asyncio.gather(
+            fetch_market_context(),
+            fetch_oi_factors(),
+        )
+
+        # Process market context result
+        if market_ctx:
+            context.market_context = market_ctx
+            # Populate legacy exploitability_metrics for backward compatibility
+            if market_ctx.exploitability:
+                from polytrader.analytics.biases.exploitability_service import MarketExploitabilityMetrics
+                context.exploitability_metrics = MarketExploitabilityMetrics(
+                    market_id=market.id,
+                    exploitability_score=market_ctx.exploitability.exploitability_score,
+                    bias_score=market_ctx.exploitability.bias_score,
+                    dominant_bias=market_ctx.exploitability.biases.dominant_bias,
+                    cascade_active=market_ctx.exploitability.cascade.active,
+                    cascade_direction=market_ctx.exploitability.cascade.direction,
+                    cascade_stage=market_ctx.exploitability.cascade.stage,
+                    cascade_recommended_action=market_ctx.get_recommended_action(),
+                    squeeze_risk=market_ctx.exploitability.squeeze_risk,
+                    crowding_risk=market_ctx.exploitability.crowding_risk,
+                )
+            if market_ctx.has_cascade():
+                logger.info(
+                    "cascade_detected_in_market",
+                    market_id=market.id,
+                    cascade_stage=market_ctx.exploitability.cascade.stage,
+                    cascade_action=market_ctx.get_recommended_action(),
+                )
+        elif exploit_metrics:
+            context.exploitability_metrics = exploit_metrics
+            if exploit_metrics.cascade_active:
+                logger.info(
+                    "cascade_detected_in_market",
+                    market_id=market.id,
+                    cascade_stage=exploit_metrics.cascade_stage,
+                    cascade_action=exploit_metrics.cascade_recommended_action,
+                )
+
+        # Process OI factors result
+        if oi_factors:
+            context.open_interest = oi_factors
+            if oi_factors.is_crowded:
+                logger.debug(
+                    "crowded_market_detected",
+                    market_id=market.id,
+                    crowding_score=oi_factors.crowding_score,
+                    oi_usd=float(oi_factors.current_oi_usd),
+                )
+
+        timings["exploitability_check"] += time.time() - t0_context
+
+        # DIAGNOSTIC: Log market details before strategy selection
+        logger.info(
+            "processing_market_for_strategies",
+            market_id=market.id,
+            market_liquidity=float(market.liquidity) if market.liquidity else None,
+            market_volume_24h=float(market.volume_24h) if market.volume_24h else None,
+            time_to_close_hours=float((market.end_date - datetime.now(timezone.utc)).total_seconds() / 3600) if market.end_date else None,
+        )
+
+        return conditions
+
+    def _stage_create_orders(
+        self,
+        market: Any,
+        aggregated_signals: list,
+        results: list,
+        context: "StrategyContext",
+        regime_position_scale: float,
+        skip_counters: dict[str, int],
+        timings: dict[str, float],
+        planned_orders: list[Order],
+        max_trades: int,
+        min_signal_strength: float,
+    ) -> None:
+        """Stage 6: Convert aggregated signals to orders.
+
+        Iterates over aggregated signals and for each:
+        1. Checks strength threshold (loss points #6, #7)
+        2. Checks entry timing via Agent 08 (loss point #8)
+        3. Validates execution against orderbook (loss point #9)
+        4. Creates order via signal_to_order.process_signal()
+        5. Applies regime position scaling
+        6. Re-validates for slippage (loss point #10)
+        7. Wires exit timing metadata (Agent 08)
+        8. Appends to planned_orders, breaks if >= max_trades
+
+        Mutates planned_orders and skip_counters in place.
+        """
+        import time
+
+        t0 = time.time()
+        for aggregated_signal in aggregated_signals:
+            # DIAGNOSTIC: Log each aggregated signal evaluation
+            logger.info(
+                "evaluating_aggregated_signal",
+                market_id=market.id,
+                outcome_id=aggregated_signal.outcome_id,
+                strength=aggregated_signal.strength,
+                confidence=aggregated_signal.confidence,
+                min_threshold=min_signal_strength,
+                has_strength=aggregated_signal.strength is not None,
+                meets_threshold=aggregated_signal.strength >= min_signal_strength if aggregated_signal.strength is not None else False,
+            )
+
+            # Skip signals with None or insufficient strength
+            if aggregated_signal.strength is None:
+                logger.warning(
+                    "signal_skipped_no_strength",
+                    market_id=market.id,
+                    outcome_id=aggregated_signal.outcome_id,
+                )
+                skip_counters["signals_rejected"] += 1
+                continue
+            if aggregated_signal.strength < min_signal_strength:
+                skip_counters["signals_below_threshold"] += 1
+                logger.warning(
+                    "signal_below_threshold",
+                    market_id=market.id,
+                    outcome_id=aggregated_signal.outcome_id,
+                    strength=aggregated_signal.strength,
+                    min_threshold=min_signal_strength,
+                    skip_counter_value=skip_counters["signals_below_threshold"],
+                )
+                continue
+
+            # Entry timing (Agent 08): ENTER / WAIT / SKIP
+            if self.entry_timing_optimizer:
+                timing_decision = self.entry_timing_optimizer.should_enter_now(
+                    signal=aggregated_signal,
+                    market=market,
+                    current_positions=context.current_positions,
+                    account_equity=context.account_equity,
+                    market_data=None,
+                )
+                if timing_decision.action == "WAIT":
+                    logger.info(
+                        "signal_deferred",
+                        market_id=market.id,
+                        reason=timing_decision.reason,
+                        wait_until=timing_decision.recommended_time,
+                    )
+                    continue
+                if timing_decision.action == "SKIP":
+                    logger.info(
+                        "signal_skipped_timing",
+                        market_id=market.id,
+                        reason=timing_decision.reason,
+                    )
+                    continue
+
+            # ===== EXECUTION VALIDATION (Priority 1) =====
+            # Validate signal against real orderbook prices before order creation
+            # This ensures edge remains positive after spread and fee costs.
+            # Market-making strategies (spread_capture, liquidity_farming, etc.)
+            # manage their own spread risk — skip spread/edge checks for those.
+            _MARKET_MAKING_STRATEGIES = {
+                "spread_capture", "liquidity_farming", "bonding",
+                "imbalance_reversion", "orderflow",
+            }
+            _is_market_making = bool(
+                set(aggregated_signal.contributing_strategies) & _MARKET_MAKING_STRATEGIES
+            )
+            validation_result = self.execution_validator.validate(
+                signal=aggregated_signal,
+                fair_value=None,  # Will extract from signal metadata
+                orderbook=None,   # Will fetch latest
+                skip_spread_check=_is_market_making,
+                skip_edge_check=_is_market_making,
+            )
+
+            if not validation_result.is_valid:
+                skip_counters["signals_rejected"] += 1
+                logger.info(
+                    "signal_rejected_execution_validation",
+                    market_id=market.id,
+                    outcome_id=aggregated_signal.outcome_id,
+                    rejection_reason=validation_result.rejection_reason,
+                )
+                continue
+
+            # Use validated execution price instead of stale outcome.price
+            entry_price = float(validation_result.execution_price)
+
+            logger.debug(
+                "execution_validated_price",
+                market_id=market.id,
+                outcome_id=aggregated_signal.outcome_id,
+                execution_price=entry_price,
+                gross_edge_pct=validation_result.gross_edge_pct,
+                net_edge_pct=validation_result.net_edge_pct,
+                spread_cost_pct=validation_result.spread_cost_pct,
+            )
+
+            # Pass representative strategy result so integrated evaluation (value-bet + Kelly) is used
+            from polytrader.signals.polymarket.signal_to_order import get_representative_strategy_result
+            representative_result = get_representative_strategy_result(
+                aggregated_signal, results
+            )
+            order = self.signal_to_order.process_signal(
+                signal=aggregated_signal,
+                account_equity=float(context.account_equity),
+                current_positions=context.current_positions,
+                market=market,
+                entry_price=entry_price,
+                strategy_result=representative_result,
+            )
+
+            if order:
+                # Apply regime-adjusted position scaling (Phase 2)
+                if regime_position_scale != 1.0 and order.quantity:
+                    original_quantity = order.quantity
+                    order.quantity = Decimal(str(float(order.quantity) * regime_position_scale))
+                    logger.debug(
+                        "regime_position_scaled",
+                        market_id=market.id,
+                        original_quantity=float(original_quantity),
+                        scaled_quantity=float(order.quantity),
+                        regime_scale=regime_position_scale,
+                    )
+
+                # ===== SLIPPAGE & LIQUIDITY CHECK (Priority 2 & 3) =====
+                # Now that we know order size, check slippage and liquidity depth
+                if order.quantity and order.quantity > 0:
+                    slippage_validation = self.execution_validator.validate(
+                        signal=aggregated_signal,
+                        fair_value=None,
+                        orderbook=None,
+                        order_size=order.quantity,
+                    )
+
+                    if not slippage_validation.is_valid:
+                        logger.info(
+                            "order_rejected_slippage_validation",
+                            market_id=market.id,
+                            outcome_id=aggregated_signal.outcome_id,
+                            order_size=float(order.quantity),
+                            rejection_reason=slippage_validation.rejection_reason,
+                        )
+                        continue  # Skip this order
+
+                    # Log slippage info if available
+                    if slippage_validation.slippage_cost_pct and slippage_validation.slippage_cost_pct > 0:
+                        logger.debug(
+                            "slippage_estimated",
+                            market_id=market.id,
+                            order_size=float(order.quantity),
+                            slippage_pct=slippage_validation.slippage_cost_pct,
+                            market_quality=slippage_validation.market_quality.tier if slippage_validation.market_quality else "unknown",
+                        )
+
+                # Wire recommend_exit_time into order metadata for execution (Agent 08 / expert panel)
+                if self.entry_timing_optimizer and market.end_date:
+                    exit_time = self.entry_timing_optimizer.recommend_exit_time_for_market(market)
+                    if exit_time:
+                        order.metadata["recommend_exit_time"] = exit_time.isoformat()
+                        order.metadata["recommend_exit_reason"] = "exit_before_acceleration"
+                planned_orders.append(order)
+                skip_counters["signals_processed"] += 1
+                logger.info(
+                    "trade_planned",
+                    market_id=market.id,
+                    outcome_id=aggregated_signal.outcome_id,
+                    signal_strength=aggregated_signal.strength,
+                    confidence=aggregated_signal.confidence,
+                    regime_position_scale=regime_position_scale,
+                )
+
+                if len(planned_orders) >= max_trades:
+                    break
+
+        timings["order_creation"] += time.time() - t0
+
+    async def _stage_init_pipeline(
+        self,
+        markets: list[Market],
+        account_equity: Decimal,
+        max_trades: int,
+    ) -> tuple:
+        """Stage 1: Initialize pipeline — load positions, compute regime scale,
+        create base context, batch pre-load market data and factors.
+
+        Returns a tuple of all pipeline-level state needed by the market loop:
+            (timings, skip_counters, current_positions, regime_position_scale,
+             context, market_data_cache, factor_cache, markets_to_process)
+        """
+        import time
         from polytrader.signals.polymarket.strategies.strategy_context import RiskLimits
         from polytrader.data.storage import PositionRepository
 
         # ===== PERFORMANCE PROFILING =====
-        timings = {
+        timings: dict[str, float] = {
             "total": time.time(),
             "position_loading": 0,
             "strategy_selection": 0,
@@ -991,8 +1797,10 @@ class TradePlanner:
             "order_creation": 0,
             "hrp_optimization": 0,
             "exploitability_check": 0,
+            "batch_market_data_load": 0,
+            "batch_factor_load": 0,
         }
-        
+
         # Initialize ExploitabilityService if configured but not yet initialized
         if self.exploitability_service and not self.exploitability_service.is_initialized():
             try:
@@ -1001,13 +1809,12 @@ class TradePlanner:
                     logger.info("exploitability_service_initialized_for_planning")
             except Exception as e:
                 logger.warning("exploitability_service_init_failed", error=str(e))
-        
+
         # Get current positions (expunge from session so attributes remain accessible)
         t0 = time.time()
-        current_positions = {}
+        current_positions: dict[str, Any] = {}
         with self.database.session() as session:
             position_repo = PositionRepository(session)
-            # Get all active positions
             positions = position_repo.get_all_active_positions()
             for pos in positions:
                 if pos.market_id:
@@ -1016,27 +1823,21 @@ class TradePlanner:
         timings["position_loading"] = time.time() - t0
 
         # Update regime from recent price returns if we have positions
-        # This provides regime-adjusted position sizing for new orders
         regime_position_scale = 1.0
         try:
             if current_positions:
-                # Build returns dict from position data (simplified - uses recent PnL as proxy)
-                # Note: PositionModel has entry_price, current_price, quantity - we calculate PnL
-                market_returns = {}
+                market_returns: dict[str, list[float]] = {}
                 for market_id, pos in current_positions.items():
-                    # Calculate cost_basis and unrealized_pnl from position attributes
                     if pos.entry_price is not None and pos.current_price is not None and pos.quantity:
                         cost_basis = float(pos.quantity) * float(pos.entry_price)
                         unrealized_pnl = (float(pos.current_price) - float(pos.entry_price)) * float(pos.quantity)
                         if cost_basis > 0:
-                            # Use unrealized return as proxy for recent market return
                             ret = unrealized_pnl / cost_basis
                             market_returns[market_id] = [ret]
 
                 if market_returns:
                     self.regime_service.update_from_returns(market_returns)
 
-            # Get position scale from current regime
             regime_state = self.regime_service.get_current_state()
             if regime_state:
                 regime_adjustments = self.regime_service.get_regime_adjustments()
@@ -1056,45 +1857,39 @@ class TradePlanner:
         portfolio_state = None
         if self.enable_hrp and hasattr(self, 'category_filter'):
             from polytrader.portfolio.strategy_context import get_portfolio_state_from_positions
-            
+
             positions_list = list(current_positions.values())
             category_limits = self.category_filter.max_category_exposure if hasattr(self, 'category_filter') else {}
-            
+
             portfolio_state = get_portfolio_state_from_positions(
                 positions=positions_list,
                 category_limits=category_limits,
             )
-            
+
             logger.debug("portfolio_state_created", n_positions=portfolio_state.n_positions)
-        
+
         # Create strategy context
         context = StrategyContext(
             account_equity=account_equity,
             current_positions=current_positions,
             risk_limits=RiskLimits(
-                max_position_size=account_equity * Decimal("0.1"),  # 10% max per position
-                max_category_exposure=account_equity * Decimal("0.5"),  # 50% max exposure per category
-                risk_per_trade=Decimal("0.02"),  # 2% risk per trade
-                max_drawdown=Decimal("0.20"),  # 20% max drawdown
+                max_position_size=account_equity * Decimal("0.1"),
+                max_category_exposure=account_equity * Decimal("0.5"),
+                risk_per_trade=Decimal("0.02"),
+                max_drawdown=Decimal("0.20"),
             ),
             market_conditions=None,  # Will be set per market
             available_capital=account_equity,
-            portfolio_state=portfolio_state,  # Add portfolio state for HRP-aware strategies
-            capacity_analyzer=self.capacity_analyzer,  # Phase 2: Market impact limits
+            portfolio_state=portfolio_state,
+            capacity_analyzer=self.capacity_analyzer,
         )
 
-        planned_orders = []
-
-        # Track which markets we've already processed to avoid duplicates
-        processed_markets = set()
-
-        # Optional cap on markets per cycle (0 = no cap) to reduce worst-case signal latency
+        # Optional cap on markets per cycle (0 = no cap)
         cap = get_settings().max_markets_per_signal_cycle
         if cap > 0:
             markets = markets[:cap]
 
-        # OPTIMIZATION: Batch pre-load market data AND factors for ALL markets upfront
-        # This reduces DB queries from N per-market queries to 2 batch queries
+        # Batch pre-load market data AND factors for ALL markets upfront
         markets_to_process = markets[:max_trades * 2]
         market_ids = [m.id for m in markets_to_process]
 
@@ -1103,10 +1898,9 @@ class TradePlanner:
         market_data_cache = self.signal_engine._batch_load_market_data(markets_to_process)
         timings["batch_market_data_load"] = time.time() - t0_batch
 
-        # Pre-load factors (CRITICAL: eliminates per-market DB queries in _enrich_context)
-        # Convert ORM to plain MarketFactors inside session to avoid "not bound to a Session" (factor_enrichment_failed).
+        # Pre-load factors (convert ORM to plain MarketFactors inside session)
         t0_factors = time.time()
-        factor_cache = {}
+        factor_cache: dict[str, Any] = {}
         try:
             from polytrader.data.storage.repositories import CachedFactorRepository
             from polytrader.analytics.factors.factor_calculator import MarketFactors
@@ -1162,9 +1956,8 @@ class TradePlanner:
             factor_latency_ms=(timings["batch_factor_load"]) * 1000,
         )
 
-        # Process each market
-        # Track skip reasons for diagnostics
-        skip_counters = {
+        # Initialize skip counters
+        skip_counters: dict[str, int] = {
             "no_strategies_selected": 0,
             "no_strategies_match_preferences": 0,
             "no_signals_generated": 0,
@@ -1173,606 +1966,42 @@ class TradePlanner:
             "signals_processed": 0,
         }
 
-        for market in markets_to_process:
-            if len(planned_orders) >= max_trades:
-                break
-            
-            if market.id in processed_markets:
-                continue
-            
-            processed_markets.add(market.id)
+        return (
+            timings,
+            skip_counters,
+            current_positions,
+            regime_position_scale,
+            context,
+            market_data_cache,
+            factor_cache,
+            markets_to_process,
+        )
 
-            try:
-                # Step 2: Analyze market conditions
-                conditions = self.market_condition_analyzer.analyze(market)
-                context.market_conditions = conditions
-                
-                # Step 2b+2c: Enrich context IN PARALLEL (market context + OI factors)
-                # This reduces latency by ~50% for each market iteration
-                t0_context = time.time()
+    def _stage_hrp_optimization(
+        self,
+        planned_orders: list[Order],
+        account_equity: Decimal,
+        current_positions: dict[str, Any],
+        timings: dict[str, float],
+        markets: list[Any],
+    ) -> list[Order]:
+        """Stage 7: Apply HRP portfolio optimization if enabled and >1 order.
 
-                # Define async enrichment tasks
-                async def fetch_market_context() -> Tuple[Any, Any]:
-                    """Fetch market context (or exploitability fallback)."""
-                    market_ctx = None
-                    exploit_metrics = None
+        Returns (possibly modified) order list. Passthrough when HRP is
+        disabled or when there's only a single order.
 
-                    if self.market_context_service:
-                        try:
-                            if not self.market_context_service.is_initialized():
-                                await self.market_context_service.initialize()
-                            market_ctx = await self.market_context_service.get_context(
-                                market_id=market.id,
-                                use_cache=True,
-                            )
-                        except Exception as e:
-                            logger.warning("market_context_enrichment_failed", market_id=market.id, error=str(e))
+        Args:
+            planned_orders: Orders to optimize.
+            account_equity: Account equity for sizing.
+            current_positions: Current position dict.
+            timings: Timing dict (mutated: hrp_optimization recorded).
+            markets: Full markets list for market lookup.
 
-                    elif self.exploitability_service and self.exploitability_service.is_initialized():
-                        try:
-                            outcome_id = market.outcomes[0].id if market.outcomes else None
-                            exploit_metrics = await self.exploitability_service.get_market_exploitability(
-                                market_id=market.id,
-                                outcome_id=outcome_id,
-                                category=getattr(market, 'category', None),
-                            )
-                        except Exception as e:
-                            logger.warning("exploitability_enrichment_failed", market_id=market.id, error=str(e))
+        Returns:
+            Optimized order list (or original if HRP not applicable).
+        """
+        import time
 
-                    return market_ctx, exploit_metrics
-
-                async def fetch_oi_factors() -> Any:
-                    """Fetch Open Interest factors."""
-                    if not self.oi_factor_service:
-                        return None
-                    try:
-                        # Only use condition_id if it's a valid Ethereum hex address
-                        # Never fall back to market.id - wrong format for OI subgraph
-                        # OI subgraph expects 0x-prefixed condition_id, not UUID/numeric market ID
-                        condition_id = getattr(market, 'condition_id', None)
-                        if not condition_id or not condition_id.startswith('0x'):
-                            # Skip OI enrichment - market lacks valid condition_id
-                            # This is expected for some markets where Gamma doesn't provide it
-                            return None
-
-                        volume_24h = getattr(market, 'volume_24h', None)
-                        current_price = float(market.outcomes[0].price or 0.5) if market.outcomes else None
-
-                        return await self.oi_factor_service.get_factors(
-                            condition_id=condition_id,
-                            volume_24h=volume_24h,
-                            current_price=current_price,
-                        )
-                    except Exception as e:
-                        logger.warning("oi_factor_enrichment_failed", market_id=market.id, error=str(e))
-                        return None
-
-                # Run both enrichment calls in PARALLEL
-                (market_ctx, exploit_metrics), oi_factors = await asyncio.gather(
-                    fetch_market_context(),
-                    fetch_oi_factors(),
-                )
-
-                # Process market context result
-                if market_ctx:
-                    context.market_context = market_ctx
-                    # Populate legacy exploitability_metrics for backward compatibility
-                    if market_ctx.exploitability:
-                        from polytrader.analytics.biases.exploitability_service import MarketExploitabilityMetrics
-                        context.exploitability_metrics = MarketExploitabilityMetrics(
-                            market_id=market.id,
-                            exploitability_score=market_ctx.exploitability.exploitability_score,
-                            bias_score=market_ctx.exploitability.bias_score,
-                            dominant_bias=market_ctx.exploitability.biases.dominant_bias,
-                            cascade_active=market_ctx.exploitability.cascade.active,
-                            cascade_direction=market_ctx.exploitability.cascade.direction,
-                            cascade_stage=market_ctx.exploitability.cascade.stage,
-                            cascade_recommended_action=market_ctx.get_recommended_action(),
-                            squeeze_risk=market_ctx.exploitability.squeeze_risk,
-                            crowding_risk=market_ctx.exploitability.crowding_risk,
-                        )
-                    if market_ctx.has_cascade():
-                        logger.info(
-                            "cascade_detected_in_market",
-                            market_id=market.id,
-                            cascade_stage=market_ctx.exploitability.cascade.stage,
-                            cascade_action=market_ctx.get_recommended_action(),
-                        )
-                elif exploit_metrics:
-                    context.exploitability_metrics = exploit_metrics
-                    if exploit_metrics.cascade_active:
-                        logger.info(
-                            "cascade_detected_in_market",
-                            market_id=market.id,
-                            cascade_stage=exploit_metrics.cascade_stage,
-                            cascade_action=exploit_metrics.cascade_recommended_action,
-                        )
-
-                # Process OI factors result
-                if oi_factors:
-                    context.open_interest = oi_factors
-                    if oi_factors.is_crowded:
-                        logger.debug(
-                            "crowded_market_detected",
-                            market_id=market.id,
-                            crowding_score=oi_factors.crowding_score,
-                            oi_usd=float(oi_factors.current_oi_usd),
-                        )
-
-                timings["exploitability_check"] += time.time() - t0_context
-
-                # DIAGNOSTIC: Log market details before strategy selection
-                logger.info(
-                    "processing_market_for_strategies",
-                    market_id=market.id,
-                    market_liquidity=float(market.liquidity) if market.liquidity else None,
-                    market_volume_24h=float(market.volume_24h) if market.volume_24h else None,
-                    time_to_close_hours=float((market.end_date - datetime.now(timezone.utc)).total_seconds() / 3600) if market.end_date else None,
-                )
-
-                # Step 3: Select optimal strategies
-                t0 = time.time()
-                strategy_selections = self.strategy_selector.select_strategies(
-                    market=market,
-                    market_conditions=conditions,
-                )
-                timings["strategy_selection"] += time.time() - t0
-
-                # DIAGNOSTIC: Log strategy selection results
-                logger.info(
-                    "strategies_selected_for_market",
-                    market_id=market.id,
-                    strategy_count=len(strategy_selections) if strategy_selections else 0,
-                    strategy_names=[s.strategy_name for s in strategy_selections[:5]] if strategy_selections else [],
-                )
-
-                if not strategy_selections:
-                    skip_counters["no_strategies_selected"] += 1
-                    logger.warning(
-                        "no_strategies_selected_for_market",
-                        market_id=market.id,
-                        skip_counter_value=skip_counters["no_strategies_selected"],
-                    )
-                    continue
-
-                # Step 4: Filter markets per strategy and generate signals
-                # For each selected strategy, check if market matches preferences
-                selected_strategies = []
-                # NOTE: Increased from 3 to 10 for paper trading to allow more strategy diversity
-                for selection in strategy_selections[:10]:  # Top 10 strategies
-                    metadata = self.strategy_registry.get_metadata(selection.strategy_name)
-                    if metadata:
-                        # Filter this single market through strategy preferences
-                        filtered = self._filter_markets_for_strategy([market], metadata)
-                        if filtered:  # If market passes strategy filters
-                            strategy_instance = self.strategy_registry.create_instance(selection.strategy_name)
-                            selected_strategies.append(strategy_instance)
-                    else:
-                        # No metadata, use strategy anyway (backward compatibility)
-                        strategy_instance = self.strategy_registry.create_instance(selection.strategy_name)
-                        selected_strategies.append(strategy_instance)
-                
-                # DIAGNOSTIC: Log filtered strategy results
-                logger.info(
-                    "strategies_after_preference_filter",
-                    market_id=market.id,
-                    before_filter=len(strategy_selections) if strategy_selections else 0,
-                    after_filter=len(selected_strategies),
-                    filtered_out=len(strategy_selections) - len(selected_strategies) if strategy_selections else 0,
-                )
-
-                if not selected_strategies:
-                    skip_counters["no_strategies_match_preferences"] += 1
-                    logger.warning(
-                        "no_strategies_match_market_preferences",
-                        market_id=market.id,
-                        skip_counter_value=skip_counters["no_strategies_match_preferences"],
-                    )
-                    continue
-
-                t0 = time.time()
-                # Use pre-loaded market data AND factors from batch cache for performance
-                market_data_for_signal = {market.id: market_data_cache.get(market.id)} if market.id in market_data_cache else None
-                factor_for_signal = {market.id: factor_cache.get(market.id)} if market.id in factor_cache else None
-                results = self.signal_engine.generate_signals_sync(
-                    markets=[market],
-                    strategies=selected_strategies,
-                    context=context,
-                    market_data_override=market_data_for_signal,
-                    factor_cache=factor_for_signal,
-                )
-                timings["signal_generation"] += time.time() - t0
-
-                # Trace signal flow from generation to aggregation
-                total_signals_in_results = sum(len(r.signals) for r in results if r.signals)
-                results_with_signals = [r for r in results if r.signals and len(r.signals) > 0]
-
-                # DIAGNOSTIC: Log signal generation results (INFO level for investigation)
-                logger.info(
-                    "signals_generated_for_market",
-                    market_id=market.id,
-                    strategy_count=len(selected_strategies),
-                    result_count=len(results),
-                    total_signals=total_signals_in_results,
-                    results_with_signals=len(results_with_signals),
-                )
-
-                if not results:
-                    skip_counters["no_signals_generated"] += 1
-                    logger.warning(
-                        "no_results_from_strategies",
-                        market_id=market.id,
-                        strategy_count=len(selected_strategies),
-                        skip_counter_value=skip_counters["no_signals_generated"],
-                    )
-                    continue
-
-                if total_signals_in_results == 0:
-                    skip_counters["no_signals_generated"] += 1
-                    logger.warning(
-                        "no_signals_in_results",
-                        market_id=market.id,
-                        result_count=len(results),
-                        skip_counter_value=skip_counters["no_signals_generated"],
-                    )
-                    continue
-
-                # NOTE: Removed per-market INFO logging that caused Railway rate limiting
-                # (500+ logs/sec when evaluating 1000+ markets)
-                # Keep debug-level for troubleshooting only
-                if total_signals_in_results > 0:
-                    logger.debug(
-                        "signals_before_aggregation",
-                        market_id=market.id,
-                        total_signals=total_signals_in_results,
-                        results_with_signals=len(results_with_signals),
-                    )
-
-                # Step 5: Aggregate signals (with optional unified signals)
-                t0 = time.time()
-                
-                # Collect orderbook signals if available
-                orderbook_signals = {}
-                if self.orderbook_analyzer:
-                    try:
-                        for outcome in (market.outcomes or []):
-                            ob_signal = self.orderbook_analyzer.analyze(
-                                market_id=market.id,
-                                outcome_id=outcome.id,
-                            )
-                            if ob_signal:
-                                orderbook_signals[(market.id, outcome.id)] = ob_signal
-                        
-                        if orderbook_signals:
-                            logger.debug(
-                                "orderbook_signals_collected",
-                                market_id=market.id,
-                                outcome_count=len(orderbook_signals),
-                            )
-                    except Exception as e:
-                        logger.warning(
-                            "orderbook_signal_collection_failed",
-                            market_id=market.id,
-                            error=str(e),
-                        )
-                
-                # Collect UMA signals if available
-                uma_signals_list = []
-                if self.uma_signal_service:
-                    try:
-                        from polytrader.data.storage import ResolutionRiskRepository
-                        
-                        # Get resolution risk assessment for this market
-                        with self.database.session() as session:
-                            risk_repo = ResolutionRiskRepository(session)
-                            risk_assessment = risk_repo.get_latest_for_market(market.id)
-                        
-                        if risk_assessment:
-                            # Convert to domain model
-                            from polytrader.data.uma.models import ResolutionRiskAssessment
-                            assessment = ResolutionRiskAssessment(
-                                market_id=risk_assessment.market_id,
-                                assessed_at=risk_assessment.assessed_at,
-                                dispute_probability=risk_assessment.dispute_probability,
-                                ambiguity_score=risk_assessment.ambiguity_score,
-                                controversy_level=risk_assessment.controversy_level,
-                                predicted_outcome=risk_assessment.predicted_outcome,
-                                outcome_confidence=risk_assessment.outcome_confidence,
-                                risk_factors=risk_assessment.risk_factors or [],
-                                protective_actions=risk_assessment.protective_actions or [],
-                                objectivity_score=risk_assessment.objectivity_score,
-                                measurability_score=risk_assessment.measurability_score,
-                                data_availability_score=risk_assessment.data_availability_score,
-                                precedent_score=risk_assessment.precedent_score,
-                                metadata=risk_assessment.metadata or {},
-                            )
-                            
-                            # Generate UMA signals for each outcome
-                            for outcome in (market.outcomes or []):
-                                uma_signals = self.uma_signal_service.generate_signals_for_risk_assessment(
-                                    market_id=market.id,
-                                    outcome_id=outcome.id,
-                                    risk_assessment=assessment,
-                                    current_position=None,  # Would need to get from position repo
-                                )
-                                uma_signals_list.extend(uma_signals)
-                        
-                        if uma_signals_list:
-                            logger.debug(
-                                "uma_signals_collected",
-                                market_id=market.id,
-                                count=len(uma_signals_list),
-                            )
-                    except Exception as e:
-                        logger.warning(
-                            "uma_signal_collection_failed",
-                            market_id=market.id,
-                            error=str(e),
-                        )
-                
-                if self.enable_unified_signals and self.signal_fusion_engine:
-                    # Generate unified signals for this market
-                    unified_signals_list = []
-                    for outcome in (market.outcomes or []):
-                        try:
-                            unified_signal = await self.signal_fusion_engine.generate_unified_signal(
-                                market_id=market.id,
-                                outcome_id=outcome.id,
-                                timeout_ms=750,
-                            )
-                            if unified_signal and unified_signal.is_actionable():
-                                unified_signals_list.append(unified_signal)
-                        except Exception as e:
-                            logger.warning(
-                                "unified_signal_generation_failed",
-                                market_id=market.id,
-                                outcome_id=outcome.id,
-                                error=str(e),
-                            )
-                    
-                    # Convert unified signals to aggregated format
-                    if unified_signals_list:
-                        aggregated_signals = [us.to_aggregated_signal() for us in unified_signals_list]
-                        logger.debug(
-                            "using_unified_signals",
-                            market_id=market.id,
-                            count=len(aggregated_signals),
-                        )
-                    else:
-                        # Fallback to strategy aggregation if no unified signals
-                        aggregated_signals = self.signal_aggregator.aggregate(
-                            results,
-                            orderbook_signals=orderbook_signals if orderbook_signals else None,
-                        )
-                else:
-                    # Standard aggregation
-                    aggregated_signals = self.signal_aggregator.aggregate(
-                        results,
-                        orderbook_signals=orderbook_signals if orderbook_signals else None,
-                    )
-                
-                # Add UMA signals to the aggregated signals
-                if uma_signals_list:
-                    aggregated_signals.extend(uma_signals_list)
-                    logger.debug(
-                        "uma_signals_added_to_aggregation",
-                        uma_signals=len(uma_signals_list),
-                        total_signals=len(aggregated_signals),
-                    )
-                
-                timings["signal_aggregation"] += time.time() - t0
-
-                # DIAGNOSTIC: Downgraded to DEBUG - diagnostic information for troubleshooting only
-                if total_signals_in_results > 0:
-                    logger.debug(
-                        "aggregation_result_detail",
-                        market_id=market.id,
-                        input_signals=total_signals_in_results,
-                        output_signals=len(aggregated_signals),
-                        aggregated_details=[
-                            {
-                                "market_id": sig.market_id,
-                                "outcome_id": sig.outcome_id,
-                                "direction": sig.direction.value if hasattr(sig.direction, 'value') else str(sig.direction),
-                                "strength": sig.strength,
-                                "confidence": sig.confidence,
-                            }
-                            for sig in aggregated_signals
-                        ] if aggregated_signals else [],
-                    )
-
-                # DIAGNOSTIC: Log aggregation results (upgraded to INFO for investigation)
-                logger.info(
-                    "aggregation_complete",
-                    market_id=market.id,
-                    strategy_results_count=len(results),
-                    aggregated_signals_count=len(aggregated_signals),
-                    planned_orders_so_far=len(planned_orders),
-                )
-
-                # Step 6: Convert signals to orders
-                t0 = time.time()
-                for aggregated_signal in aggregated_signals:
-                    # DIAGNOSTIC: Log each aggregated signal evaluation
-                    logger.info(
-                        "evaluating_aggregated_signal",
-                        market_id=market.id,
-                        outcome_id=aggregated_signal.outcome_id,
-                        strength=aggregated_signal.strength,
-                        confidence=aggregated_signal.confidence,
-                        min_threshold=min_signal_strength,
-                        has_strength=aggregated_signal.strength is not None,
-                        meets_threshold=aggregated_signal.strength >= min_signal_strength if aggregated_signal.strength is not None else False,
-                    )
-
-                    # Skip signals with None or insufficient strength
-                    if aggregated_signal.strength is None:
-                        logger.warning(
-                            "signal_skipped_no_strength",
-                            market_id=market.id,
-                            outcome_id=aggregated_signal.outcome_id,
-                        )
-                        skip_counters["signals_rejected"] += 1
-                        continue
-                    if aggregated_signal.strength < min_signal_strength:
-                        skip_counters["signals_below_threshold"] += 1
-                        logger.warning(
-                            "signal_below_threshold",
-                            market_id=market.id,
-                            outcome_id=aggregated_signal.outcome_id,
-                            strength=aggregated_signal.strength,
-                            min_threshold=min_signal_strength,
-                            skip_counter_value=skip_counters["signals_below_threshold"],
-                        )
-                        continue
-
-                    # Entry timing (Agent 08): ENTER / WAIT / SKIP
-                    if self.entry_timing_optimizer:
-                        timing_decision = self.entry_timing_optimizer.should_enter_now(
-                            signal=aggregated_signal,
-                            market=market,
-                            current_positions=context.current_positions,
-                            account_equity=context.account_equity,
-                            market_data=None,
-                        )
-                        if timing_decision.action == "WAIT":
-                            logger.info(
-                                "signal_deferred",
-                                market_id=market.id,
-                                reason=timing_decision.reason,
-                                wait_until=timing_decision.recommended_time,
-                            )
-                            continue
-                        if timing_decision.action == "SKIP":
-                            logger.info(
-                                "signal_skipped_timing",
-                                market_id=market.id,
-                                reason=timing_decision.reason,
-                            )
-                            continue
-
-                    # ===== EXECUTION VALIDATION (Priority 1) =====
-                    # Validate signal against real orderbook prices before order creation
-                    # This ensures edge remains positive after spread and fee costs
-                    validation_result = self.execution_validator.validate(
-                        signal=aggregated_signal,
-                        fair_value=None,  # Will extract from signal metadata
-                        orderbook=None,   # Will fetch latest
-                    )
-
-                    if not validation_result.is_valid:
-                        skip_counters["signals_rejected"] += 1
-                        logger.info(
-                            "signal_rejected_execution_validation",
-                            market_id=market.id,
-                            outcome_id=aggregated_signal.outcome_id,
-                            rejection_reason=validation_result.rejection_reason,
-                        )
-                        continue
-
-                    # Use validated execution price instead of stale outcome.price
-                    entry_price = float(validation_result.execution_price)
-
-                    logger.debug(
-                        "execution_validated_price",
-                        market_id=market.id,
-                        outcome_id=aggregated_signal.outcome_id,
-                        execution_price=entry_price,
-                        gross_edge_pct=validation_result.gross_edge_pct,
-                        net_edge_pct=validation_result.net_edge_pct,
-                        spread_cost_pct=validation_result.spread_cost_pct,
-                    )
-
-                    # Pass representative strategy result so integrated evaluation (value-bet + Kelly) is used
-                    from polytrader.signals.polymarket.signal_to_order import get_representative_strategy_result
-                    representative_result = get_representative_strategy_result(
-                        aggregated_signal, results
-                    )
-                    order = self.signal_to_order.process_signal(
-                        signal=aggregated_signal,
-                        account_equity=float(context.account_equity),
-                        current_positions=context.current_positions,
-                        market=market,
-                        entry_price=entry_price,
-                        strategy_result=representative_result,
-                    )
-
-                    if order:
-                        # Apply regime-adjusted position scaling (Phase 2)
-                        if regime_position_scale != 1.0 and order.quantity:
-                            original_quantity = order.quantity
-                            order.quantity = Decimal(str(float(order.quantity) * regime_position_scale))
-                            logger.debug(
-                                "regime_position_scaled",
-                                market_id=market.id,
-                                original_quantity=float(original_quantity),
-                                scaled_quantity=float(order.quantity),
-                                regime_scale=regime_position_scale,
-                            )
-
-                        # ===== SLIPPAGE & LIQUIDITY CHECK (Priority 2 & 3) =====
-                        # Now that we know order size, check slippage and liquidity depth
-                        if order.quantity and order.quantity > 0:
-                            slippage_validation = self.execution_validator.validate(
-                                signal=aggregated_signal,
-                                fair_value=None,
-                                orderbook=None,
-                                order_size=order.quantity,
-                            )
-
-                            if not slippage_validation.is_valid:
-                                logger.info(
-                                    "order_rejected_slippage_validation",
-                                    market_id=market.id,
-                                    outcome_id=aggregated_signal.outcome_id,
-                                    order_size=float(order.quantity),
-                                    rejection_reason=slippage_validation.rejection_reason,
-                                )
-                                continue  # Skip this order
-
-                            # Log slippage info if available
-                            if slippage_validation.slippage_cost_pct and slippage_validation.slippage_cost_pct > 0:
-                                logger.debug(
-                                    "slippage_estimated",
-                                    market_id=market.id,
-                                    order_size=float(order.quantity),
-                                    slippage_pct=slippage_validation.slippage_cost_pct,
-                                    market_quality=slippage_validation.market_quality.tier if slippage_validation.market_quality else "unknown",
-                                )
-
-                        # Wire recommend_exit_time into order metadata for execution (Agent 08 / expert panel)
-                        if self.entry_timing_optimizer and market.end_date:
-                            exit_time = self.entry_timing_optimizer.recommend_exit_time_for_market(market)
-                            if exit_time:
-                                order.metadata["recommend_exit_time"] = exit_time.isoformat()
-                                order.metadata["recommend_exit_reason"] = "exit_before_acceleration"
-                        planned_orders.append(order)
-                        skip_counters["signals_processed"] += 1
-                        logger.info(
-                            "trade_planned",
-                            market_id=market.id,
-                            outcome_id=aggregated_signal.outcome_id,
-                            signal_strength=aggregated_signal.strength,
-                            confidence=aggregated_signal.confidence,
-                            regime_position_scale=regime_position_scale,
-                        )
-
-                        if len(planned_orders) >= max_trades:
-                            break
-                
-                timings["order_creation"] += time.time() - t0
-
-            except Exception as e:
-                import traceback
-                logger.warning(
-                    "market_processing_failed",
-                    market_id=market.id,
-                    error=str(e),
-                    traceback=traceback.format_exc(),
-                )
-                continue
-        
-        # Step 7: Apply HRP portfolio optimization if enabled
         if self.enable_hrp and len(planned_orders) > 1:
             t0 = time.time()
             logger.info(
@@ -1780,17 +2009,16 @@ class TradePlanner:
                 order_count=len(planned_orders),
                 hrp_enabled=True,
             )
-            
+
             # Build markets dictionary from orders
             markets_dict = {}
             for order in planned_orders:
                 if order.market_id and order.market_id not in markets_dict:
-                    # Try to find market from the filtered list
                     for m in markets:
                         if m.id == order.market_id:
                             markets_dict[m.id] = m
                             break
-            
+
             orders_before_hrp = len(planned_orders)
             planned_orders = self._apply_hrp_reweighting(
                 orders=planned_orders,
@@ -1799,7 +2027,7 @@ class TradePlanner:
                 markets=markets_dict if markets_dict else None,
             )
             timings["hrp_optimization"] = time.time() - t0
-            
+
             logger.info(
                 "hrp_optimization_completed",
                 orders_before=orders_before_hrp,
@@ -1813,13 +2041,38 @@ class TradePlanner:
                 reason="HRP requires 2+ orders for optimization",
             )
 
-        # Calculate total time and log performance metrics
+        return planned_orders
+
+    def _stage_finalize(
+        self,
+        planned_orders: list[Order],
+        timings: dict[str, float],
+        skip_counters: dict[str, int],
+        markets_processed_count: int,
+    ) -> list[Order]:
+        """Stage 8: Calculate total time, log performance metrics, store diagnostics.
+
+        This is the final pipeline stage. It logs the trade_planning_completed
+        summary and exposes diagnostics for scripts and monitoring.
+
+        Args:
+            planned_orders: Orders produced by the pipeline.
+            timings: Timing breakdown dict (mutated: total is finalized here).
+            skip_counters: Skip reason counters accumulated during the pipeline.
+            markets_processed_count: Number of markets processed in this cycle.
+
+        Returns:
+            The planned_orders list (unchanged).
+        """
+        import time
+
+        # Calculate total time
         timings["total"] = time.time() - timings["total"]
-        
+
         logger.info(
             "trade_planning_completed",
             planned_count=len(planned_orders),
-            markets_processed=len(processed_markets),
+            markets_processed=markets_processed_count,
             no_strategies_selected=skip_counters["no_strategies_selected"],
             no_strategies_match=skip_counters["no_strategies_match_preferences"],
             no_signals_generated=skip_counters["no_signals_generated"],
@@ -1837,7 +2090,10 @@ class TradePlanner:
 
         # Expose for diagnostics (e.g. scripts/diagnostic/plan_trades_one_cycle.py)
         self._last_plan_trades_skip_counters = dict(skip_counters)
-        self._last_plan_trades_timings = {k: round(v * 1000, 1) if isinstance(v, (int, float)) else v for k, v in timings.items()}
+        self._last_plan_trades_timings = {
+            k: round(v * 1000, 1) if isinstance(v, (int, float)) else v
+            for k, v in timings.items()
+        }
 
         return planned_orders
 

@@ -638,6 +638,8 @@ class ExecutionValidator:
         fair_value: Optional[float] = None,
         orderbook: Optional[OrderbookSnapshot] = None,
         order_size: Optional[Decimal] = None,
+        skip_spread_check: bool = False,
+        skip_edge_check: bool = False,
     ) -> ValidationResult:
         """Validate a signal against real execution conditions.
 
@@ -646,6 +648,10 @@ class ExecutionValidator:
             fair_value: Strategy's fair value estimate (from signal metadata if not provided).
             orderbook: Optional orderbook (fetched if not provided).
             order_size: Optional order size for liquidity/slippage checks.
+            skip_spread_check: Skip spread validation (for market-making strategies
+                that manage their own spread risk).
+            skip_edge_check: Skip net edge validation (for strategies where
+                spread IS the alpha, not a cost).
 
         Returns:
             ValidationResult indicating if trade should proceed.
@@ -711,8 +717,8 @@ class ExecutionValidator:
             record_execution_validator_rejection("orderbook_stale", signal.market_id)
             return ValidationResult.reject("orderbook_stale")
 
-        # Check spread
-        if estimate.spread_cost_pct > self.max_spread_pct:
+        # Check spread (skipped for market-making strategies that manage their own spread risk)
+        if not skip_spread_check and estimate.spread_cost_pct > self.max_spread_pct:
             logger.info(
                 "execution_validation_rejected",
                 rejection_reason="spread_too_wide",
@@ -823,8 +829,8 @@ class ExecutionValidator:
         total_cost_pct = spread_cost_pct + fee_cost_pct + slippage_cost_pct
         net_edge_pct = gross_edge_pct - total_cost_pct
 
-        # Check minimum net edge
-        if net_edge_pct < self.min_net_edge_pct:
+        # Check minimum net edge (skipped for strategies where spread is the alpha)
+        if not skip_edge_check and net_edge_pct < self.min_net_edge_pct:
             logger.debug(
                 "insufficient_net_edge",
                 market_id=signal.market_id,
