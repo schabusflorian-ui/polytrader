@@ -460,15 +460,8 @@ def get_default_registry() -> StrategyRegistry:
         except Exception as e:
             logger.warning("sum_of_prob_arbitrage_registration_failed", error=str(e))
 
-        try:
-            from polytrader.signals.polymarket.strategies.bias_exploitation_strategy import BiasExploitationStrategy
-            _default_registry_instance.register(
-                BiasExploitationStrategy,
-                description="Exploit systematic behavioral biases (FLB, recency, herding)",
-                tags=["bias", "behavioral", "exploitability"],
-            )
-        except Exception as e:
-            logger.warning("bias_exploitation_registration_failed", error=str(e))
+        # BiasExploitationStrategy skipped — uses generate_signal() API,
+        # not the analyze() interface required by the backtest engine.
 
         try:
             from polytrader.signals.polymarket.strategies.technical_pattern_strategy import TechnicalPatternStrategy
