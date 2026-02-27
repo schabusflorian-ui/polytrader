@@ -16,7 +16,7 @@ These patterns often precede major price moves when insiders act on information.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 from enum import Enum
@@ -196,7 +196,7 @@ class VolumeAnomalyDetector:
                 market_id=market_id,
                 outcome_id=current_metrics.get("primary_outcome_id"),
                 anomaly_type=anomaly_type,
-                detected_at=datetime.utcnow(),
+                detected_at=datetime.now(timezone.utc),
                 volume_1h=current_metrics["volume_1h"],
                 volume_24h_avg=baseline.avg_volume_24h,
                 volume_7d_avg=baseline.avg_volume_7d,
@@ -295,7 +295,7 @@ class VolumeAnomalyDetector:
         # Check cache first
         if market_id in self._baseline_cache:
             cached = self._baseline_cache[market_id]
-            if (datetime.utcnow() - cached.last_updated).total_seconds() < 3600:
+            if (datetime.now(timezone.utc) - cached.last_updated).total_seconds() < 3600:
                 return cached
         
         # Calculate from database
@@ -334,7 +334,7 @@ class VolumeAnomalyDetector:
                     stddev_volume_1h=Decimal(str(row.stddev_1h or 0)),
                     percentile_95_volume_1h=Decimal(str(row.p95_1h or 0)),
                     typical_buy_sell_ratio=Decimal(str(row.typical_buy_ratio or 0.5)),
-                    last_updated=datetime.utcnow()
+                    last_updated=datetime.now(timezone.utc)
                 )
                 
                 # Cache result
@@ -388,7 +388,7 @@ class VolumeAnomalyDetector:
                     stddev_volume_1h=avg_1h * Decimal("0.5"),  # Estimate
                     percentile_95_volume_1h=avg_1h * Decimal("3"),  # Estimate
                     typical_buy_sell_ratio=Decimal("0.5"),
-                    last_updated=datetime.utcnow()
+                    last_updated=datetime.now(timezone.utc)
                 )
             
         except Exception as e:
@@ -411,7 +411,7 @@ class VolumeAnomalyDetector:
         Returns:
             Dict with current metrics or None
         """
-        cutoff_time = datetime.utcnow() - timedelta(minutes=window_minutes)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
         
         # Try flow metrics first
         query = text("""
@@ -576,7 +576,7 @@ class VolumeAnomalyDetector:
         factors["whale_activity"] = Decimal("0")  # Placeholder
         
         # Factor 5: Timing (unusual hours = suspicious)
-        current_hour = datetime.utcnow().hour
+        current_hour = datetime.now(timezone.utc).hour
         # Off-peak hours (midnight to 6 AM UTC) are unusual
         if 0 <= current_hour < 6:
             factors["timing"] = Decimal("0.8")
@@ -616,7 +616,7 @@ class VolumeAnomalyDetector:
         Returns:
             Dict with wallet info
         """
-        cutoff_time = datetime.utcnow() - timedelta(minutes=window_minutes)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
         
         query = text("""
             SELECT 

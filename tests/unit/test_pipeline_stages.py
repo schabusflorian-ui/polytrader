@@ -114,14 +114,26 @@ class TestPipelineTypes:
         assert acc.timings["total"] == 0.0
         assert acc.skip_counters["no_strategies_selected"] == 0
         assert acc.skip_counters["signals_processed"] == 0
+        # New granular counters
+        assert acc.skip_counters["timing_deferred"] == 0
+        assert acc.skip_counters["timing_skipped"] == 0
+        assert acc.skip_counters["slippage_rejected"] == 0
+        assert acc.skip_counters["order_creation_failed"] == 0
+        assert acc.execution_rejection_reasons == {}
+        assert acc.stage_funnel["markets_offered"] == 0
+        assert acc.stage_funnel["markets_with_orders"] == 0
 
     def test_pipeline_accumulators_mutation(self):
         """Accumulators must be mutable (passed by reference)."""
         acc = PipelineAccumulators()
         acc.skip_counters["no_strategies_selected"] += 1
         acc.timings["total"] = 5.0
+        acc.execution_rejection_reasons["insufficient_net_edge"] = 3
+        acc.stage_funnel["markets_offered"] += 5
         assert acc.skip_counters["no_strategies_selected"] == 1
         assert acc.timings["total"] == 5.0
+        assert acc.execution_rejection_reasons["insufficient_net_edge"] == 3
+        assert acc.stage_funnel["markets_offered"] == 5
 
     def test_pipeline_state_creation(self, mock_strategy_context):
         state = PipelineState(

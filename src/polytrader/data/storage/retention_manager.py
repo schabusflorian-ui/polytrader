@@ -79,6 +79,16 @@ class RetentionManager:
             "trades_retention_days",
             DEFAULT_TRADES_RETENTION_DAYS
         )
+        self.flow_metrics_retention_days = getattr(
+            settings,
+            "flow_metrics_retention_days",
+            14
+        )
+        self.strategy_results_retention_days = getattr(
+            settings,
+            "strategy_results_retention_days",
+            30
+        )
 
     async def cleanup_orderbook_snapshots(
         self,
@@ -410,6 +420,214 @@ class RetentionManager:
             async with self.database.async_session() as sess:
                 return await _cleanup(sess)
 
+    async def cleanup_market_flow_metrics(
+        self,
+        days: Optional[int] = None,
+        session: Optional[AsyncSession] = None,
+        batch_size: int = 10000,
+    ) -> Dict[str, int]:
+        """
+        Clean up old market flow metrics with batching.
+
+        This is the highest-growth table (~2.9M rows/day, ~2 GB/day).
+        Default retention: 14 days.
+
+        Args:
+            days: Days to retain (overrides config if provided)
+            session: Optional database session
+            batch_size: Number of rows to delete per batch
+
+        Returns:
+            Dict with 'deleted' count and 'retention_days'
+        """
+        retention_days = days or self.flow_metrics_retention_days
+
+        async def _cleanup(sess: AsyncSession) -> Dict[str, int]:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+
+            count_query = text("""
+                SELECT COUNT(*) as count
+                FROM market_flow_metrics
+                WHERE timestamp < :cutoff
+            """)
+            result = await sess.execute(count_query, {"cutoff": cutoff})
+            total_to_delete = result.scalar()
+
+            if total_to_delete == 0:
+                logger.info(
+                    "flow_metrics_retention_no_old_data",
+                    retention_days=retention_days,
+                    cutoff=cutoff.isoformat()
+                )
+                return {"deleted": 0, "retention_days": retention_days}
+
+            logger.info(
+                "flow_metrics_retention_starting",
+                retention_days=retention_days,
+                cutoff=cutoff.isoformat(),
+                total_rows=total_to_delete,
+                batch_size=batch_size,
+                estimated_batches=total_to_delete // batch_size + 1
+            )
+
+            total_deleted = 0
+            batch_num = 0
+
+            while True:
+                batch_num += 1
+
+                delete_query = text("""
+                    DELETE FROM market_flow_metrics
+                    WHERE ctid IN (
+                        SELECT ctid FROM market_flow_metrics
+                        WHERE timestamp < :cutoff
+                        LIMIT :batch_size
+                    )
+                """)
+
+                result = await sess.execute(delete_query, {
+                    "cutoff": cutoff,
+                    "batch_size": batch_size
+                })
+                deleted_count = result.rowcount
+                total_deleted += deleted_count
+
+                await sess.commit()
+
+                logger.info(
+                    "flow_metrics_retention_batch",
+                    batch=batch_num,
+                    deleted=deleted_count,
+                    total_deleted=total_deleted,
+                    remaining=total_to_delete - total_deleted
+                )
+
+                if deleted_count == 0:
+                    break
+
+                if batch_num % 10 == 0:
+                    await asyncio.sleep(0.1)
+
+            logger.warning(
+                "flow_metrics_retention_completed",
+                retention_days=retention_days,
+                cutoff=cutoff.isoformat(),
+                total_deleted=total_deleted,
+                batches=batch_num
+            )
+
+            return {"deleted": total_deleted, "retention_days": retention_days}
+
+        if session:
+            return await _cleanup(session)
+        else:
+            async with self.database.async_session() as sess:
+                return await _cleanup(sess)
+
+    async def cleanup_strategy_results(
+        self,
+        days: Optional[int] = None,
+        session: Optional[AsyncSession] = None,
+        batch_size: int = 10000,
+    ) -> Dict[str, int]:
+        """
+        Clean up old strategy results with batching.
+
+        Second largest unbounded table (~350 MB/day growth).
+        Default retention: 30 days.
+
+        Args:
+            days: Days to retain (overrides config if provided)
+            session: Optional database session
+            batch_size: Number of rows to delete per batch
+
+        Returns:
+            Dict with 'deleted' count and 'retention_days'
+        """
+        retention_days = days or self.strategy_results_retention_days
+
+        async def _cleanup(sess: AsyncSession) -> Dict[str, int]:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+
+            count_query = text("""
+                SELECT COUNT(*) as count
+                FROM strategy_results
+                WHERE created_at < :cutoff
+            """)
+            result = await sess.execute(count_query, {"cutoff": cutoff})
+            total_to_delete = result.scalar()
+
+            if total_to_delete == 0:
+                logger.info(
+                    "strategy_results_retention_no_old_data",
+                    retention_days=retention_days,
+                    cutoff=cutoff.isoformat()
+                )
+                return {"deleted": 0, "retention_days": retention_days}
+
+            logger.info(
+                "strategy_results_retention_starting",
+                retention_days=retention_days,
+                cutoff=cutoff.isoformat(),
+                total_rows=total_to_delete,
+                batch_size=batch_size,
+                estimated_batches=total_to_delete // batch_size + 1
+            )
+
+            total_deleted = 0
+            batch_num = 0
+
+            while True:
+                batch_num += 1
+
+                delete_query = text("""
+                    DELETE FROM strategy_results
+                    WHERE ctid IN (
+                        SELECT ctid FROM strategy_results
+                        WHERE created_at < :cutoff
+                        LIMIT :batch_size
+                    )
+                """)
+
+                result = await sess.execute(delete_query, {
+                    "cutoff": cutoff,
+                    "batch_size": batch_size
+                })
+                deleted_count = result.rowcount
+                total_deleted += deleted_count
+
+                await sess.commit()
+
+                logger.info(
+                    "strategy_results_retention_batch",
+                    batch=batch_num,
+                    deleted=deleted_count,
+                    total_deleted=total_deleted,
+                    remaining=total_to_delete - total_deleted
+                )
+
+                if deleted_count == 0:
+                    break
+
+                if batch_num % 10 == 0:
+                    await asyncio.sleep(0.1)
+
+            logger.warning(
+                "strategy_results_retention_completed",
+                retention_days=retention_days,
+                cutoff=cutoff.isoformat(),
+                total_deleted=total_deleted,
+                batches=batch_num
+            )
+
+            return {"deleted": total_deleted, "retention_days": retention_days}
+
+        if session:
+            return await _cleanup(session)
+        else:
+            async with self.database.async_session() as sess:
+                return await _cleanup(sess)
+
     async def cleanup_all(
         self,
         session: Optional[AsyncSession] = None,
@@ -425,9 +643,10 @@ class RetentionManager:
         """
         results = {}
 
-        # Clean up each table
-        # Note: These run sequentially to avoid overwhelming the database
-        # Each DELETE may take significant time for large datasets
+        # Clean up each table sequentially to avoid overwhelming the database.
+        # Highest-growth tables first for maximum impact.
+        results["market_flow_metrics"] = await self.cleanup_market_flow_metrics(session=session)
+        results["strategy_results"] = await self.cleanup_strategy_results(session=session)
         results["orderbook_snapshots"] = await self.cleanup_orderbook_snapshots(session=session)
         results["ohlcv_bars"] = await self.cleanup_ohlcv_bars(session=session)
         results["trades"] = await self.cleanup_trades(session=session)
@@ -437,6 +656,8 @@ class RetentionManager:
         logger.warning(
             "retention_cleanup_all_completed",
             total_deleted=total_deleted,
+            flow_metrics_deleted=results["market_flow_metrics"]["deleted"],
+            strategy_results_deleted=results["strategy_results"]["deleted"],
             orderbook_deleted=results["orderbook_snapshots"]["deleted"],
             ohlcv_deleted=results["ohlcv_bars"]["deleted"],
             trades_deleted=results["trades"]["deleted"]
@@ -500,6 +721,38 @@ class RetentionManager:
                 "old_rows": row.old_rows,
                 "retention_days": self.trades_retention_days,
                 "cutoff": cutoff_trades.isoformat()
+            }
+
+            # Market flow metrics
+            cutoff_flow = datetime.now(timezone.utc) - timedelta(days=self.flow_metrics_retention_days)
+            result = await session.execute(text("""
+                SELECT
+                    COUNT(*) as total_rows,
+                    COUNT(*) FILTER (WHERE timestamp < :cutoff) as old_rows
+                FROM market_flow_metrics
+            """), {"cutoff": cutoff_flow})
+            row = result.one()
+            stats["market_flow_metrics"] = {
+                "total_rows": row.total_rows,
+                "old_rows": row.old_rows,
+                "retention_days": self.flow_metrics_retention_days,
+                "cutoff": cutoff_flow.isoformat()
+            }
+
+            # Strategy results
+            cutoff_strategy = datetime.now(timezone.utc) - timedelta(days=self.strategy_results_retention_days)
+            result = await session.execute(text("""
+                SELECT
+                    COUNT(*) as total_rows,
+                    COUNT(*) FILTER (WHERE created_at < :cutoff) as old_rows
+                FROM strategy_results
+            """), {"cutoff": cutoff_strategy})
+            row = result.one()
+            stats["strategy_results"] = {
+                "total_rows": row.total_rows,
+                "old_rows": row.old_rows,
+                "retention_days": self.strategy_results_retention_days,
+                "cutoff": cutoff_strategy.isoformat()
             }
 
             return stats

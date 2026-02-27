@@ -325,7 +325,7 @@ class FactorCalculationService:
     async def _calculate_tier1_markets(self):
         """Calculate factors for top 100 markets (Tier 1) - PARALLELIZED."""
         logger.info("tier1_job_entered")  # Debug: confirm function is called
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         max_concurrent = self.tier1_max_concurrent  # Configurable concurrency
 
         try:
@@ -433,7 +433,7 @@ class FactorCalculationService:
                         market_count=len(factors_dict),
                     )
 
-            duration = (datetime.utcnow() - start_time).total_seconds()
+            duration = (datetime.now(timezone.utc) - start_time).total_seconds()
 
             # Get latency statistics for this tier run
             latency_stats = latency_tracker.get_statistics("tier1_single_market")
@@ -520,7 +520,7 @@ class FactorCalculationService:
         - Gradual concurrency increase (20 → 25 → 30)
         """
         logger.info("tier2_job_entered")  # Debug: confirm function is called
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         max_concurrent = self.tier2_max_concurrent  # Configurable: 20 → 25 → 30 gradual rollout
 
         try:
@@ -628,7 +628,7 @@ class FactorCalculationService:
                         market_count=len(factors_dict),
                     )
 
-            duration = (datetime.utcnow() - start_time).total_seconds()
+            duration = (datetime.now(timezone.utc) - start_time).total_seconds()
 
             # Get latency statistics for this tier run
             latency_stats = latency_tracker.get_statistics("tier2_single_market")
@@ -705,7 +705,7 @@ class FactorCalculationService:
     
     async def _aggregate_category_factors(self):
         """Aggregate factors at category level (Tier 3)."""
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         
         try:
             async with self.database.async_session() as session:

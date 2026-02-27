@@ -7,7 +7,7 @@ Provides context information to strategies about account state, positions, and r
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
 
@@ -193,8 +193,8 @@ class StrategyContext:
     current_time: Optional[datetime] = None
     """Current simulation time (backtest) or wall-clock time (live).
 
-    Strategies MUST use this instead of datetime.utcnow() for time-based
-    filters (e.g., time-to-close calculations). Falls back to datetime.utcnow()
+    Strategies MUST use this instead of datetime.now(timezone.utc) for time-based
+    filters (e.g., time-to-close calculations). Falls back to datetime.now(timezone.utc)
     when None (live trading).
     """
 
@@ -282,24 +282,84 @@ class StrategyContext:
                 pass
     """
 
+    # Maximum factor age before considered stale (minutes)
+    max_factor_age_minutes: float = 30.0
+    """Maximum age of factor scores before they are considered stale.
+
+    Configurable per-context. Default: 30 minutes.
+    If factor_scores.computed_at is older than this, factors_are_fresh() returns False.
+    """
+
     def get_position(self, market_id: str) -> Optional[Position]:
         """Get position for a specific market.
-        
+
         Args:
             market_id: Market ID to check.
-            
+
         Returns:
             Position if exists, None otherwise.
         """
         return self.current_positions.get(market_id)
-    
+
     def has_position(self, market_id: str) -> bool:
         """Check if there's an existing position in a market.
-        
+
         Args:
             market_id: Market ID to check.
-            
+
         Returns:
             True if position exists.
         """
         return market_id in self.current_positions
+
+    def factors_are_fresh(self) -> bool:
+        """Check if factor scores are fresh enough for trading decisions.
+
+        Returns False if:
+        - No factor scores available
+        - Factor scores have no computed_at timestamp
+        - Factor scores are older than max_factor_age_minutes
+
+        Returns:
+            True if factors are fresh and safe to use for trading.
+        """
+        if self.factor_scores is None:
+            return False
+
+        computed_at = getattr(self.factor_scores, "computed_at", None)
+        if computed_at is None:
+            # No timestamp -- cannot verify freshness, treat as stale
+            return False
+
+        now = self.current_time or datetime.now(timezone.utc)
+
+        # Ensure both are timezone-aware for comparison
+        if computed_at.tzinfo is None:
+            computed_at = computed_at.replace(tzinfo=timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+
+        age = now - computed_at
+        return age.total_seconds() <= self.max_factor_age_minutes * 60
+
+    def get_factor_age_minutes(self) -> Optional[float]:
+        """Get the age of factor scores in minutes.
+
+        Returns:
+            Age in minutes, or None if no computed_at timestamp.
+        """
+        if self.factor_scores is None:
+            return None
+
+        computed_at = getattr(self.factor_scores, "computed_at", None)
+        if computed_at is None:
+            return None
+
+        now = self.current_time or datetime.now(timezone.utc)
+
+        if computed_at.tzinfo is None:
+            computed_at = computed_at.replace(tzinfo=timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+
+        return (now - computed_at).total_seconds() / 60.0

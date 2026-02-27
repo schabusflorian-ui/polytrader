@@ -8,7 +8,7 @@ time-to-resolution, current prices, realized volatility from OHLCV).
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -128,7 +128,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-0.25,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -148,7 +148,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=1.0,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -159,7 +159,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
         )
 
         # Time-based exit: resolution-aware (hold until just before resolution or max_time_exit_days)
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         max_exit = now + timedelta(days=int(self.max_time_exit_days))
         resolution_date = None
         if signal.metadata:
@@ -226,7 +226,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
                 )
 
             # Ex-ante: time to resolution (optional - skip timing filters if no end_date)
-            now = context.current_time or market_data.timestamp or datetime.utcnow()
+            now = context.current_time or market_data.timestamp or datetime.now(timezone.utc)
             time_to_close = None
             has_end_date = bool(market.end_date)
             
@@ -353,7 +353,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
                 outcome_id=tail_outcome.id,
                 direction=SignalDirection.LONG,
                 strength=round(strength, 4),
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 source=self.name,
                 metadata={
                     "tail_price": str(tail_price),

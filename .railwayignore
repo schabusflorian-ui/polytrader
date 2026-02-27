@@ -55,3 +55,11 @@ Thumbs.db
 
 # Cursor/Claude artifacts
 .cursor/
+.claude/
+
+# Frontend (not needed for backtest service)
+frontend/
+node_modules/
+
+# Git
+.git/

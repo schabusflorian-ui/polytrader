@@ -26,6 +26,8 @@ def mock_settings():
     settings.orderbook_retention_days = 30
     settings.ohlcv_retention_days = 365
     settings.trades_retention_days = 730
+    settings.flow_metrics_retention_days = 14
+    settings.strategy_results_retention_days = 30
     return settings
 
 
@@ -136,8 +138,12 @@ async def test_cleanup_all_success(retention_manager, mock_database):
     # Arrange
     mock_session = AsyncMock()
 
-    # Mock COUNT and DELETE for each table
+    # Mock COUNT and DELETE for each table (5 tables total)
     mock_results = [
+        MagicMock(scalar=MagicMock(return_value=2000)),  # flow_metrics COUNT
+        MagicMock(rowcount=2000),  # flow_metrics DELETE
+        MagicMock(scalar=MagicMock(return_value=300)),   # strategy_results COUNT
+        MagicMock(rowcount=300),   # strategy_results DELETE
         MagicMock(scalar=MagicMock(return_value=1000)),  # orderbook COUNT
         MagicMock(rowcount=1000),  # orderbook DELETE
         MagicMock(scalar=MagicMock(return_value=500)),   # ohlcv COUNT
@@ -155,14 +161,16 @@ async def test_cleanup_all_success(retention_manager, mock_database):
     result = await retention_manager.cleanup_all()
 
     # Assert
+    assert result["market_flow_metrics"]["deleted"] == 2000
+    assert result["strategy_results"]["deleted"] == 300
     assert result["orderbook_snapshots"]["deleted"] == 1000
     assert result["ohlcv_bars"]["deleted"] == 500
     assert result["trades"]["deleted"] == 100
 
-    # Should have called execute 6 times (3 COUNTs + 3 DELETEs)
-    assert mock_session.execute.call_count == 6
-    # Should have committed 3 times (once per table)
-    assert mock_session.commit.call_count == 3
+    # Should have called execute 10 times (5 COUNTs + 5 DELETEs)
+    assert mock_session.execute.call_count == 10
+    # Should have committed 5 times (once per table)
+    assert mock_session.commit.call_count == 5
 
 
 @pytest.mark.asyncio
@@ -181,10 +189,18 @@ async def test_retention_stats(retention_manager, mock_database):
     mock_trades_result = MagicMock()
     mock_trades_result.one.return_value = MagicMock(total_rows=100000, old_rows=10000)
 
+    mock_flow_metrics_result = MagicMock()
+    mock_flow_metrics_result.one.return_value = MagicMock(total_rows=2900000, old_rows=2500000)
+
+    mock_strategy_result = MagicMock()
+    mock_strategy_result.one.return_value = MagicMock(total_rows=500000, old_rows=200000)
+
     mock_session.execute = AsyncMock(side_effect=[
         mock_orderbook_result,
         mock_ohlcv_result,
         mock_trades_result,
+        mock_flow_metrics_result,
+        mock_strategy_result,
     ])
 
     mock_database.async_session.return_value.__aenter__.return_value = mock_session
@@ -204,6 +220,14 @@ async def test_retention_stats(retention_manager, mock_database):
     assert stats["trades"]["total_rows"] == 100000
     assert stats["trades"]["old_rows"] == 10000
     assert stats["trades"]["retention_days"] == 730
+
+    assert stats["market_flow_metrics"]["total_rows"] == 2900000
+    assert stats["market_flow_metrics"]["old_rows"] == 2500000
+    assert stats["market_flow_metrics"]["retention_days"] == 14
+
+    assert stats["strategy_results"]["total_rows"] == 500000
+    assert stats["strategy_results"]["old_rows"] == 200000
+    assert stats["strategy_results"]["retention_days"] == 30
 
 
 @pytest.mark.asyncio
@@ -310,7 +334,11 @@ async def test_cleanup_all_runs_sequentially(retention_manager, mock_database):
         # Track which table is being cleaned
         if params and "cutoff" in params:
             query_str = str(query)
-            if "orderbook_snapshots" in query_str:
+            if "market_flow_metrics" in query_str:
+                cleanup_order.append("flow_metrics")
+            elif "strategy_results" in query_str:
+                cleanup_order.append("strategy_results")
+            elif "orderbook_snapshots" in query_str:
                 cleanup_order.append("orderbook")
             elif "ohlcv_bars" in query_str:
                 cleanup_order.append("ohlcv")
@@ -333,11 +361,13 @@ async def test_cleanup_all_runs_sequentially(retention_manager, mock_database):
 
     # Assert - verify cleanup happened in order (not parallel)
     # Each table should appear twice (COUNT then DELETE)
+    assert cleanup_order.count("flow_metrics") == 2
+    assert cleanup_order.count("strategy_results") == 2
     assert cleanup_order.count("orderbook") == 2
     assert cleanup_order.count("ohlcv") == 2
     assert cleanup_order.count("trades") == 2
 
-    # Verify orderbook was completed before ohlcv started
+    # Verify flow_metrics (highest growth) was cleaned first
+    flow_indices = [i for i, x in enumerate(cleanup_order) if x == "flow_metrics"]
     orderbook_indices = [i for i, x in enumerate(cleanup_order) if x == "orderbook"]
-    ohlcv_indices = [i for i, x in enumerate(cleanup_order) if x == "ohlcv"]
-    assert max(orderbook_indices) < min(ohlcv_indices)
+    assert max(flow_indices) < min(orderbook_indices)

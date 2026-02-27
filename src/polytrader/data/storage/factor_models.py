@@ -78,6 +78,9 @@ class MarketFactorScoreModel(Base):
     smart_money_momentum_factor = Column(Float, nullable=True)  # -1 to 1, recent whale trend
     tier_performance_factor = Column(Float, nullable=True)  # 0-1, whale win rate
 
+    # Market Structure Factors
+    market_age_factor = Column(Float, nullable=True)  # log(hours + 1), lower = newer = more mispricing
+
     # Metadata
     universe_size = Column(Integer, nullable=True)
     calculation_version = Column(String(50), default="1.0")

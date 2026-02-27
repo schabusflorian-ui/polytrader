@@ -10,7 +10,7 @@ Improvements over base strategy:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -132,7 +132,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 confidence=0.0,
                 market_conditions={},
                 metadata={"reason": "insufficient_liquidity"},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Require OHLCV data
@@ -143,7 +143,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 confidence=0.0,
                 market_conditions={},
                 metadata={"reason": "insufficient_data"},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Get adaptive parameters if enabled
@@ -171,7 +171,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                     confidence=0.0,
                     market_conditions={},
                     metadata={"reason": "trending_regime_detected"},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
         
         # Calculate Bollinger Bands
@@ -201,7 +201,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 confidence=0.0,
                 market_conditions={},
                 metadata={"reason": "zero_volatility"},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         z_score = (current_price - mean_val) / std_val
@@ -214,7 +214,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 confidence=0.0,
                 market_conditions={},
                 metadata={"reason": "insufficient_deviation", "z_score": str(z_score)},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Determine signal direction
@@ -259,7 +259,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                             "reason": "sentiment_not_aligned",
                             "divergence": str(sentiment_divergence)
                         },
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                     )
                 
                 # Boost confidence when sentiment strongly supports
@@ -285,8 +285,8 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
             direction=signal_direction,
             confidence=final_confidence,
             entry_price=Decimal(str(current_price)),
-            created_at=datetime.utcnow(),
-            expires_at=datetime.utcnow() + timedelta(hours=6),
+            created_at=datetime.now(timezone.utc),
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=6),
             metadata={
                 "current_price": str(current_price),
                 "mean": str(mean_val),
@@ -311,7 +311,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 "strategy_type": "mean_reversion_enhanced",
                 "regime": "range_bound",
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     
     def _is_range_bound(self, ohlcv_bars: list) -> bool:
@@ -512,7 +512,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-0.10,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -522,7 +522,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=0.25,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -530,8 +530,8 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(days=4),
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(days=4),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
         ]

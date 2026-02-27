@@ -10,7 +10,7 @@ Implements value investing principles for prediction markets:
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -534,7 +534,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                 confidence=0.0,
                 market_conditions={"error": "no_outcomes"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Get primary outcome (first outcome)
@@ -579,7 +579,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                 confidence=0.0,
                 market_conditions={"error": "invalid_price"},
                 metadata={"price": str(primary_outcome.price) if primary_outcome.price else "None"},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Check liquidity (allow if None/0 for testing, but log warning)
@@ -608,7 +608,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                 confidence=0.0,
                 market_conditions={"liquidity": "insufficient"},
                 metadata={"liquidity": str(market.liquidity)},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Warn if liquidity is 0/None but allow to continue
@@ -660,7 +660,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                     "estimated_prob": str(estimated_prob),
                     "confidence": str(prob_confidence),
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Calculate edge
@@ -709,7 +709,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                     "edge": str(edge_calc.edge),
                     "edge_pct": str(edge_calc.edge_percentage),
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Apply margin of safety: price must be < (true_prob * (1 - margin_of_safety))
@@ -768,7 +768,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                         "threshold": str(safety_threshold),
                         "edge_pct": str(edge_calc.edge_percentage),
                     },
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
         # CRITICAL: Avoid low-probability traps
@@ -793,7 +793,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                     "estimated_prob": str(estimated_prob),
                     "reason": "Low-probability outcomes (<20%) rarely resolve favorably",
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Similarly, avoid betting on very high probability outcomes (price > 0.85)
@@ -816,7 +816,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                     "estimated_prob": str(estimated_prob),
                     "reason": "High-probability outcomes (>85%) have poor risk/reward",
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Generate LONG signal (buying undervalued outcome)
@@ -869,5 +869,5 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                 "prob_confidence": str(prob_confidence),
                 "margin_of_safety": str(self.margin_of_safety),
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )

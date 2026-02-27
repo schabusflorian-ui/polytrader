@@ -38,7 +38,7 @@ Author: Agent Competition Infrastructure
 Date: 2026-01-17
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 import logging
 
@@ -125,7 +125,7 @@ class TimeDecayMixin:
                 return True
             
             # Calculate hours to expiry
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             time_to_expiry = market.end_date - now
             hours_to_expiry = time_to_expiry.total_seconds() / 3600
             
@@ -318,7 +318,7 @@ class TimeDecayMixin:
         """
         exit_time = self.get_optimal_exit_time(market_data)
         if exit_time:
-            return exit_time - datetime.utcnow()
+            return exit_time - datetime.now(timezone.utc)
         return None
     
     def should_exit_now(self, market_data: MarketData) -> bool:
@@ -376,7 +376,7 @@ class TimeDecayMixin:
                 }
             
             # Calculate time to expiry
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             time_to_expiry = market.end_date - now
             hours_to_expiry = time_to_expiry.total_seconds() / 3600
             

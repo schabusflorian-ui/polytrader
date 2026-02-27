@@ -7,7 +7,7 @@ Captures small but reliable profits from near-certain outcomes close to settleme
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -125,10 +125,10 @@ class BondingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"skipped": True, "reason": "no_end_date"},
                     metadata={"note": "bonding_strategy_requires_end_date"},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
-            reference_time = context.current_time or market_data.timestamp or datetime.utcnow()
+            reference_time = context.current_time or market_data.timestamp or datetime.now(timezone.utc)
             hours_to_close = (market.end_date - reference_time).total_seconds() / 3600
             metadata["hours_to_close"] = hours_to_close
 
@@ -145,7 +145,7 @@ class BondingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"outside_time_window": True, "hours_to_close": hours_to_close},
                     metadata=metadata,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Get current price (from OHLCV or orderbook)
@@ -163,7 +163,7 @@ class BondingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"error": "no_current_price"},
                     metadata=metadata,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             metadata["current_price"] = current_price
@@ -184,7 +184,7 @@ class BondingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"probability_not_extreme": True, "current_price": current_price},
                     metadata=metadata,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Calculate edge (simplified - in reality would need fundamental analysis)
@@ -213,7 +213,7 @@ class BondingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"edge_too_small": True, "edge": edge},
                     metadata=metadata,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Check maximum edge (too much edge = suspicious, might reverse)
@@ -229,7 +229,7 @@ class BondingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"edge_suspicious": True, "edge": edge},
                     metadata=metadata,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Calculate confidence based on:
@@ -254,7 +254,7 @@ class BondingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"error": "no_outcome"},
                     metadata=metadata,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             signal = Signal(
@@ -263,7 +263,7 @@ class BondingStrategy(BaseStrategy):
                 outcome_id=outcome.id,
                 direction=direction,
                 strength=confidence,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 source=self.name,
                 metadata={
                     "current_price": current_price,
@@ -302,7 +302,7 @@ class BondingStrategy(BaseStrategy):
                 "edge": metadata.get("edge", 0.0),
             },
             metadata=metadata,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def get_risk_controls_for_signal(
@@ -332,7 +332,7 @@ class BondingStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-0.02,  # -2% stop (conservative)
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -342,7 +342,7 @@ class BondingStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=0.01,  # +1% target (small but reliable)
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             # No time-based exit - hold to resolution
         ]

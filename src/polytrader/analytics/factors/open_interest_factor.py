@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -188,7 +188,7 @@ class OpenInterestFactor:
         Returns:
             MarketOpenInterest or None.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Check cache
         if condition_id in self._oi_cache:
@@ -216,7 +216,7 @@ class OpenInterestFactor:
         Returns:
             GlobalOpenInterest or None.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Check cache
         if self._global_oi_cache:
@@ -247,7 +247,7 @@ class OpenInterestFactor:
         self._historical_snapshots[condition_id].append(snapshot)
         
         # Keep only last 48 hours of snapshots
-        cutoff = datetime.utcnow() - timedelta(hours=48)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=48)
         self._historical_snapshots[condition_id] = [
             s for s in self._historical_snapshots[condition_id]
             if s.timestamp > cutoff
@@ -277,7 +277,7 @@ class OpenInterestFactor:
             return 0.0
         
         # Find snapshot closest to lookback time
-        cutoff = datetime.utcnow() - timedelta(hours=lookback_hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
         historical_snapshots = [s for s in snapshots if s.timestamp <= cutoff]
         
         if not historical_snapshots:
@@ -373,7 +373,7 @@ class OpenInterestFactor:
             )
             return None
         
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         current_oi = market_oi.amount_usd
         global_oi_usd = global_oi.amount_usd if global_oi else Decimal(0)
         
@@ -496,7 +496,7 @@ class OpenInterestFactor:
         
         return OpenInterestFactorSignal(
             condition_id=condition_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             signal_strength=signal_strength,
             momentum_signal=momentum_signal,
             contrarian_signal=contrarian_signal,

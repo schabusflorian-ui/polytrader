@@ -14,7 +14,7 @@ This system flags suspicious patterns for review, not definitive proof of inside
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 
@@ -312,7 +312,7 @@ class InsiderDetector:
                 signals=signals,
                 confidence=confidence,
                 flagged_for_review=flagged,
-                timestamp=datetime.utcnow()
+                timestamp=datetime.now(timezone.utc)
             )
             
             # Save to database
@@ -564,7 +564,7 @@ class InsiderDetector:
         
         prenews_count = 0
         total_significant = 0
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         for pos in positions:
             position_value = pos.get('currentValue', 0)
@@ -1069,16 +1069,16 @@ class InsiderDetector:
             value_ratio = current_value / total_bought if total_bought > 0 else 1.0
             if value_ratio > 0.9:
                 # Recent position (within 3 days)
-                return datetime.utcnow() - timedelta(days=3)
+                return datetime.now(timezone.utc) - timedelta(days=3)
             elif value_ratio > 0.7:
                 # Moderate age (within 7 days)
-                return datetime.utcnow() - timedelta(days=7)
+                return datetime.now(timezone.utc) - timedelta(days=7)
             else:
                 # Older position (within 14 days)
-                return datetime.utcnow() - timedelta(days=14)
+                return datetime.now(timezone.utc) - timedelta(days=14)
         
         # Final fallback: assume moderate age
-        return datetime.utcnow() - timedelta(days=7)
+        return datetime.now(timezone.utc) - timedelta(days=7)
 
     async def _check_wallet_cluster_membership(
         self,

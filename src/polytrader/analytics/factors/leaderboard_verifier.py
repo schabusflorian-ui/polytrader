@@ -8,7 +8,7 @@ Professional quant approach: Trust but verify - validate claimed performance.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -104,7 +104,7 @@ class LeaderboardVerifier:
             TraderVerification with divergence metrics
         """
         try:
-            cutoff_date = datetime.utcnow() - timedelta(days=verification_days)
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=verification_days)
             
             # Get claimed performance from trader_profiles
             claimed_query = text("""
@@ -263,7 +263,7 @@ class LeaderboardVerifier:
                 accuracy_score=accuracy_score,
                 markets_checked=verified_row.total_markets,
                 verification_start=cutoff_date,
-                verification_end=datetime.utcnow()
+                verification_end=datetime.now(timezone.utc)
             )
             
             return TraderVerification(

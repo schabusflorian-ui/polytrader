@@ -26,13 +26,14 @@ factor_calculation:
 # Global weights validated with IC = 0.49 for momentum (exceptionally strong!)
 factor_weights:
   global:
-    momentum: 0.635      # IC = +0.491 (DOMINANT FACTOR, 48% stronger than before!)
-    liquidity: 0.220     # IC = -0.170 (strong contrarian indicator)
-    volume: 0.145        # IC = +0.113 (weak but positive)
-    smart_money: 0.000   # Disabled pending whale data improvement
-    whale_activity: 0.000
-    time_to_close: 0.000
-  
+    momentum: 0.565      # IC = +0.491 (DOMINANT FACTOR) - reduced to make room for market_age
+    liquidity: 0.190     # IC = -0.170 (strong contrarian indicator)
+    volume: 0.115        # IC = +0.113 (weak but positive)
+    time_to_close: 0.050 # Structural edge in prediction markets (time decay) - IC pending validation
+    smart_money: 0.025   # Re-enabled conservatively - IC pending validation, auto-retirement if IC < 0.05 for 3 weeks
+    whale_activity: 0.025 # Re-enabled conservatively - IC pending validation, auto-retirement if IC < 0.05 for 3 weeks
+    market_age: 0.030    # Structural: new markets (<48h) have wider spreads and more mispricing - IC pending validation
+
   # Category-specific overrides (optional but recommended for 20-25% improvement)
   category_overrides:
     crypto:

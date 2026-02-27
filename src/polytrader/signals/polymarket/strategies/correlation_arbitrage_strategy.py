@@ -7,7 +7,7 @@ implied correlation (from market prices) vs historical correlation.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -113,12 +113,12 @@ class CorrelationArbitrageStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"filtered": True, "reason": "low_liquidity"},
                 metadata={"liquidity": str(market.liquidity)},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Filter 2: Check time to close (ex-ante filter)
         if market.end_date:
-            reference_time = context.current_time or market_data.timestamp or datetime.utcnow()
+            reference_time = context.current_time or market_data.timestamp or datetime.now(timezone.utc)
             hours_to_close = (market.end_date - reference_time).total_seconds() / 3600
             if hours_to_close > self.max_time_to_close_hours or hours_to_close < 1:
                 return StrategyResult(
@@ -127,7 +127,7 @@ class CorrelationArbitrageStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"filtered": True, "reason": "time_window"},
                     metadata={"hours_to_close": str(hours_to_close)},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
         # Check for required data
@@ -138,7 +138,7 @@ class CorrelationArbitrageStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"error": "no_outcomes"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # TODO: Correlation arbitrage requires cross-market analysis
@@ -174,7 +174,7 @@ class CorrelationArbitrageStrategy(BaseStrategy):
                 "min_correlation": str(self.detector.min_correlation),
                 "mispricing_threshold": str(self.detector.mispricing_threshold),
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def detect_opportunity_between_markets(
@@ -236,7 +236,7 @@ class CorrelationArbitrageStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=Decimal("-0.01"),  # -1% stop
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             # Take profit target (correlation mispricings can be larger)
             RiskControl(
@@ -247,7 +247,7 @@ class CorrelationArbitrageStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=Decimal("0.05"),  # +5% target
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             # Time-based exit (allow time for convergence)
             RiskControl(
@@ -256,8 +256,8 @@ class CorrelationArbitrageStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(minutes=30),
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(minutes=30),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
         ]

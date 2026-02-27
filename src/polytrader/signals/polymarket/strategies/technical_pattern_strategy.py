@@ -7,7 +7,7 @@ ATR volatility filter, ADX regime band, trailing stop. All filters ex-ante only.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -42,7 +42,7 @@ def _no_signal(
         confidence=0.0,
         market_conditions=market_conditions or {"filter": reason},
         metadata=metadata or {},
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
     )
 
 
@@ -191,7 +191,7 @@ class TechnicalPatternStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-0.10,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -210,7 +210,7 @@ class TechnicalPatternStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=0.30,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -220,7 +220,7 @@ class TechnicalPatternStrategy(BaseStrategy):
             )
         )
 
-        exit_at = datetime.utcnow() + timedelta(days=self.time_exit_days)
+        exit_at = datetime.now(timezone.utc) + timedelta(days=self.time_exit_days)
         controls.append(
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -230,7 +230,7 @@ class TechnicalPatternStrategy(BaseStrategy):
                 control_type=RiskControlType.TIME_BASED_EXIT,
                 time_based_exit_at=exit_at,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -251,7 +251,7 @@ class TechnicalPatternStrategy(BaseStrategy):
                     trigger_pnl_pct=self.trailing_stop_after_pct,
                     trailing_distance=Decimal(str(self.trailing_distance_pct)),
                     status=RiskControlStatus.ACTIVE,
-                    created_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
                     metadata={
                         "strategy": self.name,
                         "strategy_version": self.version,
@@ -495,5 +495,5 @@ class TechnicalPatternStrategy(BaseStrategy):
                 "current_price": current_price,
                 "technical_signal_threshold": self.technical_signal_threshold,
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )

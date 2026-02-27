@@ -7,7 +7,7 @@ Edge: Markets overreact to news/events; mean reversion from extremes.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, Sequence
 import uuid
@@ -310,7 +310,7 @@ class ContrarianStrategy(BaseStrategy):
                 "rsi": rsi_value,
             },
             metadata=metadata,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def _calculate_rsi(
@@ -409,7 +409,7 @@ class ContrarianStrategy(BaseStrategy):
             confidence=0.0,
             market_conditions={"filtered": True, "reason": reason},
             metadata=metadata or {},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def get_risk_controls_for_signal(
@@ -452,7 +452,7 @@ class ContrarianStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=stop_pct,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "regime": regime_str},
             ),
             RiskControl(
@@ -463,7 +463,7 @@ class ContrarianStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=take_profit_pct,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "regime": regime_str},
             ),
             RiskControl(
@@ -475,7 +475,7 @@ class ContrarianStrategy(BaseStrategy):
                 trigger_price=entry_price * Decimal("0.80"),
                 trailing_distance=entry_price * Decimal("0.20"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name},
             ),
             RiskControl(
@@ -484,9 +484,9 @@ class ContrarianStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(days=max_days),
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(days=max_days),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "regime": regime_str},
             ),
         ]

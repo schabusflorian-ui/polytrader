@@ -5,7 +5,7 @@ This module maintains a manually curated list of notable traders, whales, and
 high-performing addresses discovered through social media, news, and on-chain analysis.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 from dataclasses import dataclass
 
@@ -27,7 +27,7 @@ class WhaleInfo:
         if self.notable_bets is None:
             self.notable_bets = []
         if self.added_date is None:
-            self.added_date = datetime.utcnow().strftime("%Y-%m-%d")
+            self.added_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
 # Curated list of known whales

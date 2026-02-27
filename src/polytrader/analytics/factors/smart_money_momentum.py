@@ -8,7 +8,7 @@ Professional quant approach: Recent whale entry > stale positions.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
 
@@ -88,7 +88,7 @@ class SmartMoneyMomentumCalculator:
         Returns:
             SmartMoneyMomentum with metrics
         """
-        cutoff_time = datetime.utcnow() - timedelta(hours=lookback_hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
         
         # Get position changes from smart money (whales + profitable traders)
         recent_changes = await self._get_position_changes(
@@ -300,7 +300,7 @@ class SmartMoneyMomentumCalculator:
         Returns:
             Time-decayed momentum score
         """
-        cutoff_time = datetime.utcnow() - timedelta(hours=lookback_hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
         changes = await self._get_position_changes(
             market_id,
             cutoff_time=cutoff_time,
@@ -310,7 +310,7 @@ class SmartMoneyMomentumCalculator:
         if not changes:
             return 0.0
         
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         half_life_hours = 48  # 2 days
         
         weighted_flow = Decimal("0")

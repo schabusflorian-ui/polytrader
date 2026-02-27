@@ -8,7 +8,7 @@ through diversification.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -141,7 +141,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"error": "no_orderbook_data"},
                     metadata={},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             orderbook = market_data.orderbook
@@ -155,7 +155,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"error": "no_best_prices"},
                     metadata={},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Calculate spread percentage
@@ -180,7 +180,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"spread_too_narrow": True, "spread_pct": spread_pct},
                     metadata=metadata,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             if spread_pct > self.max_spread_pct:
@@ -195,7 +195,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"spread_too_wide": True, "spread_pct": spread_pct},
                     metadata=metadata,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Flow toxicity filter (audit remediation): skip toxic venues when analyzer available
@@ -215,7 +215,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                         confidence=0.0,
                         market_conditions={"flow_toxic": True, "toxicity_score": toxicity.toxicity_score},
                         metadata=metadata,
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                     )
 
             # Check current inventory for this market
@@ -235,7 +235,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"max_inventory": True},
                     metadata=metadata,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Check total number of markets we're providing liquidity to
@@ -254,7 +254,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"at_capacity": True},
                     metadata=metadata,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Calculate confidence based on spread and depth
@@ -295,7 +295,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"error": "no_outcome"},
                     metadata=metadata,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Direction based on mid price (provide liquidity on underpriced side)
@@ -307,7 +307,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                 outcome_id=outcome.id,
                 direction=direction,
                 strength=confidence,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 source=self.name,
                 metadata={
                     "spread_pct": spread_pct,
@@ -346,7 +346,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                 "spread_pct": metadata.get("spread_pct", 0.0),
             },
             metadata=metadata,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def get_risk_controls_for_signal(
@@ -376,7 +376,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-0.03,  # -3% stop (more patient than spread capture)
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -386,7 +386,7 @@ class LiquidityFarmingStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=0.015,  # +1.5% target (smaller spread capture)
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -394,8 +394,8 @@ class LiquidityFarmingStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(hours=24),  # Daily rebalance
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(hours=24),  # Daily rebalance
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
         ]

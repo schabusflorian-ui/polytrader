@@ -187,7 +187,13 @@ class MarketFactors:
     # Sharp Money Intelligence Factors (NEW - Cross-Domain Alpha Phase 5)
     steam_move_factor: Optional[float] = None  # 0-1, rapid price movement intensity (sports betting inspired)
     reverse_line_factor: Optional[float] = None  # 0-1, price vs public flow divergence (sharp money)
-    
+
+    # Market Structure Factors
+    market_age_factor: Optional[float] = None  # log(hours_since_creation + 1), lower = newer = more mispricing
+
+    # Factor computation metadata
+    computed_at: Optional[datetime] = None  # When factors were last computed (UTC, timezone-aware)
+
     # Percentile ranks (0-100, populated during cross-sectional ranking)
     liquidity_percentile: Optional[float] = None
     volume_percentile: Optional[float] = None
@@ -492,7 +498,7 @@ class FactorCalculator:
             MarketFactors with all calculated factors
         """
         if reference_date is None:
-            reference_date = datetime.utcnow()
+            reference_date = datetime.now(timezone.utc)
 
         # OPTIMIZATION: Batch-load all data needed for factor calculations
         # This replaces ~8 individual queries with 3-4 optimized queries
@@ -850,10 +856,53 @@ class FactorCalculator:
         
         return None
 
+    def _calculate_market_age_factor(
+        self,
+        market: MarketModel,
+        reference_date: datetime,
+    ) -> Optional[float]:
+        """
+        Calculate market age factor: log(hours_since_creation + 1).
+
+        New markets (< 48h) have systematically wider spreads and more mispricing,
+        making them structurally more attractive for alpha capture.
+
+        Lower values = newer markets = more opportunity.
+        The percentile ranking inverts this so that newer markets score higher.
+
+        Uses start_date (market open) if available, otherwise created_at (ingestion).
+
+        Args:
+            market: Market model from database.
+            reference_date: Reference date for age calculation.
+
+        Returns:
+            log(hours + 1) or None if no date information is available.
+        """
+        market_birth = None
+
+        # Priority 1: start_date (when market opened for trading)
+        if hasattr(market, "start_date") and market.start_date is not None:
+            market_birth = market.start_date
+        # Priority 2: created_at (when we ingested it)
+        elif hasattr(market, "created_at") and market.created_at is not None:
+            market_birth = market.created_at
+
+        if market_birth is None:
+            return None
+
+        # Normalise timezone awareness for comparison
+        ref = reference_date.replace(tzinfo=None) if reference_date.tzinfo else reference_date
+        birth = market_birth.replace(tzinfo=None) if market_birth.tzinfo else market_birth
+
+        hours_old = max((ref - birth).total_seconds() / 3600, 0)
+
+        return float(np.log(hours_old + 1))
+
     def _calculate_category_factors(self, market: MarketModel) -> tuple[float, float, float]:
         """
         Calculate category factors (one-hot encoding).
-        
+
         Returns:
             Tuple of (is_politics, is_crypto, is_sports)
         """
@@ -992,7 +1041,7 @@ class FactorCalculator:
             Dictionary mapping market_id to MarketFactors
         """
         if reference_date is None:
-            reference_date = datetime.utcnow()
+            reference_date = datetime.now(timezone.utc)
         
         # Get all active markets with sufficient liquidity
         # Use joinedload to eagerly load outcomes to prevent lazy loading issues in async context
@@ -1068,7 +1117,7 @@ class FactorCalculator:
             Dictionary mapping market_id to MarketFactors
         """
         if reference_date is None:
-            reference_date = datetime.utcnow()
+            reference_date = datetime.now(timezone.utc)
 
         # Get all active markets with sufficient liquidity
         query = (
@@ -1146,61 +1195,106 @@ class FactorCalculator:
         factors_dict: Dict[str, MarketFactors],
     ) -> Dict[str, MarketFactors]:
         """
-        Calculate percentile rankings for each factor across all markets.
+        Calculate percentile rankings and IC-weighted composite score.
 
-        This implements cross-sectional ranking as used in the Investment Project.
-        
+        Percentile rankings are computed cross-sectionally for base factors.
+        The composite score uses IC-validated weights from factor_analysis.yaml
+        so that only factors with demonstrated predictive power contribute.
+
         Args:
             factors_dict: Dictionary of market_id -> MarketFactors
-            
+
         Returns:
-            Updated dictionary with percentile rankings filled in
+            Updated dictionary with percentile rankings and composite score filled in
         """
         if len(factors_dict) == 0:
             return factors_dict
-        
+
         # Collect values for each factor
         liquidity_values = []
         volume_values = []
         momentum_values = []
         volatility_values = []
-        
+        time_to_close_values = []
+
         market_ids = []
-        
+
         for market_id, factors in factors_dict.items():
             market_ids.append(market_id)
             liquidity_values.append(factors.liquidity_factor if factors.liquidity_factor is not None else np.nan)
             volume_values.append(factors.volume_factor if factors.volume_factor is not None else np.nan)
             momentum_values.append(factors.momentum_factor if factors.momentum_factor is not None else np.nan)
             volatility_values.append(factors.volatility_factor if factors.volatility_factor is not None else np.nan)
-        
+            time_to_close_values.append(factors.time_to_close_factor if factors.time_to_close_factor is not None else np.nan)
+
+        # Collect additional factor values for composite
+        smart_money_values = []
+        whale_activity_values = []
+        market_age_values = []
+        for market_id in market_ids:
+            factors = factors_dict[market_id]
+            smart_money_values.append(factors.smart_money_factor if factors.smart_money_factor is not None else np.nan)
+            whale_activity_values.append(factors.whale_activity_factor if factors.whale_activity_factor is not None else np.nan)
+            market_age_values.append(factors.market_age_factor if factors.market_age_factor is not None else np.nan)
+
         # Calculate percentile ranks (higher value = higher percentile)
         liquidity_percentiles = self._rank_percentile(liquidity_values, higher_is_better=True)
         volume_percentiles = self._rank_percentile(volume_values, higher_is_better=True)
         momentum_percentiles = self._rank_percentile(momentum_values, higher_is_better=True)
         volatility_percentiles = self._rank_percentile(volatility_values, higher_is_better=False)  # Lower vol is better
-        
-        # Update factors with percentiles
+        time_to_close_percentiles = self._rank_percentile(time_to_close_values, higher_is_better=True)
+        smart_money_percentiles = self._rank_percentile(smart_money_values, higher_is_better=True)
+        whale_activity_percentiles = self._rank_percentile(whale_activity_values, higher_is_better=True)
+        # Lower age = newer = more mispricing opportunity, so higher_is_better=False
+        market_age_percentiles = self._rank_percentile(market_age_values, higher_is_better=False)
+
+        # Check factor correlations for orthogonality (log warnings for |r| > 0.7)
+        self._check_factor_correlations({
+            "momentum": momentum_values,
+            "liquidity": liquidity_values,
+            "volume": volume_values,
+            "time_to_close": time_to_close_values,
+            "smart_money": smart_money_values,
+            "whale_activity": whale_activity_values,
+            "market_age": market_age_values,
+        })
+
+        # Load IC-validated weights from config (single source of truth)
+        config_weights = self._load_factor_weights(category=None)
+
+        # Map config weight keys to percentile lists
+        # Each entry: (config_key, percentile_list, default_weight)
+        weighted_factors = [
+            ("momentum", momentum_percentiles, 0.585),
+            ("liquidity", liquidity_percentiles, 0.195),
+            ("volume", volume_percentiles, 0.120),
+            ("time_to_close", time_to_close_percentiles, 0.050),
+            ("smart_money", smart_money_percentiles, 0.025),
+            ("whale_activity", whale_activity_percentiles, 0.025),
+            ("market_age", market_age_percentiles, 0.0),
+        ]
+
+        # Update factors with percentiles and compute weighted composite
         for i, market_id in enumerate(market_ids):
             factors_dict[market_id].liquidity_percentile = liquidity_percentiles[i]
             factors_dict[market_id].volume_percentile = volume_percentiles[i]
             factors_dict[market_id].momentum_percentile = momentum_percentiles[i]
             factors_dict[market_id].volatility_percentile = volatility_percentiles[i]
-            
-            # Calculate composite score (average of non-null percentiles)
-            percentiles = [
-                p for p in [
-                    liquidity_percentiles[i],
-                    volume_percentiles[i],
-                    momentum_percentiles[i],
-                    volatility_percentiles[i],
-                ]
-                if p is not None and not np.isnan(p)
-            ]
-            
-            if len(percentiles) > 0:
-                factors_dict[market_id].composite_score = float(np.mean(percentiles))
-        
+
+            # IC-weighted composite score
+            weighted_sum = 0.0
+            total_weight = 0.0
+
+            for config_key, pctile_list, default_w in weighted_factors:
+                w = config_weights.get(config_key, default_w)
+                p = pctile_list[i]
+                if w > 0 and p is not None and not np.isnan(p):
+                    weighted_sum += w * p
+                    total_weight += w
+
+            if total_weight > 0:
+                factors_dict[market_id].composite_score = float(weighted_sum / total_weight)
+
         return factors_dict
 
     def _rank_percentile(
@@ -1242,6 +1336,74 @@ class FactorCalculator:
             percentiles[original_idx] = percentile
         
         return percentiles
+
+    def _check_factor_correlations(
+        self,
+        factor_vectors: Dict[str, List[float]],
+        threshold: float = 0.7,
+    ) -> None:
+        """
+        Check pairwise Spearman correlations between active factors.
+
+        Logs warnings when |correlation| exceeds the threshold, indicating
+        redundant factors that may cause double-counting in the composite score.
+
+        Args:
+            factor_vectors: Dictionary of factor_name -> raw values list.
+            threshold: Absolute correlation threshold for warnings.
+        """
+        from scipy import stats as scipy_stats
+
+        # Filter to factors with enough valid (non-NaN) data
+        valid_factors = {}
+        for name, values in factor_vectors.items():
+            clean = [v for v in values if not np.isnan(v)]
+            if len(clean) >= 20:
+                valid_factors[name] = values
+
+        if len(valid_factors) < 2:
+            return
+
+        names = list(valid_factors.keys())
+        for i in range(len(names)):
+            for j in range(i + 1, len(names)):
+                a_name, b_name = names[i], names[j]
+                a_vals = valid_factors[a_name]
+                b_vals = valid_factors[b_name]
+
+                # Build paired observations (both non-NaN)
+                paired_a, paired_b = [], []
+                for av, bv in zip(a_vals, b_vals):
+                    if not np.isnan(av) and not np.isnan(bv):
+                        paired_a.append(av)
+                        paired_b.append(bv)
+
+                if len(paired_a) < 20:
+                    continue
+
+                try:
+                    rho, _ = scipy_stats.spearmanr(paired_a, paired_b)
+                except Exception:
+                    continue
+
+                if abs(rho) > threshold:
+                    self.logger.warning(
+                        "factor_correlation_high",
+                        factor_a=a_name,
+                        factor_b=b_name,
+                        spearman_rho=round(rho, 3),
+                        threshold=threshold,
+                        n_observations=len(paired_a),
+                        action="consider_merging_or_dropping_one",
+                    )
+                elif abs(rho) > 0.5:
+                    self.logger.info(
+                        "factor_correlation_moderate",
+                        factor_a=a_name,
+                        factor_b=b_name,
+                        spearman_rho=round(rho, 3),
+                        n_observations=len(paired_a),
+                    )
 
     # ========================================
     # BATCH-OPTIMIZED FACTOR CALCULATIONS
@@ -2270,6 +2432,8 @@ class FactorCalculator:
                 "crowding_risk_factor": factors.crowding_risk_factor,
                 "smart_money_momentum_factor": factors.smart_money_momentum_factor,
                 "tier_performance_factor": factors.tier_performance_factor,
+                # Market Structure Factors
+                "market_age_factor": factors.market_age_factor,
             })
         
         # Insert using raw SQL for efficiency
@@ -2289,6 +2453,8 @@ class FactorCalculator:
                 -- Phase 3 Professional Whale Factors
                 sentiment_divergence_factor, crowding_risk_factor,
                 smart_money_momentum_factor, tier_performance_factor,
+                -- Market Structure Factors
+                market_age_factor,
                 created_at
             ) VALUES (
                 :market_id, :score_date, :liquidity_factor, :volume_factor,
@@ -2305,6 +2471,8 @@ class FactorCalculator:
                 -- Phase 3 Professional Whale Factors
                 :sentiment_divergence_factor, :crowding_risk_factor,
                 :smart_money_momentum_factor, :tier_performance_factor,
+                -- Market Structure Factors
+                :market_age_factor,
                 NOW()
             )
             ON CONFLICT (market_id, score_date)
@@ -2338,6 +2506,8 @@ class FactorCalculator:
                 crowding_risk_factor = EXCLUDED.crowding_risk_factor,
                 smart_money_momentum_factor = EXCLUDED.smart_money_momentum_factor,
                 tier_performance_factor = EXCLUDED.tier_performance_factor,
+                -- Market Structure Factors
+                market_age_factor = EXCLUDED.market_age_factor,
                 updated_at = NOW()
         """)
         
@@ -2376,16 +2546,23 @@ class FactorCalculator:
             self.logger.warning("failed_to_load_factor_weights", error=str(e))
             # Return default weights if config fails
             return {
-                'momentum': 0.635,
-                'liquidity': 0.220,
-                'volume': 0.145
+                'momentum': 0.565,
+                'liquidity': 0.190,
+                'volume': 0.115,
+                'time_to_close': 0.050,
+                'smart_money': 0.025,
+                'whale_activity': 0.025,
+                'market_age': 0.030,
             }
-        
+
         # Start with global weights
         weights = config.get('factor_weights', {}).get('global', {
-            'momentum': 0.635,
-            'liquidity': 0.220,
-            'volume': 0.145
+            'momentum': 0.585,
+            'liquidity': 0.195,
+            'volume': 0.120,
+            'time_to_close': 0.050,
+            'smart_money': 0.025,
+            'whale_activity': 0.025,
         }).copy()
         
         # Apply category override if exists

@@ -12,7 +12,7 @@ better than retail flow. Separate the two for superior alpha.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -64,7 +64,7 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
         min_price_impact_pct: float = 0.02,
         max_spread_pct: float = 5.0,
         min_orderbook_alignment: float = 0.5,
-        confidence_multiplier: float = 1.25,
+        confidence_multiplier: float = 1.0,
     ):
         """Initialize Predictive Order Flow Strategy.
         
@@ -74,7 +74,7 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
             min_price_impact_pct: Minimum expected price impact (%).
             max_spread_pct: Maximum allowed spread (%).
             min_orderbook_alignment: Minimum orderbook/flow alignment.
-            confidence_multiplier: Multiplier for confidence calculation.
+            confidence_multiplier: Multiplier for confidence calculation (1.0 = no inflation).
         """
         super().__init__()
         self.min_whale_flow_imbalance = min_whale_flow_imbalance
@@ -314,7 +314,7 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
             direction=direction,
             strength=confidence,
             confidence=confidence,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source=self.name,
             metadata={
                 "strategy": self.name,
@@ -352,7 +352,7 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
                 "target_price": target_price,
                 "factors_used": ["flow_imbalance", "smart_money", "whale_activity", "liquidity"],
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def _analyze_without_factors(
@@ -413,7 +413,7 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=Decimal("-0.05"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "short_term_signal"},
             )
         )
@@ -428,7 +428,7 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=Decimal("0.15"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "microstructure_edge"},
             )
         )
@@ -441,9 +441,9 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(hours=12),
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(hours=12),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "orderflow_decay"},
             )
         )

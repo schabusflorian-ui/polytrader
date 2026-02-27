@@ -10,7 +10,7 @@ Improvements over base strategy:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, Sequence
 import uuid
@@ -129,15 +129,15 @@ class ContrarianStrategyEnhanced(BaseStrategy):
                 confidence=0.0,
                 market_conditions={},
                 metadata={"reason": "insufficient_liquidity"},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Category filter (ex-ante)
         category = getattr(market, "category", None) or ""
         if self.blocked_categories and category and category.lower() in (c.lower() for c in self.blocked_categories):
-            return StrategyResult(strategy_name=self.name, signals=[], confidence=0.0, market_conditions={}, metadata={"reason": "category_excluded", "category": str(category)}, timestamp=datetime.utcnow())
+            return StrategyResult(strategy_name=self.name, signals=[], confidence=0.0, market_conditions={}, metadata={"reason": "category_excluded", "category": str(category)}, timestamp=datetime.now(timezone.utc))
         if self.allowed_categories and category and category.lower() not in (c.lower() for c in self.allowed_categories):
-            return StrategyResult(strategy_name=self.name, signals=[], confidence=0.0, market_conditions={}, metadata={"reason": "category_excluded", "category": str(category)}, timestamp=datetime.utcnow())
+            return StrategyResult(strategy_name=self.name, signals=[], confidence=0.0, market_conditions={}, metadata={"reason": "category_excluded", "category": str(category)}, timestamp=datetime.now(timezone.utc))
         
         # Get adaptive parameters if enabled (use DataFrame-compatible method)
         regime = None
@@ -156,7 +156,7 @@ class ContrarianStrategyEnhanced(BaseStrategy):
                     signals=[], confidence=0.0,
                     market_conditions={},
                     metadata={"reason": "trending_regime", "regime": regime.value},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
             regime_boost = 1.0 if regime in (MarketRegime.MEAN_REVERTING, MarketRegime.CHOPPY) else (0.5 if regime == MarketRegime.HIGH_VOLATILITY else 0.8)
         elif self.use_dynamic_thresholds and market_data.ohlcv is not None and len(market_data.ohlcv) >= 10:
@@ -203,7 +203,7 @@ class ContrarianStrategyEnhanced(BaseStrategy):
                 confidence=0.0,
                 market_conditions={},
                 metadata={"reason": "not_at_extreme"},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Calculate base confidence
@@ -236,7 +236,7 @@ class ContrarianStrategyEnhanced(BaseStrategy):
                         confidence=0.0,
                         market_conditions={},
                         metadata={"reason": "rsi_not_confirmed", "rsi": str(rsi)},
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                     )
         
         # Volume confirmation
@@ -251,7 +251,7 @@ class ContrarianStrategyEnhanced(BaseStrategy):
                     confidence=0.0,
                     market_conditions={},
                     metadata={"reason": "insufficient_volume"},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
         
         # External sentiment boost (if available)
@@ -285,7 +285,7 @@ class ContrarianStrategyEnhanced(BaseStrategy):
             direction=signal_direction,
             strength=final_confidence,  # Use confidence as strength
             source=self.name,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             metadata={
                 "current_price": str(current_price),
                 "is_extreme_high": str(is_extreme_high),
@@ -315,7 +315,7 @@ class ContrarianStrategyEnhanced(BaseStrategy):
                 "extreme_high": str(extreme_high),
                 "extreme_low": str(extreme_low),
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     
     def _calculate_dynamic_thresholds(
@@ -470,7 +470,7 @@ class ContrarianStrategyEnhanced(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-stop_pct,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "regime": regime_str},
             ),
             RiskControl(
@@ -481,7 +481,7 @@ class ContrarianStrategyEnhanced(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=take_profit_pct,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "regime": regime_str},
             ),
             RiskControl(
@@ -490,9 +490,9 @@ class ContrarianStrategyEnhanced(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(days=max_days),
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(days=max_days),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "regime": regime_str},
             ),
         ]

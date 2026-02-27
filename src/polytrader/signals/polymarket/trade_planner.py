@@ -989,6 +989,7 @@ class TradePlanner:
         planned_orders: list[Order] = []
         processed_markets: set[str] = set()
 
+        funnel = state.accumulators.stage_funnel
         for market in state.markets_to_process:
             if len(planned_orders) >= state.max_trades:
                 break
@@ -997,33 +998,42 @@ class TradePlanner:
                 continue
 
             processed_markets.add(market.id)
+            funnel["markets_offered"] += 1
+            orders_before = len(planned_orders)
 
             try:
                 # Stage 2: Enrich market context
                 enriched = await self._stage_enrich_market(market=market, state=state)
+                funnel["markets_enriched"] += 1
 
                 # Stage 3: Select and filter strategies
                 selected = self._stage_select_strategies(enriched=enriched, state=state)
                 if selected is None:
                     continue
+                funnel["markets_with_strategies"] += 1
 
                 # Stage 4: Generate signals
                 generated = self._stage_generate_signals(selected=selected, state=state)
                 if generated is None:
                     continue
+                funnel["markets_with_signals"] += 1
 
                 # Stage 5: Aggregate signals
                 aggregated = await self._stage_aggregate_signals(
                     generated=generated, planned_orders=planned_orders, state=state,
                 )
+                funnel["markets_with_aggregated"] += 1
 
                 # Stage 6: Convert signals to orders
                 self._stage_create_orders(
                     aggregated=aggregated, planned_orders=planned_orders, state=state,
                 )
+                if len(planned_orders) > orders_before:
+                    funnel["markets_with_orders"] += 1
 
             except Exception as e:
                 import traceback
+                funnel["markets_errored"] += 1
                 logger.warning(
                     "market_processing_failed",
                     market_id=market.id,
@@ -1628,6 +1638,7 @@ class TradePlanner:
                     market_data=None,
                 )
                 if timing_decision.action == "WAIT":
+                    skip_counters["timing_deferred"] += 1
                     logger.info(
                         "signal_deferred",
                         market_id=market.id,
@@ -1636,6 +1647,7 @@ class TradePlanner:
                     )
                     continue
                 if timing_decision.action == "SKIP":
+                    skip_counters["timing_skipped"] += 1
                     logger.info(
                         "signal_skipped_timing",
                         market_id=market.id,
@@ -1665,11 +1677,14 @@ class TradePlanner:
 
             if not validation_result.is_valid:
                 skip_counters["signals_rejected"] += 1
+                reason = validation_result.rejection_reason or "unknown"
+                rejection_reasons = state.accumulators.execution_rejection_reasons
+                rejection_reasons[reason] = rejection_reasons.get(reason, 0) + 1
                 logger.info(
                     "signal_rejected_execution_validation",
                     market_id=market.id,
                     outcome_id=aggregated_signal.outcome_id,
-                    rejection_reason=validation_result.rejection_reason,
+                    rejection_reason=reason,
                 )
                 continue
 
@@ -1700,6 +1715,17 @@ class TradePlanner:
                 strategy_result=representative_result,
             )
 
+            if not order:
+                skip_counters["order_creation_failed"] += 1
+                logger.info(
+                    "signal_rejected_order_creation",
+                    market_id=market.id,
+                    outcome_id=aggregated_signal.outcome_id,
+                    strength=aggregated_signal.strength,
+                    entry_price=entry_price,
+                )
+                continue
+
             if order:
                 # Apply regime-adjusted position scaling (Phase 2)
                 if regime_position_scale != 1.0 and order.quantity:
@@ -1724,12 +1750,16 @@ class TradePlanner:
                     )
 
                     if not slippage_validation.is_valid:
+                        skip_counters["slippage_rejected"] += 1
+                        reason = slippage_validation.rejection_reason or "unknown"
+                        rejection_reasons = state.accumulators.execution_rejection_reasons
+                        rejection_reasons[reason] = rejection_reasons.get(reason, 0) + 1
                         logger.info(
                             "order_rejected_slippage_validation",
                             market_id=market.id,
                             outcome_id=aggregated_signal.outcome_id,
                             order_size=float(order.quantity),
-                            rejection_reason=slippage_validation.rejection_reason,
+                            rejection_reason=reason,
                         )
                         continue  # Skip this order
 
@@ -2028,9 +2058,32 @@ class TradePlanner:
 
         timings = state.accumulators.timings
         skip_counters = state.accumulators.skip_counters
+        funnel = state.accumulators.stage_funnel
+        rejection_reasons = state.accumulators.execution_rejection_reasons
 
         # Calculate total time
         timings["total"] = time.time() - timings["total"]
+
+        # ─── Stage funnel summary ───
+        logger.info(
+            "pipeline_funnel",
+            markets_offered=funnel["markets_offered"],
+            markets_enriched=funnel["markets_enriched"],
+            markets_with_strategies=funnel["markets_with_strategies"],
+            markets_with_signals=funnel["markets_with_signals"],
+            markets_with_aggregated=funnel["markets_with_aggregated"],
+            markets_with_orders=funnel["markets_with_orders"],
+            markets_errored=funnel["markets_errored"],
+            planned_count=len(planned_orders),
+        )
+
+        # ─── Execution rejection breakdown ───
+        if rejection_reasons:
+            logger.info(
+                "execution_rejection_breakdown",
+                **rejection_reasons,
+                total_rejected=sum(rejection_reasons.values()),
+            )
 
         logger.info(
             "trade_planning_completed",
@@ -2042,6 +2095,10 @@ class TradePlanner:
             signals_below_threshold=skip_counters["signals_below_threshold"],
             signals_rejected=skip_counters["signals_rejected"],
             signals_processed=skip_counters["signals_processed"],
+            timing_deferred=skip_counters["timing_deferred"],
+            timing_skipped=skip_counters["timing_skipped"],
+            slippage_rejected=skip_counters["slippage_rejected"],
+            order_creation_failed=skip_counters["order_creation_failed"],
             total_time_ms=round(timings["total"] * 1000, 1),
             position_loading_ms=round(timings["position_loading"] * 1000, 1),
             strategy_selection_ms=round(timings["strategy_selection"] * 1000, 1),
@@ -2057,6 +2114,8 @@ class TradePlanner:
             k: round(v * 1000, 1) if isinstance(v, (int, float)) else v
             for k, v in timings.items()
         }
+        self._last_plan_trades_funnel = dict(funnel)
+        self._last_plan_trades_rejection_reasons = dict(rejection_reasons)
 
         return planned_orders
 

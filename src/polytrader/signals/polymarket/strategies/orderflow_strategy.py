@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import random
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -174,7 +174,7 @@ class OrderFlowStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"error": "no_outcomes"},
                     metadata={},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
             
             # Analyze each outcome
@@ -247,7 +247,7 @@ class OrderFlowStrategy(BaseStrategy):
                 "active_signals_count": len(self.active_signals),
             },
             metadata=metadata,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def _generate_entry_signal(
@@ -349,7 +349,7 @@ class OrderFlowStrategy(BaseStrategy):
                 outcome_id=outcome.id,
                 direction=SignalDirection.LONG,
                 strength=ob_signals.confidence,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 source=self.name,
                 metadata={
                     "signal_type": "entry",
@@ -363,8 +363,8 @@ class OrderFlowStrategy(BaseStrategy):
                     "expected_rebate": str(rebate_value) if rebate_value else None,
                     "slippage_100": str(ob_signals.slippage_100) if ob_signals.slippage_100 is not None else None,
                     "slippage_1000": str(ob_signals.slippage_1000) if ob_signals.slippage_1000 is not None else None,
-                    "recommend_exit_at": (datetime.utcnow() + timedelta(hours=4)).isoformat(),
-                    "recommend_entry_after": (datetime.utcnow() + timedelta(seconds=random.randint(0, 120))).isoformat(),
+                    "recommend_exit_at": (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat(),
+                    "recommend_entry_after": (datetime.now(timezone.utc) + timedelta(seconds=random.randint(0, 120))).isoformat(),
                 },
             )
 
@@ -404,7 +404,7 @@ class OrderFlowStrategy(BaseStrategy):
                 outcome_id=outcome.id,
                 direction=SignalDirection.SHORT,
                 strength=ob_signals.confidence,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 source=self.name,
                 metadata={
                     "signal_type": "entry",
@@ -419,8 +419,8 @@ class OrderFlowStrategy(BaseStrategy):
                     "expected_rebate": str(rebate_value) if rebate_value else None,
                     "slippage_100": str(ob_signals.slippage_100) if ob_signals.slippage_100 is not None else None,
                     "slippage_1000": str(ob_signals.slippage_1000) if ob_signals.slippage_1000 is not None else None,
-                    "recommend_exit_at": (datetime.utcnow() + timedelta(hours=4)).isoformat(),
-                    "recommend_entry_after": (datetime.utcnow() + timedelta(seconds=random.randint(0, 120))).isoformat(),
+                    "recommend_exit_at": (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat(),
+                    "recommend_entry_after": (datetime.now(timezone.utc) + timedelta(seconds=random.randint(0, 120))).isoformat(),
                 },
             )
 
@@ -498,7 +498,7 @@ class OrderFlowStrategy(BaseStrategy):
             "exit_reason": exit_reason,
             "imbalance_ratio": ob_signals.imbalance_ratio,
             "signal_strength": ob_signals.signal_strength,
-            "recommend_exit_at": datetime.utcnow().isoformat(),
+            "recommend_exit_at": datetime.now(timezone.utc).isoformat(),
         }
         if exit_reason == "toxicity_spike" and toxicity is not None:
             exit_metadata["toxicity_score"] = toxicity.toxicity_score
@@ -510,7 +510,7 @@ class OrderFlowStrategy(BaseStrategy):
             outcome_id=outcome.id,
             direction=SignalDirection.FLAT,  # Exit position
             strength=0.0,  # Exit signal
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source=self.name,
             metadata=exit_metadata,
         )
@@ -576,7 +576,7 @@ class OrderFlowStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-0.05,  # -5% stop (inventory risk management)
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -586,7 +586,7 @@ class OrderFlowStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=float(self.target_profit_min),  # spread capture target
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -594,8 +594,8 @@ class OrderFlowStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(hours=4),  # 4 hour turnover
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(hours=4),  # 4 hour turnover
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
         ]

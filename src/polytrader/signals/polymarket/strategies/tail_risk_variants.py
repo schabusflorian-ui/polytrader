@@ -11,7 +11,7 @@ Compare these in paper trading to find the best Universa-style approach.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -98,7 +98,7 @@ class TailRiskVolScaledStrategy(BaseStrategy):
     ) -> list[RiskControl]:
         """Tail risk profile: wide stop, large take-profit, resolution-aware time exit."""
         controls: list[RiskControl] = []
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
 
         controls.append(
             RiskControl(
@@ -176,7 +176,7 @@ class TailRiskVolScaledStrategy(BaseStrategy):
                 return StrategyResult.no_signal(reason="insufficient_liquidity_or_volume", metadata={"market_id": market.id}, strategy_name=self.name)
 
             # Time filters are optional - skip if no end_date
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             if market.end_date:
                 if isinstance(market.end_date, str):
                     from dateutil.parser import parse as parse_dt
@@ -230,7 +230,7 @@ class TailRiskVolScaledStrategy(BaseStrategy):
                 outcome_id=tail_outcome.id,
                 direction=SignalDirection.LONG,
                 strength=round(strength, 4),
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 source=self.name,
                 metadata={
                     "tail_price": str(tail_price),
@@ -334,7 +334,7 @@ class FavoriteOverpricingStrategy(BaseStrategy):
     ) -> list[RiskControl]:
         """Income profile: tighter stop, moderate take-profit, shorter hold."""
         controls: list[RiskControl] = []
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
 
         # Tighter stop: -15% (income bets shouldn't bleed much)
         controls.append(
@@ -413,7 +413,7 @@ class FavoriteOverpricingStrategy(BaseStrategy):
                 return StrategyResult.no_signal(reason="insufficient_liquidity_or_volume", metadata={"market_id": market.id}, strategy_name=self.name)
 
             # Time filters are optional - skip if no end_date
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             if market.end_date:
                 if isinstance(market.end_date, str):
                     from dateutil.parser import parse as parse_dt
@@ -461,7 +461,7 @@ class FavoriteOverpricingStrategy(BaseStrategy):
                 outcome_id=underdog.id,
                 direction=SignalDirection.LONG,
                 strength=round(strength, 4),
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 source=self.name,
                 metadata={
                     "underdog_price": str(underdog_price),
@@ -566,7 +566,7 @@ class TailRiskFinancedStrategy(BaseStrategy):
     ) -> list[RiskControl]:
         """Risk controls based on signal type (tail vs financing)."""
         controls: list[RiskControl] = []
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
 
         signal_type = signal.metadata.get("signal_type", "tail") if signal.metadata else "tail"
         if signal_type == "tail":
@@ -651,7 +651,7 @@ class TailRiskFinancedStrategy(BaseStrategy):
                 return StrategyResult.no_signal(reason="insufficient_liquidity_or_volume", metadata={"market_id": market.id}, strategy_name=self.name)
 
             # Time filters are optional - skip if no end_date
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             end_dt = None
             if market.end_date:
                 if isinstance(market.end_date, str):
@@ -682,7 +682,7 @@ class TailRiskFinancedStrategy(BaseStrategy):
                         outcome_id=tail_outcome.id,
                         direction=SignalDirection.LONG,
                         strength=round(strength, 4),
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                         source=self.name,
                         metadata={
                             "tail_price": str(tail_price),
@@ -715,7 +715,7 @@ class TailRiskFinancedStrategy(BaseStrategy):
                         outcome_id=underdog_outcome.id,
                         direction=SignalDirection.LONG,
                         strength=round(strength, 4),
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                         source=self.name,
                         metadata={
                             "underdog_price": str(underdog_price),

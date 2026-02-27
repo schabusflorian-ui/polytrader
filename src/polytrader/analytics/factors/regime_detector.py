@@ -14,7 +14,7 @@ Unified regime types are defined in: polytrader.core.types
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -159,7 +159,7 @@ class MarketRegimeDetector:
         Returns:
             List of price changes
         """
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         # Get markets with OHLCV data
         query = select(OHLCVBarModel).where(

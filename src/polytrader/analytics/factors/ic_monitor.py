@@ -8,7 +8,7 @@ Includes auto-retirement logic for factors that consistently underperform.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 from pathlib import Path
@@ -97,10 +97,16 @@ class ICMonitor:
                 logger.warning("backtest_tools_not_available_falling_back_to_simple")
         
         # Baseline ICs from 910-market validation (Jan 2026)
+        # smart_money and whale_activity re-enabled with conservative weights;
+        # baseline IC set to 0.0 (unknown) so any positive signal is tracked
         self.baseline_ics = {
             'momentum_factor': 0.491,
             'liquidity_factor': -0.170,
-            'volume_factor': 0.113
+            'volume_factor': 0.113,
+            'smart_money_factor': 0.0,
+            'whale_activity_factor': 0.0,
+            'time_to_close_factor': 0.0,
+            'market_age_factor': 0.0,
         }
         
         # Retirement tracking
@@ -203,7 +209,7 @@ class ICMonitor:
         # Update IC history
         status.ic_history.append(current_ic)
         status.ic_history = status.ic_history[-self.IC_HISTORY_LIMIT:]
-        status.last_checked = datetime.utcnow()
+        status.last_checked = datetime.now(timezone.utc)
         
         # Check if IC is below threshold (use absolute value for factors that can be negative)
         is_low_ic = abs(current_ic) < self.retirement_ic_threshold
@@ -222,7 +228,7 @@ class ICMonitor:
             # Check if factor should be retired
             if status.consecutive_low_ic_weeks >= self.retirement_weeks:
                 status.retired = True
-                status.retirement_date = datetime.utcnow()
+                status.retirement_date = datetime.now(timezone.utc)
                 status.retirement_reason = (
                     f"IC ({current_ic:.4f}) below threshold ({self.retirement_ic_threshold}) "
                     f"for {status.consecutive_low_ic_weeks} consecutive weeks"
@@ -304,7 +310,7 @@ class ICMonitor:
             Dictionary with retirement report data
         """
         report = {
-            "generated_at": datetime.utcnow().isoformat(),
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "total_factors_tracked": len(self.retirement_status),
             "retired_factors": [],
             "at_risk_factors": [],  # Factors with consecutive low IC weeks
@@ -396,7 +402,7 @@ class ICMonitor:
         # Fallback to simplified calculation
         from sqlalchemy import select
         
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         # Get recently resolved markets
         result = await self.session.execute(
@@ -472,8 +478,12 @@ class ICMonitor:
         """
         logger.info("calculating_ics_with_backtest_tools", lookback_days=lookback_days)
         
-        # Calculate IC for key factors
-        factors_to_check = ['momentum_factor', 'liquidity_factor', 'volume_factor']
+        # Calculate IC for key factors (including newly re-enabled factors)
+        factors_to_check = [
+            'momentum_factor', 'liquidity_factor', 'volume_factor',
+            'smart_money_factor', 'whale_activity_factor', 'time_to_close_factor',
+            'market_age_factor',
+        ]
         ics = {}
         
         try:
@@ -482,7 +492,7 @@ class ICMonitor:
                 factors=factors_to_check,
                 lookforward_period="to_resolution",
                 min_markets=20,
-                reference_date=datetime.utcnow() - timedelta(days=lookback_days)
+                reference_date=datetime.now(timezone.utc) - timedelta(days=lookback_days)
             )
             
             # Extract ICs from report

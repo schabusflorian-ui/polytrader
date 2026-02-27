@@ -12,7 +12,7 @@ Integrates all Phase 1 enhancements:
 This is the main entry point for Agent 5's enhanced timing strategies.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -154,7 +154,7 @@ class Agent05Enhanced(BaseStrategy):
                         "rejection_reason": quality_score.rejection_reason,
                         "quality_score": quality_score.overall_score,
                     },
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
         
         # Step 2: Run all sub-strategies
@@ -204,7 +204,7 @@ class Agent05Enhanced(BaseStrategy):
                 confidence=0.0,
                 market_conditions={},
                 metadata={"reason": "no_signals_generated"},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Step 3: Smart Money Validation
@@ -228,7 +228,7 @@ class Agent05Enhanced(BaseStrategy):
                 confidence=0.0,
                 market_conditions={},
                 metadata={"reason": "all_signals_rejected_by_smart_money"},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Step 4: Ensemble Combination
@@ -246,7 +246,7 @@ class Agent05Enhanced(BaseStrategy):
                         "reason": "conflicting_signals",
                         "agreement_score": ensemble_result.agreement_score,
                     },
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
             
             # Use combined signal
@@ -300,5 +300,5 @@ class Agent05Enhanced(BaseStrategy):
                     "calibration": self.enable_calibration,
                 }
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )

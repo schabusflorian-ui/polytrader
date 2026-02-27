@@ -7,7 +7,7 @@ to detect trends and generate trading signals.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 import pandas as pd
@@ -134,7 +134,7 @@ class TrendFollowingStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy
                     confidence=0.0,
                     market_conditions={"filtered": True, "reason": reason},
                     metadata={"efficiency_filter": reason},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
         
         # ENHANCEMENT 2: Check timing optimization (Agent 08 integration)
@@ -147,7 +147,7 @@ class TrendFollowingStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy
                     confidence=0.0,
                     market_conditions={"filtered": True, "reason": "timing_not_optimal"},
                     metadata={"timing_filter": timing_meta},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
         
         signals = []
@@ -166,7 +166,7 @@ class TrendFollowingStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy
                 confidence=0.0,
                 market_conditions={"error": "no_ohlcv_data"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Get outcomes for this market
@@ -178,7 +178,7 @@ class TrendFollowingStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy
                 confidence=0.0,
                 market_conditions={"error": "no_outcomes"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         outcome = market_data.all_outcomes[0]  # Use primary outcome
@@ -192,7 +192,7 @@ class TrendFollowingStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy
                 confidence=0.0,
                 market_conditions={"error": "no_close_prices"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         prices = market_data.ohlcv["close"].dropna()
@@ -210,7 +210,7 @@ class TrendFollowingStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy
                 confidence=0.0,
                 market_conditions={"error": "insufficient_data"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Calculate moving averages
@@ -225,7 +225,7 @@ class TrendFollowingStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy
                 confidence=0.0,
                 market_conditions={"error": "ma_calculation_failed"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         ma_short_val = float(ma_short.iloc[-1])
@@ -255,7 +255,7 @@ class TrendFollowingStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy
                     "ma_short": str(ma_short_val),
                     "ma_long": str(ma_long_val),
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # ENHANCEMENT 3: Adjust strength based on market efficiency
@@ -286,7 +286,7 @@ class TrendFollowingStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy
                     "strength": str(strength),
                     "min_strength": str(self.min_strength),
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Confidence equals strength for this strategy
@@ -332,5 +332,5 @@ class TrendFollowingStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy
                 "short_period": self.short_period,
                 "long_period": self.long_period,
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )

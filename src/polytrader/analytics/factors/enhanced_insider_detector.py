@@ -19,7 +19,7 @@ Target: >80% accuracy on flagged signals (matching Polysights benchmark).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 from enum import Enum
@@ -780,7 +780,7 @@ class EnhancedInsiderDetector:
             
             # Calculate time horizon based on market end date
             if market.end_date:
-                hours_to_end = (market.end_date - datetime.utcnow()).total_seconds() / 3600
+                hours_to_end = (market.end_date - datetime.now(timezone.utc)).total_seconds() / 3600
                 time_horizon = min(int(hours_to_end * 0.5), 72)  # Half time to resolution, max 72h
             else:
                 time_horizon = 72
@@ -820,7 +820,7 @@ class EnhancedInsiderDetector:
                 take_profit_price=take_profit,
                 stop_loss_price=stop_loss,
                 time_horizon_hours=time_horizon,
-                expires_at=datetime.utcnow() + timedelta(hours=time_horizon)
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=time_horizon)
             )
             
         except Exception as e:

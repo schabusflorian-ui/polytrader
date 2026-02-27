@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Set
 
@@ -139,7 +139,7 @@ class WhalePositionMonitor:
             # Create current snapshot
             current_snapshot = WhaleSnapshot(
                 whale_address=whale_address,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 positions=current_positions,
                 total_value=sum(Decimal(str(p.get('currentValue', 0))) for p in current_positions),
                 total_pnl=sum(Decimal(str(p.get('cashPnl', 0))) for p in current_positions),
@@ -283,7 +283,7 @@ class WhalePositionMonitor:
                 # Create snapshot
                 snapshot = WhaleSnapshot(
                     whale_address=address,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     positions=current_positions,
                     total_value=sum(Decimal(str(p.get('currentValue', 0))) for p in current_positions),
                     total_pnl=sum(Decimal(str(p.get('cashPnl', 0))) for p in current_positions),

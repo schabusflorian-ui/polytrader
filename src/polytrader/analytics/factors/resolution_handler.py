@@ -6,7 +6,7 @@ Automatically validates factor predictions when markets resolve.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -62,7 +62,7 @@ class ResolutionHandler:
             Summary of validation results
         """
         if resolution_date is None:
-            resolution_date = datetime.utcnow()
+            resolution_date = datetime.now(timezone.utc)
         
         try:
             # Update all predictions for this market
@@ -119,7 +119,7 @@ class ResolutionHandler:
         from datetime import timedelta
         
         try:
-            cutoff = datetime.utcnow() - timedelta(hours=lookback_hours)
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
             
             # Find recently resolved markets
             query = text("""

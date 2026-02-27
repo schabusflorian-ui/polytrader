@@ -58,6 +58,25 @@ class PipelineAccumulators:
         "signals_below_threshold": 0,
         "signals_rejected": 0,
         "signals_processed": 0,
+        # Granular Stage 6 rejection counters (previously invisible)
+        "timing_deferred": 0,
+        "timing_skipped": 0,
+        "slippage_rejected": 0,
+        "order_creation_failed": 0,
+    })
+
+    # Tracks which execution_validator check killed each signal
+    execution_rejection_reasons: dict[str, int] = field(default_factory=dict)
+
+    # Stage-level funnel: how many markets reached each stage
+    stage_funnel: dict[str, int] = field(default_factory=lambda: {
+        "markets_offered": 0,
+        "markets_enriched": 0,
+        "markets_with_strategies": 0,
+        "markets_with_signals": 0,
+        "markets_with_aggregated": 0,
+        "markets_with_orders": 0,
+        "markets_errored": 0,
     })
 
 

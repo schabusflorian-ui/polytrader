@@ -14,7 +14,7 @@ Key Use Cases:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -181,7 +181,7 @@ class MarketQualityTracker:
         Returns:
             Manipulation risk score (0-1, higher = more risky)
         """
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         manipulation_signals = []
         
@@ -204,7 +204,7 @@ class MarketQualityTracker:
         total_score = 0.0
         for signal in manipulation_signals:
             # More recent signals weighted higher
-            age_hours = (datetime.utcnow() - signal.timestamp).total_seconds() / 3600
+            age_hours = (datetime.now(timezone.utc) - signal.timestamp).total_seconds() / 3600
             recency_weight = max(0.5, 1.0 - (age_hours / (lookback_days * 24)))
 
             # Ensure float type to avoid Decimal/float mismatch

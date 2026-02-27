@@ -19,7 +19,7 @@ Removal Rules:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 
@@ -182,7 +182,7 @@ class WhaleLifecycleManager:
         started_at = whale_info["started_at"]
         last_activity = whale_info["last_activity"]
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         days_tracked = (now - started_at).days if started_at else 0
         days_inactive = (now - last_activity).days if last_activity else days_tracked
 

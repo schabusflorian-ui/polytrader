@@ -11,7 +11,7 @@ Generates JSON data for factor monitoring dashboards, including:
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 import json
@@ -144,7 +144,7 @@ class FactorDashboard:
             include_historical=include_historical
         )
         
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Get factor ICs
         factor_statuses = []
@@ -249,7 +249,7 @@ class FactorDashboard:
     def _check_factor_alerts(self, status: FactorStatus) -> List[FactorAlert]:
         """Check for alerts based on factor status."""
         alerts = []
-        now = datetime.utcnow().isoformat()
+        now = datetime.now(timezone.utc).isoformat()
         
         if status.status == "critical":
             alerts.append(FactorAlert(

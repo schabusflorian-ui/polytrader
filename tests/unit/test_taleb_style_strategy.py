@@ -10,7 +10,7 @@ These tests verify:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock, patch, MagicMock
 
@@ -55,7 +55,7 @@ class TestTalebStyleTailRiskStrategy:
         signal = Mock()
         signal.market_id = "test_market"
         signal.outcome_id = "test_outcome"
-        signal.metadata = {"market_end_date_iso": (datetime.utcnow() + timedelta(days=30)).isoformat()}
+        signal.metadata = {"market_end_date_iso": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()}
         
         controls = strategy.get_risk_controls_for_signal(
             signal=signal,

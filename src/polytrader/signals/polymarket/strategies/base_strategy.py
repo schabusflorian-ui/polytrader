@@ -8,7 +8,7 @@ All trading strategies must implement this interface. Supports both stateless
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -101,7 +101,7 @@ class BaseStrategy(ABC):
                     confidence=confidence,
                     market_conditions={},
                     metadata={},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
         ```
     """
@@ -258,7 +258,7 @@ class BaseStrategy(ABC):
                         control_type=RiskControlType.STOP_LOSS,
                         trigger_pnl_pct=-0.10,  # 10% stop loss
                         status=RiskControlStatus.ACTIVE,
-                        created_at=datetime.utcnow(),
+                        created_at=datetime.now(timezone.utc),
                     ),
                     RiskControl(
                         control_id=str(uuid.uuid4()),
@@ -268,7 +268,7 @@ class BaseStrategy(ABC):
                         control_type=RiskControlType.TAKE_PROFIT,
                         trigger_pnl_pct=0.20,  # 20% take profit
                         status=RiskControlStatus.ACTIVE,
-                        created_at=datetime.utcnow(),
+                        created_at=datetime.now(timezone.utc),
                     ),
                 ]
             ```
@@ -309,7 +309,7 @@ class BaseStrategy(ABC):
             control_type=RiskControlType.STOP_LOSS,
             trigger_pnl_pct=float(risk_controls.stop_loss_pct),
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
             metadata={
                 "strategy": self.name,
                 "strategy_version": self.version,
@@ -329,7 +329,7 @@ class BaseStrategy(ABC):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=float(risk_controls.take_profit_pct),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -348,7 +348,7 @@ class BaseStrategy(ABC):
                 control_type=RiskControlType.TRAILING_STOP,
                 trigger_pnl_pct=float(risk_controls.trailing_stop_pct),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -367,7 +367,7 @@ class BaseStrategy(ABC):
                 control_type=RiskControlType.TIME_EXIT,
                 trigger_time=risk_controls.time_exit_at,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,

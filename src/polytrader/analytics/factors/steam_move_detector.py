@@ -19,7 +19,7 @@ Use Cases:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Dict, List, Literal, Optional
@@ -214,7 +214,7 @@ class SteamMoveDetector:
         lookback_hours: int
     ) -> List[PricePoint]:
         """Get price history from trades and OHLCV."""
-        cutoff_time = datetime.utcnow() - timedelta(hours=lookback_hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
         
         # Get trades with timestamps
         query = text("""
@@ -538,7 +538,7 @@ class SteamMoveDetector:
         # 2. Recency (recent = higher)
         # 3. Confidence (higher confidence = higher)
         
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         factor_score = 0.0
         
         for move in moves:
@@ -575,7 +575,7 @@ class SteamMoveDetector:
         moves_24h = await self.detect_steam_moves(market_id, outcome_id, lookback_hours=24)
         
         # Filter to 1 hour
-        one_hour_ago = datetime.utcnow() - timedelta(hours=1)
+        one_hour_ago = datetime.now(timezone.utc) - timedelta(hours=1)
         moves_1h = [m for m in moves_4h if m.timestamp >= one_hour_ago]
         
         # Calculate direction bias
@@ -599,7 +599,7 @@ class SteamMoveDetector:
         return SteamMoveMetrics(
             market_id=market_id,
             outcome_id=outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             steam_move_count_1h=len(moves_1h),
             steam_move_count_24h=len(moves_24h),
             net_steam_direction=net_direction,

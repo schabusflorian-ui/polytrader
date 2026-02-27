@@ -19,7 +19,7 @@ The trading loop only consumes whale data from the database.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -110,7 +110,7 @@ class WhaleMonitoringService:
             logger.warning("whale_monitoring_service_already_running")
             return
 
-        self._stats["started_at"] = datetime.utcnow()
+        self._stats["started_at"] = datetime.now(timezone.utc)
 
         # Initialize whale activity tracker
         await self._initialize_tracker()
@@ -430,7 +430,7 @@ class WhaleMonitoringService:
 
                 # Process snapshots from the last 2 hours (with overlap for safety)
                 # Snapshots are bucketed at 15-minute intervals, so 2h gives ~8 timestamps
-                since = datetime.utcnow() - timedelta(hours=2)
+                since = datetime.now(timezone.utc) - timedelta(hours=2)
                 stats = await deriver.derive_all_trades(since_timestamp=since)
 
                 if stats["events_detected"] > 0:
@@ -646,7 +646,7 @@ class WhaleMonitoringService:
 
         uptime = None
         if self._stats["started_at"]:
-            uptime = (datetime.utcnow() - self._stats["started_at"]).total_seconds()
+            uptime = (datetime.now(timezone.utc) - self._stats["started_at"]).total_seconds()
 
         return {
             "running": self.is_running,

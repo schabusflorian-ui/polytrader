@@ -11,7 +11,7 @@ Strategies that exploit orderbook microstructure signals:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -238,7 +238,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={},
                     metadata={"reasoning": ["No outcomes available"]},
-                    timestamp=datetime.utcnow()
+                    timestamp=datetime.now(timezone.utc)
                 )
             
             # Analyze primary outcome (or iterate over all)
@@ -262,7 +262,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={},
                     metadata={"reasoning": ["No orderbook or OHLCV data"]},
-                    timestamp=datetime.utcnow()
+                    timestamp=datetime.now(timezone.utc)
                 )
             
             # Add proxy indicator to reasoning
@@ -288,7 +288,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
                     confidence=confidence,
                     market_conditions={"imbalance": ob_signals.imbalance_ratio, "spread": ob_signals.spread_pct},
                     metadata={"reasoning": reasoning},
-                    timestamp=datetime.utcnow()
+                    timestamp=datetime.now(timezone.utc)
                 )
             
             # Check entry conditions
@@ -319,7 +319,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
             market_conditions={"imbalance": ob_signals.imbalance_ratio if 'ob_signals' in locals() else 0.0,
                              "spread": ob_signals.spread_pct if 'ob_signals' in locals() else 0.0},
             metadata={"reasoning": reasoning},
-            timestamp=datetime.utcnow()
+            timestamp=datetime.now(timezone.utc)
         )
     
     def _check_entry_conditions(
@@ -361,7 +361,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
         # 1. Check time to close (skip if end_date not set)
         from datetime import datetime
         if market.end_date:
-            reference_time = getattr(market_data, 'timestamp', None) or datetime.utcnow()
+            reference_time = getattr(market_data, 'timestamp', None) or datetime.now(timezone.utc)
             hours_to_close = (market.end_date - reference_time).total_seconds() / 3600
             
             if hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
@@ -399,7 +399,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
         recent_removals = [
             e for e in liquidity_events
             if e.event_type == "REMOVE" and
-               (datetime.utcnow() - e.timestamp).total_seconds() < 300
+               (datetime.now(timezone.utc) - e.timestamp).total_seconds() < 300
         ]
         
         if recent_removals:
@@ -436,7 +436,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
             direction=direction,
             strength=confidence,
             source=self.name,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             metadata={
                 "imbalance_ratio": str(imbalance),
                 "spread_pct": str(ob_signals.spread_pct),
@@ -490,7 +490,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
                 direction=exit_direction,
                 strength=0.8,
                 source=self.name,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 metadata={
                     "signal_type": "EXIT",
                     "exit_reason": "imbalance_normalized"
@@ -519,7 +519,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
                 direction=exit_direction,
                 strength=0.9,
                 source=self.name,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 metadata={
                     "signal_type": "EXIT",
                     "exit_reason": "toxicity_spike"
@@ -543,7 +543,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
         large_events = [
             e for e in liquidity_events
             if abs(e.pct_change) > 20.0 and
-               (datetime.utcnow() - e.timestamp).total_seconds() < 60
+               (datetime.now(timezone.utc) - e.timestamp).total_seconds() < 60
         ]
         
         if large_events:
@@ -557,7 +557,7 @@ class ImbalanceReversionStrategy(BaseStrategy):
                 direction=exit_direction,
                 strength=0.7,
                 source=self.name,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 metadata={
                     "signal_type": "EXIT",
                     "exit_reason": "liquidity_event"
@@ -659,7 +659,7 @@ class InformedFlowFollowingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={},
                     metadata={"reasoning": ["No outcomes available"]},
-                    timestamp=datetime.utcnow()
+                    timestamp=datetime.now(timezone.utc)
                 )
             
             # Analyze primary outcome (or iterate over all)
@@ -680,7 +680,7 @@ class InformedFlowFollowingStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={},
                     metadata={"reasoning": ["No orderbook data"]},
-                    timestamp=datetime.utcnow()
+                    timestamp=datetime.now(timezone.utc)
                 )
             
             # Check if we have active position
@@ -702,7 +702,7 @@ class InformedFlowFollowingStrategy(BaseStrategy):
                     confidence=confidence,
                     market_conditions={"informed_score": ob_signals.informed_score},
                     metadata={"reasoning": reasoning},
-                    timestamp=datetime.utcnow()
+                    timestamp=datetime.now(timezone.utc)
                 )
             
             # Check entry conditions
@@ -732,7 +732,7 @@ class InformedFlowFollowingStrategy(BaseStrategy):
             confidence=confidence,
             market_conditions={"informed_score": ob_signals.informed_score if 'ob_signals' in locals() else 0.0},
             metadata={"reasoning": reasoning},
-            timestamp=datetime.utcnow()
+            timestamp=datetime.now(timezone.utc)
         )
     
     def _check_entry_conditions_informed(
@@ -773,7 +773,7 @@ class InformedFlowFollowingStrategy(BaseStrategy):
         # 1. Check time to close (skip if end_date not set)
         from datetime import datetime
         if market.end_date:
-            reference_time = getattr(market_data, 'timestamp', None) or datetime.utcnow()
+            reference_time = getattr(market_data, 'timestamp', None) or datetime.now(timezone.utc)
             hours_to_close = (market.end_date - reference_time).total_seconds() / 3600
             
             if hours_to_close < self.MIN_TIME_TO_CLOSE_HOURS:
@@ -840,7 +840,7 @@ class InformedFlowFollowingStrategy(BaseStrategy):
             direction=direction,
             strength=confidence,
             source=self.name,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             metadata={
                 "informed_score": str(ob_signals.informed_score),
                 "net_flow": str(ob_signals.net_flow),
@@ -890,7 +890,7 @@ class InformedFlowFollowingStrategy(BaseStrategy):
                 direction=exit_direction,
                 strength=0.8,
                 source=self.name,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 metadata={
                     "signal_type": "EXIT",
                     "exit_reason": "informed_score_dropped"
@@ -921,7 +921,7 @@ class InformedFlowFollowingStrategy(BaseStrategy):
                 direction=exit_direction,
                 strength=0.9,
                 source=self.name,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 metadata={
                     "signal_type": "EXIT",
                     "exit_reason": "flow_reversed"

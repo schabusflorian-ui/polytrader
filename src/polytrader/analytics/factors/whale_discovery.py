@@ -13,7 +13,7 @@ discover the addresses first!
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional, Set
 
@@ -86,7 +86,7 @@ class WhaleDiscovery:
         Returns:
             List of discovered whale addresses
         """
-        cutoff_time = datetime.utcnow() - timedelta(hours=lookback_hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
         
         # Find large orders from our orderbook snapshots
         # Note: This assumes orderbook data includes maker addresses
@@ -181,7 +181,7 @@ class WhaleDiscovery:
                 'win_rate': win_rate,
                 'markets_traded': markets,
                 'position_count_by_market': len(markets),
-                'timestamp': datetime.utcnow()
+                'timestamp': datetime.now(timezone.utc)
             }
             
             self.logger.info(
@@ -568,7 +568,7 @@ class WhaleDiscovery:
                 whale = WhaleAddress(
                     address=address,
                     discovery_method="leaderboard",
-                    first_seen=datetime.utcnow(),
+                    first_seen=datetime.now(timezone.utc),
                     estimated_size=Decimal(str(volume)),
                     confidence=0.95,  # High confidence from official leaderboard
                 )
@@ -637,7 +637,7 @@ class WhaleDiscovery:
             Dict with discovery statistics
         """
         stats = {
-            "run_at": datetime.utcnow().isoformat(),
+            "run_at": datetime.now(timezone.utc).isoformat(),
             "7d_discovered": 0,
             "30d_discovered": 0,
             "all_time_discovered": 0,

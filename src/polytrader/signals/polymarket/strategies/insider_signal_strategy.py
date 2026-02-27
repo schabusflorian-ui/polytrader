@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -292,7 +292,7 @@ class InsiderSignalStrategy(BaseStrategy):
         
         # Check signal hasn't expired
         expires_at = insider_signal.get("expires_at")
-        if expires_at and datetime.utcnow() > expires_at:
+        if expires_at and datetime.now(timezone.utc) > expires_at:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 reason="Insider signal has expired",
@@ -377,7 +377,7 @@ class InsiderSignalStrategy(BaseStrategy):
             stop_price=Decimal(str(insider_signal.get("stop_loss_price", max(current_price - 0.1, 0.05)))),
             strategy=self.name,
             strategy_version=self.version,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             ttl=timedelta(hours=time_horizon_hours),
             metadata={
                 "source_type": source_type,
@@ -417,7 +417,7 @@ class InsiderSignalStrategy(BaseStrategy):
                 "source_type": source_type,
                 "paper_trading_mode": self._paper_trading_mode,
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     
     def get_risk_controls_for_signal(
@@ -458,7 +458,7 @@ class InsiderSignalStrategy(BaseStrategy):
             control_type=RiskControlType.STOP_LOSS,
             trigger_pnl_pct=stop_loss_pct,
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
             metadata={
                 "strategy": self.name,
                 "strategy_version": self.version,
@@ -478,7 +478,7 @@ class InsiderSignalStrategy(BaseStrategy):
             control_type=RiskControlType.TAKE_PROFIT,
             trigger_pnl_pct=take_profit_pct,
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
             metadata={
                 "strategy": self.name,
                 "strategy_version": self.version,
@@ -494,9 +494,9 @@ class InsiderSignalStrategy(BaseStrategy):
             market_id=signal.market_id,
             outcome_id=signal.outcome_id,
             control_type=RiskControlType.TIME_EXIT,
-            trigger_time=datetime.utcnow() + timedelta(hours=time_horizon),
+            trigger_time=datetime.now(timezone.utc) + timedelta(hours=time_horizon),
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
             metadata={
                 "strategy": self.name,
                 "strategy_version": self.version,
@@ -518,7 +518,7 @@ class InsiderSignalStrategy(BaseStrategy):
         """
         # Check if cache is valid
         if self._cache_timestamp:
-            age = (datetime.utcnow() - self._cache_timestamp).total_seconds()
+            age = (datetime.now(timezone.utc) - self._cache_timestamp).total_seconds()
             if age < self._cache_ttl_seconds:
                 return self._signal_cache.get(market_id)
         
@@ -597,7 +597,7 @@ class InsiderSignalStrategy(BaseStrategy):
                 }
             
             self._signal_cache = new_cache
-            self._cache_timestamp = datetime.utcnow()
+            self._cache_timestamp = datetime.now(timezone.utc)
             
             logger.info(
                 "insider_signal_cache_refreshed",
@@ -621,7 +621,7 @@ class InsiderSignalStrategy(BaseStrategy):
             signals: Dict mapping market_id to signal dict
         """
         self._signal_cache = signals
-        self._cache_timestamp = datetime.utcnow()
+        self._cache_timestamp = datetime.now(timezone.utc)
 
 
 # Convenience function to create strategy with database session

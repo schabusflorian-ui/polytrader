@@ -11,7 +11,7 @@ Generates trading signals by following top-performing traders:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -228,7 +228,7 @@ class CopyTradingSignalGenerator:
         Returns:
             List of position change dictionaries
         """
-        cutoff_time = datetime.utcnow() - timedelta(hours=hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         # Get current positions
         try:
@@ -406,8 +406,8 @@ class CopyTradingSignalGenerator:
                 source_position_value=change['position_value'],
                 confidence=confidence,
                 confidence_breakdown=breakdown,
-                generated_at=datetime.utcnow(),
-                expires_at=datetime.utcnow() + timedelta(hours=self.SIGNAL_EXPIRY_HOURS),
+                generated_at=datetime.now(timezone.utc),
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=self.SIGNAL_EXPIRY_HOURS),
                 reasoning=reasoning
             )
             

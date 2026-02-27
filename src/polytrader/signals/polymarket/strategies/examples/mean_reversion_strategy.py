@@ -7,7 +7,7 @@ to detect oversold/overbought conditions.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 import pandas as pd
@@ -140,7 +140,7 @@ class MeanReversionStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy)
                     confidence=0.0,
                     market_conditions={"filtered": True, "reason": reason},
                     metadata={"efficiency_filter": reason},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
         
         # ENHANCEMENT 2: Check timing optimization (Agent 08 integration)
@@ -158,7 +158,7 @@ class MeanReversionStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy)
                     confidence=0.0,
                     market_conditions={"filtered": True, "reason": "timing_not_optimal"},
                     metadata={"timing_filter": timing_meta},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
         
         signals = []
@@ -177,7 +177,7 @@ class MeanReversionStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy)
                 confidence=0.0,
                 market_conditions={"error": "no_ohlcv_data"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Extract close prices
@@ -188,7 +188,7 @@ class MeanReversionStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy)
                 confidence=0.0,
                 market_conditions={"error": "no_close_prices"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         prices = market_data.ohlcv["close"].dropna()
@@ -206,7 +206,7 @@ class MeanReversionStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy)
                 confidence=0.0,
                 market_conditions={"error": "insufficient_data"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Calculate Bollinger Bands
@@ -221,7 +221,7 @@ class MeanReversionStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy)
                 confidence=0.0,
                 market_conditions={"error": "bb_calculation_failed"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         mean_val = float(mean.iloc[-1])
@@ -236,7 +236,7 @@ class MeanReversionStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy)
                 confidence=0.0,
                 market_conditions={"error": "no_volatility"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Calculate Z-score
@@ -271,7 +271,7 @@ class MeanReversionStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy)
                     "lower_band": str(lower_band),
                     "current_price": str(current_price),
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Check minimum Z-score threshold
@@ -285,7 +285,7 @@ class MeanReversionStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy)
                     "z_score": str(z_score),
                     "min_z_score": str(self.min_z_score),
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # ENHANCEMENT 3: Adjust confidence based on market efficiency
@@ -313,7 +313,7 @@ class MeanReversionStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy)
                 confidence=0.0,
                 market_conditions={"error": "no_outcomes"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Use first outcome (primary outcome)
@@ -361,5 +361,5 @@ class MeanReversionStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrategy)
                 "lookback_period": self.lookback_period,
                 "std_multiplier": self.std_multiplier,
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )

@@ -12,7 +12,7 @@ Enhanced with category-specific time windows:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -240,10 +240,10 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             )
         
         # Check time to close - use end_date if available, otherwise estimate from data
-        # IMPORTANT: Use market_data.timestamp (simulation time) instead of datetime.utcnow()
+        # IMPORTANT: Use market_data.timestamp (simulation time) instead of datetime.now(timezone.utc)
         # This is critical for backtesting to work correctly with historical data
         time_to_close = None
-        current_time = market_data.timestamp.replace(tzinfo=None) if market_data.timestamp else datetime.utcnow()
+        current_time = market_data.timestamp.replace(tzinfo=None) if market_data.timestamp else datetime.now(timezone.utc)
         
         if market.end_date:
             # Use actual end_date relative to simulation time

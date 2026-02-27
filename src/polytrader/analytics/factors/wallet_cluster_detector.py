@@ -19,7 +19,7 @@ Cluster analysis revealed they were the same entity.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Set, Tuple
 from enum import Enum
@@ -139,7 +139,7 @@ class WalletClusterDetector:
         Returns:
             List of detected clusters
         """
-        cutoff_time = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         try:
             # Step 1: Find synchronized trading pairs
@@ -546,7 +546,7 @@ class WalletClusterDetector:
             if max_similarity > Decimal("0.5"):
                 confidence += Decimal(str(self.WEIGHTS["market_overlap"]))
             
-            cluster_id = f"cluster_{i+1}_{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
+            cluster_id = f"cluster_{i+1}_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
             
             clusters.append(WalletCluster(
                 cluster_id=cluster_id,

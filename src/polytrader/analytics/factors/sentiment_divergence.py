@@ -8,7 +8,7 @@ Professional quant approach: Trade when smart money disagrees with the crowd.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
 
@@ -79,7 +79,7 @@ class SentimentDivergenceCalculator:
         Returns:
             SentimentDivergence with metrics
         """
-        cutoff_time = datetime.utcnow() - timedelta(hours=lookback_hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
         
         # Get whale trades/position changes
         whale_flow, whale_count = await self._calculate_tier_flow(

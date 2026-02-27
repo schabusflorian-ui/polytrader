@@ -11,7 +11,7 @@ Professional approach:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Dict, List, Optional, Any
@@ -144,7 +144,7 @@ class RegimeClassifier:
         regime = self._classify_from_metrics(metrics)
         
         # Store for smoothing
-        self._recent_regimes.append((datetime.utcnow(), regime))
+        self._recent_regimes.append((datetime.now(timezone.utc), regime))
         if len(self._recent_regimes) > 10:
             self._recent_regimes = self._recent_regimes[-10:]
         

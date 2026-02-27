@@ -7,7 +7,7 @@ Edge: Technical + sentiment alignment = higher win rate.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, Sequence
 import uuid
@@ -375,7 +375,7 @@ class SentimentMeanReversionStrategy(BaseStrategy):
                 "sentiment_aligned": sentiment_aligns,
             },
             metadata=metadata,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def _calculate_bollinger_bands(
@@ -483,7 +483,7 @@ class SentimentMeanReversionStrategy(BaseStrategy):
             confidence=0.0,
             market_conditions={"filtered": True, "reason": reason},
             metadata=metadata or {},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def get_risk_controls_for_signal(
@@ -513,7 +513,7 @@ class SentimentMeanReversionStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-stop_pct,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "regime": regime_str},
             ),
             RiskControl(
@@ -524,7 +524,7 @@ class SentimentMeanReversionStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=take_profit_pct,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "regime": regime_str},
             ),
             RiskControl(
@@ -533,9 +533,9 @@ class SentimentMeanReversionStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(days=max_days),
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(days=max_days),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "regime": regime_str},
             ),
         ]

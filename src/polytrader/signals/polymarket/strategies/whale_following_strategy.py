@@ -13,7 +13,7 @@ follow only the most successful and consistent traders.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -66,7 +66,7 @@ class WhaleFollowingStrategy(BaseStrategy):
         min_composite_score: float = 0.7,
         min_whale_activity: float = 0.3,  # Reduced from 0.5 for more signals
         min_smart_money: float = 0.4,  # Reduced from 0.6 for more signals
-        confidence_multiplier: float = 1.2,
+        confidence_multiplier: float = 1.0,
     ):
         """Initialize Whale Following Strategy.
         
@@ -77,7 +77,7 @@ class WhaleFollowingStrategy(BaseStrategy):
             min_composite_score: Minimum composite performance score (0-1).
             min_whale_activity: Minimum whale activity factor (0-1).
             min_smart_money: Minimum smart money factor (0-1).
-            confidence_multiplier: Multiplier for confidence calculation.
+            confidence_multiplier: Multiplier for confidence calculation (1.0 = no inflation).
         """
         super().__init__()
         self.min_whale_win_rate = min_whale_win_rate
@@ -309,7 +309,7 @@ class WhaleFollowingStrategy(BaseStrategy):
             direction=direction,
             strength=confidence,
             confidence=confidence,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source=self.name,
             metadata={
                 "strategy": self.name,
@@ -343,7 +343,7 @@ class WhaleFollowingStrategy(BaseStrategy):
                 "flow_strength": flow_strength,
                 "factors_used": ["smart_money", "whale_activity", "quality", "flow_imbalance"],
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def _analyze_without_factors(
@@ -405,7 +405,7 @@ class WhaleFollowingStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=Decimal("-0.08"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "whales_can_be_wrong"},
             )
         )
@@ -420,7 +420,7 @@ class WhaleFollowingStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=Decimal("0.20"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "whale_edge"},
             )
         )
@@ -440,7 +440,7 @@ class WhaleFollowingStrategy(BaseStrategy):
                 trigger_price=trailing_trigger,
                 trailing_distance=trailing_distance,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "lock_in_gains"},
             )
         )
@@ -453,9 +453,9 @@ class WhaleFollowingStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(days=3),
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(days=3),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "whale_position_duration"},
             )
         )

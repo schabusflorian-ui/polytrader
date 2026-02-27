@@ -13,7 +13,7 @@ Professional quantitative features:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, List, Dict
 import statistics
@@ -260,7 +260,7 @@ class SentimentFeatureExtractor:
         if not whale_positions:
             return 1.0  # Neutral
         
-        current_time = datetime.utcnow()
+        current_time = datetime.now(timezone.utc)
         
         # Calculate hold times in hours
         hold_times = [

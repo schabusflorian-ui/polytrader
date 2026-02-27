@@ -8,7 +8,7 @@ and adjusts its behavior based on historical performance.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 import pandas as pd
@@ -160,7 +160,7 @@ class StatefulLearningStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrate
                     confidence=0.0,
                     market_conditions={"condition": "filtered_by_efficiency", "reason": reason},
                     metadata={"filter_reason": reason},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
         
         # ENHANCEMENT 2: Check timing optimization (Agent 08 integration)
@@ -179,7 +179,7 @@ class StatefulLearningStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrate
                     confidence=0.0,
                     market_conditions={"condition": "filtered_by_timing", "reason": timing_reason},
                     metadata={"timing_reason": timing_reason},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
         
         signals = []
@@ -250,7 +250,7 @@ class StatefulLearningStrategy(MarketEfficiencyMixin, TimeDecayMixin, BaseStrate
                 "efficiency_filter_active": self.use_efficiency_filter,
                 "timing_optimization_active": self.use_timing_optimization,
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def update_state(self, result: StrategyResult, outcome: TradeOutcome) -> None:

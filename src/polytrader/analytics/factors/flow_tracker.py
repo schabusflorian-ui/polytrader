@@ -20,7 +20,7 @@ Sports Betting Concepts:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Literal, Optional
 
@@ -217,7 +217,7 @@ class FlowTracker:
         Returns:
             Flow imbalance (-1 to 1, positive = buy pressure)
         """
-        cutoff_time = datetime.utcnow() - timedelta(minutes=window_minutes)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
 
         # First, try to get pre-calculated flow metrics from market_flow_metrics table
         precalc_query = text("""
@@ -288,7 +288,7 @@ class FlowTracker:
         Returns:
             List of large trade dictionaries
         """
-        cutoff_time = datetime.utcnow() - timedelta(hours=lookback_hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
         
         # Calculate percentile threshold
         percentile_query = text("""
@@ -368,7 +368,7 @@ class FlowTracker:
         Returns:
             Dict with whale flow metrics
         """
-        cutoff_time = datetime.utcnow() - timedelta(minutes=window_minutes)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
 
         # First, try to get pre-calculated whale metrics from market_flow_metrics
         if outcome_id:
@@ -504,7 +504,7 @@ class FlowTracker:
             return OrderbookPressure(
                 market_id=market_id,
                 outcome_id=outcome_id,
-                timestamp=datetime.utcnow()
+                timestamp=datetime.now(timezone.utc)
             )
         
         bid_depth = Decimal(str(row.bid_depth or 0))
@@ -553,7 +553,7 @@ class FlowTracker:
         Returns:
             Calculated FlowMetrics
         """
-        cutoff_time = datetime.utcnow() - timedelta(minutes=interval_minutes)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=interval_minutes)
         
         # Calculate trade-based metrics
         trade_query = text("""
@@ -579,7 +579,7 @@ class FlowTracker:
         
         if not trade_row or trade_row.trade_count == 0:
             # No trades found - return empty metrics with rounded timestamp
-            rounded_timestamp = round_to_interval(datetime.utcnow(), interval_minutes)
+            rounded_timestamp = round_to_interval(datetime.now(timezone.utc), interval_minutes)
             return FlowMetrics(
                 market_id=market_id,
                 outcome_id=outcome_id,
@@ -604,7 +604,7 @@ class FlowTracker:
         
         # Build metrics with rounded timestamp to prevent duplicates
         # BUG FIX: Round timestamp to interval boundary (see docs/bugs/BUG_MARKET_FLOW_METRICS_DATA_BLOAT.md)
-        rounded_timestamp = round_to_interval(datetime.utcnow(), interval_minutes)
+        rounded_timestamp = round_to_interval(datetime.now(timezone.utc), interval_minutes)
 
         metrics = FlowMetrics(
             market_id=market_id,
@@ -631,7 +631,7 @@ class FlowTracker:
         return metrics
     
     async def _save_flow_metrics(self, metrics: FlowMetrics, interval_minutes: int) -> None:
-        """Save flow metrics to database."""
+        """Save flow metrics to database with upsert to handle duplicates."""
         query = text("""
             INSERT INTO market_flow_metrics (
                 market_id, outcome_id, timestamp,
@@ -646,8 +646,22 @@ class FlowTracker:
                 :orderbook_imbalance, :bid_depth, :ask_depth, :spread_bps,
                 :interval_minutes, NOW()
             )
+            ON CONFLICT (market_id, outcome_id, timestamp) DO UPDATE SET
+                buy_volume = EXCLUDED.buy_volume,
+                sell_volume = EXCLUDED.sell_volume,
+                total_volume = EXCLUDED.total_volume,
+                net_flow = EXCLUDED.net_flow,
+                flow_imbalance = EXCLUDED.flow_imbalance,
+                whale_buy_volume = EXCLUDED.whale_buy_volume,
+                whale_sell_volume = EXCLUDED.whale_sell_volume,
+                whale_net_flow = EXCLUDED.whale_net_flow,
+                whale_imbalance = EXCLUDED.whale_imbalance,
+                orderbook_imbalance = EXCLUDED.orderbook_imbalance,
+                bid_depth = EXCLUDED.bid_depth,
+                ask_depth = EXCLUDED.ask_depth,
+                spread_bps = EXCLUDED.spread_bps
         """)
-        
+
         await self.session.execute(query, {
             "market_id": metrics.market_id,
             "outcome_id": metrics.outcome_id,
@@ -667,15 +681,6 @@ class FlowTracker:
             "spread_bps": metrics.spread_bps,
             "interval_minutes": interval_minutes
         })
-        
-        await self.session.commit()
-        
-        self.logger.info(
-            "flow_metrics_saved",
-            market_id=metrics.market_id,
-            flow_imbalance=metrics.flow_imbalance,
-            whale_imbalance=metrics.whale_imbalance
-        )
 
 
 class ReverseLineMovementDetector:
@@ -742,7 +747,7 @@ class ReverseLineMovementDetector:
         Returns:
             ReverseLineMovement if detected, None otherwise
         """
-        cutoff_time = datetime.utcnow() - timedelta(minutes=window_minutes)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
         
         # Get price change
         price_data = await self._get_price_change(market_id, outcome_id, cutoff_time)
@@ -787,7 +792,7 @@ class ReverseLineMovementDetector:
         return ReverseLineMovement(
             market_id=market_id,
             outcome_id=outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             price_direction=price_direction,
             public_flow_direction=public_flow_direction,
             price_change_pct=price_data["price_change_pct"],
@@ -1107,7 +1112,7 @@ class ReverseLineMovementDetector:
         return ReverseLineMetrics(
             market_id=market_id,
             outcome_id=outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             reverse_movement_count_1h=count_1h,
             reverse_movement_count_24h=0,  # Would need historical tracking
             current_divergence=current_divergence,

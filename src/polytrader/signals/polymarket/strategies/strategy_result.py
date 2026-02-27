@@ -7,7 +7,7 @@ Represents the output from a strategy analysis, including signals, confidence, a
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional, TYPE_CHECKING
 
 from polytrader.core.models import Signal
@@ -104,7 +104,7 @@ class StrategyResult:
             confidence=0.0,
             market_conditions={"error": reason} if reason else {},
             metadata=metadata or {},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     
     @classmethod
@@ -142,5 +142,5 @@ class StrategyResult:
             confidence=confidence,
             market_conditions=market_conditions or {},
             metadata=metadata or {},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )

@@ -11,7 +11,7 @@ Enhanced with category-specific convergence calibration for improved edge estima
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -163,7 +163,7 @@ class ClearWinDetection(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"error": "no_outcomes"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Check liquidity (allow if None/0 for testing)
@@ -192,7 +192,7 @@ class ClearWinDetection(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"liquidity": "insufficient"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Warn if liquidity is 0/None but allow to continue
@@ -256,7 +256,7 @@ class ClearWinDetection(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"error": "no_valid_prices"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Sort by price (highest first)
@@ -285,7 +285,7 @@ class ClearWinDetection(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"error": "price_not_extreme"},
                     metadata={"price": str(top_price)},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
             
             # For single outcomes, we'll skip margin check and go straight to edge calculation
@@ -332,7 +332,7 @@ class ClearWinDetection(BaseStrategy):
                         "margin": str(margin),
                         "top_price": str(top_price),
                     },
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
         # For single outcomes, adjust probability check
@@ -370,7 +370,7 @@ class ClearWinDetection(BaseStrategy):
                         "top_price": str(top_price),
                         "min_probability": str(self.min_probability),
                     },
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
         # Estimate true probability using category-specific calibration
@@ -382,7 +382,7 @@ class ClearWinDetection(BaseStrategy):
         # Calculate time to close if available
         time_to_close_hours = None
         if market.end_date:
-            current_time = market_data.timestamp if market_data.timestamp else datetime.utcnow()
+            current_time = market_data.timestamp if market_data.timestamp else datetime.now(timezone.utc)
             if hasattr(current_time, 'replace'):
                 current_time = current_time.replace(tzinfo=None)
             if hasattr(market.end_date, 'replace'):
@@ -467,7 +467,7 @@ class ClearWinDetection(BaseStrategy):
                     "market_price": str(top_price),
                     "edge_pct": str(edge_calc.edge_percentage),
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         # Generate signal for the favored outcome
@@ -555,5 +555,5 @@ class ClearWinDetection(BaseStrategy):
                 "expected_value": str(edge_calc.expected_value),
                 "second_price": str(second_price),
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )

@@ -7,7 +7,7 @@ asymmetric risk controls, context-aware. All ex-ante, bias-safe.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -92,7 +92,7 @@ class ThorpQuantitativeStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=Decimal(str(self.stop_loss_pct)),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "strategy_version": self.version},
             )
         )
@@ -105,7 +105,7 @@ class ThorpQuantitativeStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=Decimal(str(self.take_profit_pct)),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "strategy_version": self.version},
             )
         )
@@ -116,9 +116,9 @@ class ThorpQuantitativeStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(hours=self.time_exit_hours),
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(hours=self.time_exit_hours),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "strategy_version": self.version},
             )
         )
@@ -133,7 +133,7 @@ class ThorpQuantitativeStrategy(BaseStrategy):
                     trigger_price=entry_price * Decimal(str(1.0 + self.stop_loss_pct)),
                     trailing_distance=entry_price * Decimal(str(self.trailing_distance_pct)),
                     status=RiskControlStatus.ACTIVE,
-                    created_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
                     metadata={"strategy": self.name, "strategy_version": self.version},
                 )
             )
@@ -164,7 +164,7 @@ class ThorpQuantitativeStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"error": "insufficient_bars", "n_bars": len(close)},
                 metadata={"market_id": market.id},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         if not market_data.all_outcomes or len(market_data.all_outcomes) == 0:
             return _empty(self.name, market.id, "no_outcomes")
@@ -191,7 +191,7 @@ class ThorpQuantitativeStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"reason": "momentum_below_threshold"},
                 metadata={"market_id": market.id},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         if self.require_medium_alignment:
             if direction == SignalDirection.LONG and ret_medium < -0.005:
@@ -201,7 +201,7 @@ class ThorpQuantitativeStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"reason": "medium_horizon_against"},
                     metadata={"market_id": market.id},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
             if direction == SignalDirection.SHORT and ret_medium > 0.005:
                 return StrategyResult(
@@ -210,7 +210,7 @@ class ThorpQuantitativeStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"reason": "medium_horizon_against"},
                     metadata={"market_id": market.id},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
         use_return = ret_medium if self.require_medium_alignment else ret_short
@@ -241,7 +241,7 @@ class ThorpQuantitativeStrategy(BaseStrategy):
             confidence=strength,
             market_conditions={"edge_proxy": str(edge_proxy), "volatility": str(vol)},
             metadata={"market_id": str(market.id), "outcome_id": str(outcome_id)},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
 
@@ -252,5 +252,5 @@ def _empty(strategy_name: str, market_id: str, error: str) -> StrategyResult:
         confidence=0.0,
         market_conditions={"error": error},
         metadata={"market_id": market_id},
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
     )

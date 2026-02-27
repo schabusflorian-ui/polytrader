@@ -26,7 +26,7 @@ Usage:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
@@ -248,7 +248,7 @@ class TailRiskPositionManager:
         Returns:
             List of TailExitRecommendation
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Check if review is due
         if not force and self._last_review_time:
@@ -376,7 +376,7 @@ class TailRiskPositionManager:
         
         if not tail_positions:
             return PortfolioBleedStatus(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 daily_bleed_dollars=0,
                 daily_bleed_pct=0,
                 weekly_bleed_dollars=0,
@@ -404,7 +404,7 @@ class TailRiskPositionManager:
             alert_msg = None
         
         return PortfolioBleedStatus(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             daily_bleed_dollars=metrics.total_daily_theta,
             daily_bleed_pct=metrics.theta_to_capital_ratio,
             weekly_bleed_dollars=metrics.total_weekly_theta,
@@ -440,7 +440,7 @@ class TailRiskPositionManager:
             List of RiskControl (NO stop-loss, trailing stop after big profit only)
         """
         controls = []
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # NO STOP-LOSS - This is the key Taleb principle
         # The position manager will handle exits based on optionality
@@ -512,7 +512,7 @@ class TailRiskPositionManager:
     ) -> List[ThetaPosition]:
         """Convert position dicts to ThetaPosition objects."""
         theta_positions = []
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         for p in positions:
             try:

@@ -13,7 +13,7 @@ money to retail. Detecting cascades early provides edge before momentum peaks.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -64,7 +64,7 @@ class InformationFlowStrategy(BaseStrategy):
         min_leader_win_rate: float = 0.55,
         min_flow_acceleration: float = 0.2,
         min_momentum_factor: float = 0.6,
-        confidence_multiplier: float = 1.4,
+        confidence_multiplier: float = 1.0,
     ):
         """Initialize Information Flow Strategy.
         
@@ -74,7 +74,7 @@ class InformationFlowStrategy(BaseStrategy):
             min_leader_win_rate: Minimum win rate for leading traders.
             min_flow_acceleration: Minimum flow acceleration to signal cascade.
             min_momentum_factor: Minimum momentum factor score.
-            confidence_multiplier: Multiplier for confidence calculation.
+            confidence_multiplier: Multiplier for confidence calculation (1.0 = no inflation).
         """
         super().__init__()
         self.cascade_trader_threshold = cascade_trader_threshold
@@ -292,7 +292,7 @@ class InformationFlowStrategy(BaseStrategy):
             direction=direction,
             strength=confidence,
             confidence=confidence,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source=self.name,
             metadata={
                 "strategy": self.name,
@@ -329,7 +329,7 @@ class InformationFlowStrategy(BaseStrategy):
                 "has_acceleration": has_acceleration,
                 "factors_used": ["momentum", "flow_imbalance", "smart_money", "whale_activity"],
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     
     def get_risk_controls_for_signal(
@@ -365,7 +365,7 @@ class InformationFlowStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=Decimal("-0.12"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "cascade_reversal_risk"},
             )
         )
@@ -380,7 +380,7 @@ class InformationFlowStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=Decimal("0.30"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "cascade_momentum"},
             )
         )
@@ -393,9 +393,9 @@ class InformationFlowStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(days=1),
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(days=1),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "cascade_short_lived"},
             )
         )

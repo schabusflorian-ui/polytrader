@@ -9,7 +9,7 @@ multi-horizon alignment, optional orderbook confirmation, priority-based sizing.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, Sequence, Tuple
 
@@ -42,7 +42,7 @@ def _get_time_to_close_hours(market: Market) -> Optional[float]:
             end = parse(end)
         except (ValueError, TypeError, AttributeError):
             return None
-    delta = end - datetime.utcnow()
+    delta = end - datetime.now(timezone.utc)
     return max(0.0, delta.total_seconds() / 3600)
 
 
@@ -290,7 +290,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=Decimal("-0.07"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -309,7 +309,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=target_pct,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -319,7 +319,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
         )
         # Time-based exit: max_hold_hours from entry
         if max_hold_hours is not None and max_hold_hours > 0:
-            exit_at = datetime.utcnow() + timedelta(hours=max_hold_hours)
+            exit_at = datetime.now(timezone.utc) + timedelta(hours=max_hold_hours)
             controls.append(
                 RiskControl(
                     control_id=str(uuid.uuid4()),
@@ -329,7 +329,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                     control_type=RiskControlType.TIME_BASED_EXIT,
                     time_based_exit_at=exit_at,
                     status=RiskControlStatus.ACTIVE,
-                    created_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
                     metadata={
                         "strategy": self.name,
                         "strategy_version": self.version,
@@ -371,7 +371,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={},
                     metadata={"market_id": market.id, "skipped": True, "reason": skip_reason},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             efficiency_score = self.efficiency_scorer.calculate_efficiency_score(
@@ -402,7 +402,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                         "reason": "Market too efficient",
                         "regime": str(efficiency_score.regime),
                     },
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             if efficiency_score.priority < self.min_priority:
@@ -417,7 +417,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                         "reason": "Priority too low",
                         "regime": str(efficiency_score.regime),
                     },
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Optional: use stable regime to avoid whipsaw
@@ -444,7 +444,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                             "reason": "stable_regime_not_tradeable",
                             "stable_regime": stable_str,
                         },
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                     )
 
             # Time-to-close filter (align with Agent 08)
@@ -461,7 +461,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                             "reason": "too_close_to_expiry",
                             "hours_to_close": hours_to_close,
                         },
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                     )
                 if hours_to_close > self.max_time_to_close_hours:
                     return StrategyResult(
@@ -474,7 +474,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                             "reason": "too_far_from_expiry",
                             "hours_to_close": hours_to_close,
                         },
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                     )
 
             if not market_data.all_outcomes:
@@ -484,7 +484,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={},
                     metadata={"market_id": market.id, "error": "No outcomes available"},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             bars = market_data.ohlcv_bars
@@ -495,7 +495,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={},
                     metadata={"market_id": market.id, "error": "Insufficient OHLCV data", "bars": len(bars) if bars else 0},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Volatility regime
@@ -512,7 +512,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                         "volatility": vol,
                         "high_vol_hard_cap": self.high_vol_hard_cap,
                     },
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
             vol_scale = 1.0
             if self.use_volatility_filter and vol >= self.high_vol_threshold:
@@ -539,7 +539,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={},
                     metadata={"market_id": market.id, "error": "Could not compute multi-horizon deviations"},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Weighted deviation (prefer medium horizon); fallback to median if weights mismatch
@@ -565,7 +565,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                         "agree_count": agree_count,
                         "required": self.min_horizons_agree,
                     },
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             # Edge concentration: require deviation >= min_edge_ratio * adaptive threshold
@@ -586,7 +586,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                         "min_edge_ratio": self.min_edge_ratio,
                         "reason": "deviation_below_min_edge_ratio_threshold",
                     },
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
             direction = SignalDirection.LONG if deviation < 0 else SignalDirection.SHORT
@@ -634,7 +634,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                 direction=direction,
                 strength=confidence,
                 source=self.name,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 metadata=signal_meta,
             )
 
@@ -669,7 +669,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                 confidence=confidence,
                 market_conditions={"regime": str(efficiency_score.regime), "volatility": vol},
                 metadata=result_metadata,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
 
         except Exception as e:
@@ -686,5 +686,5 @@ class MarketEfficiencyStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={},
                 metadata={"market_id": market.id, "error": str(e)},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )

@@ -14,7 +14,7 @@ Key Use Cases:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, Optional
 
@@ -121,7 +121,7 @@ class MarketSuccessTracker:
         Returns:
             MarketSuccess with calculated metrics
         """
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         # Query trader activity in this market
         query = text("""

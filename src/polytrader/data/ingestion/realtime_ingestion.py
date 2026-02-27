@@ -141,21 +141,51 @@ class RealtimeIngestionService:
             self.monitor.heartbeat.register(f"price:{subscription_id}:{outcome_id}")
             self.monitor.heartbeat.register(f"orderbook:{subscription_id}:{outcome_id}")
 
-        # Subscribe to price updates
-        for market_id, outcome_id in market_outcomes:
-            await self.websocket_client.subscribe_price(
-                market_id,
-                outcome_id,
-                self._handle_price_update,
-            )
+        # Subscribe using batched messages to avoid flooding the connection.
+        # Polymarket delivers all event types (price, orderbook, trade) for
+        # subscribed assets — one wire subscription covers both price and
+        # orderbook callbacks.  We collect unique outcome_ids, send them in
+        # batches of 50, and register per-subscription callbacks locally.
+        BATCH_SIZE = 50
+        unique_outcome_ids: list[str] = []
+        seen_outcomes: set[str] = set()
+        subscriptions_meta: list[dict] = []
 
-        # Subscribe to orderbook updates
         for market_id, outcome_id in market_outcomes:
-            await self.websocket_client.subscribe_orderbook(
-                market_id,
-                outcome_id,
-                self._handle_orderbook_update,
-            )
+            # Collect unique asset_ids for the wire message
+            if outcome_id not in seen_outcomes:
+                unique_outcome_ids.append(outcome_id)
+                seen_outcomes.add(outcome_id)
+
+            # Register both price and orderbook callbacks for client-side routing
+            subscriptions_meta.append({
+                "subscription_id": f"price:{market_id}:{outcome_id}",
+                "callback": self._handle_price_update,
+            })
+            subscriptions_meta.append({
+                "subscription_id": f"orderbook:{market_id}:{outcome_id}",
+                "callback": self._handle_orderbook_update,
+            })
+
+        # Send batched subscription messages
+        for i in range(0, len(unique_outcome_ids), BATCH_SIZE):
+            batch_ids = unique_outcome_ids[i : i + BATCH_SIZE]
+            # Gather meta entries whose outcome_id is in this batch
+            batch_meta = [
+                m for m in subscriptions_meta
+                if any(m["subscription_id"].endswith(f":{oid}") for oid in batch_ids)
+            ]
+            await self.websocket_client.subscribe_batch(batch_ids, batch_meta)
+            # Small throttle between batches
+            if i + BATCH_SIZE < len(unique_outcome_ids):
+                await asyncio.sleep(0.1)
+
+        logger.info(
+            "realtime_subscriptions_batched",
+            unique_assets=len(unique_outcome_ids),
+            messages_sent=(len(unique_outcome_ids) + BATCH_SIZE - 1) // BATCH_SIZE,
+            total_callbacks=len(subscriptions_meta),
+        )
 
         self.running = True
 

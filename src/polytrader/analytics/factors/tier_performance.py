@@ -8,7 +8,7 @@ Professional quant approach: Follow whales only where they have proven edge.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, Optional
 
@@ -162,7 +162,7 @@ class TierPerformanceAnalyzer:
         Returns:
             Dict mapping tier name to TierStats
         """
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         # Build query based on what's specified
         if market_id:

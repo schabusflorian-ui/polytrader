@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -283,7 +283,7 @@ class TalebStyleTailRiskStrategy(BaseStrategy):
         Stopping out at -25% defeats the entire purpose.
         """
         controls: list[RiskControl] = []
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # STOP-LOSS: Only if explicitly enabled (DEFAULT: OFF)
         if self.enable_stop_loss:
@@ -431,7 +431,7 @@ class TalebStyleTailRiskStrategy(BaseStrategy):
                 )
             
             # Time to resolution
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             time_to_resolution_days = None
             end_dt = None
             
@@ -625,7 +625,7 @@ class TalebStyleTailRiskStrategy(BaseStrategy):
                 outcome_id=tail_outcome.id,
                 direction=SignalDirection.LONG,
                 strength=round(strength, 4),
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 source=self.name,
                 metadata={
                     # Price info

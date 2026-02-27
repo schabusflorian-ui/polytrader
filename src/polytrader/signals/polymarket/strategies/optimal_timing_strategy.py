@@ -14,7 +14,7 @@ Features:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -126,7 +126,7 @@ class OptimalTimingStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=Decimal("-0.07"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -146,7 +146,7 @@ class OptimalTimingStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=Decimal("0.18"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -158,10 +158,10 @@ class OptimalTimingStrategy(BaseStrategy):
         
         # Time-based exit: Variable based on optimal timing
         expected_hold_hours = signal.metadata.get("expected_hold_hours", 48)
-        exit_time = datetime.utcnow() + timedelta(hours=float(expected_hold_hours))
+        exit_time = datetime.now(timezone.utc) + timedelta(hours=float(expected_hold_hours))
         
         # Cap at max_hold_days
-        max_exit_time = datetime.utcnow() + timedelta(days=self.max_hold_days)
+        max_exit_time = datetime.now(timezone.utc) + timedelta(days=self.max_hold_days)
         if exit_time > max_exit_time:
             exit_time = max_exit_time
         
@@ -174,7 +174,7 @@ class OptimalTimingStrategy(BaseStrategy):
                 control_type=RiskControlType.TIME_BASED_EXIT,
                 time_based_exit_at=exit_time,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -196,7 +196,7 @@ class OptimalTimingStrategy(BaseStrategy):
                 trigger_price=entry_price * Decimal("0.93"),  # Initial 7% below entry
                 trailing_distance=entry_price * Decimal("0.10"),  # 10% trailing distance
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -229,7 +229,7 @@ class OptimalTimingStrategy(BaseStrategy):
             if not market.end_date:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
@@ -241,7 +241,7 @@ class OptimalTimingStrategy(BaseStrategy):
                 )
             
             # Calculate time to close
-            reference_time = context.current_time or market_data.timestamp or datetime.utcnow()
+            reference_time = context.current_time or market_data.timestamp or datetime.now(timezone.utc)
             time_to_close = market.end_date - reference_time
             hours_to_close = time_to_close.total_seconds() / 3600
             
@@ -249,7 +249,7 @@ class OptimalTimingStrategy(BaseStrategy):
             if hours_to_close < 2.0:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
@@ -264,7 +264,7 @@ class OptimalTimingStrategy(BaseStrategy):
             if not market_data.ohlcv_bars or len(market_data.ohlcv_bars) < 5:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
@@ -275,7 +275,7 @@ class OptimalTimingStrategy(BaseStrategy):
             if not market_data.all_outcomes:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
@@ -309,7 +309,7 @@ class OptimalTimingStrategy(BaseStrategy):
             if timing_quality < self.min_timing_quality:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
@@ -327,7 +327,7 @@ class OptimalTimingStrategy(BaseStrategy):
             if expected_return < self.min_expected_return:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
@@ -340,12 +340,12 @@ class OptimalTimingStrategy(BaseStrategy):
                 )
             
             # Check if we should enter now or wait
-            time_until_entry = (optimal_timing.recommended_entry - datetime.utcnow()).total_seconds()
+            time_until_entry = (optimal_timing.recommended_entry - datetime.now(timezone.utc)).total_seconds()
             
             if time_until_entry > 3600:  # More than 1 hour wait
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
@@ -364,7 +364,7 @@ class OptimalTimingStrategy(BaseStrategy):
             if signal_strength < self.min_signal_strength:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
@@ -405,7 +405,7 @@ class OptimalTimingStrategy(BaseStrategy):
                     "strategy": "optimal_timing",
                     "agent": "agent_05_timing_master",
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
             
             logger.info(
@@ -420,7 +420,7 @@ class OptimalTimingStrategy(BaseStrategy):
             
             return StrategyResult(
                 strategy_name=self.name,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 confidence=0.0,
                 market_conditions={},
                 signals=[signal],
@@ -444,7 +444,7 @@ class OptimalTimingStrategy(BaseStrategy):
             )
             return StrategyResult(
                 strategy_name=self.name,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 confidence=0.0,
                 market_conditions={},
                 signals=[],

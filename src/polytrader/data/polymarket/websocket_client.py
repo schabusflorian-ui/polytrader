@@ -220,7 +220,7 @@ class WebSocketClient:
         
         # Attempt connection
         try:
-            self.websocket = await websockets.connect(url, ping_interval=20, ping_timeout=10)
+            self.websocket = await websockets.connect(url, ping_interval=20, ping_timeout=60)
             self.running = True
             self.reconnect_attempts = 0
             
@@ -333,6 +333,52 @@ class WebSocketClient:
         }
         _websocket_stats.update_subscriptions(len(self.subscriptions))
         logger.info("websocket_subscribed", subscription=subscription_id)
+
+    async def subscribe_batch(
+        self,
+        asset_ids: list[str],
+        subscriptions_meta: list[dict[str, Any]],
+    ) -> None:
+        """Subscribe to multiple assets in a single WebSocket message.
+
+        Sends one ``{"operation": "subscribe", "assets_ids": [...]}`` message
+        instead of one message per asset, dramatically reducing connection
+        pressure during initial subscription and reconnection.
+
+        Args:
+            asset_ids: Unique CLOB token IDs to subscribe to.
+            subscriptions_meta: List of dicts with ``subscription_id`` and
+                ``callback`` keys for client-side routing registration.
+        """
+        if not self.websocket or not self.running:
+            raise BrokerConnectionError("WebSocket not connected")
+
+        if not asset_ids:
+            return
+
+        message = {
+            "operation": "subscribe",
+            "assets_ids": asset_ids,
+        }
+
+        await self.websocket.send(json.dumps(message))
+        _websocket_stats.record_message_sent()
+
+        # Register individual callbacks for client-side message routing
+        for meta in subscriptions_meta:
+            self.subscriptions[meta["subscription_id"]] = meta["callback"]
+            self.subscription_messages[meta["subscription_id"]] = {
+                "message": message,
+                "subscription_id": meta["subscription_id"],
+                "callback": meta["callback"],
+            }
+
+        _websocket_stats.update_subscriptions(len(self.subscriptions))
+        logger.info(
+            "websocket_batch_subscribed",
+            asset_count=len(asset_ids),
+            subscription_count=len(subscriptions_meta),
+        )
 
     async def subscribe_trades(
         self,
@@ -703,14 +749,43 @@ class WebSocketClient:
             ) else "market"
             await self.connect(channel=channel)
 
-            # Resubscribe to all previous subscriptions
+            # Resubscribe using batched, deduplicated messages.
+            # Many subscription_messages entries share the same wire payload
+            # (e.g. price:X:Y and orderbook:X:Y both subscribe to asset Y).
+            # Deduplicate by collecting unique asset_ids, then send in batches.
+            all_asset_ids: set[str] = set()
             for sub_info in self.subscription_messages.values():
+                msg = sub_info.get("message", {})
+                for aid in msg.get("assets_ids", []):
+                    all_asset_ids.add(aid)
+
+            # Send batched subscription messages (50 assets per message)
+            batch_size = 50
+            asset_list = list(all_asset_ids)
+            for i in range(0, len(asset_list), batch_size):
+                batch = asset_list[i : i + batch_size]
                 try:
-                    await self.websocket.send(json.dumps(sub_info["message"]))
-                    self.subscriptions[sub_info["subscription_id"]] = sub_info["callback"]
-                    logger.debug("websocket_resubscribed", subscription=sub_info["subscription_id"])
+                    batch_msg = {"operation": "subscribe", "assets_ids": batch}
+                    await self.websocket.send(json.dumps(batch_msg))
+                    _websocket_stats.record_message_sent()
+                    logger.debug("websocket_resubscribed_batch", batch_index=i // batch_size, asset_count=len(batch))
                 except Exception as e:
-                    logger.error("websocket_resubscribe_failed", subscription=sub_info["subscription_id"], error=str(e))
+                    logger.error("websocket_resubscribe_batch_failed", batch_index=i // batch_size, error=str(e))
+                # Small throttle between batches to avoid flooding
+                if i + batch_size < len(asset_list):
+                    await asyncio.sleep(0.1)
+
+            # Restore callback mappings
+            for sub_info in self.subscription_messages.values():
+                self.subscriptions[sub_info["subscription_id"]] = sub_info["callback"]
+
+            _websocket_stats.update_subscriptions(len(self.subscriptions))
+            logger.info(
+                "websocket_resubscribed_all",
+                unique_assets=len(all_asset_ids),
+                messages_sent=(len(asset_list) + batch_size - 1) // batch_size,
+                subscriptions=len(self.subscription_messages),
+            )
 
             # Reset reconnect attempts on successful reconnection
             self.reconnect_attempts = 0

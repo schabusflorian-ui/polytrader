@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -130,7 +130,7 @@ class TraderProfiler:
             TraderProfile with all calculated metrics
         """
         anon_trader_id = self._anonymize_trader_id(trader_id)
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         # Query trader's trades from database
         query = text("""
@@ -313,7 +313,7 @@ class TraderProfiler:
               AND timestamp >= :cutoff_date
         """)
         
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         result = await self.session.execute(query, {"cutoff_date": cutoff_date})
         
         trader_ids = [row.trader_id for row in result.fetchall()]
@@ -563,7 +563,7 @@ class TraderProfiler:
                 risk_profile=risk_profile,
                 trading_style="api_derived",  # Can't determine style from positions alone
                 first_trade_date=None,  # Not available from positions API
-                last_trade_date=datetime.utcnow()  # Approximate with current time
+                last_trade_date=datetime.now(timezone.utc)  # Approximate with current time
             )
             
             self.logger.info(

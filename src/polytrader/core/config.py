@@ -89,8 +89,8 @@ class Settings(BaseSettings):
         description="Database connection URL (required, set via DATABASE_URL env var)",
     )
     db_pool_recycle_seconds: int = Field(
-        default=600,
-        description="Recycle DB connections after this many seconds (reduces 'Connection reset by peer'). Use DB_POOL_RECYCLE_SECONDS env. 300–600 recommended on Railway.",
+        default=280,
+        description="Recycle DB connections after this many seconds (reduces 'Connection reset by peer'). Use DB_POOL_RECYCLE_SECONDS env. Must be under Railway's ~5 min proxy timeout.",
     )
 
     # Broker API Configuration
@@ -409,6 +409,10 @@ class Settings(BaseSettings):
         default=1,
         description="Signal generation task interval in minutes",
     )
+    max_factor_age_minutes: float = Field(
+        default=30.0,
+        description="Maximum age of factor scores (minutes) before staleness circuit breaker nullifies them. Markets with stale factors will be skipped by factor-dependent strategies.",
+    )
     max_markets_per_signal_cycle: int = Field(
         default=0,
         description="Cap on markets per signal planning cycle (0 = no cap). Reduces worst-case latency when many markets are open.",
@@ -465,6 +469,18 @@ class Settings(BaseSettings):
         ge=7,
         le=365,
         description="Market context retention period in days (90 days default)",
+    )
+    flow_metrics_retention_days: int = Field(
+        default=14,
+        ge=3,
+        le=90,
+        description="Market flow metrics retention period in days (14 days default, largest table by growth rate)",
+    )
+    strategy_results_retention_days: int = Field(
+        default=30,
+        ge=7,
+        le=365,
+        description="Strategy results retention period in days (30 days default)",
     )
 
     # Intelligence Service Configuration

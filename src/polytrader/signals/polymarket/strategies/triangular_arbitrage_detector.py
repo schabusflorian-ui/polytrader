@@ -7,7 +7,7 @@ Professional enhancement: Detect complex arbitrage across 3+ related markets.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 import itertools
@@ -276,7 +276,7 @@ class TriangularArbitrageDetector:
             })
         
         opportunity = MultiLegArbitrage(
-            opportunity_id=f"mutex_{datetime.utcnow().timestamp()}",
+            opportunity_id=f"mutex_{datetime.now(timezone.utc).timestamp()}",
             market_ids=valid_market_ids,
             arbitrage_type="mutually_exclusive",
             total_deviation=abs(deviation),
@@ -285,7 +285,7 @@ class TriangularArbitrageDetector:
             explanation=explanation,
             confidence=0.95,  # High confidence for mutex arbitrage
             complexity=len(legs),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         logger.info(
@@ -385,7 +385,7 @@ class TriangularArbitrageDetector:
         ]
         
         opportunity = MultiLegArbitrage(
-            opportunity_id=f"subset_{datetime.utcnow().timestamp()}",
+            opportunity_id=f"subset_{datetime.now(timezone.utc).timestamp()}",
             market_ids=[parent_id, child_id],
             arbitrage_type="subset",
             total_deviation=deviation,
@@ -394,7 +394,7 @@ class TriangularArbitrageDetector:
             explanation=explanation,
             confidence=0.80,  # Medium-high confidence
             complexity=2,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         logger.info(
@@ -496,7 +496,7 @@ class TriangularArbitrageDetector:
             })
         
         opportunity = MultiLegArbitrage(
-            opportunity_id=f"cluster_{datetime.utcnow().timestamp()}",
+            opportunity_id=f"cluster_{datetime.now(timezone.utc).timestamp()}",
             market_ids=valid_ids,
             arbitrage_type="correlation_cluster",
             total_deviation=deviation,
@@ -505,7 +505,7 @@ class TriangularArbitrageDetector:
             explanation=explanation,
             confidence=0.65,  # Lower confidence (correlation estimate)
             complexity=len(legs),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         logger.info(

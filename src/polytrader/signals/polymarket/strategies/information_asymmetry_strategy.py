@@ -13,7 +13,7 @@ they likely have superior information or analysis.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -284,7 +284,7 @@ class InformationAsymmetryStrategy(BaseStrategy):
             direction=direction,
             strength=confidence,
             confidence=confidence,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source=self.name,
             metadata={
                 "strategy": self.name,
@@ -321,7 +321,7 @@ class InformationAsymmetryStrategy(BaseStrategy):
                 "current_price": current_price,
                 "factors_used": ["smart_money", "whale_activity", "quality", "flow_imbalance"],
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     
     def _infer_whale_positioning(
@@ -430,7 +430,7 @@ class InformationAsymmetryStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=Decimal("-0.10"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "information_takes_time"},
             )
         )
@@ -445,7 +445,7 @@ class InformationAsymmetryStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=Decimal("0.25"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "information_asymmetry_significant"},
             )
         )
@@ -458,9 +458,9 @@ class InformationAsymmetryStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(days=2),
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(days=2),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "reason": "information_decay"},
             )
         )

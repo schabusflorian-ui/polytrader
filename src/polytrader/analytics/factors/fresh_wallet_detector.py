@@ -18,7 +18,7 @@ This is the primary signal used by tools like Polysights (~85% accuracy).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 from enum import Enum
@@ -273,7 +273,7 @@ class FreshWalletDetector:
         Returns:
             List of generated alerts
         """
-        cutoff_time = datetime.utcnow() - timedelta(minutes=lookback_minutes)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=lookback_minutes)
         
         # Query recent large trades from fresh wallets
         query = text("""
@@ -409,7 +409,7 @@ class FreshWalletDetector:
             # Return minimal profile with fresh assumption
             return WalletProfile(
                 address=address,
-                first_seen_timestamp=datetime.utcnow(),
+                first_seen_timestamp=datetime.now(timezone.utc),
                 wallet_age_hours=Decimal("0"),
                 is_fresh=True
             )
@@ -424,7 +424,7 @@ class FreshWalletDetector:
         Returns:
             New WalletProfile
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Try to get positions from API to check if wallet has history
         try:

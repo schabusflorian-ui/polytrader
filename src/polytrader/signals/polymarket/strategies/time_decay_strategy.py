@@ -14,7 +14,7 @@ Features:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -151,7 +151,7 @@ class TimeDecayStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=Decimal("-0.08"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -171,7 +171,7 @@ class TimeDecayStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=Decimal("0.20"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -183,7 +183,7 @@ class TimeDecayStrategy(BaseStrategy):
         
         # Time-based exit: Based on expected hold time from signal metadata
         expected_hold_hours = signal.metadata.get("expected_hold_hours", 24)
-        exit_time = datetime.utcnow() + timedelta(hours=float(expected_hold_hours))
+        exit_time = datetime.now(timezone.utc) + timedelta(hours=float(expected_hold_hours))
         
         controls.append(
             RiskControl(
@@ -194,7 +194,7 @@ class TimeDecayStrategy(BaseStrategy):
                 control_type=RiskControlType.TIME_BASED_EXIT,
                 time_based_exit_at=exit_time,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -216,7 +216,7 @@ class TimeDecayStrategy(BaseStrategy):
                 trigger_price=entry_price * Decimal("0.92"),  # Initial 8% below entry
                 trailing_distance=entry_price * Decimal("0.10"),  # 10% trailing distance
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -267,7 +267,7 @@ class TimeDecayStrategy(BaseStrategy):
             else:
                 end_date = market.end_date
 
-            # Use market_data.timestamp for backtesting compatibility (not datetime.utcnow())
+            # Use market_data.timestamp for backtesting compatibility (not datetime.now(timezone.utc))
             current_time = market_data.timestamp
             time_to_close = end_date - current_time
             hours_to_close = time_to_close.total_seconds() / 3600

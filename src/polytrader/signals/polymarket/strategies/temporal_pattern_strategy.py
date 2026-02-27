@@ -14,7 +14,7 @@ Features:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, time
+from datetime import datetime, timedelta, time, timezone
 from decimal import Decimal
 from typing import Optional
 from collections import defaultdict
@@ -136,7 +136,7 @@ class TemporalPatternStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=Decimal("-0.08"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -156,7 +156,7 @@ class TemporalPatternStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=Decimal("0.20"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -167,7 +167,7 @@ class TemporalPatternStrategy(BaseStrategy):
         )
         
         # Time-based exit: 2-3 days (patterns are short-term)
-        exit_time = datetime.utcnow() + timedelta(days=2.5)
+        exit_time = datetime.now(timezone.utc) + timedelta(days=2.5)
         
         controls.append(
             RiskControl(
@@ -178,7 +178,7 @@ class TemporalPatternStrategy(BaseStrategy):
                 control_type=RiskControlType.TIME_BASED_EXIT,
                 time_based_exit_at=exit_time,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "strategy_version": self.version,
@@ -211,7 +211,7 @@ class TemporalPatternStrategy(BaseStrategy):
             if not market_data.ohlcv_bars or len(market_data.ohlcv_bars) < 10:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
@@ -222,7 +222,7 @@ class TemporalPatternStrategy(BaseStrategy):
             if not market_data.all_outcomes:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
@@ -230,7 +230,7 @@ class TemporalPatternStrategy(BaseStrategy):
                 )
             
             # Get current time
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             current_hour = now.hour
             current_day = now.strftime("%A")
             
@@ -250,7 +250,7 @@ class TemporalPatternStrategy(BaseStrategy):
             if pattern_confidence < self.min_pattern_confidence:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
@@ -283,7 +283,7 @@ class TemporalPatternStrategy(BaseStrategy):
             if signal_strength < self.min_signal_strength:
                 return StrategyResult(
                     strategy_name=self.name,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     confidence=0.0,
                     market_conditions={},
                     signals=[],
@@ -328,7 +328,7 @@ class TemporalPatternStrategy(BaseStrategy):
                     "strategy": "temporal_pattern",
                     "agent": "agent_05_timing_master",
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
             
             logger.info(
@@ -343,7 +343,7 @@ class TemporalPatternStrategy(BaseStrategy):
             
             return StrategyResult(
                 strategy_name=self.name,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 confidence=0.0,
                 market_conditions={},
                 signals=[signal],
@@ -368,7 +368,7 @@ class TemporalPatternStrategy(BaseStrategy):
             )
             return StrategyResult(
                 strategy_name=self.name,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 confidence=0.0,
                 market_conditions={},
                 signals=[],

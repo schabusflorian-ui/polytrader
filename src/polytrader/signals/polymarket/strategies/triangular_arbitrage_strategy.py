@@ -19,7 +19,7 @@ Example opportunities:
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -123,7 +123,7 @@ class TriangularArbitrageStrategy(BaseStrategy):
             confidence=0.0,
             market_conditions={"note": "use_analyze_cluster"},
             metadata={},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     
     def analyze_cluster(
@@ -150,7 +150,7 @@ class TriangularArbitrageStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"error": "insufficient_markets"},
                 metadata={},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Build relationship graph
@@ -171,7 +171,7 @@ class TriangularArbitrageStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"note": "no_relationships_detected"},
                 metadata={"num_markets": len(markets)},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Build logical constraints
@@ -200,7 +200,7 @@ class TriangularArbitrageStrategy(BaseStrategy):
                     "num_relationships": len(relationships),
                     "num_constraints": len(constraints),
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Generate signals for best opportunity
@@ -217,7 +217,7 @@ class TriangularArbitrageStrategy(BaseStrategy):
                     "best_edge": best_opportunity["edge_estimate"],
                     "min_edge": str(self.min_edge),
                 },
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Generate signals based on opportunity type
@@ -258,7 +258,7 @@ class TriangularArbitrageStrategy(BaseStrategy):
                 "num_relationships": len(relationships),
                 "num_opportunities": len(opportunities),
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
     
     def _generate_signals_for_opportunity(
@@ -366,7 +366,7 @@ class TriangularArbitrageStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-float(controls.stop_loss_pct),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -376,7 +376,7 @@ class TriangularArbitrageStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=float(controls.take_profit_pct),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -386,7 +386,7 @@ class TriangularArbitrageStrategy(BaseStrategy):
                 control_type=RiskControlType.TIME_BASED_EXIT,
                 time_based_exit_at=controls.time_exit_at,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             ),
         ]
         if controls.trailing_stop_pct is not None:
@@ -399,7 +399,7 @@ class TriangularArbitrageStrategy(BaseStrategy):
                     control_type=RiskControlType.TRAILING_STOP,
                     trigger_pnl_pct=-float(controls.trailing_stop_pct),
                     status=RiskControlStatus.ACTIVE,
-                    created_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
                 )
             )
         logger.debug(

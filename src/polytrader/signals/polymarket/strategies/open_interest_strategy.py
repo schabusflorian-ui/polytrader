@@ -17,7 +17,7 @@ with other strategies for position sizing adjustments.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -244,7 +244,7 @@ class OpenInterestStrategy(BaseStrategy):
                 side=side,
                 target_price=Decimal(str(target_price)),
                 confidence=confidence,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 metadata={
                     "signal_type": "oi_momentum",
                     "oi_change_24h": oi.oi_change_rate_24h,
@@ -296,7 +296,7 @@ class OpenInterestStrategy(BaseStrategy):
             side=side,
             target_price=Decimal(str(target_price)),
             confidence=confidence,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             metadata={
                 "signal_type": "oi_contrarian",
                 "crowding_score": oi.crowding_score,

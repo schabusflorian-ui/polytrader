@@ -161,7 +161,7 @@ class WhaleQualityScorer:
             recent_pnl_30d=recent_pnl_30d,
             recent_pnl_90d=recent_pnl_90d,
             tier=tier,
-            calculated_at=datetime.utcnow(),
+            calculated_at=datetime.now(timezone.utc),
             lookback_days=lookback_days
         )
     
@@ -617,7 +617,7 @@ class WhaleQualityScorer:
             recent_pnl_30d=Decimal("0"),
             recent_pnl_90d=Decimal("0"),
             tier="noise",
-            calculated_at=datetime.utcnow(),
+            calculated_at=datetime.now(timezone.utc),
             lookback_days=lookback_days
         )
 
@@ -737,7 +737,7 @@ class WhaleQualityScorer:
                     recent_pnl_30d=Decimal(str(recent_pnl_30d)),
                     recent_pnl_90d=Decimal(str(recent_pnl_90d)),
                     tier=tier,
-                    calculated_at=datetime.utcnow(),
+                    calculated_at=datetime.now(timezone.utc),
                     lookback_days=lookback_days
                 )
 
@@ -781,7 +781,7 @@ class WhaleQualityCache:
         # Check cache
         if not force_refresh and cache_key in self.cache:
             metrics, cached_at = self.cache[cache_key]
-            age_seconds = (datetime.utcnow() - cached_at).total_seconds()
+            age_seconds = (datetime.now(timezone.utc) - cached_at).total_seconds()
             
             if age_seconds < self.ttl_seconds:
                 logger.debug(f"Using cached quality score for {whale_address[:10]}...")
@@ -795,7 +795,7 @@ class WhaleQualityCache:
         )
         
         # Cache it
-        self.cache[cache_key] = (metrics, datetime.utcnow())
+        self.cache[cache_key] = (metrics, datetime.now(timezone.utc))
         
         return metrics
     

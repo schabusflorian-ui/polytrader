@@ -17,7 +17,7 @@ Key Changes:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, List
 import uuid
@@ -265,7 +265,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             direction=signal_direction,
             confidence=signal_strength,
             entry_price=market_data.current_price,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             metadata={
                 "whale_count": len(quality_whales),
                 "avg_whale_quality": avg_quality,
@@ -279,7 +279,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         return StrategyResult(
             signals=[signal],
             metadata={
-                "analysis_timestamp": datetime.utcnow().isoformat(),
+                "analysis_timestamp": datetime.now(timezone.utc).isoformat(),
                 "whales_analyzed": len(whale_positions),
                 "quality_whales": len(quality_whales),
                 "signal_strength": signal_strength,
@@ -556,7 +556,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=Decimal("-0.08"),  # -8%
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "strategy": self.name,
                     "phase1_enhanced": True
@@ -568,7 +568,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=Decimal("0.20"),  # +20%
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name}
             ),
             RiskControl(
@@ -577,16 +577,16 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
                 control_type=RiskControlType.TRAILING_STOP,
                 trailing_distance=entry_price * Decimal("0.05"),  # 5%
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name}
             ),
             RiskControl(
                 id=str(uuid.uuid4()),
                 position_id=position_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(days=3),
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(days=3),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name}
             ),
         ]

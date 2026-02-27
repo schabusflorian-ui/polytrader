@@ -8,7 +8,7 @@ context-aware skip when capital/positions constrained. All ex-ante, bias-safe.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import uuid
@@ -113,7 +113,7 @@ class SystematicRiskParityStrategy(BaseStrategy):
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=Decimal(str(stop_pnl_pct)),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "strategy_version": self.version},
             )
         )
@@ -126,7 +126,7 @@ class SystematicRiskParityStrategy(BaseStrategy):
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=Decimal(str(self.take_profit_pct)),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "strategy_version": self.version},
             )
         )
@@ -137,9 +137,9 @@ class SystematicRiskParityStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TIME_BASED_EXIT,
-                time_based_exit_at=datetime.utcnow() + timedelta(hours=self.time_exit_hours),
+                time_based_exit_at=datetime.now(timezone.utc) + timedelta(hours=self.time_exit_hours),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={"strategy": self.name, "strategy_version": self.version},
             )
         )
@@ -154,7 +154,7 @@ class SystematicRiskParityStrategy(BaseStrategy):
                     trigger_price=entry_price * Decimal(str(1.0 + self.stop_loss_pct)),
                     trailing_distance=entry_price * Decimal(str(self.trailing_distance_pct)),
                     status=RiskControlStatus.ACTIVE,
-                    created_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
                     metadata={"strategy": self.name, "strategy_version": self.version},
                 )
             )
@@ -185,7 +185,7 @@ class SystematicRiskParityStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"error": "insufficient_bars", "n_bars": len(close)},
                 metadata={"market_id": market.id},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         if not market_data.all_outcomes or len(market_data.all_outcomes) == 0:
             return _empty_result(self.name, market.id, "no_outcomes")
@@ -215,7 +215,7 @@ class SystematicRiskParityStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"volatility": vol, "recent_return": ret_short, "reason": "momentum_below_threshold"},
                 metadata={"market_id": market.id},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         if self.require_medium_alignment:
             if direction == SignalDirection.LONG and ret_medium < -0.005:
@@ -225,7 +225,7 @@ class SystematicRiskParityStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"reason": "medium_horizon_against"},
                     metadata={"market_id": market.id},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
             if direction == SignalDirection.SHORT and ret_medium > 0.005:
                 return StrategyResult(
@@ -234,7 +234,7 @@ class SystematicRiskParityStrategy(BaseStrategy):
                     confidence=0.0,
                     market_conditions={"reason": "medium_horizon_against"},
                     metadata={"market_id": market.id},
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                 )
 
         # Ex-ante Sharpe = return / vol (use medium for stability)
@@ -247,7 +247,7 @@ class SystematicRiskParityStrategy(BaseStrategy):
                 confidence=0.0,
                 market_conditions={"reason": "sharpe_below_min", "sharpe_ex_ante": sharpe},
                 metadata={"market_id": market.id},
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
         sharpe = max(-self.max_sharpe_for_strength, min(self.max_sharpe_for_strength, sharpe))
         strength = (abs(sharpe) / self.max_sharpe_for_strength) * self.max_strength
@@ -276,7 +276,7 @@ class SystematicRiskParityStrategy(BaseStrategy):
             confidence=strength,
             market_conditions={"volatility": vol, "recent_return": ret_short, "sharpe_ex_ante": sharpe},
             metadata={"market_id": market.id, "outcome_id": outcome_id},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
 
@@ -287,5 +287,5 @@ def _empty_result(strategy_name: str, market_id: str, error: str) -> StrategyRes
         confidence=0.0,
         market_conditions={"error": error},
         metadata={"market_id": market_id},
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
     )
