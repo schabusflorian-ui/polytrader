@@ -228,7 +228,7 @@ async def calculate_flow_metrics_for_all(
                 WHERE m.status = 'open' AND m.volume_24h > 0
                 GROUP BY m.id, m.volume_24h
             )
-            SELECT m.id, o.id AS outcome_id
+            SELECT DISTINCT m.id, o.id AS outcome_id, m.volume_24h
             FROM top_markets m
             JOIN outcomes o ON o.market_id = m.id
             JOIN ohlcv_bars ob ON m.id = ob.market_id AND o.id = ob.outcome_id
@@ -278,10 +278,21 @@ async def calculate_flow_metrics_for_all(
 
             stats["markets_processed"] += 1
 
-        # Batch upsert: single multi-row INSERT ... ON CONFLICT
-        # Reduces ~100 individual SQL round-trips to 1, cutting WAL overhead
+        # Ensure unique index exists for ON CONFLICT (required by PostgreSQL).
+        # Migration 017 only created regular indexes; the unique index was only
+        # in bootstrap scripts which may not have run.
+        await session.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_flow_market_outcome_time "
+            "ON market_flow_metrics (market_id, outcome_id, timestamp)"
+        ))
+        await session.commit()
+
+        # Batch upsert: multi-row INSERT ... ON CONFLICT
+        # Reduces ~280 individual SQL round-trips to ~6, cutting WAL overhead.
+        # Batch size 50 keeps each INSERT under ~1000 params to avoid
+        # triggering PostgreSQL statement logging on Railway.
         if not dry_run and all_metrics:
-            BATCH_SIZE = 500
+            BATCH_SIZE = 50
             for i in range(0, len(all_metrics), BATCH_SIZE):
                 batch = all_metrics[i:i + BATCH_SIZE]
                 stmt = pg_insert(MarketFlowMetricsModel).values(batch)

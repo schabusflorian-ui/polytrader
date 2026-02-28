@@ -239,6 +239,7 @@ class MarketFlowMetricsModel(Base):
     
     # Constraints
     __table_args__ = (
+        UniqueConstraint("market_id", "outcome_id", "timestamp", name="uq_flow_market_outcome_time"),
         CheckConstraint("flow_imbalance IS NULL OR (flow_imbalance >= -1 AND flow_imbalance <= 1)", name="check_flow_imbalance"),
         Index("idx_flow_market_time", "market_id", "timestamp"),
         Index("idx_flow_outcome_time", "outcome_id", "timestamp"),
