@@ -23,9 +23,7 @@ Schedule:
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from enum import Enum
 from typing import Callable, Dict, List, Optional, TYPE_CHECKING
 
 from polytrader.analytics.factors.ic_monitor import ICMonitor
@@ -36,9 +34,22 @@ from polytrader.optimization.online_learning_engine import (
     OnlineLearningEngine,
     OnlineLearningConfig,
 )
+from polytrader.orchestration.factor_registry import (
+    FACTOR_REGISTRY,
+    FactorMetadata,
+    get_default_weights,
+    get_factors_by_category,
+    get_ic_trackable_factors,
+)
 from polytrader.orchestration.feedback_controller import (
     FeedbackController,
     FeedbackConfig,
+)
+from polytrader.orchestration.recalibration_models import (
+    RecalibrationConfig,
+    RecalibrationEvent,
+    RecalibrationEventType,
+    RecalibrationStatus,
 )
 
 if TYPE_CHECKING:
@@ -48,317 +59,6 @@ if TYPE_CHECKING:
     from polytrader.optimization.online_learning_engine import ParameterUpdate
 
 logger = get_logger(__name__)
-
-
-# ============================================================================
-# FACTOR REGISTRY - All trackable factors and their metadata
-# ============================================================================
-
-@dataclass
-class FactorMetadata:
-    """Metadata about a factor for recalibration."""
-    name: str
-    category: str  # "core", "whale", "flow", "microstructure", "sharp_money"
-    default_weight: float
-    ic_trackable: bool = True  # Whether IC can be calculated for this factor
-    higher_is_better: bool = True  # For IC interpretation
-    description: str = ""
-
-
-# All factors available in the system
-FACTOR_REGISTRY: Dict[str, FactorMetadata] = {
-    # Core factors (original)
-    "momentum_factor": FactorMetadata(
-        name="momentum_factor",
-        category="core",
-        default_weight=0.20,
-        description="7-day price change percentage",
-    ),
-    "liquidity_factor": FactorMetadata(
-        name="liquidity_factor",
-        category="core",
-        default_weight=0.15,
-        higher_is_better=False,  # Contrarian - low liquidity = opportunity
-        description="Market depth (log scale)",
-    ),
-    "volume_factor": FactorMetadata(
-        name="volume_factor",
-        category="core",
-        default_weight=0.15,
-        description="24h trading volume (log scale)",
-    ),
-    "volatility_factor": FactorMetadata(
-        name="volatility_factor",
-        category="core",
-        default_weight=0.10,
-        description="7-day annualized volatility",
-    ),
-    "time_to_close_factor": FactorMetadata(
-        name="time_to_close_factor",
-        category="core",
-        default_weight=0.05,
-        description="Days until market resolution",
-    ),
-    
-    # Whale/Smart Money factors
-    "smart_money_factor": FactorMetadata(
-        name="smart_money_factor",
-        category="whale",
-        default_weight=0.10,
-        description="Presence of profitable/whale traders",
-    ),
-    "whale_activity_factor": FactorMetadata(
-        name="whale_activity_factor",
-        category="whale",
-        default_weight=0.08,
-        description="Large trader activity level",
-    ),
-    "sentiment_divergence_factor": FactorMetadata(
-        name="sentiment_divergence_factor",
-        category="whale",
-        default_weight=0.05,
-        description="Whale vs retail positioning divergence",
-    ),
-    "smart_money_momentum_factor": FactorMetadata(
-        name="smart_money_momentum_factor",
-        category="whale",
-        default_weight=0.05,
-        description="Recent whale accumulation/distribution",
-    ),
-    "tier_performance_factor": FactorMetadata(
-        name="tier_performance_factor",
-        category="whale",
-        default_weight=0.03,
-        description="Whale win rate in this category",
-    ),
-    "crowding_risk_factor": FactorMetadata(
-        name="crowding_risk_factor",
-        category="whale",
-        default_weight=0.02,
-        higher_is_better=False,  # Lower crowding = better
-        description="Position concentration risk",
-    ),
-    
-    # Flow factors
-    "flow_imbalance_factor": FactorMetadata(
-        name="flow_imbalance_factor",
-        category="flow",
-        default_weight=0.05,
-        description="Buy vs sell pressure",
-    ),
-    "orderbook_pressure_factor": FactorMetadata(
-        name="orderbook_pressure_factor",
-        category="flow",
-        default_weight=0.05,
-        description="Bid vs ask depth imbalance",
-    ),
-    
-    # Sharp Money factors (sports betting inspired)
-    "steam_move_factor": FactorMetadata(
-        name="steam_move_factor",
-        category="sharp_money",
-        default_weight=0.05,
-        description="Rapid price movement (sharp action)",
-    ),
-    "reverse_line_factor": FactorMetadata(
-        name="reverse_line_factor",
-        category="sharp_money",
-        default_weight=0.05,
-        description="Price vs public flow divergence",
-    ),
-    
-    # Microstructure factors
-    "toxicity_score": FactorMetadata(
-        name="toxicity_score",
-        category="microstructure",
-        default_weight=0.02,
-        higher_is_better=False,  # Lower toxicity = better
-        description="Flow toxicity/adverse selection",
-    ),
-    "liquidity_score": FactorMetadata(
-        name="liquidity_score",
-        category="microstructure",
-        default_weight=0.02,
-        description="Overall liquidity quality",
-    ),
-    "price_impact_asymmetry": FactorMetadata(
-        name="price_impact_asymmetry",
-        category="microstructure",
-        default_weight=0.01,
-        ic_trackable=False,  # Hard to correlate with outcomes
-        description="Buy vs sell price impact ratio",
-    ),
-    
-    # Quality factors
-    "quality_factor": FactorMetadata(
-        name="quality_factor",
-        category="quality",
-        default_weight=0.03,
-        description="Market resolution quality",
-    ),
-    "manipulation_risk_factor": FactorMetadata(
-        name="manipulation_risk_factor",
-        category="quality",
-        default_weight=0.02,
-        higher_is_better=False,
-        description="Suspicious pattern detection",
-    ),
-    "market_profitability_factor": FactorMetadata(
-        name="market_profitability_factor",
-        category="quality",
-        default_weight=0.02,
-        description="Historical edge in this market",
-    ),
-    
-    # Cross-market factors
-    "correlation_factor": FactorMetadata(
-        name="correlation_factor",
-        category="cross_market",
-        default_weight=0.02,
-        ic_trackable=False,
-        description="Correlation to related markets",
-    ),
-    "category_momentum_factor": FactorMetadata(
-        name="category_momentum_factor",
-        category="cross_market",
-        default_weight=0.02,
-        description="Category trend strength",
-    ),
-}
-
-
-def get_factors_by_category(category: str) -> List[str]:
-    """Get factor names for a specific category."""
-    return [
-        name for name, meta in FACTOR_REGISTRY.items()
-        if meta.category == category
-    ]
-
-
-def get_ic_trackable_factors() -> List[str]:
-    """Get factors that can have IC calculated."""
-    return [
-        name for name, meta in FACTOR_REGISTRY.items()
-        if meta.ic_trackable
-    ]
-
-
-def get_default_weights() -> Dict[str, float]:
-    """Get default weights for all factors, normalized to sum to 1."""
-    weights = {name: meta.default_weight for name, meta in FACTOR_REGISTRY.items()}
-    total = sum(weights.values())
-    return {name: w / total for name, w in weights.items()}
-
-
-class RecalibrationEventType(Enum):
-    """Types of recalibration events."""
-    IC_CHECK = "ic_check"
-    IC_DRIFT_DETECTED = "ic_drift_detected"
-    WEIGHT_UPDATE = "weight_update"
-    FACTOR_RETIREMENT = "factor_retirement"
-    FACTOR_REINSTATEMENT = "factor_reinstatement"
-    PARAM_UPDATE = "param_update"
-    STRATEGY_PAUSED = "strategy_paused"
-    STRATEGY_RESUMED = "strategy_resumed"
-    RERANKING_TRIGGERED = "reranking_triggered"
-    ERROR = "error"
-
-
-@dataclass
-class RecalibrationEvent:
-    """Record of a recalibration event."""
-    timestamp: datetime
-    event_type: RecalibrationEventType
-    details: Dict
-    changes_made: List[str] = field(default_factory=list)
-    success: bool = True
-    error_message: Optional[str] = None
-
-    def to_dict(self) -> Dict:
-        return {
-            "timestamp": self.timestamp.isoformat(),
-            "event_type": self.event_type.value,
-            "details": self.details,
-            "changes_made": self.changes_made,
-            "success": self.success,
-            "error_message": self.error_message,
-        }
-
-
-@dataclass
-class RecalibrationConfig:
-    """Configuration for the recalibration orchestrator."""
-    
-    # Schedule intervals
-    ic_check_interval_hours: float = 1.0  # Hourly IC check
-    weight_update_interval_hours: float = 24.0  # Daily weight optimization
-    factor_retirement_interval_hours: float = 168.0  # Weekly retirement check
-    
-    # IC drift thresholds
-    ic_drift_threshold: float = 0.15  # 15% drift triggers weight update
-    ic_retirement_threshold: float = 0.05  # IC below 5% triggers retirement
-    consecutive_low_ic_weeks: int = 3  # Weeks before retirement
-    
-    # Weight optimization
-    max_weight_adjustment: float = 0.10  # Max 10% weight change per update
-    save_weights_to_config: bool = True  # Persist optimized weights
-    
-    # Online learning
-    enable_online_learning: bool = True
-    online_learning_rate: float = 0.01
-    online_learning_batch_size: int = 10
-    
-    # Feedback control
-    enable_feedback_control: bool = True
-    pause_sharpe_threshold: float = 0.3
-    pause_drawdown_threshold: float = 0.30
-    
-    # Feature flags
-    enabled: bool = True
-    dry_run: bool = False  # If True, log changes but don't apply
-
-
-@dataclass
-class RecalibrationStatus:
-    """Current status of the recalibration system."""
-    timestamp: datetime
-    is_running: bool
-    
-    # Last execution times
-    last_ic_check: Optional[datetime]
-    last_weight_update: Optional[datetime]
-    last_retirement_check: Optional[datetime]
-    
-    # Current state
-    retired_factors: List[str]
-    at_risk_factors: List[str]
-    paused_strategies: List[str]
-    
-    # Metrics
-    total_ic_checks: int
-    total_weight_updates: int
-    total_retirements: int
-    total_param_updates: int
-    
-    # Recent events
-    recent_events: List[RecalibrationEvent] = field(default_factory=list)
-
-    def to_dict(self) -> Dict:
-        return {
-            "timestamp": self.timestamp.isoformat(),
-            "is_running": self.is_running,
-            "last_ic_check": self.last_ic_check.isoformat() if self.last_ic_check else None,
-            "last_weight_update": self.last_weight_update.isoformat() if self.last_weight_update else None,
-            "last_retirement_check": self.last_retirement_check.isoformat() if self.last_retirement_check else None,
-            "retired_factors": self.retired_factors,
-            "at_risk_factors": self.at_risk_factors,
-            "paused_strategies": self.paused_strategies,
-            "total_ic_checks": self.total_ic_checks,
-            "total_weight_updates": self.total_weight_updates,
-            "total_retirements": self.total_retirements,
-            "total_param_updates": self.total_param_updates,
-            "recent_events": [e.to_dict() for e in self.recent_events[-10:]],
-        }
 
 
 class RecalibrationOrchestrator:
