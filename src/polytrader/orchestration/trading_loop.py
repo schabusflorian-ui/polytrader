@@ -691,6 +691,10 @@ class TradingOrchestrator:
              "interval_seconds": 86400},
             {"task_id": "retention_stats",      "func": self.retention_tasks.retention_stats_task,
              "interval_seconds": 3600},
+
+            # --- Execution resilience ---
+            {"task_id": "drain_queued_orders",  "func": self._drain_queued_orders_task,
+             "interval_seconds": 30, "timeout_seconds": 30},
         ]
 
         # Conditional: Tail position monitoring (Taleb-style optionality exits)
@@ -1014,6 +1018,15 @@ class TradingOrchestrator:
             await self.signal_pipeline.generate_signals_and_execute()
         else:
             logger.warning("signal_pipeline_not_initialized")
+
+    async def _drain_queued_orders_task(self) -> None:
+        """Scheduled task to re-submit orders queued during CLOB outage."""
+        if not self.execution_service:
+            return
+        queue_size = self.execution_service.order_queue.size()
+        if queue_size > 0:
+            logger.info("draining_queued_orders_check", queue_size=queue_size)
+            await asyncio.to_thread(self.execution_service.drain_queued_orders)
 
     async def stop(self) -> None:
         """Stop the orchestrator."""

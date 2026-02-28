@@ -199,6 +199,38 @@ class OrderReconciliationService:
                                 broker_order_id=order.broker_order_id,
                                 broker_status=broker_status,
                             )
+                        else:
+                            # Status unchanged — still check for fill quantity updates
+                            # (e.g., PARTIALLY_FILLED with more fills arriving)
+                            if "filledSize" in broker_order:
+                                from decimal import Decimal
+
+                                filled_qty = Decimal(str(broker_order["filledSize"]))
+                                current_filled = order.filled_quantity or Decimal("0")
+
+                                if filled_qty > current_filled:
+                                    fill_delta = filled_qty - current_filled
+                                    logger.info(
+                                        "order_fill_quantity_reconciled",
+                                        order_id=order.id,
+                                        broker_order_id=order.broker_order_id,
+                                        previous_filled=str(current_filled),
+                                        new_filled=str(filled_qty),
+                                        fill_delta=str(fill_delta),
+                                    )
+                                    order_repo.update_filled_quantity(order.id, filled_qty)
+                                    reconciled_count += 1
+                                    _orders_reconciled.inc(labels={"status": order.status})
+                                elif filled_qty < current_filled:
+                                    logger.error(
+                                        "fill_quantity_anomaly_detected",
+                                        order_id=order.id,
+                                        broker_order_id=order.broker_order_id,
+                                        local_filled=str(current_filled),
+                                        broker_filled=str(filled_qty),
+                                        discrepancy=str(current_filled - filled_qty),
+                                        message="Local fill quantity exceeds broker - possible double-counting!",
+                                    )
 
                     except BrokerConnectionError as e:
                         error_count += 1

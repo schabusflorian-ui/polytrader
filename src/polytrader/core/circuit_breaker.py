@@ -10,10 +10,12 @@ Supports both synchronous and asynchronous operations.
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from functools import wraps
+from pathlib import Path
 from typing import Awaitable, Callable, Optional, TypeVar, Union
 
 from polytrader.core.logging import get_logger
@@ -141,15 +143,18 @@ class CircuitBreaker:
         self,
         name: str,
         config: Optional[CircuitBreakerConfig] = None,
+        manager: Optional["CircuitBreakerManager"] = None,
     ):
         """Initialize circuit breaker.
-        
+
         Args:
             name: Circuit breaker name (for logging).
             config: Optional configuration (uses defaults if None).
+            manager: Optional manager reference for state persistence.
         """
         self.name = name
         self.config = config or CircuitBreakerConfig()
+        self._manager = manager
         self._state = CircuitBreakerState(
             state=CircuitState.CLOSED,
             failure_count=0,
@@ -348,11 +353,20 @@ class CircuitBreaker:
         _init_circuit_breaker_metrics()
         _circuit_breaker_opens_counter.inc(labels={"service": self.name})
         _circuit_breaker_state_gauge.set(1, labels={"service": self.name})
-        logger.warning(
+        logger.critical(
             "circuit_breaker_opened",
             name=self.name,
             failure_count=self._state.failure_count,
+            timeout_seconds=self.config.timeout_seconds,
+            alert_channel="slack",
+            alert_severity="high",
+            message=(
+                f"Circuit breaker '{self.name}' OPENED after "
+                f"{self._state.failure_count} failures. "
+                f"Requests will be rejected for {self.config.timeout_seconds}s."
+            ),
         )
+        self._persist_state()
 
     def _transition_to_closed(self) -> None:
         """Transition circuit to closed state."""
@@ -363,6 +377,12 @@ class CircuitBreaker:
         _init_circuit_breaker_metrics()
         _circuit_breaker_state_gauge.set(0, labels={"service": self.name})
         logger.info("circuit_breaker_closed", name=self.name)
+        self._persist_state()
+
+    def _persist_state(self) -> None:
+        """Notify manager to persist state on transitions."""
+        if self._manager is not None:
+            self._manager._save_state()
 
     def get_state(self) -> CircuitBreakerState:
         """Get current circuit breaker state.
@@ -388,11 +408,19 @@ class CircuitBreakerOpenError(Exception):
 
 
 class CircuitBreakerManager:
-    """Manages multiple circuit breakers."""
+    """Manages multiple circuit breakers.
+
+    Persists OPEN circuit breaker states to a JSON file so that breakers
+    remain open across Railway service restarts, preventing retry storms
+    against services that were failing before restart.
+    """
+
+    STATE_FILE = "logs/circuit_breaker_state.json"
 
     def __init__(self):
         """Initialize circuit breaker manager."""
         self._breakers: dict[str, CircuitBreaker] = {}
+        self._persisted_states: dict[str, dict] = self._load_state()
 
     def get_breaker(
         self,
@@ -400,21 +428,28 @@ class CircuitBreakerManager:
         config: Optional[CircuitBreakerConfig] = None,
     ) -> CircuitBreaker:
         """Get or create circuit breaker.
-        
+
+        If a persisted OPEN state exists for this breaker, restore it so
+        the breaker doesn't reset to CLOSED after a service restart.
+
         Args:
             name: Breaker name.
             config: Optional configuration.
-        
+
         Returns:
             CircuitBreaker instance.
         """
         if name not in self._breakers:
-            self._breakers[name] = CircuitBreaker(name, config)
+            breaker = CircuitBreaker(name, config, manager=self)
+            # Restore persisted OPEN state if available
+            if name in self._persisted_states:
+                self._restore_breaker_state(breaker, self._persisted_states[name])
+            self._breakers[name] = breaker
         return self._breakers[name]
 
     def get_all_breakers(self) -> dict[str, CircuitBreaker]:
         """Get all circuit breakers.
-        
+
         Returns:
             Dictionary of breaker name to CircuitBreaker.
         """
@@ -424,6 +459,105 @@ class CircuitBreakerManager:
         """Reset all circuit breakers."""
         for breaker in self._breakers.values():
             breaker.reset()
+        self._save_state()
+
+    def save_state(self) -> None:
+        """Public method to persist current circuit breaker states."""
+        self._save_state()
+
+    def _load_state(self) -> dict[str, dict]:
+        """Load persisted circuit breaker states from file.
+
+        Returns:
+            Dictionary of breaker name to persisted state data.
+        """
+        state_file = Path(self.STATE_FILE)
+        if not state_file.exists():
+            return {}
+
+        try:
+            with open(state_file, "r") as f:
+                data = json.load(f)
+            logger.info("circuit_breaker_state_loaded", breakers=len(data))
+            return data
+        except Exception as e:
+            logger.warning("circuit_breaker_state_load_failed", error=str(e))
+            return {}
+
+    def _save_state(self) -> None:
+        """Persist OPEN circuit breaker states to file.
+
+        Only saves breakers in OPEN state — CLOSED breakers don't need
+        persistence since CLOSED is the default.
+        """
+        state_file = Path(self.STATE_FILE)
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+
+        try:
+            state = {}
+            for name, breaker in self._breakers.items():
+                bs = breaker.get_state()
+                if bs.state == CircuitState.OPEN:
+                    state[name] = {
+                        "state": bs.state.value,
+                        "failure_count": bs.failure_count,
+                        "opened_at": bs.opened_at.isoformat() if bs.opened_at else None,
+                        "last_failure_time": bs.last_failure_time.isoformat() if bs.last_failure_time else None,
+                    }
+            with open(state_file, "w") as f:
+                json.dump(state, f, indent=2)
+        except Exception as e:
+            logger.warning("circuit_breaker_state_save_failed", error=str(e))
+
+    def _restore_breaker_state(self, breaker: CircuitBreaker, data: dict) -> None:
+        """Restore a breaker's state from persisted data.
+
+        Only restores OPEN state. If the timeout has already elapsed since
+        the breaker opened, transitions to HALF_OPEN instead.
+
+        Args:
+            breaker: The circuit breaker to restore.
+            data: Persisted state data.
+        """
+        if data.get("state") != CircuitState.OPEN.value:
+            return
+
+        opened_at = (
+            datetime.fromisoformat(data["opened_at"])
+            if data.get("opened_at")
+            else None
+        )
+        last_failure = (
+            datetime.fromisoformat(data["last_failure_time"])
+            if data.get("last_failure_time")
+            else None
+        )
+
+        # If the timeout has elapsed, go to HALF_OPEN instead of OPEN
+        if opened_at:
+            elapsed = datetime.now(timezone.utc) - opened_at
+            if elapsed >= timedelta(seconds=breaker.config.timeout_seconds):
+                breaker._state.state = CircuitState.HALF_OPEN
+                breaker._state.success_count = 0
+                logger.info(
+                    "circuit_breaker_restored_half_open",
+                    name=breaker.name,
+                    opened_at=opened_at.isoformat(),
+                    elapsed_seconds=elapsed.total_seconds(),
+                )
+                return
+
+        # Restore OPEN state
+        breaker._state.state = CircuitState.OPEN
+        breaker._state.failure_count = data.get("failure_count", 0)
+        breaker._state.opened_at = opened_at
+        breaker._state.last_failure_time = last_failure
+        logger.warning(
+            "circuit_breaker_restored_open",
+            name=breaker.name,
+            failure_count=breaker._state.failure_count,
+            opened_at=opened_at.isoformat() if opened_at else None,
+        )
 
 
 # Global circuit breaker manager instance

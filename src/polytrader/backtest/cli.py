@@ -248,7 +248,7 @@ class BacktestCLI:
 
         # Build config
         config = BacktestConfig(
-            slippage_bps=data.get("slippage_bps", 10),
+            slippage_bps=data.get("slippage_bps", 20),
             fee_rate=Decimal(str(data.get("fee_rate", 0.025))),
             gas_fee_per_trade=Decimal(str(data.get("gas_fee_per_trade", 0.05))),
             risk_free_rate=data.get("risk_free_rate", 0.02),

@@ -37,6 +37,7 @@ from polytrader.execution.polymarket.adaptive_execution import (
     AdaptiveArbitrageExecutor,
     ExecutionUrgency,
 )
+from polytrader.execution.polymarket.order_queue import OrderQueue, get_order_queue
 import hashlib
 import json
 import uuid
@@ -105,6 +106,9 @@ class PolymarketExecutionService:
         
         # Risk budgeting (optional - for multi-strategy/agent setups)
         self.risk_budget_manager = None  # Will be set if needed
+
+        # Order queue for CLOB outage resilience
+        self.order_queue: OrderQueue = get_order_queue()
 
     def execute_order(
         self,
@@ -492,13 +496,26 @@ class PolymarketExecutionService:
 
             return order
         except Exception as e:
+            # Queue orders during circuit breaker outage instead of losing them
+            from polytrader.core.circuit_breaker import CircuitBreakerOpenError
+            if isinstance(e, CircuitBreakerOpenError):
+                if self.order_queue.enqueue(order, market, orderbook, current_price):
+                    logger.warning(
+                        "order_queued_circuit_breaker_open",
+                        order_id=order.id,
+                        queue_size=self.order_queue.size(),
+                    )
+                    order.status = OrderStatus.PENDING
+                    return order
+                # Queue full — fall through to normal error handling
+
             logger.error(
                 "clob_api_failed",
                 order_id=order.id,
                 error=str(e),
                 exc_info=True,
             )
-            
+
             # Only fall back to paper trading if explicitly configured
             if self.settings.fallback_to_paper_on_error:
                 logger.warning(
@@ -973,6 +990,45 @@ class PolymarketExecutionService:
             logger.error("order_cancellation_failed", order_id=order_id, error=str(e), exc_info=True)
             # Don't record failure result - allow retry
             return False
+
+    def drain_queued_orders(self) -> list[Order]:
+        """Re-submit orders that were queued during CLOB outage.
+
+        Call this after the circuit breaker transitions back to CLOSED,
+        or periodically from the trading loop.
+
+        Returns:
+            List of orders that were re-submitted (results may be FILLED, REJECTED, etc.)
+        """
+        queued = self.order_queue.drain()
+        if not queued:
+            return []
+
+        logger.info("draining_queued_orders", count=len(queued))
+        results: list[Order] = []
+
+        for item in queued:
+            try:
+                result = self.execute_order(
+                    item.order, item.market, item.orderbook, item.current_price
+                )
+                results.append(result)
+                logger.info(
+                    "queued_order_resubmitted",
+                    order_id=item.order.id,
+                    status=result.status.value if hasattr(result.status, "value") else str(result.status),
+                    age_seconds=(dt.now(timezone.utc) - item.queued_at).total_seconds(),
+                )
+            except Exception as e:
+                logger.error(
+                    "queued_order_resubmit_failed",
+                    order_id=item.order.id,
+                    error=str(e),
+                    exc_info=True,
+                )
+
+        logger.info("queued_orders_drain_complete", submitted=len(results), total=len(queued))
+        return results
 
     def close(self) -> None:
         """Close API client connections."""

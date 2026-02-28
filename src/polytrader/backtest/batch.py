@@ -82,7 +82,7 @@ class BatchBacktestConfig:
         if "backtest" in data:
             bt_data = data["backtest"]
             backtest_config = BacktestConfig(
-                slippage_bps=bt_data.get("slippage_bps", 10),
+                slippage_bps=bt_data.get("slippage_bps", 20),
                 fee_rate=Decimal(str(bt_data.get("fee_rate", 0.025))),
                 gas_fee_per_trade=Decimal(str(bt_data.get("gas_fee_per_trade", 0.05))),
                 risk_free_rate=bt_data.get("risk_free_rate", 0.02),
