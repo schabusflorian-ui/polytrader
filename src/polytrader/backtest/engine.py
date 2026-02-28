@@ -992,14 +992,24 @@ class BacktestEngine:
             sharpe_ratio=result.sharpe_ratio,
             win_rate=result.win_rate,
             resolutions_processed=resolutions_processed,
+            # Full funnel metrics
+            timestamps_visited=funnel.timestamps_visited,
             markets_evaluated=funnel.markets_evaluated,
+            markets_skipped_inactive=funnel.markets_skipped_inactive,
+            markets_skipped_no_state=funnel.markets_skipped_no_state,
+            markets_with_data=funnel.markets_with_data,
+            strategy_calls=funnel.strategy_calls,
             raw_signals=funnel.raw_signals_generated,
+            raw_results_empty=funnel.raw_results_empty,
             signals_after_aggregation=funnel.signals_after_aggregation,
+            signals_neutral=funnel.signals_neutral,
+            signals_filtered_confidence=funnel.signals_filtered_confidence,
             orders_created=funnel.orders_created,
             fills_executed=funnel.fills_executed,
             rejection_reasons=str(dict(funnel.rejection_reasons)) if funnel.rejection_reasons else "{}",
             equity_curve_points=len(equity_curve),
             open_positions=len(positions),
+            num_markets_loaded=len(markets),
         )
 
         return result
