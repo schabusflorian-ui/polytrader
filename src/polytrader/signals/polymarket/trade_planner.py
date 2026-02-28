@@ -88,8 +88,12 @@ def _store_diagnostics_cross_process(diagnostics: dict) -> None:
                 description="Last signal generation cycle diagnostics",
                 updated_by="trading_loop",
             )
-    except Exception:
-        pass  # Best-effort; don't break signal generation for diagnostics
+    except Exception as e:
+        logger.warning(
+            "diagnostics_store_failed",
+            error=str(e),
+            hint="Pipeline diagnostics not visible via /health/trade-planning-debug",
+        )
 
 
 def get_last_cycle_diagnostics() -> dict:
@@ -1091,62 +1095,70 @@ class TradePlanner:
         planned_orders: list[Order] = []
         processed_markets: set[str] = set()
 
-        funnel = state.accumulators.stage_funnel
-        for market in state.markets_to_process:
-            if len(planned_orders) >= state.max_trades:
-                break
+        try:
+            funnel = state.accumulators.stage_funnel
+            for market in state.markets_to_process:
+                if len(planned_orders) >= state.max_trades:
+                    break
 
-            if market.id in processed_markets:
-                continue
-
-            processed_markets.add(market.id)
-            funnel["markets_offered"] += 1
-            orders_before = len(planned_orders)
-
-            try:
-                # Stage 2: Enrich market context
-                enriched = await self._stage_enrich_market(market=market, state=state)
-                funnel["markets_enriched"] += 1
-
-                # Stage 3: Select and filter strategies
-                selected = self._stage_select_strategies(enriched=enriched, state=state)
-                if selected is None:
+                if market.id in processed_markets:
                     continue
-                funnel["markets_with_strategies"] += 1
 
-                # Stage 4: Generate signals
-                generated = self._stage_generate_signals(selected=selected, state=state)
-                if generated is None:
+                processed_markets.add(market.id)
+                funnel["markets_offered"] += 1
+                orders_before = len(planned_orders)
+
+                try:
+                    # Stage 2: Enrich market context
+                    enriched = await self._stage_enrich_market(market=market, state=state)
+                    funnel["markets_enriched"] += 1
+
+                    # Stage 3: Select and filter strategies
+                    selected = self._stage_select_strategies(enriched=enriched, state=state)
+                    if selected is None:
+                        continue
+                    funnel["markets_with_strategies"] += 1
+
+                    # Stage 4: Generate signals
+                    generated = self._stage_generate_signals(selected=selected, state=state)
+                    if generated is None:
+                        continue
+                    funnel["markets_with_signals"] += 1
+
+                    # Stage 5: Aggregate signals
+                    aggregated = await self._stage_aggregate_signals(
+                        generated=generated, planned_orders=planned_orders, state=state,
+                    )
+                    funnel["markets_with_aggregated"] += 1
+
+                    # Stage 6: Convert signals to orders
+                    self._stage_create_orders(
+                        aggregated=aggregated, planned_orders=planned_orders, state=state,
+                    )
+                    if len(planned_orders) > orders_before:
+                        funnel["markets_with_orders"] += 1
+
+                except Exception as e:
+                    import traceback
+                    funnel["markets_errored"] += 1
+                    logger.warning(
+                        "market_processing_failed",
+                        market_id=market.id,
+                        error=str(e),
+                        traceback=traceback.format_exc(),
+                    )
                     continue
-                funnel["markets_with_signals"] += 1
 
-                # Stage 5: Aggregate signals
-                aggregated = await self._stage_aggregate_signals(
-                    generated=generated, planned_orders=planned_orders, state=state,
-                )
-                funnel["markets_with_aggregated"] += 1
-
-                # Stage 6: Convert signals to orders
-                self._stage_create_orders(
-                    aggregated=aggregated, planned_orders=planned_orders, state=state,
-                )
-                if len(planned_orders) > orders_before:
-                    funnel["markets_with_orders"] += 1
-
-            except Exception as e:
-                import traceback
-                funnel["markets_errored"] += 1
-                logger.warning(
-                    "market_processing_failed",
-                    market_id=market.id,
-                    error=str(e),
-                    traceback=traceback.format_exc(),
-                )
-                continue
-
-        planned_orders = self._stage_hrp_optimization(
-            planned_orders=planned_orders, state=state,
-        )
+            planned_orders = self._stage_hrp_optimization(
+                planned_orders=planned_orders, state=state,
+            )
+        except Exception as e:
+            logger.error(
+                "pipeline_loop_failed",
+                error=str(e),
+                markets_processed=len(processed_markets),
+                exc_info=True,
+            )
 
         return self._stage_finalize(
             planned_orders=planned_orders,

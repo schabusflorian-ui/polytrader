@@ -1689,6 +1689,7 @@ async def trade_planning_debug():
                     "avg_confidence": f"{row[1]:.2%}" if row and row[1] else None,
                     "avg_edge": f"{row[2]:.2%}" if row and row[2] else None,
                     "unique_markets": row[3] if row else 0,
+                    "note": "unified_signals table is unused when enable_unified_signals=False (default). Raw signals are aggregated in-memory by the trade planner.",
                 }
             except Exception as e:
                 result["signal_conversion"] = {"status": "ERROR", "error": str(e)}
@@ -1763,6 +1764,10 @@ async def trade_planning_debug():
                 blockers.append("BANKRUPTCY_PROTECTION")
             if result.get("recent_orders", {}).get("count", 0) == 0 and raw_signals_count > 0:
                 blockers.append("SIGNAL_TO_ORDER_CONVERSION_FAILURE")
+            if result.get("factor_freshness", {}).get("status") == "STALE":
+                blockers.append("FACTORS_STALE")
+            if result.get("trade_planner_diagnostics", {}).get("status") in ("NOT_INITIALIZED", "NO_DATA"):
+                blockers.append("TRADE_PLANNER_NO_DIAGNOSTICS")
 
             result["blockers"] = {
                 "count": len(blockers),
