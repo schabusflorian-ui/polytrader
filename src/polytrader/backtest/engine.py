@@ -983,6 +983,25 @@ class BacktestEngine:
             resolutions_processed=resolutions_processed,
         )
 
+        # Diagnostic log at WARNING level for Railway visibility (LOG_LEVEL=WARNING)
+        logger.warning(
+            "backtest_result_summary",
+            initial_capital=str(initial_capital),
+            final_equity=str(final_equity),
+            total_trades=result.total_trades,
+            sharpe_ratio=result.sharpe_ratio,
+            win_rate=result.win_rate,
+            resolutions_processed=resolutions_processed,
+            markets_evaluated=funnel.markets_evaluated,
+            signals_generated=funnel.signals_generated,
+            signals_aggregated=funnel.signals_aggregated,
+            orders_attempted=funnel.orders_attempted,
+            orders_filled=funnel.orders_filled,
+            rejection_reasons=str(dict(funnel.rejection_reasons)) if funnel.rejection_reasons else "{}",
+            equity_curve_points=len(equity_curve),
+            open_positions=len(positions),
+        )
+
         return result
 
     # ------------------------------------------------------------------

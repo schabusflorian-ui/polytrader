@@ -662,6 +662,18 @@ class StrategyResearchRunner:
             # Get false negative analysis for this strategy
             fn_analysis = fn_tracker.get_analysis(strategy_name=strategy_name)
 
+            # Diagnostic: log OOS result at WARNING for Railway visibility
+            logger.warning(
+                "oos_validation_result",
+                strategy_name=strategy_name,
+                sharpe_ratio=result.sharpe_ratio,
+                total_trades=result.total_trades,
+                final_equity=str(result.final_equity),
+                total_return_pct=result.total_return_pct,
+                win_rate=result.win_rate,
+                resolutions_processed=result.resolutions_processed,
+            )
+
             return result, fn_analysis
 
         except Exception as e:
