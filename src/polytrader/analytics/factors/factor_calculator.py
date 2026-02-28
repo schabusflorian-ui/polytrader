@@ -851,10 +851,10 @@ class FactorCalculator:
                     'november': 11, 'nov': 11, 'december': 12, 'dec': 12
                 }
                 month = month_map.get(month_str, 1)
-                return datetime(int(year), month, int(day))
+                return datetime(int(year), month, int(day), tzinfo=timezone.utc)
             except (ValueError, KeyError):
                 pass
-        
+
         # Pattern 2: Quarter like "Q4 2024"
         quarter_pattern = r'q([1-4])\s*(\d{4})'
         match = re.search(quarter_pattern, text)
@@ -865,10 +865,10 @@ class FactorCalculator:
                 quarter_end_months = {1: 3, 2: 6, 3: 9, 4: 12}
                 month = quarter_end_months[int(quarter)]
                 day = 31 if month in [3, 12] else 30
-                return datetime(int(year), month, day)
+                return datetime(int(year), month, day, tzinfo=timezone.utc)
             except (ValueError, KeyError):
                 pass
-        
+
         # Pattern 3: Just year like "in 2025"
         year_pattern = r'(?:in|by|before|during)\s+(\d{4})'
         match = re.search(year_pattern, text)
@@ -877,7 +877,7 @@ class FactorCalculator:
                 year = int(match.group(1))
                 if 2020 <= year <= 2030:
                     # Assume end of year
-                    return datetime(year, 12, 31)
+                    return datetime(year, 12, 31, tzinfo=timezone.utc)
             except ValueError:
                 pass
         
