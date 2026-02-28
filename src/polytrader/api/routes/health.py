@@ -398,7 +398,7 @@ async def run_missing_migrations():
             return {"ok": False, "error": "DATABASE_URL not configured"}
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
-        engine = create_engine(database_url)
+        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
         with engine.connect() as conn:
             conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS trader_composite_scores (
@@ -473,7 +473,7 @@ async def migrate_signal_deduplication():
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
-        engine = create_engine(database_url)
+        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
 
         with engine.connect() as conn:
             # Step 1: Add bucket column if not exists
@@ -585,7 +585,7 @@ async def seed_agents():
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
-        engine = create_engine(database_url)
+        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
 
         # Agent configurations: (name, strategies, regime_map)
         # Strategy names must match registry exactly (43 total strategies available)
@@ -1136,7 +1136,7 @@ async def trading_diagnostic():
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
-        engine = create_engine(database_url)
+        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
         result = {}
 
         with engine.connect() as conn:
@@ -1556,7 +1556,7 @@ async def trade_planning_debug():
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
-        engine = create_engine(database_url)
+        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
         result = {"ok": True}
 
         with engine.connect() as conn:
@@ -1586,7 +1586,7 @@ async def trade_planning_debug():
             try:
                 row = conn.execute(text("""
                     SELECT account_id, cash, equity, unrealized_pnl, updated_at
-                    FROM account_balances
+                    FROM accounts
                     WHERE account_id = 'default'
                     ORDER BY updated_at DESC
                     LIMIT 1
@@ -2002,7 +2002,7 @@ async def check_migrations():
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
-        engine = create_engine(database_url)
+        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
         result = {}
 
         with engine.connect() as conn:
