@@ -371,6 +371,17 @@ class DataProvider:
                 orderbook = filtered_snapshots[-1]  # Latest
                 break
         
+        # Update outcome prices from latest OHLCV bar close for point-in-time accuracy.
+        # Without this, outcome.price is the static DB value (often 0.99/0.01 for
+        # resolved markets), causing strategies to compute zero edge.
+        for outcome in outcomes:
+            outcome_bars = ohlcv_by_outcome.get(outcome.id, [])
+            if outcome_bars:
+                latest_bar = outcome_bars[-1]
+                bar_close = getattr(latest_bar, "close", None)
+                if bar_close is not None and Decimal(str(bar_close)) > 0:
+                    outcome.price = Decimal(str(bar_close))
+
         return {
             "market": market,
             "outcomes": outcomes,
