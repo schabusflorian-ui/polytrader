@@ -138,62 +138,74 @@ def _json_to_market_metrics(json_data: dict) -> MarketMetricsModel:
 
 @dataclass
 class MarketFactors:
-    """Factor exposures for a single market."""
+    """Factor exposures for a single market.
+
+    Data availability (as of Feb 2026 audit):
+      FUNCTIONAL (>90% coverage): liquidity, volume, time_to_close, categories,
+        momentum, volatility, market_age
+      NON-FUNCTIONAL (<1% coverage): smart_money, whale_activity, sentiment_divergence,
+        crowding_risk, smart_money_momentum, orderbook_pressure, flow_imbalance
+      NOT IMPLEMENTED: manipulation_risk, Phase 4 microstructure stubs
+    """
 
     market_id: str
-    
+
+    # --- FUNCTIONAL FACTORS (>90% coverage, live freshness) ---
+
     # Simple factors (raw values)
     liquidity_factor: Optional[float] = None  # log(liquidity + 1)
     volume_factor: Optional[float] = None  # log(volume_24h + 1)
-    time_to_close_factor: Optional[float] = None  # log(days_until_close)
-    
+    time_to_close_factor: Optional[float] = None  # log(days_until_close). IC=-0.203 (significant)
+
     # Category factors (one-hot encoded, 0 or 1)
     is_politics: float = 0.0
     is_crypto: float = 0.0
-    is_sports: float = 0.0
-    
+    is_sports: float = 0.0  # IC=+0.154 (significant)
+
     # Derived factors from price history
-    momentum_factor: Optional[float] = None  # 7-day price change (%)
+    momentum_factor: Optional[float] = None  # 7-day price change (%). IC unvalidated.
     volatility_factor: Optional[float] = None  # 7-day volatility (annualized %)
-    
-    # Trading Behavior Factors (NEW - Phase 2)
-    smart_money_factor: Optional[float] = None  # 0-1, higher = more smart money
-    whale_activity_factor: Optional[float] = None  # 0-1, higher = more whale interest
-    market_profitability_factor: Optional[float] = None  # Historical edge/Sharpe
-    
-    # Market Quality Factors (NEW - Phase 2)
-    quality_factor: Optional[float] = None  # 0-1, higher = cleaner resolution history
-    manipulation_risk_factor: Optional[float] = None  # 0-1, higher = more risky
-    
-    # Flow Factors (NEW - Phase 2)
-    flow_imbalance_factor: Optional[float] = None  # -1 to 1, positive = buy pressure
-    orderbook_pressure_factor: Optional[float] = None  # -1 to 1, positive = bid-heavy
-    
-    # Cross-Market Factors (NEW - Phase 2)
+
+    # Market Structure Factors
+    market_age_factor: Optional[float] = None  # log(hours_since_creation + 1). IC=+0.079 (marginal)
+
+    # --- NON-FUNCTIONAL FACTORS (<1% data coverage, disabled in composite weights) ---
+
+    # Trading Behavior Factors (Phase 2) — require whale_position_snapshots (0.03% coverage)
+    smart_money_factor: Optional[float] = None  # 0-1. DISABLED: insufficient whale data
+    whale_activity_factor: Optional[float] = None  # 0-1. DISABLED: insufficient whale data
+    market_profitability_factor: Optional[float] = None  # Historical edge/Sharpe. Self-referential.
+
+    # Market Quality Factors (Phase 2)
+    quality_factor: Optional[float] = None  # 0-1, resolved markets only
+    manipulation_risk_factor: Optional[float] = None  # 0-1. NOT IMPLEMENTED: always None
+
+    # Flow Factors (Phase 2)
+    flow_imbalance_factor: Optional[float] = None  # -1 to 1. SPARSE: <1% coverage
+    orderbook_pressure_factor: Optional[float] = None  # -1 to 1. SPARSE: <1% coverage
+
+    # Cross-Market Factors (Phase 2)
     correlation_factor: Optional[float] = None  # Avg correlation to related markets
     category_momentum_factor: Optional[float] = None  # Category trend strength
-    
-    # Professional Whale Factors (NEW - Phase 3)
-    sentiment_divergence_factor: Optional[float] = None  # -1 to 1, whale vs retail positioning
-    crowding_risk_factor: Optional[float] = None  # 0-1, higher = more crowded/risky
-    smart_money_momentum_factor: Optional[float] = None  # -1 to 1, recent whale activity
-    tier_performance_factor: Optional[float] = None  # 0-1, whale win rate in this market/category
-    
-    # Microstructure Factors (NEW - Agent 15)
-    price_impact_asymmetry: Optional[float] = None  # Buy vs sell impact ratio (1.0 = symmetric)
+
+    # Professional Whale Factors (Phase 3) — require whale_position_snapshots (0.03% coverage)
+    sentiment_divergence_factor: Optional[float] = None  # -1 to 1. DISABLED
+    crowding_risk_factor: Optional[float] = None  # 0-1. DISABLED
+    smart_money_momentum_factor: Optional[float] = None  # -1 to 1. DISABLED
+    tier_performance_factor: Optional[float] = None  # 0-1. DISABLED
+
+    # Microstructure Factors (Phase 4) — stubs, not wired into calculate_factors
+    price_impact_asymmetry: Optional[float] = None  # Buy vs sell impact ratio
     effective_spread: Optional[float] = None  # Actual transaction costs (%)
     realized_spread: Optional[float] = None  # Informed vs uninformed (%)
     quote_slope: Optional[float] = None  # Depth curve steepness (0-1)
     flow_correlation: Optional[float] = None  # Order flow across outcomes (-1 to 1)
     liquidity_score: Optional[float] = None  # Overall liquidity quality (0-1)
     toxicity_score: Optional[float] = None  # Flow toxicity/adverse selection (0-1)
-    
-    # Sharp Money Intelligence Factors (NEW - Cross-Domain Alpha Phase 5)
-    steam_move_factor: Optional[float] = None  # 0-1, rapid price movement intensity (sports betting inspired)
-    reverse_line_factor: Optional[float] = None  # 0-1, price vs public flow divergence (sharp money)
 
-    # Market Structure Factors
-    market_age_factor: Optional[float] = None  # log(hours_since_creation + 1), lower = newer = more mispricing
+    # Sharp Money Intelligence Factors (Phase 5)
+    steam_move_factor: Optional[float] = None  # 0-1, rapid price movement intensity
+    reverse_line_factor: Optional[float] = None  # 0-1, price vs public flow divergence
 
     # Factor computation metadata
     computed_at: Optional[datetime] = None  # When factors were last computed (UTC, timezone-aware)
