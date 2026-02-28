@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 
 from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerConfig
 from polytrader.core.exceptions import DataError
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_error
 from polytrader.core.retry import retry_api_call
 
 logger = get_logger(__name__)
@@ -351,7 +351,7 @@ class PolymarketSubgraphClient:
                 data = response.json()
 
                 if "errors" in data:
-                    logger.error("subgraph_query_error", errors=data["errors"], subgraph=subgraph_type)
+                    sampled_error(logger, "subgraph_query_error", errors=data["errors"], subgraph=subgraph_type)
                     raise DataError(f"GraphQL errors: {data['errors']}")
 
                 return data.get("data", {})
@@ -359,8 +359,8 @@ class PolymarketSubgraphClient:
             except httpx.HTTPStatusError as e:
                 # Check for 502/503/504 errors - these are retryable server errors
                 if e.response.status_code in (502, 503, 504):
-                    logger.error(
-                        "subgraph_server_error",
+                    sampled_error(
+                        logger, "subgraph_server_error",
                         status_code=e.response.status_code,
                         url=endpoint,
                         subgraph=subgraph_type,
