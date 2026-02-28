@@ -336,32 +336,37 @@ class CachedFactorRepository:
 
     def _is_fresh(
         self,
-        model: MarketFactorScoreModel,
+        model: Any,
         max_age_hours: float,
     ) -> bool:
         """Check if a cached factor score is still fresh.
 
+        Supports both MarketFactorScoreModel (ORM, has score_date) and
+        MarketFactors (dataclass, has computed_at). The Redis cache stores
+        MarketFactors via warm_cache(), while DB backfill stores ORM models.
+
         Args:
-            model: Cached factor score model.
+            model: Cached factor score model or MarketFactors dataclass.
             max_age_hours: Maximum allowed age in hours.
 
         Returns:
             True if model is fresh (within max_age_hours).
         """
-        if model is None or not hasattr(model, "score_date"):
+        if model is None:
             return False
 
         try:
-            score_date = model.score_date
-            if score_date is None:
+            # Support both ORM model (score_date) and dataclass (computed_at)
+            timestamp = getattr(model, "score_date", None) or getattr(model, "computed_at", None)
+            if timestamp is None:
                 return False
 
             # Ensure timezone-aware comparison
             now = datetime.now(timezone.utc)
-            if hasattr(score_date, "tzinfo") and score_date.tzinfo is None:
-                score_date = score_date.replace(tzinfo=timezone.utc)
+            if hasattr(timestamp, "tzinfo") and timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
 
-            age = now - score_date
+            age = now - timestamp
             return age <= timedelta(hours=max_age_hours)
         except Exception:
             return False

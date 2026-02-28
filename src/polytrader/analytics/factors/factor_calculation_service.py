@@ -676,13 +676,18 @@ class FactorCalculationService:
             # Log per-factor coverage before storing
             self._log_factor_coverage(factors_dict, "tier2")
 
+            # Stamp computed_at — see Tier 1 comment.
+            completion_time = datetime.now(timezone.utc)
+            for factors in factors_dict.values():
+                factors.computed_at = completion_time
+
             # Store results using a fresh session
-            # Use current time (batch completion), NOT start_time — see Tier 1 comment.
+            # Use completion time, NOT start_time — see Tier 1 comment.
             if factors_dict:
                 try:
                     async with self.database.async_session() as store_session:
                         store_calc = FactorCalculator(store_session)
-                        stored = await store_calc.store_factors(factors_dict, datetime.now(timezone.utc))
+                        stored = await store_calc.store_factors(factors_dict, completion_time)
                         logger.info(
                             "tier2_factors_stored",
                             count=stored,
