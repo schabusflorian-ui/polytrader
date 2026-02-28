@@ -28,20 +28,22 @@ class CategoryCorrelationDefaults:
     """
 
     # Category-level defaults (same category pairs)
+    # Calibrated 2026-02-28 from realized OHLCV correlations (RMSE validation).
+    # Keyword overrides (below) handle high-correlation same-event pairs.
     CATEGORY_DEFAULTS = {
-        ("politics", "politics"): 0.6,
-        ("crypto", "crypto"): 0.5,
-        ("sports", "sports"): 0.3,
-        ("pop-culture", "pop-culture"): 0.4,
-        ("business", "business"): 0.5,
-        ("science", "science"): 0.4,
-        # Cross-category (typically lower)
-        ("politics", "crypto"): 0.1,
+        ("politics", "politics"): 0.35,
+        ("crypto", "crypto"): 0.35,
+        ("sports", "sports"): 0.15,
+        ("pop-culture", "pop-culture"): 0.2,
+        ("business", "business"): 0.3,
+        ("science", "science"): 0.2,
+        # Cross-category (typically near zero)
+        ("politics", "crypto"): 0.05,
         ("politics", "sports"): 0.0,
-        ("politics", "business"): 0.2,
+        ("politics", "business"): 0.1,
         ("crypto", "sports"): 0.0,
-        ("crypto", "business"): 0.3,
-        ("sports", "pop-culture"): 0.2,
+        ("crypto", "business"): 0.15,
+        ("sports", "pop-culture"): 0.1,
     }
     
     # Keyword-based overrides (higher correlation for specific topics)
@@ -77,10 +79,11 @@ class CategoryCorrelationDefaults:
     }
     
     # Global default for unrelated markets
-    DEFAULT_CORRELATION = 0.2
-    
-    # Same category but no keyword match
-    SAME_CATEGORY_DEFAULT = 0.5
+    # Validation shows median realized correlation ~0.0; 0.05 is conservative above zero.
+    DEFAULT_CORRELATION = 0.05
+
+    # Same category but no explicit default in CATEGORY_DEFAULTS
+    SAME_CATEGORY_DEFAULT = 0.25
 
     def estimate_correlation(
         self,

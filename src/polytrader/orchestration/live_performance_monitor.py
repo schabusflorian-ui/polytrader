@@ -17,6 +17,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from polytrader.core.logging import get_logger
+from polytrader.orchestration.divergence_diagnostics import DivergenceDiagnostician
 from polytrader.signals.polymarket.strategies.base_strategy import TradeOutcome
 
 # NOTE: IC tracking was removed from this module.
@@ -211,6 +212,7 @@ class LivePerformanceMonitor:
         rolling_windows: Optional[list[int]] = None,
         alert_thresholds: Optional[AlertThresholds] = None,
         alert_callback: Optional[Callable] = None,
+        diagnostician: Optional["DivergenceDiagnostician"] = None,
     ):
         """Initialize live performance monitor.
 
@@ -219,6 +221,8 @@ class LivePerformanceMonitor:
             rolling_windows: List of window sizes in seconds (default: [3600, 86400, 604800, 2592000]).
             alert_thresholds: Alert thresholds (uses defaults if None).
             alert_callback: Optional callback function(strategy_name, alert_type, details).
+            diagnostician: Optional DivergenceDiagnostician for root-cause analysis
+                when performance degrades.
 
         Note:
             IC tracking has been removed. Use ICComputationService for IC calculations,
@@ -233,6 +237,7 @@ class LivePerformanceMonitor:
         ]
         self.alert_thresholds = alert_thresholds or AlertThresholds()
         self.alert_callback = alert_callback
+        self.diagnostician = diagnostician
 
         # Strategy metrics: strategy_name -> {window_seconds -> RollingMetrics}
         self.metrics: dict[str, dict[int, RollingMetrics]] = defaultdict(
@@ -410,7 +415,7 @@ class LivePerformanceMonitor:
         details: any,
     ) -> None:
         """Trigger performance alert.
-        
+
         Args:
             strategy_name: Strategy name.
             alert_type: Type of alert.
@@ -422,7 +427,7 @@ class LivePerformanceMonitor:
             alert_type=alert_type,
             details=details,
         )
-        
+
         # Call custom callback if provided
         if self.alert_callback:
             try:
@@ -433,6 +438,53 @@ class LivePerformanceMonitor:
                     strategy=strategy_name,
                     error=str(e),
                 )
+
+        # Run divergence diagnostics on performance degradation
+        if alert_type == "performance_degradation" and self.diagnostician:
+            self._run_divergence_diagnostics(strategy_name)
+
+    def _run_divergence_diagnostics(self, strategy_name: str) -> None:
+        """Run divergence diagnostics when degradation detected.
+
+        Args:
+            strategy_name: Strategy name.
+        """
+        try:
+            snapshot = self.get_snapshot(strategy_name)
+            live_sharpe = snapshot.sharpe_30d
+
+            backtest_sharpe = self.diagnostician.get_backtest_sharpe(strategy_name)
+            if backtest_sharpe is None:
+                logger.debug(
+                    "no_backtest_sharpe_for_diagnostics",
+                    strategy=strategy_name,
+                )
+                return
+
+            if self.diagnostician.should_run_diagnostics(
+                strategy_name, live_sharpe, backtest_sharpe
+            ):
+                report = self.diagnostician.run_diagnostics(
+                    strategy_name=strategy_name,
+                    live_sharpe=live_sharpe,
+                    backtest_sharpe=backtest_sharpe,
+                )
+
+                if report.has_critical_findings:
+                    logger.critical(
+                        "divergence_critical_findings",
+                        strategy=strategy_name,
+                        primary_cause=report.primary_cause,
+                        findings=report.finding_summary,
+                        recommendations=report.recommendations,
+                    )
+
+        except Exception as e:
+            logger.error(
+                "divergence_diagnostics_failed",
+                error=str(e),
+                strategy=strategy_name,
+            )
     
     def get_snapshot(self, strategy_name: str) -> PerformanceSnapshot:
         """Get current performance snapshot for strategy.

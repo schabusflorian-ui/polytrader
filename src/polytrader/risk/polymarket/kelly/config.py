@@ -199,11 +199,11 @@ class KellyConfig:
     use_conservative_edge: bool = True
     """Use conservative edge estimate (lower bound) for Kelly sizing."""    
     # Correlation settings (Agent 11)
-    correlation_lookback_hours: int = 168
-    """Lookback window for price-based correlation (7 days)."""
-    
-    correlation_min_observations: int = 20
-    """Minimum price observations needed for reliable correlation."""
+    correlation_lookback_hours: int = 720
+    """Lookback window for price-based correlation (30 days)."""
+
+    correlation_min_observations: int = 24
+    """Minimum aligned price observations needed for reliable correlation."""
     
     correlation_update_interval_seconds: int = 3600
     """How often to recompute correlations in background (1 hour)."""

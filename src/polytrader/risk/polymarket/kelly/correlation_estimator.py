@@ -444,87 +444,69 @@ class CorrelationEstimator:
         market2: Market,
     ) -> Optional[float]:
         """Compute correlation from actual price data (Agent 11).
-        
-        Fetches OHLCV data, calculates returns, and computes Pearson correlation.
-        Returns None if insufficient data.
-        
+
+        Fetches OHLCV data, aligns by common timestamps, and computes
+        Pearson correlation with p-value significance check.
+        Returns None if insufficient aligned data or not significant.
+
         Args:
             market1_id: First market ID.
             market2_id: Second market ID.
             market1: First market object (for fallback).
             market2: Second market object (for fallback).
-        
+
         Returns:
             Correlation coefficient or None if insufficient data.
         """
         if not self.config.use_price_based_correlation or not self.database:
             return None
-        
+
         try:
             from polytrader.data.storage import OHLCVBarRepository
-            
+
             with self.database.session() as session:
                 repo = OHLCVBarRepository(session)
-                
+
                 # Fetch price data
                 prices_by_market = repo.get_recent_prices_for_markets(
                     market_ids=[market1_id, market2_id],
                     hours=self.config.correlation_lookback_hours,
                     timeframe="1h",
                 )
-                
+
                 prices1 = prices_by_market.get(market1_id, [])
                 prices2 = prices_by_market.get(market2_id, [])
-                
-                # Check minimum observations
-                if (
-                    len(prices1) < self.config.correlation_min_observations
-                    or len(prices2) < self.config.correlation_min_observations
-                ):
-                    sampled_debug(
-                        logger,
-                        "insufficient_price_data_for_correlation",
-                        market1_id=market1_id,
-                        market2_id=market2_id,
-                        prices1_count=len(prices1),
-                        prices2_count=len(prices2),
-                        min_required=self.config.correlation_min_observations,
-                    )
+
+                if not prices1 or not prices2:
                     return None
-                
-                # Calculate log returns
-                returns1 = self._calculate_log_returns(prices1)
-                returns2 = self._calculate_log_returns(prices2)
-                
-                if len(returns1) < 2 or len(returns2) < 2:
-                    return None
-                
-                # Align time series (use minimum length)
-                min_len = min(len(returns1), len(returns2))
-                returns1_aligned = returns1[-min_len:]
-                returns2_aligned = returns2[-min_len:]
-                
-                # Calculate Pearson correlation
-                if np.std(returns1_aligned) > 0 and np.std(returns2_aligned) > 0:
-                    corr = float(np.corrcoef(returns1_aligned, returns2_aligned)[0, 1])
-                    
-                    # Handle NaN
-                    if np.isnan(corr):
-                        return None
-                    
+
+                # Try hourly alignment first, fall back to daily
+                result = self._compute_aligned_correlation(prices1, prices2)
+
+                if result is not None:
+                    corr, n_obs, p_value = result
                     sampled_debug(
                         logger,
                         "price_correlation_computed",
                         market1_id=market1_id,
                         market2_id=market2_id,
                         correlation=corr,
-                        observations=min_len,
+                        observations=n_obs,
+                        p_value=p_value,
                     )
-
                     return corr
-                
+
+                sampled_debug(
+                    logger,
+                    "insufficient_aligned_data_for_correlation",
+                    market1_id=market1_id,
+                    market2_id=market2_id,
+                    prices1_count=len(prices1),
+                    prices2_count=len(prices2),
+                    min_required=self.config.correlation_min_observations,
+                )
                 return None
-                
+
         except Exception as e:
             logger.warning(
                 "price_correlation_calculation_failed",
@@ -533,6 +515,114 @@ class CorrelationEstimator:
                 error=str(e),
             )
             return None
+
+    def _compute_aligned_correlation(
+        self,
+        prices1: list[tuple[datetime, Decimal]],
+        prices2: list[tuple[datetime, Decimal]],
+    ) -> Optional[tuple[float, int, float]]:
+        """Compute correlation from timestamp-aligned price series.
+
+        Tries hourly alignment first, then daily if insufficient hourly overlap.
+
+        Args:
+            prices1: Price series for market 1 as (timestamp, price) tuples.
+            prices2: Price series for market 2 as (timestamp, price) tuples.
+
+        Returns:
+            Tuple of (correlation, n_observations, p_value) or None.
+        """
+        min_obs = self.config.correlation_min_observations
+
+        # Try hourly alignment first (more granular)
+        result = self._correlate_by_key(
+            prices1, prices2, min_obs,
+            key_fn=lambda ts: ts.replace(minute=0, second=0, microsecond=0),
+        )
+        if result is not None:
+            return result
+
+        # Fall back to daily alignment (more common timestamps)
+        return self._correlate_by_key(
+            prices1, prices2, min_obs,
+            key_fn=lambda ts: ts.date(),
+        )
+
+    def _correlate_by_key(
+        self,
+        prices1: list[tuple[datetime, Decimal]],
+        prices2: list[tuple[datetime, Decimal]],
+        min_observations: int,
+        key_fn,
+    ) -> Optional[tuple[float, int, float]]:
+        """Compute Pearson correlation from price series aligned by a key function.
+
+        Args:
+            prices1: Price series for market 1.
+            prices2: Price series for market 2.
+            min_observations: Minimum aligned observations required.
+            key_fn: Function to extract alignment key from timestamp
+                    (e.g., truncate to hour or extract date).
+
+        Returns:
+            Tuple of (correlation, n_observations, p_value) or None.
+        """
+        # Build price dicts keyed by alignment key (last price per bucket wins)
+        dict1: dict = {}
+        for ts, price in prices1:
+            dict1[key_fn(ts)] = float(price)
+
+        dict2: dict = {}
+        for ts, price in prices2:
+            dict2[key_fn(ts)] = float(price)
+
+        # Find common keys
+        common_keys = sorted(set(dict1.keys()) & set(dict2.keys()))
+
+        if len(common_keys) < min_observations:
+            return None
+
+        # Compute aligned log returns for consecutive common keys
+        returns1 = []
+        returns2 = []
+        for i in range(1, len(common_keys)):
+            p1_prev = dict1[common_keys[i - 1]]
+            p1_curr = dict1[common_keys[i]]
+            p2_prev = dict2[common_keys[i - 1]]
+            p2_curr = dict2[common_keys[i]]
+
+            if p1_prev > 0 and p1_curr > 0 and p2_prev > 0 and p2_curr > 0:
+                returns1.append(math.log(p1_curr / p1_prev))
+                returns2.append(math.log(p2_curr / p2_prev))
+
+        if len(returns1) < max(5, min_observations // 2):
+            return None
+
+        r1 = np.array(returns1)
+        r2 = np.array(returns2)
+
+        # Require non-constant series
+        if np.std(r1) == 0 or np.std(r2) == 0:
+            return None
+
+        # Pearson correlation with p-value
+        corr_coeff, p_value = stats.pearsonr(r1, r2)
+
+        if np.isnan(corr_coeff):
+            return None
+
+        # Reject if not significant at alpha=0.10
+        if p_value > 0.10:
+            sampled_debug(
+                logger,
+                "price_correlation_not_significant",
+                correlation=float(corr_coeff),
+                p_value=float(p_value),
+                n_observations=len(returns1),
+            )
+            return None
+
+        return float(corr_coeff), len(returns1), float(p_value)
 
     def _calculate_log_returns(
         self, prices: list[tuple[datetime, Decimal]]
@@ -660,10 +750,10 @@ class CorrelationEstimator:
         
         if cat1 and cat2:
             if cat1 == cat2:
-                return 0.3  # Moderate correlation within category
+                return 0.25  # Moderate correlation within category
             else:
                 return 0.0  # Uncorrelated across categories
-        
+
         return 0.0  # Default to uncorrelated
 
     def _market_overlap_correlation(
@@ -1085,16 +1175,6 @@ class CorrelationEstimator:
         
         # Cap at 1.0
         return min(1.0, max(-1.0, stress_corr))
-        
-        # Also decay cache
-        now = datetime.now(timezone.utc)
-        decayed_cache = {}
-        for key, (corr, timestamp) in self._correlation_cache.items():
-            age_hours = (now - timestamp).total_seconds() / 3600
-            if age_hours < (self.config.correlation_cache_ttl_seconds / 3600):
-                decay = self.config.correlation_decay_rate ** age_hours
-                decayed_cache[key] = (corr * decay, timestamp)
-        self._correlation_cache = decayed_cache
 
     def clear_cache(self) -> None:
         """Clear correlation cache."""

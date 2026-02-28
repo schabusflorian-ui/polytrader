@@ -329,6 +329,64 @@ class LearningManager:
             trigger_reasons=reasons,
         )
 
+    def get_resolved_markets_for_holdout(
+        self,
+        lookback_days: int = 180,
+    ) -> list[dict]:
+        """Fetch resolved markets for holdout validation.
+
+        Queries the outcome_store for markets that have resolved,
+        returning data needed for holdout split (resolution_date, pnl, won).
+
+        Args:
+            lookback_days: How far back to fetch resolved markets.
+
+        Returns:
+            List of resolved market dicts ordered by resolution_date.
+        """
+        try:
+            from polytrader.data.storage import get_database
+            from sqlalchemy import text
+
+            database = get_database()
+            min_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
+
+            with database.session() as session:
+                result = session.execute(
+                    text("""
+                        SELECT
+                            m.market_id,
+                            m.resolved_at AS resolution_date,
+                            t.realized_pnl AS pnl,
+                            (t.realized_pnl > 0) AS won
+                        FROM markets m
+                        JOIN trades t ON t.market_id = m.market_id
+                        WHERE m.status = 'resolved'
+                          AND m.resolved_at >= :min_date
+                          AND t.realized_pnl IS NOT NULL
+                        ORDER BY m.resolved_at ASC
+                    """),
+                    {"min_date": min_date},
+                )
+
+                return [
+                    {
+                        "market_id": row[0],
+                        "resolution_date": row[1],
+                        "pnl": float(row[2]),
+                        "won": bool(row[3]),
+                    }
+                    for row in result.fetchall()
+                ]
+
+        except Exception as e:
+            logger.error(
+                "get_resolved_markets_failed",
+                error=str(e),
+                lookback_days=lookback_days,
+            )
+            return []
+
     def _trigger_offline_optimization_async(
         self,
         agent_name: str,
@@ -342,6 +400,13 @@ class LearningManager:
         2. Run nested CV with expanded dataset
         3. Validate with walk-forward
         4. Hot-reload strategy with new parameters
+        5. Pass resolved_markets to apply_parameter_update() for holdout gate
+
+        When implementing full offline optimization:
+        - Fetch resolved markets via get_resolved_markets_for_holdout()
+        - Run walk-forward optimization on 80% train split
+        - Pass resolved_markets to AutonomousLearner.apply_parameter_update()
+        - The AutonomousLearner will auto-split and validate on 20% holdout
 
         Args:
             agent_name: Agent name.

@@ -45,11 +45,17 @@ class ParameterVersion:
     source: str  # "default", "optimization", "manual"
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
-    # Performance when this version was tested
+    # Performance when this version was tested (OOS from walk-forward)
     test_sharpe: Optional[float] = None
     test_win_rate: Optional[float] = None
     test_trades: Optional[int] = None
     overfitting_score: Optional[float] = None
+
+    # Holdout validation results (independent resolved-market set)
+    holdout_sharpe: Optional[float] = None
+    holdout_win_rate: Optional[float] = None
+    holdout_trades: Optional[int] = None
+    holdout_train_gap: Optional[float] = None  # test_sharpe - holdout_sharpe
 
     # Whether this version is currently active
     is_active: bool = False
@@ -65,6 +71,21 @@ class LearningAction:
     details: dict[str, Any] = field(default_factory=dict)
     reason: str = ""
     confidence: float = 0.0  # 0-1, how confident the action is beneficial
+
+
+@dataclass
+class HoldoutResult:
+    """Result of holdout validation on resolved markets."""
+
+    sharpe: float
+    win_rate: float
+    total_trades: int
+    total_pnl: float
+    train_market_count: int
+    holdout_market_count: int
+    split_date: datetime  # The date that divides train from holdout
+    passed: bool  # Whether holdout validation passed
+    rejection_reason: Optional[str] = None
 
 
 @dataclass
@@ -91,6 +112,13 @@ class LearnerConfig:
     max_parameter_changes_per_day: int = 5
     max_categories_excluded: int = 5  # Don't exclude more than 5 categories
     cooldown_after_change_hours: float = 12.0
+
+    # Holdout validation settings
+    holdout_fraction: float = 0.20  # 20% of resolved markets withheld
+    holdout_min_trades: int = 10  # Minimum trades on holdout for valid result
+    holdout_max_sharpe_gap: float = 0.5  # Max gap between test and holdout Sharpe
+    require_holdout_positive_sharpe: bool = True  # Holdout Sharpe must be > 0
+    holdout_enabled: bool = True  # Can disable for backward compatibility
 
     # Backtest config for re-optimization
     reoptimize_lookback_days: int = 90
@@ -368,6 +396,135 @@ class AutonomousLearner:
 
         return actions
 
+    def validate_on_holdout(
+        self,
+        strategy_name: str,
+        resolved_markets: list[dict[str, Any]],
+        test_sharpe: float,
+    ) -> HoldoutResult:
+        """
+        Validate parameters against a holdout set of resolved markets.
+
+        Splits resolved markets 80/20 by resolution_date (time-based).
+        The most recent 20% form the holdout set to mimic deploying
+        parameters trained on history against future markets.
+
+        Args:
+            strategy_name: Strategy being validated.
+            resolved_markets: Resolved markets with at minimum:
+                - resolution_date (datetime)
+                - pnl (float) — realized PnL for the strategy
+                - won (bool) — whether the trade was profitable
+            test_sharpe: OOS Sharpe from walk-forward (for gap comparison).
+
+        Returns:
+            HoldoutResult with validation outcome.
+        """
+        if not resolved_markets:
+            return HoldoutResult(
+                sharpe=0.0,
+                win_rate=0.0,
+                total_trades=0,
+                total_pnl=0.0,
+                train_market_count=0,
+                holdout_market_count=0,
+                split_date=datetime.now(timezone.utc),
+                passed=False,
+                rejection_reason="No resolved markets available",
+            )
+
+        # Sort by resolution_date ascending (oldest first)
+        sorted_markets = sorted(
+            resolved_markets,
+            key=lambda m: m.get("resolution_date", datetime.min),
+        )
+
+        # Split: first 80% = train, last 20% = holdout
+        split_idx = int(len(sorted_markets) * (1.0 - self.config.holdout_fraction))
+        split_idx = max(1, min(split_idx, len(sorted_markets) - 1))
+
+        holdout_markets = sorted_markets[split_idx:]
+        train_count = split_idx
+        holdout_count = len(holdout_markets)
+
+        split_date = holdout_markets[0].get(
+            "resolution_date", datetime.now(timezone.utc)
+        )
+
+        # Calculate holdout performance
+        holdout_pnls = [float(m.get("pnl", 0.0)) for m in holdout_markets]
+        holdout_wins = sum(1 for m in holdout_markets if m.get("won", False))
+        total_trades = len(holdout_pnls)
+        total_pnl = sum(holdout_pnls)
+        win_rate = holdout_wins / total_trades if total_trades > 0 else 0.0
+
+        # Calculate holdout Sharpe (annualized, assume daily returns)
+        import numpy as np
+
+        if len(holdout_pnls) >= 2:
+            pnl_array = np.array(holdout_pnls, dtype=np.float64)
+            mean_pnl = float(np.mean(pnl_array))
+            std_pnl = float(np.std(pnl_array, ddof=1))
+            holdout_sharpe = (
+                (mean_pnl / std_pnl) * np.sqrt(252) if std_pnl > 0 else 0.0
+            )
+        else:
+            holdout_sharpe = 0.0
+
+        # Validate holdout results
+        rejection_reason = None
+        passed = True
+
+        if total_trades < self.config.holdout_min_trades:
+            rejection_reason = (
+                f"Insufficient holdout trades: {total_trades} "
+                f"< {self.config.holdout_min_trades}"
+            )
+            passed = False
+
+        elif self.config.require_holdout_positive_sharpe and holdout_sharpe <= 0:
+            rejection_reason = (
+                f"Negative holdout Sharpe: {holdout_sharpe:.3f}"
+            )
+            passed = False
+
+        elif (test_sharpe - holdout_sharpe) > self.config.holdout_max_sharpe_gap:
+            rejection_reason = (
+                f"Sharpe gap too large: test={test_sharpe:.3f} "
+                f"- holdout={holdout_sharpe:.3f} = "
+                f"{test_sharpe - holdout_sharpe:.3f} "
+                f"> max {self.config.holdout_max_sharpe_gap}"
+            )
+            passed = False
+
+        result = HoldoutResult(
+            sharpe=holdout_sharpe,
+            win_rate=win_rate,
+            total_trades=total_trades,
+            total_pnl=total_pnl,
+            train_market_count=train_count,
+            holdout_market_count=holdout_count,
+            split_date=split_date,
+            passed=passed,
+            rejection_reason=rejection_reason,
+        )
+
+        logger.info(
+            "holdout_validation_result",
+            strategy=strategy_name,
+            holdout_sharpe=round(holdout_sharpe, 3),
+            test_sharpe=round(test_sharpe, 3),
+            sharpe_gap=round(test_sharpe - holdout_sharpe, 3),
+            holdout_trades=total_trades,
+            holdout_win_rate=round(win_rate, 3),
+            train_count=train_count,
+            holdout_count=holdout_count,
+            passed=passed,
+            rejection_reason=rejection_reason,
+        )
+
+        return result
+
     def apply_parameter_update(
         self,
         strategy_name: str,
@@ -377,12 +534,15 @@ class AutonomousLearner:
         test_trades: int,
         overfitting_score: float,
         source: str = "optimization",
+        holdout_result: Optional[HoldoutResult] = None,
+        resolved_markets: Optional[list[dict[str, Any]]] = None,
     ) -> Optional[LearningAction]:
         """
         Apply optimized parameters to a strategy.
 
-        Validates the improvement is statistically significant and
-        stores the parameter version for tracking.
+        Validates the improvement is statistically significant,
+        optionally validates on a holdout set of resolved markets,
+        and stores the parameter version for tracking.
 
         Args:
             strategy_name: Strategy to update.
@@ -392,6 +552,9 @@ class AutonomousLearner:
             test_trades: Number of OOS trades.
             overfitting_score: Walk-forward overfitting score.
             source: Where the parameters came from.
+            holdout_result: Pre-computed holdout validation result.
+            resolved_markets: If provided and holdout_result is None,
+                runs holdout validation internally.
 
         Returns:
             LearningAction if parameters were applied, None if rejected.
@@ -430,6 +593,37 @@ class AutonomousLearner:
                 )
                 return None
 
+        # Holdout validation gate
+        if self.config.holdout_enabled:
+            if holdout_result is None and resolved_markets is not None:
+                holdout_result = self.validate_on_holdout(
+                    strategy_name=strategy_name,
+                    resolved_markets=resolved_markets,
+                    test_sharpe=test_sharpe,
+                )
+
+            if holdout_result is not None and not holdout_result.passed:
+                logger.warning(
+                    "parameter_update_rejected_holdout",
+                    strategy=strategy_name,
+                    holdout_sharpe=round(holdout_result.sharpe, 3),
+                    holdout_trades=holdout_result.total_trades,
+                    reason=holdout_result.rejection_reason,
+                    test_sharpe=round(test_sharpe, 3),
+                    sharpe_gap=round(test_sharpe - holdout_result.sharpe, 3),
+                )
+                return None
+
+            if holdout_result is not None and holdout_result.passed:
+                logger.info(
+                    "holdout_validation_passed",
+                    strategy=strategy_name,
+                    holdout_sharpe=round(holdout_result.sharpe, 3),
+                    test_sharpe=round(test_sharpe, 3),
+                    sharpe_gap=round(test_sharpe - holdout_result.sharpe, 3),
+                    holdout_trades=holdout_result.total_trades,
+                )
+
         # Create new parameter version
         version_num = len(current_versions) + 1
         new_version = ParameterVersion(
@@ -441,6 +635,12 @@ class AutonomousLearner:
             test_win_rate=test_win_rate,
             test_trades=test_trades,
             overfitting_score=overfitting_score,
+            holdout_sharpe=holdout_result.sharpe if holdout_result else None,
+            holdout_win_rate=holdout_result.win_rate if holdout_result else None,
+            holdout_trades=holdout_result.total_trades if holdout_result else None,
+            holdout_train_gap=(
+                test_sharpe - holdout_result.sharpe if holdout_result else None
+            ),
             is_active=True,
         )
 
@@ -466,6 +666,11 @@ class AutonomousLearner:
                 f"Applied v{version_num} parameters from {source}. "
                 f"OOS Sharpe={test_sharpe:.2f}, Win Rate={test_win_rate:.1%}, "
                 f"Overfitting={overfitting_score:.2f}"
+                + (
+                    f", Holdout Sharpe={holdout_result.sharpe:.2f}"
+                    if holdout_result
+                    else ""
+                )
             ),
             confidence=max(0.0, 1.0 - overfitting_score / 2.0),
             details={
@@ -476,6 +681,17 @@ class AutonomousLearner:
                 "test_trades": test_trades,
                 "overfitting_score": overfitting_score,
                 "applied_to_registry": applied,
+                "holdout_sharpe": (
+                    holdout_result.sharpe if holdout_result else None
+                ),
+                "holdout_trades": (
+                    holdout_result.total_trades if holdout_result else None
+                ),
+                "holdout_train_gap": (
+                    test_sharpe - holdout_result.sharpe
+                    if holdout_result
+                    else None
+                ),
             },
         )
 
@@ -484,6 +700,9 @@ class AutonomousLearner:
             strategy=strategy_name,
             version=version_num,
             test_sharpe=round(test_sharpe, 3),
+            holdout_sharpe=(
+                round(holdout_result.sharpe, 3) if holdout_result else None
+            ),
             applied=applied,
         )
 

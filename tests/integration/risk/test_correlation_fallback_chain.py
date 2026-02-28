@@ -453,10 +453,10 @@ class TestCorrelationFallbackChain:
         corr_13 = estimator._category_correlation(bet1, bet3, {"m1": market1, "m3": market3})
         corr_23 = estimator._category_correlation(bet2, bet3, {"m2": market2, "m3": market3})
 
-        # CRITICAL ASSERTION: Document that default is 0.3
-        assert corr_12 == 0.3, "Same category default should be 0.3"
-        assert corr_13 == 0.3, "Same category default should be 0.3"
-        assert corr_23 == 0.3, "Same category default should be 0.3"
+        # CRITICAL ASSERTION: Document same-category default (calibrated 2026-02-28)
+        assert corr_12 == 0.25, "Same category default should be 0.25"
+        assert corr_13 == 0.25, "Same category default should be 0.25"
+        assert corr_23 == 0.25, "Same category default should be 0.25"
 
         # Calculate what position sizes would be with 0.3 vs 0.8 correlation
         account_equity = Decimal("10000")

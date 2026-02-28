@@ -14,6 +14,8 @@ Quick navigation for the 370+ documents in this directory.
 ## Documentation by Category
 
 ### Deployment & Operations
+- [LIVE_DEPLOYMENT_CHECKLIST.md](LIVE_DEPLOYMENT_CHECKLIST.md) - First live deployment workflow (PAPER -> CANARY -> LIVE)
+- [RAILWAY_OPERATIONS.md](RAILWAY_OPERATIONS.md) - Railway-specific operational procedures
 - [DEPLOYMENT_RUNBOOK.md](DEPLOYMENT_RUNBOOK.md) - Production deployment procedures
 - [RAILWAY_DEPLOYMENT_STATUS.md](RAILWAY_DEPLOYMENT_STATUS.md) - Railway deployment specifics
 - [OPERATIONAL_RUNBOOKS.md](OPERATIONAL_RUNBOOKS.md) - Day-to-day operations

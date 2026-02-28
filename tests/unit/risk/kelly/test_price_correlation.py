@@ -72,63 +72,57 @@ class TestPriceCorrelation:
         # Should be perfect correlation
         assert abs(corr - 1.0) < 0.001
 
-    @pytest.mark.xfail(reason="Test design flaw: returns from monotonic price series have positive correlation")
     def test_negatively_correlated_returns(self):
         """Test correlation for negatively correlated price series."""
         config = KellyConfig()
         estimator = CorrelationEstimator(config)
-        
-        # Market 1 goes up, Market 2 goes down
+
+        # Alternating series: when market 1 goes up, market 2 goes down
         prices1 = [
-            (datetime.now(timezone.utc), Decimal("0.4")),
-            (datetime.now(timezone.utc), Decimal("0.5")),
-            (datetime.now(timezone.utc), Decimal("0.6")),
-            (datetime.now(timezone.utc), Decimal("0.7")),
+            (datetime.now(timezone.utc), Decimal("0.50")),
+            (datetime.now(timezone.utc), Decimal("0.55")),
+            (datetime.now(timezone.utc), Decimal("0.48")),
+            (datetime.now(timezone.utc), Decimal("0.56")),
+            (datetime.now(timezone.utc), Decimal("0.47")),
+            (datetime.now(timezone.utc), Decimal("0.58")),
         ]
-        
+
         prices2 = [
-            (datetime.now(timezone.utc), Decimal("0.7")),
-            (datetime.now(timezone.utc), Decimal("0.6")),
-            (datetime.now(timezone.utc), Decimal("0.5")),
-            (datetime.now(timezone.utc), Decimal("0.4")),
+            (datetime.now(timezone.utc), Decimal("0.50")),
+            (datetime.now(timezone.utc), Decimal("0.44")),
+            (datetime.now(timezone.utc), Decimal("0.52")),
+            (datetime.now(timezone.utc), Decimal("0.43")),
+            (datetime.now(timezone.utc), Decimal("0.54")),
+            (datetime.now(timezone.utc), Decimal("0.42")),
         ]
-        
+
         returns1 = estimator._calculate_log_returns(prices1)
         returns2 = estimator._calculate_log_returns(prices2)
-        
-        corr = np.corrcoef(returns1, returns2)[0, 1]
-        
-        # Should be strongly negative correlation
-        assert corr < -0.9
 
-    @pytest.mark.xfail(reason="Test design flaw: small sample size produces high correlation")
-    def test_uncorrelated_returns(self):
-        """Test correlation for uncorrelated price series."""
+        corr = np.corrcoef(returns1, returns2)[0, 1]
+
+        # Should be strongly negative correlation
+        assert corr < -0.8
+
+    def test_uncorrelated_returns_large_sample(self):
+        """Test correlation for uncorrelated price series with larger sample."""
         config = KellyConfig()
         estimator = CorrelationEstimator(config)
-        
-        # Random-ish movements
-        prices1 = [
-            (datetime.now(timezone.utc), Decimal("0.5")),
-            (datetime.now(timezone.utc), Decimal("0.6")),
-            (datetime.now(timezone.utc), Decimal("0.55")),
-            (datetime.now(timezone.utc), Decimal("0.65")),
-        ]
-        
-        prices2 = [
-            (datetime.now(timezone.utc), Decimal("0.3")),
-            (datetime.now(timezone.utc), Decimal("0.29")),
-            (datetime.now(timezone.utc), Decimal("0.35")),
-            (datetime.now(timezone.utc), Decimal("0.32")),
-        ]
-        
+
+        # Generate longer random-walk series to reduce sample noise
+        np.random.seed(42)
+        n = 50
+        base_time = datetime.now(timezone.utc)
+        prices1 = [(base_time + timedelta(hours=i), Decimal(str(round(0.5 + np.random.randn() * 0.01, 4)))) for i in range(n)]
+        prices2 = [(base_time + timedelta(hours=i), Decimal(str(round(0.5 + np.random.randn() * 0.01, 4)))) for i in range(n)]
+
         returns1 = estimator._calculate_log_returns(prices1)
         returns2 = estimator._calculate_log_returns(prices2)
-        
+
         corr = np.corrcoef(returns1, returns2)[0, 1]
-        
-        # Should be low correlation (not perfectly zero but close)
-        assert abs(corr) < 0.5
+
+        # Should be low correlation for independent series
+        assert abs(corr) < 0.4
 
     def test_insufficient_data_returns_none(self):
         """Test that insufficient price data returns None."""
@@ -159,7 +153,7 @@ class TestPriceCorrelation:
         config = KellyConfig()
         config.use_price_based_correlation = False  # Disable price-based
         estimator = CorrelationEstimator(config)
-        
+
         market1 = Market(
             id="market1",
             question="Trump wins 2024",
@@ -167,15 +161,15 @@ class TestPriceCorrelation:
         )
         market2 = Market(
             id="market2",
-            question="Biden approval rating",
+            question="Trump approval rating",
             category="politics",
         )
-        
-        # Should use category defaults
+
+        # Should use keyword override (both have "trump")
         corr = estimator.category_defaults.estimate_correlation(market1, market2)
-        
-        # Should be high due to same category + "trump" keyword
-        assert corr >= 0.5
+
+        # Should be high due to keyword match (0.8 for trump-trump)
+        assert corr >= 0.7
 
     def test_keyword_matching_increases_correlation(self):
         """Test that keyword matching gives higher correlation than category alone."""
@@ -215,6 +209,107 @@ class TestPriceCorrelation:
         
         # Keyword match should be higher than category alone
         assert corr > corr_generic
+
+
+class TestTimestampAlignment:
+    """Test the new timestamp-aligned correlation computation."""
+
+    def test_aligned_correlation_with_common_timestamps(self):
+        """Aligned correlation should work when both series share timestamps."""
+        config = KellyConfig()
+        config.correlation_min_observations = 5
+        estimator = CorrelationEstimator(config)
+
+        base = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        # Both markets have prices at the same hourly timestamps
+        # Market 1: goes up, Market 2: goes up => positive correlation
+        prices1 = [(base + timedelta(hours=i), Decimal(str(0.5 + i * 0.01))) for i in range(30)]
+        prices2 = [(base + timedelta(hours=i), Decimal(str(0.3 + i * 0.02))) for i in range(30)]
+
+        result = estimator._compute_aligned_correlation(prices1, prices2)
+        assert result is not None
+        corr, n_obs, p_value = result
+        assert corr > 0.5  # Strongly positive
+        assert n_obs >= 5
+        assert p_value < 0.10
+
+    def test_aligned_correlation_with_mismatched_timestamps(self):
+        """Markets with different bar timestamps should align by common hours."""
+        config = KellyConfig()
+        config.correlation_min_observations = 5
+        estimator = CorrelationEstimator(config)
+
+        base = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        # Market 1: bars at hours 0,1,2,3,...29
+        prices1 = [(base + timedelta(hours=i), Decimal(str(0.5 + i * 0.01))) for i in range(30)]
+        # Market 2: bars at hours 0,2,4,6,...28 (every other hour)
+        prices2 = [(base + timedelta(hours=i * 2), Decimal(str(0.3 + i * 0.02))) for i in range(15)]
+
+        result = estimator._compute_aligned_correlation(prices1, prices2)
+        assert result is not None
+        corr, n_obs, _ = result
+        # Should still find correlation from common timestamps
+        assert n_obs >= 5
+        assert corr > 0  # Both trending up
+
+    def test_aligned_correlation_insufficient_overlap(self):
+        """Should return None when too few common timestamps."""
+        config = KellyConfig()
+        config.correlation_min_observations = 24
+        estimator = CorrelationEstimator(config)
+
+        base = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        # Market 1: hours 0-9 only
+        prices1 = [(base + timedelta(hours=i), Decimal("0.5")) for i in range(10)]
+        # Market 2: hours 100-109 (no overlap)
+        prices2 = [(base + timedelta(hours=100 + i), Decimal("0.5")) for i in range(10)]
+
+        result = estimator._compute_aligned_correlation(prices1, prices2)
+        assert result is None
+
+    def test_daily_fallback_when_hourly_insufficient(self):
+        """Should fall back to daily alignment when hourly overlap is too small."""
+        config = KellyConfig()
+        config.correlation_min_observations = 10
+        estimator = CorrelationEstimator(config)
+
+        base = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        # Market 1: one bar per day at hour 0 for 30 days
+        prices1 = [(base + timedelta(days=i), Decimal(str(0.5 + i * 0.005))) for i in range(30)]
+        # Market 2: one bar per day at hour 12 for 30 days (different hour, same date)
+        prices2 = [(base + timedelta(days=i, hours=12), Decimal(str(0.3 + i * 0.01))) for i in range(30)]
+
+        # Hourly alignment would fail (no common hours), but daily should work
+        result = estimator._compute_aligned_correlation(prices1, prices2)
+        assert result is not None
+        corr, n_obs, _ = result
+        assert n_obs >= 10
+
+    def test_pvalue_rejection(self):
+        """Correlation with high p-value should be rejected."""
+        config = KellyConfig()
+        config.correlation_min_observations = 5
+        estimator = CorrelationEstimator(config)
+
+        base = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        # Generate truly independent random walks — should have high p-value
+        np.random.seed(123)
+        n = 10
+        prices1 = [
+            (base + timedelta(hours=i), Decimal(str(round(0.5 + np.cumsum(np.random.randn(1))[0] * 0.001, 6))))
+            for i in range(n)
+        ]
+        prices2 = [
+            (base + timedelta(hours=i), Decimal(str(round(0.5 + np.cumsum(np.random.randn(1))[0] * 0.001, 6))))
+            for i in range(n)
+        ]
+
+        result = estimator._compute_aligned_correlation(prices1, prices2)
+        # With only 10 points and independent data, p-value should be high
+        # Result may be None (rejected) or have high p-value
+        if result is not None:
+            _, _, p_value = result
+            assert p_value <= 0.10  # If it passed, p-value must be under threshold
 
 
 class TestCorrelationCaching:
