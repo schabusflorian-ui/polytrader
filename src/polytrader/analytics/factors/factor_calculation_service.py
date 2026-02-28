@@ -173,6 +173,43 @@ class FactorCalculationService:
             # On error, default to recalculating (safe fallback)
             return True
 
+    @staticmethod
+    def _log_factor_coverage(
+        factors_dict: dict,
+        tier: str,
+    ) -> None:
+        """Log per-factor None rates for a batch of computed factors.
+
+        Provides visibility into data gaps — factors that return None for most
+        markets indicate underlying data issues (e.g. whale factors returning
+        None due to missing whale_position_snapshots).
+        """
+        if not factors_dict:
+            return
+
+        # Factor names to check (most important ones)
+        check_factors = [
+            "momentum_factor", "volatility_factor", "liquidity_factor",
+            "volume_factor", "time_to_close_factor", "market_age_factor",
+            "smart_money_factor", "whale_activity_factor",
+            "flow_imbalance_factor", "orderbook_pressure_factor",
+        ]
+
+        total = len(factors_dict)
+        coverage = {}
+        for fname in check_factors:
+            non_none = sum(
+                1 for f in factors_dict.values()
+                if getattr(f, fname, None) is not None
+            )
+            coverage[fname] = round(non_none / total * 100, 1)
+
+        logger.info(
+            f"{tier}_factor_coverage",
+            total_markets=total,
+            **coverage,
+        )
+
     async def start(self):
         """Start the factor calculation service with scheduled jobs."""
         if self.is_running:
@@ -415,15 +452,24 @@ class FactorCalculationService:
             calc_for_ranking = FactorCalculator(None)  # No session needed for ranking
             factors_dict = calc_for_ranking._calculate_percentile_rankings(factors_dict)
 
+            # Log per-factor coverage before storing
+            self._log_factor_coverage(factors_dict, "tier1")
+
+            # Stamp computed_at so Redis-cached MarketFactors carry a freshness timestamp.
+            # Without this, CachedFactorRepository._is_fresh() treats every cache hit as stale.
+            completion_time = datetime.now(timezone.utc)
+            for factors in factors_dict.values():
+                factors.computed_at = completion_time
+
             # Store results using a fresh session
-            # Use current time (batch completion), NOT start_time (batch start).
+            # Use completion time, NOT start_time (batch start).
             # Using start_time caused factors to appear 50+ minutes stale for long
             # Tier 2 batches, triggering the signal engine's staleness circuit breaker.
             if factors_dict:
                 try:
                     async with self.database.async_session() as store_session:
                         store_calc = FactorCalculator(store_session)
-                        stored = await store_calc.store_factors(factors_dict, datetime.now(timezone.utc))
+                        stored = await store_calc.store_factors(factors_dict, completion_time)
                         logger.info(
                             "tier1_factors_stored",
                             count=stored,
@@ -626,6 +672,9 @@ class FactorCalculationService:
             # Calculate percentile rankings (in memory, no DB needed)
             calc_for_ranking = FactorCalculator(None)  # No session needed for ranking
             factors_dict = calc_for_ranking._calculate_percentile_rankings(factors_dict)
+
+            # Log per-factor coverage before storing
+            self._log_factor_coverage(factors_dict, "tier2")
 
             # Store results using a fresh session
             # Use current time (batch completion), NOT start_time — see Tier 1 comment.
