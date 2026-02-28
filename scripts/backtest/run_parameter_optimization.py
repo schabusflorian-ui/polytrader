@@ -170,6 +170,86 @@ PARAMETER_SPACES = {
             "adx_threshold": (15, 35),
         },
     },
+
+    # --- Tier 3: Previously missing parameter spaces ---
+
+    # Agent 01 - Momentum Value
+    "momentum_value_strategy": {
+        "grid": {
+            "min_momentum_strength": [0.010, 0.015, 0.025],
+            "min_momentum_consistency": [0.5, 0.6, 0.7],
+            "min_volume_confirmation": [1.0, 1.2, 1.5],
+            "min_edge_threshold": [0.02, 0.03, 0.05],
+            "lookback_period": [5, 10, 15],
+        },
+        "bayesian": {
+            "min_momentum_strength": (0.005, 0.04),
+            "min_momentum_consistency": (0.4, 0.8),
+            "min_volume_confirmation": (0.8, 2.0),
+            "min_edge_threshold": (0.01, 0.08),
+            "lookback_period": (3, 20),
+        },
+    },
+
+    # Agent 02 - Sentiment Divergence
+    "sentiment_divergence_strategy": {
+        "grid": {
+            "divergence_threshold": [0.2, 0.3, 0.4],
+            "min_confidence": [0.6, 0.7, 0.8],
+            "lookback_hours": [12, 24, 48],
+        },
+        "bayesian": {
+            "divergence_threshold": (0.1, 0.6),
+            "min_confidence": (0.5, 0.9),
+            "lookback_hours": (6, 72),
+        },
+    },
+
+    # Agent 03 - Correlation Arbitrage
+    "correlation_arbitrage_strategy": {
+        "grid": {
+            "mispricing_threshold": [0.03, 0.05, 0.08],
+            "min_correlation": [0.2, 0.3, 0.5],
+            "max_time_to_close_hours": [72, 168, 336],
+        },
+        "bayesian": {
+            "mispricing_threshold": (0.01, 0.15),
+            "min_correlation": (0.1, 0.7),
+            "max_time_to_close_hours": (24, 504),
+        },
+    },
+
+    # Agent 04 - Whale Following
+    "whale_following_strategy": {
+        "grid": {
+            "min_whale_win_rate": [0.55, 0.60, 0.70],
+            "min_composite_score": [0.5, 0.7, 0.8],
+            "min_whale_activity": [0.2, 0.3, 0.4],
+            "min_smart_money": [0.3, 0.4, 0.5],
+        },
+        "bayesian": {
+            "min_whale_win_rate": (0.50, 0.80),
+            "min_composite_score": (0.4, 0.9),
+            "min_whale_activity": (0.1, 0.6),
+            "min_smart_money": (0.2, 0.7),
+        },
+    },
+
+    # Agent 06 - Orderflow
+    "orderflow_strategy": {
+        "grid": {
+            "min_imbalance_ratio": [1.2, 1.5, 2.0],
+            "min_informed_score": [0.3, 0.4, 0.6],
+            "min_signal_strength": [0.15, 0.2, 0.3],
+            "max_toxicity_for_entry": [0.3, 0.4, 0.5],
+        },
+        "bayesian": {
+            "min_imbalance_ratio": (1.0, 3.0),
+            "min_informed_score": (0.2, 0.7),
+            "min_signal_strength": (0.1, 0.5),
+            "max_toxicity_for_entry": (0.2, 0.6),
+        },
+    },
 }
 
 
@@ -484,6 +564,181 @@ def run_optimization_campaign(
     return report
 
 
+def run_pipeline_baseline(strategy_name: str, days: int, capital: float) -> None:
+    """Run baseline measurement using the optimization pipeline."""
+    from polytrader.backtest.strategy_optimization_pipeline import (
+        StrategyOptimizationPipeline,
+    )
+
+    end_date = datetime(2026, 1, 29)
+    start_date = end_date - timedelta(days=days)
+
+    print(f"\n{'=' * 70}")
+    print(f"BASELINE: {strategy_name}")
+    print(f"{'=' * 70}")
+    print(f"  Period: {start_date.date()} to {end_date.date()}")
+
+    pipeline = StrategyOptimizationPipeline()
+    result = pipeline.measure_baseline(
+        strategy_name=strategy_name,
+        start_date=start_date,
+        end_date=end_date,
+        initial_capital=Decimal(str(capital)),
+    )
+
+    print(f"  Sharpe:       {result.sharpe_ratio:.3f}")
+    print(f"  Sortino:      {result.sortino_ratio:.3f}")
+    print(f"  Return:       {result.total_return_pct:.2f}%")
+    print(f"  Max DD:       {result.max_drawdown_pct:.2f}%")
+    print(f"  Win Rate:     {result.win_rate:.2f}")
+    print(f"  Profit Factor:{result.profit_factor:.2f}")
+    print(f"  Trades:       {result.total_trades}")
+
+    report = pipeline.generate_report(strategy_name, baseline=result)
+    print(f"\n  Report saved: reports/optimization/{strategy_name}.json")
+
+
+def run_pipeline_sensitivity(
+    strategy_name: str, days: int, capital: float, objective: str
+) -> None:
+    """Run sensitivity analysis using the optimization pipeline."""
+    from polytrader.backtest.strategy_optimization_pipeline import (
+        StrategyOptimizationPipeline,
+    )
+
+    end_date = datetime(2026, 1, 29)
+    start_date = end_date - timedelta(days=days)
+
+    if strategy_name not in PARAMETER_SPACES:
+        print(f"ERROR: No parameter space defined for {strategy_name}")
+        sys.exit(1)
+
+    print(f"\n{'=' * 70}")
+    print(f"SENSITIVITY: {strategy_name}")
+    print(f"{'=' * 70}")
+    print(f"  Period: {start_date.date()} to {end_date.date()}")
+    print(f"  Objective: {objective}")
+
+    pipeline = StrategyOptimizationPipeline()
+
+    # Measure baseline first
+    baseline = pipeline.measure_baseline(
+        strategy_name=strategy_name,
+        start_date=start_date,
+        end_date=end_date,
+        initial_capital=Decimal(str(capital)),
+    )
+    print(f"  Baseline Sharpe: {baseline.sharpe_ratio:.3f}")
+
+    param_space = PARAMETER_SPACES[strategy_name]["grid"]
+    sensitivity = pipeline.run_sensitivity(
+        strategy_name=strategy_name,
+        param_space=param_space,
+        start_date=start_date,
+        end_date=end_date,
+        initial_capital=Decimal(str(capital)),
+        objective=objective,
+    )
+
+    print(f"\n  Parameter Sensitivity Ranking:")
+    print(f"  {'Param':<30} {'Impact':>8}  {'Direction':>10}  Scores")
+    print(f"  {'-' * 75}")
+    for r in sensitivity.rankings:
+        scores_str = ", ".join(f"{k}={v:.3f}" for k, v in r["scores"].items())
+        print(
+            f"  {r['name']:<30} {r['impact']:>8.4f}  {r['best_direction']:>10}  {scores_str}"
+        )
+
+    report = pipeline.generate_report(
+        strategy_name, baseline=baseline, sensitivity=sensitivity
+    )
+    print(f"\n  Report saved: reports/optimization/{strategy_name}.json")
+
+
+def run_pipeline_full(
+    strategy_name: str,
+    days: int,
+    capital: float,
+    objective: str,
+    method: str,
+    iterations: int,
+) -> None:
+    """Run full optimization + validation pipeline."""
+    from polytrader.backtest.strategy_optimization_pipeline import (
+        StrategyOptimizationPipeline,
+    )
+
+    end_date = datetime(2026, 1, 29)
+    start_date = end_date - timedelta(days=days)
+
+    if strategy_name not in PARAMETER_SPACES:
+        print(f"ERROR: No parameter space defined for {strategy_name}")
+        sys.exit(1)
+
+    print(f"\n{'=' * 70}")
+    print(f"FULL OPTIMIZATION: {strategy_name}")
+    print(f"{'=' * 70}")
+
+    pipeline = StrategyOptimizationPipeline()
+
+    # Step 1: Baseline
+    print(f"\n--- Step 1: Baseline ---")
+    baseline = pipeline.measure_baseline(
+        strategy_name=strategy_name,
+        start_date=start_date,
+        end_date=end_date,
+        initial_capital=Decimal(str(capital)),
+    )
+    print(f"  Sharpe: {baseline.sharpe_ratio:.3f}, Trades: {baseline.total_trades}")
+
+    # Step 2: Optimize on first 80%
+    print(f"\n--- Step 2: Optimize ---")
+    opt_days = int(days * 0.8)
+    opt_end = start_date + timedelta(days=opt_days)
+    param_space = PARAMETER_SPACES[strategy_name][method if method != "auto" else "bayesian"]
+
+    optimization = pipeline.optimize(
+        strategy_name=strategy_name,
+        param_space=param_space,
+        start_date=start_date,
+        end_date=opt_end,
+        initial_capital=Decimal(str(capital)),
+        objective=objective,
+        method=method,
+        bayesian_iterations=iterations,
+    )
+    print(f"  Best params: {optimization.best_params}")
+    print(f"  Best score:  {optimization.best_score:.3f}")
+
+    # Step 3: Validate
+    print(f"\n--- Step 3: Validate ---")
+    validation = pipeline.validate(
+        strategy_name=strategy_name,
+        best_params=optimization.best_params,
+        start_date=start_date,
+        end_date=end_date,
+        initial_capital=Decimal(str(capital)),
+    )
+    print(f"  Passed:            {validation.passed}")
+    print(f"  Holdout Sharpe:    {validation.holdout_sharpe:.3f}")
+    print(f"  Overfitting Score: {validation.overfitting_score:.2f}")
+    print(f"  Consistency Score: {validation.consistency_score:.2f}")
+    if validation.rejection_reasons:
+        print(f"  Rejection reasons:")
+        for reason in validation.rejection_reasons:
+            print(f"    - {reason}")
+
+    # Generate report
+    report = pipeline.generate_report(
+        strategy_name,
+        baseline=baseline,
+        optimization=optimization,
+        validation=validation,
+    )
+    print(f"\n  Recommendation: {report.recommendation}")
+    print(f"  Report saved: reports/optimization/{strategy_name}.json")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Run parameter optimization on trading strategies",
@@ -501,14 +756,17 @@ def main():
     parser.add_argument(
         "--method",
         type=str,
-        choices=["grid", "bayesian"],
+        choices=["grid", "bayesian", "auto"],
         default="grid",
         help="Optimization method (default: grid)",
     )
     parser.add_argument(
         "--objective",
         type=str,
-        choices=["sharpe_ratio", "total_return", "profit_factor", "sortino_ratio"],
+        choices=[
+            "sharpe_ratio", "total_return", "profit_factor",
+            "sortino_ratio", "composite",
+        ],
         default="sharpe_ratio",
         help="Objective metric to optimize (default: sharpe_ratio)",
     )
@@ -536,9 +794,54 @@ def main():
         default="reports/parameter_optimization.json",
         help="Output JSON file path",
     )
-    
+
+    # Pipeline mode flags
+    parser.add_argument(
+        "--baseline",
+        action="store_true",
+        help="Run baseline measurement only (requires --strategy)",
+    )
+    parser.add_argument(
+        "--sensitivity",
+        action="store_true",
+        help="Run sensitivity analysis (requires --strategy)",
+    )
+    parser.add_argument(
+        "--validate",
+        action="store_true",
+        help="Run full optimize + validate pipeline (requires --strategy)",
+    )
+
     args = parser.parse_args()
-    
+
+    # Pipeline modes (require --strategy)
+    if args.baseline:
+        if not args.strategy:
+            print("Error: --baseline requires --strategy")
+            sys.exit(1)
+        run_pipeline_baseline(args.strategy, args.days, args.capital)
+        return
+
+    if args.sensitivity:
+        if not args.strategy:
+            print("Error: --sensitivity requires --strategy")
+            sys.exit(1)
+        run_pipeline_sensitivity(
+            args.strategy, args.days, args.capital, args.objective
+        )
+        return
+
+    if args.validate:
+        if not args.strategy:
+            print("Error: --validate requires --strategy")
+            sys.exit(1)
+        run_pipeline_full(
+            args.strategy, args.days, args.capital, args.objective,
+            args.method, args.iterations,
+        )
+        return
+
+    # Legacy campaign mode
     if args.all:
         strategies = list(PARAMETER_SPACES.keys())
     elif args.strategy:
@@ -546,7 +849,7 @@ def main():
     else:
         print("Error: Specify --strategy <name> or --all")
         sys.exit(1)
-    
+
     run_optimization_campaign(
         strategies=strategies,
         method=args.method,

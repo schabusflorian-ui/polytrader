@@ -457,6 +457,18 @@ class ParameterOptimizer:
             return 0.0
         elif objective == "sortino_ratio":
             return result.sortino_ratio
+        elif objective == "composite":
+            # Multi-metric objective to avoid gaming a single metric.
+            # Penalizes drawdown; requires trades to score > 0.
+            if result.total_trades == 0:
+                return -1.0
+            return (
+                0.4 * result.sharpe_ratio
+                + 0.2 * result.sortino_ratio
+                + 0.2 * result.profit_factor
+                + 0.1 * result.win_rate
+                + 0.1 * max(0.0, 1.0 - result.max_drawdown_pct)
+            )
         else:
             logger.warning(
                 "unknown_objective",
@@ -464,6 +476,136 @@ class ParameterOptimizer:
                 message="Using sharpe_ratio as default",
             )
             return result.sharpe_ratio
+
+    def run_sensitivity_analysis(
+        self,
+        strategy_class: type[BaseStrategy],
+        default_params: dict[str, Any],
+        start_date: datetime,
+        end_date: datetime,
+        initial_capital: Decimal = Decimal("10000"),
+        objective: str = "sharpe_ratio",
+        perturbation: float = 0.20,
+    ) -> list[dict[str, Any]]:
+        """One-at-a-time parameter sensitivity analysis.
+
+        For each parameter, perturbs it ±perturbation from default while holding
+        others fixed. Returns parameters ranked by impact on objective.
+
+        Args:
+            strategy_class: Strategy class to analyze.
+            default_params: Default parameter values.
+            start_date: Backtest start date.
+            end_date: Backtest end date.
+            initial_capital: Starting capital.
+            objective: Objective metric to measure sensitivity against.
+            perturbation: Fractional perturbation (0.20 = ±20%).
+
+        Returns:
+            List of dicts sorted by absolute impact (descending), each containing:
+            - name: parameter name
+            - default_value: default value
+            - impact: absolute change in objective from best perturbation
+            - best_direction: "higher" or "lower"
+            - scores: dict mapping perturbation labels to objective scores
+        """
+        logger.info(
+            "sensitivity_analysis_started",
+            strategy_class=strategy_class.__name__,
+            params=list(default_params.keys()),
+            perturbation=perturbation,
+        )
+
+        # Baseline score
+        try:
+            strategy = self._create_strategy_with_params(strategy_class, default_params)
+            baseline_result = self.engine.run_backtest(
+                strategies=[strategy],
+                start_date=start_date,
+                end_date=end_date,
+                initial_capital=initial_capital,
+            )
+            baseline_score = self._calculate_objective(baseline_result, objective)
+        except Exception as e:
+            logger.error("sensitivity_baseline_failed", error=str(e))
+            return []
+
+        results = []
+
+        for param_name, default_value in default_params.items():
+            scores = {"default": baseline_score}
+
+            # Skip non-numeric parameters
+            if not isinstance(default_value, (int, float)):
+                continue
+
+            # Generate perturbed values
+            perturbations = {}
+            if isinstance(default_value, int):
+                lower = max(1, int(default_value * (1.0 - perturbation)))
+                upper = int(default_value * (1.0 + perturbation))
+                if lower == default_value:
+                    lower = max(1, default_value - 1)
+                if upper == default_value:
+                    upper = default_value + 1
+                perturbations = {"lower": lower, "upper": upper}
+            else:
+                lower = default_value * (1.0 - perturbation)
+                upper = default_value * (1.0 + perturbation)
+                # Clamp to [0, 1] for values that look like probabilities/rates
+                if 0.0 <= default_value <= 1.0:
+                    lower = max(0.01, lower)
+                    upper = min(0.99, upper)
+                perturbations = {"lower": lower, "upper": upper}
+
+            for label, perturbed_value in perturbations.items():
+                perturbed_params = {**default_params, param_name: perturbed_value}
+                try:
+                    strategy = self._create_strategy_with_params(
+                        strategy_class, perturbed_params
+                    )
+                    result = self.engine.run_backtest(
+                        strategies=[strategy],
+                        start_date=start_date,
+                        end_date=end_date,
+                        initial_capital=initial_capital,
+                    )
+                    scores[label] = self._calculate_objective(result, objective)
+                except Exception as e:
+                    logger.warning(
+                        "sensitivity_perturbation_failed",
+                        param=param_name,
+                        label=label,
+                        error=str(e),
+                    )
+                    scores[label] = baseline_score
+
+            # Calculate impact
+            best_label = max(scores, key=lambda k: scores[k])
+            worst_label = min(scores, key=lambda k: scores[k])
+            impact = abs(scores[best_label] - scores[worst_label])
+            best_direction = (
+                "higher" if scores.get("upper", baseline_score) > scores.get("lower", baseline_score)
+                else "lower"
+            )
+
+            results.append({
+                "name": param_name,
+                "default_value": default_value,
+                "impact": impact,
+                "best_direction": best_direction,
+                "scores": scores,
+            })
+
+        # Sort by impact descending
+        results.sort(key=lambda x: x["impact"], reverse=True)
+
+        logger.info(
+            "sensitivity_analysis_completed",
+            top_params=[r["name"] for r in results[:3]],
+        )
+
+        return results
 
     def _create_empty_result(
         self, initial_capital: Decimal, start_date: datetime, end_date: datetime
