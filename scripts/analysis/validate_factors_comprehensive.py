@@ -48,6 +48,10 @@ from sqlalchemy.orm import selectinload
 setup_logging()
 logger = get_logger(__name__)
 
+# Suppress verbose SQL echo logging
+import logging as _logging
+_logging.getLogger("sqlalchemy.engine").setLevel(_logging.WARNING)
+
 # ============================================================
 # Constants
 # ============================================================
@@ -112,14 +116,11 @@ class MarketLoader:
         self,
         max_markets: int = 2000,
         min_resolution_date: Optional[datetime] = None,
-    ) -> List[MarketModel]:
-        """Load resolved markets with eagerly-loaded outcomes.
+    ) -> List[Dict[str, Any]]:
+        """Load resolved markets with outcomes as plain dicts.
 
-        Args:
-            max_markets: Maximum markets to load (most recent first)
-            min_resolution_date: Only markets resolved after this date
-
-        Returns list of MarketModel with outcomes loaded.
+        Converts ORM objects to dicts to avoid lazy-loading issues when used
+        outside the session context or in concurrent coroutines.
         """
         query = (
             select(MarketModel)
@@ -136,8 +137,34 @@ class MarketLoader:
         query = query.order_by(MarketModel.resolution_date.desc()).limit(max_markets)
 
         result = await self.session.execute(query)
-        markets = result.scalars().unique().all()
-        # Reverse so oldest first (chronological order)
+        orm_markets = result.scalars().unique().all()
+
+        markets = []
+        for m in orm_markets:
+            outcomes = []
+            first_outcome_id = None
+            for o in m.outcomes:
+                outcomes.append({
+                    "id": o.id,
+                    "name": getattr(o, "name", None),
+                    "resolved_price": o.resolved_price,
+                    "is_winning": o.is_winning,
+                })
+                if first_outcome_id is None:
+                    first_outcome_id = o.id
+
+            markets.append({
+                "id": m.id,
+                "category": m.category,
+                "resolution_date": m.resolution_date,
+                "start_date": getattr(m, "start_date", None),
+                "end_date": getattr(m, "end_date", None),
+                "resolved_outcome_id": m.resolved_outcome_id,
+                "outcome_id": first_outcome_id,
+                "outcomes": outcomes,
+            })
+
+        # Reverse so oldest first
         return list(reversed(markets))
 
     async def get_data_stats(self) -> Dict[str, Any]:
@@ -168,78 +195,119 @@ class MarketLoader:
 class FactorReconstructor:
     """Reconstruct base factors at historical reference dates using OHLCV."""
 
-    def __init__(self, session):
-        self.session = session
-        self.calculator = FactorCalculator(session)
+    def __init__(self, db):
+        self.db = db
         self._semaphore = asyncio.Semaphore(MAX_CONCURRENT)
+
+    @staticmethod
+    def _detach_market(market: MarketModel) -> MarketModel:
+        """Eagerly materialize all market attributes into a detached copy.
+
+        This prevents MissingGreenlet errors when FactorCalculator's sync methods
+        access market attributes after _batch_load_factor_data expires the session.
+        """
+        from sqlalchemy.orm import make_transient
+        # Access all columns to force them into __dict__ before detaching
+        _ = (market.id, market.slug, market.question, market.description,
+             market.category, market.status, market.market_type,
+             market.condition_id, market.start_date, market.end_date,
+             market.resolution_date, market.resolved_outcome_id,
+             market.volume_total, market.volume_24h, market.liquidity,
+             market.created_at, market.updated_at)
+        # Also force outcome loading
+        for o in (market.outcomes or []):
+            _ = (o.id, o.name, o.resolved_price, o.is_winning)
+        make_transient(market)
+        return market
 
     async def compute_factors_at_date(
         self,
-        market: MarketModel,
+        market_id: str,
+        outcome_id: str,
         reference_date: datetime,
     ) -> Optional[MarketFactors]:
         """Compute base factors for a market at a historical reference date.
 
-        Uses include_phase2_factors=False to skip external services.
-        Returns None if computation fails.
+        Re-loads the market in a fresh session and detaches it to prevent
+        lazy-loading errors in sync factor computation methods.
         """
         async with self._semaphore:
             try:
-                outcome_id = market.outcomes[0].id if market.outcomes else None
-                if not outcome_id:
-                    return None
+                async with self.db.async_session() as session:
+                    result = await session.execute(
+                        select(MarketModel)
+                        .options(selectinload(MarketModel.outcomes))
+                        .where(MarketModel.id == market_id)
+                    )
+                    market = result.scalar_one_or_none()
+                    if market is None:
+                        return None
 
-                factors = await self.calculator.calculate_factors(
-                    market=market,
-                    outcome_id=outcome_id,
-                    reference_date=reference_date,
-                    include_phase2_factors=False,
-                )
-                return factors
-            except Exception as e:
-                logger.debug("factor_reconstruction_failed", market_id=market.id, error=str(e))
+                    # Detach market to prevent lazy loading after rollback
+                    market = self._detach_market(market)
+
+                    calculator = FactorCalculator(session)
+                    factors = await calculator.calculate_factors(
+                        market=market,
+                        outcome_id=outcome_id,
+                        reference_date=reference_date,
+                        include_phase2_factors=False,
+                    )
+                    return factors
+            except Exception:
                 return None
 
     async def compute_batch_at_lead_time(
         self,
-        markets: List[MarketModel],
+        markets: List[Dict[str, Any]],
         lead_days: int,
     ) -> Dict[str, MarketFactors]:
         """Compute factors for all markets at T-lead_days before resolution.
 
+        Args:
+            markets: List of market dicts (plain data, not ORM objects)
+            lead_days: Days before resolution to compute factors
+
         Returns dict of market_id -> MarketFactors.
         """
         tasks = []
-        for market in markets:
-            rd = market.resolution_date
+        for m in markets:
+            rd = m["resolution_date"]
             if rd is None:
                 continue
-            # Ensure timezone aware
             if rd.tzinfo is None:
                 rd = rd.replace(tzinfo=timezone.utc)
             target_date = rd - timedelta(days=lead_days)
-            tasks.append((market, target_date))
+            tasks.append((m, target_date))
 
-        # Run with concurrency control
         results = {}
         computed = 0
+        failed = 0
         total = len(tasks)
 
-        # Process in batches for progress reporting
-        batch_size = 50
+        # Process sequentially with individual sessions to avoid shared-session issues
+        # Semaphore still limits concurrency for db pool
+        batch_size = 10
         for i in range(0, total, batch_size):
             batch = tasks[i:i + batch_size]
-            coros = [self.compute_factors_at_date(m, d) for m, d in batch]
+            coros = [
+                self.compute_factors_at_date(
+                    m["id"], m["outcome_id"], d
+                )
+                for m, d in batch
+            ]
             batch_results = await asyncio.gather(*coros, return_exceptions=True)
 
-            for (market, _), result in zip(batch, batch_results):
+            for (m, _), result in zip(batch, batch_results):
                 if isinstance(result, MarketFactors):
-                    results[market.id] = result
+                    results[m["id"]] = result
                     computed += 1
+                else:
+                    failed += 1
 
-            if (i + batch_size) % 200 == 0 or i + batch_size >= total:
+            if (i + batch_size) % 100 == 0 or i + batch_size >= total:
                 print(f"    Progress: {min(i + batch_size, total)}/{total} markets, "
-                      f"{computed} successful")
+                      f"{computed} successful, {failed} failed")
 
         return results
 
@@ -365,7 +433,7 @@ class ICEngine:
 # ============================================================
 
 def extract_factor_outcome_pairs(
-    markets: List[MarketModel],
+    markets: List[Dict[str, Any]],
     factors_dict: Dict[str, MarketFactors],
     factor_name: str,
     outcome_mode: str = "binary",
@@ -373,14 +441,14 @@ def extract_factor_outcome_pairs(
     """Extract (factor_value, outcome) pairs from computed factors.
 
     Args:
-        markets: resolved markets
+        markets: plain dicts from MarketLoader (not ORM objects)
         factors_dict: market_id -> MarketFactors
         factor_name: attribute name on MarketFactors
         outcome_mode: "binary" (1/0) or "continuous" (resolved_price)
     """
     pairs = []
-    for market in markets:
-        mf = factors_dict.get(market.id)
+    for md in markets:
+        mf = factors_dict.get(md["id"])
         if mf is None:
             continue
 
@@ -388,16 +456,16 @@ def extract_factor_outcome_pairs(
         if fv is None or np.isnan(fv):
             continue
 
-        outcomes = market.outcomes
+        outcomes = md["outcomes"]
         if not outcomes:
             continue
 
         first_outcome = outcomes[0]
 
         if outcome_mode == "binary":
-            ov = 1.0 if first_outcome.is_winning else 0.0
+            ov = 1.0 if first_outcome["is_winning"] else 0.0
         else:
-            rp = first_outcome.resolved_price
+            rp = first_outcome["resolved_price"]
             if rp is None:
                 continue
             ov = float(rp)
@@ -413,7 +481,7 @@ def extract_factor_outcome_pairs(
 async def test_lead_time_ic(
     reconstructor: FactorReconstructor,
     engine: ICEngine,
-    markets: List[MarketModel],
+    markets: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
     """IC at multiple lead times before resolution to detect look-ahead bias."""
     result = {
@@ -475,7 +543,7 @@ async def test_lead_time_ic(
 async def test_temporal_cv(
     reconstructor: FactorReconstructor,
     engine: ICEngine,
-    markets: List[MarketModel],
+    markets: List[Dict[str, Any]],
     lead_days: int = 30,
 ) -> Dict[str, Any]:
     """Out-of-sample IC by quarterly folds at T-30d."""
@@ -483,10 +551,10 @@ async def test_temporal_cv(
     factors_dict = await reconstructor.compute_batch_at_lead_time(markets, lead_days)
 
     # Group by quarter
-    folds: Dict[str, List[MarketModel]] = defaultdict(list)
+    folds: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for m in markets:
-        rd = m.resolution_date
-        if rd and m.id in factors_dict:
+        rd = m["resolution_date"]
+        if rd and m["id"] in factors_dict:
             quarter = f"{rd.year}-Q{(rd.month - 1) // 3 + 1}"
             folds[quarter].append(m)
 
@@ -530,7 +598,7 @@ async def test_temporal_cv(
 async def test_all_factor_sweep(
     reconstructor: FactorReconstructor,
     engine: ICEngine,
-    markets: List[MarketModel],
+    markets: List[Dict[str, Any]],
     lead_days: int = 30,
 ) -> Dict[str, Any]:
     """IC for all reconstructable factors at T-30d, FDR corrected."""
@@ -565,7 +633,7 @@ async def test_all_factor_sweep(
 async def test_correlation_matrix(
     reconstructor: FactorReconstructor,
     engine: ICEngine,
-    markets: List[MarketModel],
+    markets: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
     """Pairwise Spearman correlation (uses current date factors for active markets)."""
     # Use the most recent date for correlation analysis
@@ -628,7 +696,7 @@ async def test_correlation_matrix(
 async def test_category_ic(
     reconstructor: FactorReconstructor,
     engine: ICEngine,
-    markets: List[MarketModel],
+    markets: List[Dict[str, Any]],
     lead_days: int = 30,
     min_per_category: int = 20,
 ) -> Dict[str, Any]:
@@ -636,10 +704,10 @@ async def test_category_ic(
     print(f"  Computing factors at T-{lead_days}d...")
     factors_dict = await reconstructor.compute_batch_at_lead_time(markets, lead_days)
 
-    by_category: Dict[str, List[MarketModel]] = defaultdict(list)
+    by_category: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for m in markets:
-        cat = m.category or "unknown"
-        if m.id in factors_dict:
+        cat = m["category"] or "unknown"
+        if m["id"] in factors_dict:
             by_category[cat].append(m)
 
     result = {"test_name": "category_stratified_ic", "lead_days_used": lead_days, "categories": {}}
@@ -666,7 +734,7 @@ async def test_category_ic(
 async def test_continuous_vs_binary(
     reconstructor: FactorReconstructor,
     engine: ICEngine,
-    markets: List[MarketModel],
+    markets: List[Dict[str, Any]],
     lead_days: int = 30,
 ) -> Dict[str, Any]:
     """Compare binary (win/loss) vs continuous (resolved_price) IC."""
@@ -704,7 +772,7 @@ async def test_continuous_vs_binary(
 async def test_rolling_ic(
     reconstructor: FactorReconstructor,
     engine: ICEngine,
-    markets: List[MarketModel],
+    markets: List[Dict[str, Any]],
     lead_days: int = 30,
     window_days: int = 90,
     step_days: int = 30,
@@ -715,14 +783,14 @@ async def test_rolling_ic(
     factors_dict = await reconstructor.compute_batch_at_lead_time(markets, lead_days)
 
     sorted_markets = sorted(
-        [m for m in markets if m.resolution_date and m.id in factors_dict],
-        key=lambda m: m.resolution_date,
+        [m for m in markets if m["resolution_date"] and m["id"] in factors_dict],
+        key=lambda m: m["resolution_date"],
     )
     if not sorted_markets:
         return {"test_name": "rolling_ic", "error": "No markets with factors"}
 
-    earliest = sorted_markets[0].resolution_date
-    latest = sorted_markets[-1].resolution_date
+    earliest = sorted_markets[0]["resolution_date"]
+    latest = sorted_markets[-1]["resolution_date"]
 
     result = {"test_name": "rolling_ic", "window_days": window_days, "step_days": step_days, "windows": []}
     ic_series: Dict[str, List[float]] = defaultdict(list)
@@ -732,7 +800,7 @@ async def test_rolling_ic(
         window_end = window_start + timedelta(days=window_days)
         window_markets = [
             m for m in sorted_markets
-            if window_start <= m.resolution_date < window_end
+            if window_start <= m["resolution_date"] < window_end
         ]
 
         if len(window_markets) >= MIN_SAMPLE_ROLLING:
@@ -777,7 +845,7 @@ async def test_rolling_ic(
 async def test_composite_validation(
     reconstructor: FactorReconstructor,
     engine: ICEngine,
-    markets: List[MarketModel],
+    markets: List[Dict[str, Any]],
     lead_days: int = 30,
 ) -> Dict[str, Any]:
     """Is composite_score better than the best individual factor?"""
@@ -971,10 +1039,14 @@ class ReportGenerator:
 async def run_validation(args):
     db = get_database()
 
+    # Suppress SQL echo for clean output
+    db.engine.echo = False
+    db.async_engine.echo = False
+
     async with db.async_session() as session:
         loader = MarketLoader(session)
         engine = ICEngine()
-        reconstructor = FactorReconstructor(session)
+        reconstructor = FactorReconstructor(db)
 
         # Data stats
         print("Loading data statistics...")

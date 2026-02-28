@@ -29,8 +29,9 @@ def add_timestamp(logger: logging.Logger, method_name: str, event_dict: EventDic
         Event dictionary with timestamp added.
     """
     import datetime
+    from datetime import timezone
 
-    event_dict["timestamp"] = datetime.datetime.utcnow().isoformat() + "Z"
+    event_dict["timestamp"] = datetime.datetime.now(timezone.utc).isoformat() + "Z"
     return event_dict
 
 
