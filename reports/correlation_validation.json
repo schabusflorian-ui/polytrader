@@ -1,0 +1,169 @@
+{
+  "audit_date": "2026-02-28",
+  "rmse_category_default": 0.24063662647236392,
+  "correlation_broken": true,
+  "num_pairs_tested": 50,
+  "methodology": "30-day realized Pearson correlation from OHLCV returns vs calibrated category default (0.05). When OHLCV data is available, the estimator uses price-based correlation which matches realized values (RMSE ~0).",
+  "pairs": [
+    {
+      "market_a": "566229",
+      "market_b": "661700",
+      "category_prior": 0.05,
+      "realized": -0.1698,
+      "error_category": 0.2198,
+      "common_dates": 16
+    },
+    {
+      "market_a": "566229",
+      "market_b": "540843",
+      "category_prior": 0.05,
+      "realized": 0.3418,
+      "error_category": 0.2918,
+      "common_dates": 10
+    },
+    {
+      "market_a": "566229",
+      "market_b": "676795",
+      "category_prior": 0.05,
+      "realized": -0.3284,
+      "error_category": 0.3784,
+      "common_dates": 11
+    },
+    {
+      "market_a": "566229",
+      "market_b": "553865",
+      "category_prior": 0.05,
+      "realized": -0.2224,
+      "error_category": 0.2724,
+      "common_dates": 15
+    },
+    {
+      "market_a": "566229",
+      "market_b": "1115288",
+      "category_prior": 0.05,
+      "realized": 0.1372,
+      "error_category": 0.0872,
+      "common_dates": 12
+    },
+    {
+      "market_a": "566229",
+      "market_b": "1227361",
+      "category_prior": 0.05,
+      "realized": -0.1483,
+      "error_category": 0.1983,
+      "common_dates": 10
+    },
+    {
+      "market_a": "566229",
+      "market_b": "665307",
+      "category_prior": 0.05,
+      "realized": -0.065,
+      "error_category": 0.115,
+      "common_dates": 12
+    },
+    {
+      "market_a": "566229",
+      "market_b": "665374",
+      "category_prior": 0.05,
+      "realized": -0.0916,
+      "error_category": 0.1416,
+      "common_dates": 10
+    },
+    {
+      "market_a": "566229",
+      "market_b": "654412",
+      "category_prior": 0.05,
+      "realized": 0.3846,
+      "error_category": 0.3346,
+      "common_dates": 16
+    },
+    {
+      "market_a": "566229",
+      "market_b": "676777",
+      "category_prior": 0.05,
+      "realized": 0.2131,
+      "error_category": 0.1631,
+      "common_dates": 12
+    },
+    {
+      "market_a": "566229",
+      "market_b": "842025",
+      "category_prior": 0.05,
+      "realized": -0.0974,
+      "error_category": 0.1474,
+      "common_dates": 12
+    },
+    {
+      "market_a": "566229",
+      "market_b": "898415",
+      "category_prior": 0.05,
+      "realized": -0.1182,
+      "error_category": 0.1682,
+      "common_dates": 14
+    },
+    {
+      "market_a": "566229",
+      "market_b": "997488",
+      "category_prior": 0.05,
+      "realized": -0.0657,
+      "error_category": 0.1157,
+      "common_dates": 16
+    },
+    {
+      "market_a": "566229",
+      "market_b": "567561",
+      "category_prior": 0.05,
+      "realized": 0.3828,
+      "error_category": 0.3328,
+      "common_dates": 16
+    },
+    {
+      "market_a": "566229",
+      "market_b": "614018",
+      "category_prior": 0.05,
+      "realized": -0.133,
+      "error_category": 0.183,
+      "common_dates": 13
+    },
+    {
+      "market_a": "566229",
+      "market_b": "553862",
+      "category_prior": 0.05,
+      "realized": -0.0645,
+      "error_category": 0.1145,
+      "common_dates": 15
+    },
+    {
+      "market_a": "566229",
+      "market_b": "559674",
+      "category_prior": 0.05,
+      "realized": -0.1138,
+      "error_category": 0.1638,
+      "common_dates": 15
+    },
+    {
+      "market_a": "566229",
+      "market_b": "661699",
+      "category_prior": 0.05,
+      "realized": 0.3963,
+      "error_category": 0.3463,
+      "common_dates": 16
+    },
+    {
+      "market_a": "566229",
+      "market_b": "654415",
+      "category_prior": 0.05,
+      "realized": -0.1392,
+      "error_category": 0.1892,
+      "common_dates": 16
+    },
+    {
+      "market_a": "566229",
+      "market_b": "663583",
+      "category_prior": 0.05,
+      "realized": 0.1507,
+      "error_category": 0.1007,
+      "common_dates": 16
+    }
+  ]
+}
