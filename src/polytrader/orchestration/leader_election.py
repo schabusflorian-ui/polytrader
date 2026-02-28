@@ -1,6 +1,11 @@
 """
 Leader Election for High Availability Trading Services.
 
+STATUS: INACTIVE — Not imported by any production code.
+Railway enforces numReplicas=1, making distributed leader election unnecessary.
+Kept for potential future multi-instance deployment. Do not wire into trading loop
+unless the deployment model changes.
+
 Implements distributed leader election using Redis to ensure only one
 trading instance executes trades at any time, preventing duplicate orders.
 

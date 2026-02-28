@@ -34,7 +34,6 @@ from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
 from polytrader.signals.polymarket.trade_planner import TradePlanner
 from polytrader.signals.polymarket.realtime_arbitrage_detector import (
     RealtimeArbitrageDetector,
-    ArbitrageOpportunity,
 )
 
 # Hot paths (latency-critical, isolated from scheduler)
@@ -732,6 +731,12 @@ class TradingOrchestrator:
             interval_seconds=1800,
         )
 
+        self.scheduler.add_periodic_task(
+            task_id="execution_quality_log",
+            func=self.monitoring_tasks.log_execution_quality_task,
+            interval_seconds=3600,
+        )
+
         # Tail position monitoring (Taleb-style optionality exits)
         if self.tail_position_monitor:
             self.scheduler.add_periodic_task(
@@ -888,40 +893,6 @@ class TradingOrchestrator:
         sig_name = signal_mod.Signals(sig).name
         logger.info("shutdown_signal_received", signal=sig_name)
         self.running = False
-
-    async def _handle_arbitrage_opportunity(
-        self,
-        opportunity: ArbitrageOpportunity,
-    ) -> None:
-        """Handle detected arbitrage opportunity (delegates to ArbitrageHandler).
-
-        DEPRECATED: Use self.arbitrage_handler.handle_arbitrage_opportunity() directly.
-        This wrapper is kept for backward compatibility.
-        """
-        if self.arbitrage_handler:
-            await self.arbitrage_handler.handle_arbitrage_opportunity(opportunity)
-        else:
-            logger.warning("arbitrage_handler_not_initialized")
-
-    async def _execute_concurrent_orders(
-        self,
-        orders: list[tuple[Any, Any, Optional[Any]]],
-    ) -> list[Any]:
-        """Execute concurrent orders (delegates to ArbitrageHandler).
-
-        DEPRECATED: Use self.arbitrage_handler.execute_concurrent_orders() directly.
-        """
-        if self.arbitrage_handler:
-            return await self.arbitrage_handler.execute_concurrent_orders(orders)
-        return []
-
-    async def _start_realtime_arbitrage_ingestion(self) -> None:
-        """Start real-time arbitrage ingestion (delegates to ArbitrageHandler).
-
-        DEPRECATED: Use self.arbitrage_handler.start_realtime_arbitrage_ingestion() directly.
-        """
-        if self.arbitrage_handler:
-            await self.arbitrage_handler.start_realtime_arbitrage_ingestion()
 
     async def run(self) -> None:
         """Run the main trading loop."""

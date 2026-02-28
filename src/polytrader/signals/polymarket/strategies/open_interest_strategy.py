@@ -1,6 +1,9 @@
 """
 Open Interest Strategy.
 
+REGISTRATION STATUS: UNREGISTERED — Not included in any register_*.py or auto_register.py.
+Candidate for registration if subgraph OI data is validated (see Stream A factor IC audit).
+
 Uses Open Interest factors from Polymarket subgraph to:
 1. Detect crowded trades and avoid/fade them
 2. Use OI momentum as a conviction signal

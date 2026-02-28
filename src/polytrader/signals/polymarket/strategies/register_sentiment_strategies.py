@@ -24,12 +24,9 @@ from polytrader.signals.polymarket.strategies.strategy_registry import StrategyR
 from polytrader.signals.polymarket.strategies.sentiment_divergence_strategy import (
     SentimentDivergenceStrategy,
 )
-from polytrader.signals.polymarket.strategies.contrarian_strategy import (
-    ContrarianStrategy,
-)
-from polytrader.signals.polymarket.strategies.sentiment_mean_reversion_strategy import (
-    SentimentMeanReversionStrategy,
-)
+# Base classes kept in codebase but deregistered — enhanced versions supersede them.
+# See: ContrarianStrategy (superseded by ContrarianStrategyEnhanced)
+# See: SentimentMeanReversionStrategy (superseded by SentimentMeanReversionEnhanced)
 from polytrader.signals.polymarket.strategies.volatility_sentiment_strategy import (
     VolatilitySentimentStrategy,
 )
@@ -80,62 +77,12 @@ def register_sentiment_strategies(registry: StrategyRegistry) -> int:
             error=str(e),
         )
     
-    # Register Contrarian Reversal Strategy
-    try:
-        registry.register(
-            strategy_class=ContrarianStrategy,
-            default_config={
-                "extreme_threshold_high": 0.75,  # Lowered from 0.80 for more signals
-                "extreme_threshold_low": 0.25,  # Raised from 0.20 for more signals
-                "rsi_period": 14,
-                "rsi_overbought": 65.0,  # Lowered from 70 for more signals
-                "rsi_oversold": 35.0,  # Raised from 30 for more signals
-                "require_rsi_confirmation": False,  # Disabled for paper trading
-                "min_liquidity": 500,
-                "lookback_bars": 30,  # Reduced from 50 for sparse data
-                "use_regime_filter": False,  # Disabled for paper trading
-            },
-            description="Trade against sentiment extremes and market overreaction",
-            tags=["sentiment", "sentiment-trader", "contrarian", "mean-reversion"],
-            # Market preferences
-            min_liquidity=Decimal("500"),
-            min_volume_24h=Decimal("10000"),
-        )
-        registered += 1
-        logger.info("contrarian_strategy_registered")
-    except Exception as e:
-        logger.error(
-            "contrarian_strategy_registration_failed",
-            error=str(e),
-        )
-    
-    # Register Sentiment Mean Reversion Strategy
-    try:
-        registry.register(
-            strategy_class=SentimentMeanReversionStrategy,
-            default_config={
-                "lookback_period": 20,
-                "std_multiplier": 2.0,
-                "min_z_score": 1.5,
-                "min_sentiment_divergence": 0.2,
-                "require_sentiment_alignment": True,
-                "use_orderbook_pressure": True,
-                "min_liquidity": 500,  # Reduced from 5000
-            },
-            description="Bollinger Bands mean reversion enhanced by sentiment divergence",
-            tags=["sentiment", "sentiment-trader", "mean-reversion", "technical"],
-            # Market preferences
-            min_liquidity=Decimal("500"),
-            min_volume_24h=Decimal("10000"),
-        )
-        registered += 1
-        logger.info("sentiment_mean_reversion_strategy_registered")
-    except Exception as e:
-        logger.error(
-            "sentiment_mean_reversion_strategy_registration_failed",
-            error=str(e),
-        )
-    
+    # ContrarianStrategy: DEREGISTERED — superseded by ContrarianStrategyEnhanced
+    # (Enhanced adds dynamic thresholds + volume confirmation. Base is strict subset.)
+
+    # SentimentMeanReversionStrategy: DEREGISTERED — superseded by SentimentMeanReversionEnhanced
+    # (Enhanced adds dynamic bands + regime filter + adaptive parameters. Base is strict subset.)
+
     # Register Volatility-Sentiment Strategy
     try:
         registry.register(

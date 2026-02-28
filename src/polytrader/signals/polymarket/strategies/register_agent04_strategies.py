@@ -3,11 +3,10 @@ Register Agent 04 (Information Edge) Strategies.
 
 Registers all information-based strategies for Agent 4:
 1. Information Asymmetry Detection
-2. Whale Following
-3. Information Flow Analysis
-4. Predictive Order Flow
-5. Enhanced Whale Following
-6. Insider Signal Strategy (fresh wallet detection)
+2. Information Flow Analysis
+3. Predictive Order Flow
+4. Enhanced Whale Following (supersedes base WhaleFollowingStrategy)
+5. Insider Signal Strategy (fresh wallet detection)
 """
 
 from __future__ import annotations
@@ -16,9 +15,8 @@ from polytrader.core.logging import get_logger
 from polytrader.signals.polymarket.strategies.information_asymmetry_strategy import (
     InformationAsymmetryStrategy,
 )
-from polytrader.signals.polymarket.strategies.whale_following_strategy import (
-    WhaleFollowingStrategy,
-)
+# WhaleFollowingStrategy: DEREGISTERED — superseded by EnhancedWhaleFollowingStrategy
+# (Enhanced adds quality scoring + adaptive sizing. Base is strict subset.)
 from polytrader.signals.polymarket.strategies.information_flow_strategy import (
     InformationFlowStrategy,
 )
@@ -75,36 +73,10 @@ def register_agent04_strategies(registry: StrategyRegistry) -> int:
             error=str(e),
         )
     
-    # 2. Enhanced Whale Following
-    try:
-        registry.register(
-            WhaleFollowingStrategy,
-            default_config={
-                "min_whale_win_rate": 0.60,
-                "min_whale_volume": 50000.0,
-                "whale_consensus_count": 2,
-                "min_composite_score": 0.7,
-                "min_whale_activity": 0.5,
-                "min_smart_money": 0.6,
-                "confidence_multiplier": 1.2,
-            },
-            description="Follow high-performing whale traders into high-quality markets",
-            tags=["whale", "following", "smart-money", "agent04"],
-        )
-        registered_count += 1
-        logger.info(
-            "strategy_registered",
-            strategy="whale_following",
-            agent="agent04",
-        )
-    except Exception as e:
-        logger.error(
-            "strategy_registration_failed",
-            strategy="whale_following",
-            error=str(e),
-        )
-    
-    # 3. Information Flow Analysis
+    # WhaleFollowingStrategy: DEREGISTERED — superseded by EnhancedWhaleFollowingStrategy (item 5)
+    # (Enhanced adds quality scoring + adaptive sizing. Base is strict subset.)
+
+    # 2. Information Flow Analysis
     try:
         registry.register(
             InformationFlowStrategy,
@@ -132,7 +104,7 @@ def register_agent04_strategies(registry: StrategyRegistry) -> int:
             error=str(e),
         )
     
-    # 4. Predictive Order Flow
+    # 3. Predictive Order Flow
     try:
         registry.register(
             PredictiveOrderFlowStrategy,
@@ -160,7 +132,7 @@ def register_agent04_strategies(registry: StrategyRegistry) -> int:
             error=str(e),
         )
 
-    # 5. Enhanced Whale Following
+    # 4. Enhanced Whale Following
     try:
         registry.register(
             EnhancedWhaleFollowingStrategy,
@@ -189,7 +161,7 @@ def register_agent04_strategies(registry: StrategyRegistry) -> int:
             error=str(e),
         )
     
-    # 6. Insider Signal Strategy (Fresh Wallet Detection)
+    # 5. Insider Signal Strategy (Fresh Wallet Detection)
     try:
         registry.register(
             InsiderSignalStrategy,
@@ -221,7 +193,7 @@ def register_agent04_strategies(registry: StrategyRegistry) -> int:
     logger.info(
         "agent04_strategies_registered",
         count=registered_count,
-        total_expected=6,
+        total_expected=5,
     )
     
     return registered_count
@@ -239,8 +211,7 @@ if __name__ == "__main__":
     print(f"\n✓ Registered {count} Agent 04 strategies")
     print("\nStrategies:")
     print("  1. information_asymmetry - Detect information before priced in")
-    print("  2. whale_following - Follow high-performing whales")
-    print("  3. information_flow - Detect trader cascades")
-    print("  4. predictive_orderflow - Predict from order flow")
-    print("  5. enhanced_whale_following - Whale following with quality scoring")
-    print("  6. insider_signal - Fresh wallet insider detection")
+    print("  2. information_flow - Detect trader cascades")
+    print("  3. predictive_orderflow - Predict from order flow")
+    print("  4. enhanced_whale_following - Whale following with quality scoring")
+    print("  5. insider_signal - Fresh wallet insider detection")
