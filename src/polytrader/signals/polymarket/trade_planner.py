@@ -60,23 +60,34 @@ logger = get_logger(__name__)
 # Module-level reference for diagnostics API access
 _trade_planner_instance: Optional["TradePlanner"] = None
 
-# Redis key for cross-process diagnostics (API reads what paper-trading writes)
-_DIAGNOSTICS_REDIS_KEY = "diagnostics:trade_planner:last_cycle"
-_DIAGNOSTICS_TTL_SECONDS = 600  # 10 minutes
+# System state key for cross-process diagnostics (DB-backed, works across all services)
+_DIAGNOSTICS_STATE_KEY = "trade_planner:last_cycle_diagnostics"
 
 
-def _store_diagnostics_to_redis(diagnostics: dict) -> None:
-    """Store cycle diagnostics in Redis for cross-process access.
+def _store_diagnostics_cross_process(diagnostics: dict) -> None:
+    """Store cycle diagnostics in database for cross-process access.
 
-    Called from _stage_finalize() in the paper-trading service so
+    Called from _stage_finalize() in the trading loop service so
     the API service can read diagnostics via /health/trade-planning-debug.
+    Uses the system_state table (shared PostgreSQL, always available).
     """
     try:
-        from polytrader.core.cache import get_cache, is_redis_cache
-        if not is_redis_cache():
-            return
-        cache = get_cache()
-        cache.set(_DIAGNOSTICS_REDIS_KEY, diagnostics, ttl=_DIAGNOSTICS_TTL_SECONDS)
+        import json
+        from polytrader.data.storage.database import get_database
+        from polytrader.data.storage.repositories.system_state_repository import (
+            SystemStateRepository,
+        )
+
+        db = get_database()
+        with db.session() as session:
+            repo = SystemStateRepository(session)
+            repo.set(
+                key=_DIAGNOSTICS_STATE_KEY,
+                value=json.dumps(diagnostics),
+                value_type="json",
+                description="Last signal generation cycle diagnostics",
+                updated_by="trading_loop",
+            )
     except Exception:
         pass  # Best-effort; don't break signal generation for diagnostics
 
@@ -84,29 +95,35 @@ def _store_diagnostics_to_redis(diagnostics: dict) -> None:
 def get_last_cycle_diagnostics() -> dict:
     """Get diagnostics from the last signal generation cycle.
 
-    Reads from Redis first (works cross-process: API reads what
-    paper-trading writes), falls back to in-process instance attributes.
+    Reads from database system_state table (works cross-process since
+    all services share PostgreSQL). Falls back to in-process instance.
     Used by /health/trade-planning-debug endpoint.
 
     Returns:
         Dict with funnel, skip_counters, timings, rejection_reasons,
         or status: "NO_DATA" if no cycle has completed yet.
     """
-    # Try Redis first (cross-process: API process reading paper-trading data)
+    # Try database first (cross-process: API reads what trading loop writes)
     try:
-        from polytrader.core.cache import get_cache, is_redis_cache
-        if is_redis_cache():
-            cache = get_cache()
-            cached = cache.get(_DIAGNOSTICS_REDIS_KEY)
-            if cached is not None:
-                return cached
+        import json
+        from polytrader.data.storage.database import get_database
+        from polytrader.data.storage.repositories.system_state_repository import (
+            SystemStateRepository,
+        )
+
+        db = get_database()
+        with db.session() as session:
+            repo = SystemStateRepository(session)
+            value = repo.get(_DIAGNOSTICS_STATE_KEY)
+            if value:
+                return json.loads(value)
     except Exception:
         pass
 
     # Fallback: in-process instance (works if API and trading share a process)
     tp = _trade_planner_instance
     if tp is None:
-        return {"status": "NOT_INITIALIZED", "note": "TradePlanner not yet created (check paper-trading service)"}
+        return {"status": "NOT_INITIALIZED", "note": "No diagnostics in database yet (trading loop may not have completed a cycle)"}
 
     funnel = getattr(tp, "_last_plan_trades_funnel", None)
     if funnel is None:
@@ -2209,8 +2226,8 @@ class TradePlanner:
         self._last_plan_trades_funnel = dict(funnel)
         self._last_plan_trades_rejection_reasons = dict(rejection_reasons)
 
-        # Publish to Redis for cross-process visibility (API reads this)
-        _store_diagnostics_to_redis({
+        # Publish to database for cross-process visibility (API reads this)
+        _store_diagnostics_cross_process({
             "status": "OK",
             "pipeline_funnel": self._last_plan_trades_funnel,
             "skip_counters": self._last_plan_trades_skip_counters,
