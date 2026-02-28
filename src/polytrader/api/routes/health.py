@@ -1733,6 +1733,28 @@ async def trade_planning_debug():
                 result["factor_freshness"] = {"status": "ERROR", "error": str(e)}
                 conn.rollback()
 
+            # 6b. Orderbook freshness — does execution validator have data?
+            try:
+                row = conn.execute(text("""
+                    SELECT
+                        COUNT(*) as total,
+                        COUNT(DISTINCT market_id) as markets,
+                        MAX(timestamp) as newest
+                    FROM orderbook_snapshots
+                    WHERE timestamp > NOW() - INTERVAL '5 minutes'
+                """)).fetchone()
+
+                snapshots = row[0] if row else 0
+                result["orderbook_freshness"] = {
+                    "snapshots_last_5min": snapshots,
+                    "markets_with_orderbooks": row[1] if row else 0,
+                    "newest": row[2].isoformat() if row and row[2] else None,
+                    "status": "OK" if snapshots > 0 else "NO_DATA",
+                }
+            except Exception as e:
+                result["orderbook_freshness"] = {"status": "ERROR", "error": str(e)}
+                conn.rollback()
+
             # 7. Summary of blockers
             blockers = []
             if result.get("kill_switch", {}).get("is_active"):
