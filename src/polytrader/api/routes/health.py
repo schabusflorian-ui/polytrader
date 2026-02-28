@@ -1580,6 +1580,7 @@ async def trade_planning_debug():
                     result["kill_switch"] = {"status": "NOT_CONFIGURED"}
             except Exception as e:
                 result["kill_switch"] = {"status": "ERROR", "error": str(e)}
+                conn.rollback()
 
             # 2. Check paper account balance
             try:
@@ -1611,6 +1612,7 @@ async def trade_planning_debug():
                     result["account_balance"] = {"status": "NOT_FOUND"}
             except Exception as e:
                 result["account_balance"] = {"status": "ERROR", "error": str(e)}
+                conn.rollback()
 
             # 3. Check recent orders (last 24h)
             try:
@@ -1644,6 +1646,7 @@ async def trade_planning_debug():
                 }
             except Exception as e:
                 result["recent_orders"] = {"status": "ERROR", "error": str(e)}
+                conn.rollback()
 
             # 4. Signal-to-unified-signal conversion
             raw_signals_count = 0
@@ -1689,6 +1692,7 @@ async def trade_planning_debug():
                 }
             except Exception as e:
                 result["signal_conversion"] = {"status": "ERROR", "error": str(e)}
+                conn.rollback()
 
             # 5. Trade planner pipeline funnel, skip counters, and timings
             try:
@@ -1727,6 +1731,7 @@ async def trade_planning_debug():
                     result["factor_freshness"] = {"status": "NO_DATA"}
             except Exception as e:
                 result["factor_freshness"] = {"status": "ERROR", "error": str(e)}
+                conn.rollback()
 
             # 7. Summary of blockers
             blockers = []
