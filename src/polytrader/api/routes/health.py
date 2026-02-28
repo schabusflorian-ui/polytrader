@@ -1707,8 +1707,8 @@ async def trade_planning_debug():
                 row = conn.execute(text("""
                     SELECT
                         COUNT(*) as total,
-                        COUNT(*) FILTER (WHERE score_date > NOW() - make_interval(mins => :max_age)) as fresh,
-                        COUNT(*) FILTER (WHERE score_date <= NOW() - make_interval(mins => :max_age)) as stale,
+                        COUNT(*) FILTER (WHERE score_date > NOW() - make_interval(mins => CAST(:max_age AS integer))) as fresh,
+                        COUNT(*) FILTER (WHERE score_date <= NOW() - make_interval(mins => CAST(:max_age AS integer))) as stale,
                         MAX(score_date) as newest,
                         MIN(score_date) as oldest
                     FROM market_factor_scores
