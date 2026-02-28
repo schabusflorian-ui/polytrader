@@ -18,6 +18,7 @@ References:
 from __future__ import annotations
 
 import asyncio
+import random
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
@@ -27,7 +28,7 @@ from typing import Any, Optional
 import httpx
 from pydantic import BaseModel, Field
 
-from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerConfig
+from polytrader.core.circuit_breaker import CircuitBreaker, CircuitBreakerConfig, get_circuit_breaker
 from polytrader.core.exceptions import DataError
 from polytrader.core.logging import get_logger, sampled_error
 from polytrader.core.retry import retry_api_call
@@ -232,16 +233,18 @@ class PolymarketSubgraphClient:
         self._cache: dict[str, tuple[datetime, Any]] = {}
         self._cache_ttl = timedelta(seconds=60)
 
-        # Initialize circuit breaker for subgraph API
-        # More retries before opening (10 vs gamma's 10) to maximize data freshness
-        self.circuit_breaker = get_circuit_breaker(
-            "subgraph_api",
-            config=CircuitBreakerConfig(
-                failure_threshold=10,
-                timeout_seconds=120,
-                expected_exception=(httpx.HTTPError, DataError),
-            ),
-        )
+        # Per-endpoint circuit breakers to prevent one flaky subgraph
+        # (e.g. OI) from cascading failures to all subgraph access
+        self._circuit_breakers: dict[str, CircuitBreaker] = {}
+        for sg_type in ["pnl", "orders", "oi", "positions", "activity"]:
+            self._circuit_breakers[sg_type] = get_circuit_breaker(
+                f"subgraph_{sg_type}",
+                config=CircuitBreakerConfig(
+                    failure_threshold=5,
+                    timeout_seconds=120,
+                    expected_exception=(httpx.HTTPError, DataError),
+                ),
+            )
 
         # If API key provided, use The Graph
         if api_key and provider == SubgraphProvider.GOLDSKY:
@@ -342,7 +345,7 @@ class PolymarketSubgraphClient:
         if variables:
             payload["variables"] = variables
 
-        async def _execute_query():
+        async def _execute_query(_is_wal_retry: bool = False):
             """Inner async function to execute query with circuit breaker."""
             try:
                 response = await self.client.post(endpoint, json=payload)
@@ -351,6 +354,12 @@ class PolymarketSubgraphClient:
                 data = response.json()
 
                 if "errors" in data:
+                    error_msg = str(data["errors"])
+                    # WAL conflicts are transient — retry once after short delay
+                    # before counting against the circuit breaker
+                    if "conflict with recovery" in error_msg and not _is_wal_retry:
+                        await asyncio.sleep(0.2 + random.random() * 0.3)
+                        return await _execute_query(_is_wal_retry=True)
                     sampled_error(logger, "subgraph_query_error", errors=data["errors"], subgraph=subgraph_type)
                     raise DataError(f"GraphQL errors: {data['errors']}")
 
@@ -378,8 +387,9 @@ class PolymarketSubgraphClient:
                 raise DataError(f"Subgraph HTTP error: {str(e)[:100]}") from e
 
         try:
-            # Execute query with circuit breaker protection
-            result = await self.circuit_breaker.call_async(_execute_query)
+            # Use per-endpoint circuit breaker (OI failures won't block whale/orders)
+            breaker = self._circuit_breakers.get(subgraph_type, self._circuit_breakers["pnl"])
+            result = await breaker.call_async(_execute_query)
 
             if use_cache:
                 self._set_cache(cache_key, result)

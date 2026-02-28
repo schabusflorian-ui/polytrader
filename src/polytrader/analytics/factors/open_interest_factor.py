@@ -77,7 +77,10 @@ class OpenInterestFactors:
     # Interpretation
     is_crowded: bool  # True if crowding_score > 0.7
     trend_direction: str  # "INCREASING", "DECREASING", "STABLE"
-    
+
+    # Data availability — False when subgraph is unavailable and values are defaults
+    data_available: bool = True
+
     def to_dict(self) -> dict:
         """Convert to dictionary."""
         return {
@@ -92,6 +95,7 @@ class OpenInterestFactors:
             "crowding_score": self.crowding_score,
             "is_crowded": self.is_crowded,
             "trend_direction": self.trend_direction,
+            "data_available": self.data_available,
         }
 
 
@@ -154,7 +158,7 @@ class OpenInterestFactor:
     def __init__(
         self,
         subgraph_client: Optional[PolymarketSubgraphClient] = None,
-        cache_ttl_seconds: int = 60,
+        cache_ttl_seconds: int = 300,
     ):
         """Initialize OI factor calculator.
         
@@ -371,7 +375,22 @@ class OpenInterestFactor:
                 condition_id=condition_id[:16] if condition_id else "None",
                 condition_id_length=len(condition_id) if condition_id else 0,
             )
-            return None
+            # Return conservative defaults instead of None so downstream
+            # systems use reduced position sizes rather than ignoring OI entirely
+            return OpenInterestFactors(
+                condition_id=condition_id,
+                timestamp=datetime.now(timezone.utc),
+                current_oi_usd=Decimal(0),
+                global_oi_usd=Decimal(0),
+                oi_change_rate_1h=0.0,
+                oi_change_rate_24h=0.0,
+                oi_concentration=0.0,
+                oi_volume_ratio=None,
+                crowding_score=0.5,  # Neutral — assume unknown crowding
+                is_crowded=False,
+                trend_direction="STABLE",
+                data_available=False,
+            )
         
         now = datetime.now(timezone.utc)
         current_oi = market_oi.amount_usd
@@ -480,14 +499,19 @@ class OpenInterestFactor:
         
         # Confidence based on data quality
         confidence = 0.5  # Base confidence
-        if factors.oi_volume_ratio and factors.oi_volume_ratio > 2:
-            confidence += 0.2  # High OI/volume = more reliable
-        if len(self._historical_snapshots.get(condition_id, [])) > 10:
-            confidence += 0.2  # More historical data = more reliable
+        if not factors.data_available:
+            confidence = 0.1  # Heavily penalize when subgraph data is unavailable
+        else:
+            if factors.oi_volume_ratio and factors.oi_volume_ratio > 2:
+                confidence += 0.2  # High OI/volume = more reliable
+            if len(self._historical_snapshots.get(condition_id, [])) > 10:
+                confidence += 0.2  # More historical data = more reliable
         confidence = min(confidence, 1.0)
-        
-        # Position size multiplier (reduce in crowded markets)
-        if factors.is_crowded:
+
+        # Position size multiplier (reduce in crowded markets or when data unavailable)
+        if not factors.data_available:
+            position_size_multiplier = 0.5  # Conservative half-size when OI unknown
+        elif factors.is_crowded:
             position_size_multiplier = 0.5  # Cut size in half
         elif factors.crowding_score > 0.5:
             position_size_multiplier = 0.75
