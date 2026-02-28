@@ -613,7 +613,10 @@ class SignalEngine:
                     from dataclasses import replace
                     enriched_context = replace(context, factor_scores=factor_scores)
 
-                    _now = datetime.now(timezone.utc)
+                    # Use simulation time (backtest) or wall-clock time (live)
+                    _now = context.current_time or datetime.now(timezone.utc)
+                    if getattr(_now, "tzinfo", None) is None:
+                        _now = _now.replace(tzinfo=timezone.utc)
                     _fd = factor_score_date
                     if _fd and getattr(_fd, "tzinfo", None) is None:
                         _fd = _fd.replace(tzinfo=timezone.utc)
