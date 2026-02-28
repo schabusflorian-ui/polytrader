@@ -34,7 +34,7 @@ import argparse
 import asyncio
 import sys
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -455,10 +455,11 @@ class OrderbookCollectionService:
             markets = market_repo.list_open(limit=self.limit * 2)
 
             # Filter for active markets only (not yet ended) — avoids orderbook 404s for resolved markets
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             current_markets = []
             for market in markets:
-                if market.end_date is not None and market.end_date <= now:
+                end_date = market.end_date.replace(tzinfo=timezone.utc) if market.end_date is not None and market.end_date.tzinfo is None else market.end_date
+                if end_date is not None and end_date <= now:
                     continue  # Skip ended/resolved markets
 
                 # Get outcomes
