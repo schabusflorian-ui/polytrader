@@ -905,31 +905,39 @@ class DataProvider:
             from sqlalchemy import text
 
             # If requiring OHLCV data, get market IDs with data first (much faster)
-            # Order by liquidity DESC to prioritize high-activity, tradeable markets
+            # Order by volume_total DESC to prioritize high-activity markets.
+            # CRITICAL: Do NOT filter/rank by m.liquidity — it reflects CURRENT
+            # liquidity, which is 0 for all resolved markets.  volume_total is
+            # cumulative and survives resolution, making it a reliable proxy for
+            # historical tradability.
             # Filter by min_price_levels to skip flat-price markets
             market_ids_with_data = None
             if require_ohlcv_data:
                 # Build query with optional filters
                 where_clauses = []
                 params = {"limit": max_markets or 10000, "min_price_levels": min_price_levels}
-                
+
                 if min_liquidity is not None:
-                    where_clauses.append("m.liquidity >= :min_liq")
+                    # Use GREATEST(liquidity, volume_total/1000) so resolved markets
+                    # (liquidity=0) with high historical volume are still included.
+                    where_clauses.append(
+                        "GREATEST(COALESCE(m.liquidity, 0), COALESCE(m.volume_total, 0) / 1000) >= :min_liq"
+                    )
                     params["min_liq"] = float(min_liquidity)
-                
+
                 where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
-                
+
                 # Use subquery to filter by price levels (market activity)
                 result = session.execute(text(f"""
                     SELECT market_id FROM (
-                        SELECT o.market_id, m.liquidity, COUNT(DISTINCT o.close) as price_levels
+                        SELECT o.market_id, m.volume_total, COUNT(DISTINCT o.close) as price_levels
                         FROM ohlcv_bars o
                         JOIN markets m ON o.market_id = m.id
                         {where_sql}
-                        GROUP BY o.market_id, m.liquidity
+                        GROUP BY o.market_id, m.volume_total
                         HAVING COUNT(DISTINCT o.close) >= :min_price_levels
                     ) sub
-                    ORDER BY liquidity DESC NULLS LAST
+                    ORDER BY volume_total DESC NULLS LAST
                     LIMIT :limit
                 """), params)
                 market_ids_with_data = set(row[0] for row in result.fetchall())
@@ -955,17 +963,24 @@ class DataProvider:
                     message="Filtering by status may introduce survivorship bias"
                 )
             
-            # Apply minimum liquidity filter
+            # Apply minimum liquidity filter using GREATEST(liquidity, volume_total/1000)
+            # to avoid excluding resolved markets (liquidity=0) with high historical volume.
             if min_liquidity is not None:
-                query = query.filter(MarketModel.liquidity >= min_liquidity)
+                from sqlalchemy import func
+                effective_liq = func.greatest(
+                    func.coalesce(MarketModel.liquidity, 0),
+                    func.coalesce(MarketModel.volume_total, 0) / 1000,
+                )
+                query = query.filter(effective_liq >= min_liquidity)
                 logger.info("min_liquidity_filter_applied", min_liquidity=str(min_liquidity))
-            
+
             # Filter to markets with OHLCV data if requested
             if market_ids_with_data is not None:
                 query = query.filter(MarketModel.id.in_(market_ids_with_data))
-            
-            # Order by liquidity DESC to prioritize high-activity markets
-            query = query.order_by(MarketModel.liquidity.desc().nullslast())
+
+            # Order by volume_total DESC to prioritize high-activity markets
+            # (liquidity is 0 for resolved markets, volume_total survives resolution)
+            query = query.order_by(MarketModel.volume_total.desc().nullslast())
             
             # Apply limit for fast testing
             if max_markets is not None:
