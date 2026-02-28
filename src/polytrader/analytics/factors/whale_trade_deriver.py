@@ -900,7 +900,8 @@ class WhaleTradeDeriver:
                 ON CONFLICT (trader_id, market_id) DO UPDATE SET
                     total_trades = EXCLUDED.total_trades,
                     total_volume = EXCLUDED.total_volume,
-                    last_trade_timestamp = EXCLUDED.last_trade_timestamp
+                    last_trade_timestamp = EXCLUDED.last_trade_timestamp,
+                    updated_at = NOW()
             """)
 
             result = await self.session.execute(sync_query)

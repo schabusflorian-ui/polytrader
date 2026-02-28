@@ -103,20 +103,74 @@ class FactorCalculationService:
             incremental_updates=self._enable_incremental_updates,
         )
     
+    async def _batch_fetch_tma_freshness(
+        self,
+        market_ids: List[str],
+        session: AsyncSession,
+    ) -> dict[str, datetime]:
+        """Batch-fetch latest trader_market_activity update time per market.
+
+        Runs ONE query instead of N per-market queries. Used by
+        _needs_recalculation() to detect markets with whale/smart_money data
+        changes even when no OHLCV data exists.
+
+        Args:
+            market_ids: List of market IDs to check.
+            session: Database session.
+
+        Returns:
+            Dict mapping market_id -> latest TMA update timestamp.
+            Markets with no TMA data are omitted.
+        """
+        if not market_ids:
+            return {}
+
+        try:
+            query = text("""
+                SELECT
+                    market_id,
+                    MAX(GREATEST(
+                        COALESCE(updated_at, '1970-01-01'::timestamptz),
+                        COALESCE(last_trade_timestamp, '1970-01-01'::timestamptz)
+                    )) AS latest_activity
+                FROM trader_market_activity
+                WHERE market_id = ANY(:market_ids)
+                GROUP BY market_id
+            """)
+            result = await session.execute(query, {"market_ids": market_ids})
+            rows = result.fetchall()
+
+            return {
+                row.market_id: row.latest_activity
+                for row in rows
+                if row.latest_activity is not None
+            }
+        except Exception as e:
+            logger.warning(
+                "tma_freshness_batch_failed",
+                error=str(e),
+                market_count=len(market_ids),
+            )
+            return {}
+
     async def _needs_recalculation(
         self,
         market_id: str,
         outcome_id: str,
         session,
+        tma_freshness: Optional[dict[str, datetime]] = None,
     ) -> bool:
         """Check if market needs recalculation based on data freshness.
 
         Phase 4 optimization: Skip calculation if no new data since last run.
+        Checks BOTH OHLCV bars AND trader_market_activity (TMA) freshness.
 
         Args:
             market_id: Market ID
             outcome_id: Outcome ID
             session: Database session
+            tma_freshness: Pre-fetched dict of {market_id: latest_tma_timestamp}.
+                           If None, TMA check is skipped (backward compatible).
 
         Returns:
             True if recalculation needed, False if can use cached factors
@@ -142,7 +196,7 @@ class FactorCalculationService:
                 # No previous calculation - must calculate
                 return True
 
-            # Get last OHLCV bar time for this market
+            # Check 1: OHLCV freshness
             last_data_query = (
                 select(OHLCVBarModel.timestamp)
                 .where(
@@ -153,16 +207,22 @@ class FactorCalculationService:
                 .limit(1)
             )
             result = await session.execute(last_data_query)
-            last_data_update = result.scalar_one_or_none()
+            last_ohlcv_update = result.scalar_one_or_none()
 
-            if not last_data_update:
-                # No data available - skip calculation
-                return False
+            ohlcv_changed = (
+                last_ohlcv_update is not None
+                and last_ohlcv_update > last_factor_calc
+            )
 
-            # Compare timestamps: recalculate only if new data exists
-            needs_update = last_data_update > last_factor_calc
+            # Check 2: TMA freshness (uses batch-prefetched data)
+            tma_changed = False
+            if tma_freshness is not None:
+                last_tma_update = tma_freshness.get(market_id)
+                if last_tma_update is not None and last_tma_update > last_factor_calc:
+                    tma_changed = True
 
-            return needs_update
+            # Recalculate if EITHER data source has new data
+            return ohlcv_changed or tma_changed
 
         except Exception as e:
             logger.debug(
@@ -366,9 +426,12 @@ class FactorCalculationService:
         max_concurrent = self.tier1_max_concurrent  # Configurable concurrency
 
         try:
-            # First, get the list of markets using one session
+            # First, get the list of markets and batch TMA freshness using one session
             async with self.database.async_session() as session:
                 market_pairs = await self._get_top_markets(session, self.tier1_count)
+                # Batch pre-fetch TMA freshness (1 query for all markets)
+                market_ids = [m.id for m, _ in market_pairs]
+                tma_freshness = await self._batch_fetch_tma_freshness(market_ids, session)
 
             if not market_pairs:
                 logger.warning(
@@ -380,6 +443,7 @@ class FactorCalculationService:
                 "tier1_calculation_started",
                 market_count=len(market_pairs),
                 max_concurrent=max_concurrent,
+                tma_markets=len(tma_freshness),
             )
 
             # Calculate factors for markets IN PARALLEL with semaphore
@@ -396,8 +460,10 @@ class FactorCalculationService:
                     try:
                         async with self.database.async_session() as market_session:
                             # Phase 4: Check if recalculation needed (incremental updates)
+                            # Checks both OHLCV and TMA freshness
                             needs_calc = await self._needs_recalculation(
-                                market.id, outcome_id, market_session
+                                market.id, outcome_id, market_session,
+                                tma_freshness=tma_freshness,
                             )
 
                             if not needs_calc:
@@ -587,9 +653,12 @@ class FactorCalculationService:
         max_concurrent = self.tier2_max_concurrent  # Configurable: 20 → 25 → 30 gradual rollout
 
         try:
-            # First, get the list of markets using one session
+            # First, get the list of markets and batch TMA freshness using one session
             async with self.database.async_session() as session:
                 market_pairs = await self._get_all_active_markets(session, min_liquidity=100.0)
+                # Batch pre-fetch TMA freshness (1 query for all markets)
+                market_ids = [m.id for m, _ in market_pairs]
+                tma_freshness = await self._batch_fetch_tma_freshness(market_ids, session)
 
             if not market_pairs:
                 logger.warning(
@@ -601,6 +670,7 @@ class FactorCalculationService:
                 "tier2_calculation_started",
                 market_count=len(market_pairs),
                 max_concurrent=max_concurrent,
+                tma_markets=len(tma_freshness),
             )
 
             # Calculate factors for markets IN PARALLEL with semaphore
@@ -617,8 +687,10 @@ class FactorCalculationService:
                     try:
                         async with self.database.async_session() as market_session:
                             # Phase 4: Check if recalculation needed (incremental updates)
+                            # Checks both OHLCV and TMA freshness
                             needs_calc = await self._needs_recalculation(
-                                market.id, outcome_id, market_session
+                                market.id, outcome_id, market_session,
+                                tma_freshness=tma_freshness,
                             )
 
                             if not needs_calc:

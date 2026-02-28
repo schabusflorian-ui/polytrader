@@ -1,12 +1,15 @@
 """
 Unit tests for FactorCalculationService.
 
-Tests factor health check behavior: tier-aware coverage windows (warmup, post_tier2, tier2_overdue).
+Tests:
+- Factor health check behavior: tier-aware coverage windows (warmup, post_tier2, tier2_overdue).
+- _needs_recalculation: OHLCV + TMA dual-source cache invalidation.
+- _batch_fetch_tma_freshness: batch query for trader_market_activity freshness.
 """
 
 import pytest
 from datetime import datetime, timezone, timedelta
-from unittest.mock import Mock, AsyncMock, patch
+from unittest.mock import Mock, AsyncMock, patch, MagicMock
 
 from polytrader.analytics.factors.factor_calculation_service import FactorCalculationService
 
@@ -259,3 +262,234 @@ class TestFactorCalculationServiceHealthCheck:
         assert call[0][0] == "factor_health_ok"
         assert call[1]["coverage_window"] == "warmup"
         mock_logger.error.assert_not_called()
+
+
+class TestNeedsRecalculation:
+    """Test _needs_recalculation() with OHLCV + TMA dual-source cache invalidation."""
+
+    @pytest.fixture
+    def mock_database(self):
+        db = Mock()
+        db.async_session.return_value.__aenter__ = AsyncMock(return_value=AsyncMock())
+        db.async_session.return_value.__aexit__ = AsyncMock(return_value=None)
+        return db
+
+    @pytest.fixture
+    def service(self, mock_database):
+        svc = FactorCalculationService(database=mock_database)
+        svc._enable_incremental_updates = True
+        return svc
+
+    def _mock_session(self, last_factor_calc, last_ohlcv_update):
+        """Create a mock session that returns the given timestamps for factor + OHLCV queries."""
+        session = AsyncMock()
+
+        # _needs_recalculation does two queries: last factor calc, then last OHLCV
+        factor_result = Mock()
+        factor_result.scalar_one_or_none.return_value = last_factor_calc
+
+        ohlcv_result = Mock()
+        ohlcv_result.scalar_one_or_none.return_value = last_ohlcv_update
+
+        session.execute = AsyncMock(side_effect=[factor_result, ohlcv_result])
+        return session
+
+    @pytest.mark.asyncio
+    async def test_no_ohlcv_but_tma_changed(self, service):
+        """Market with NO OHLCV but fresh TMA data should recalculate."""
+        now = datetime.now(timezone.utc)
+        last_calc = now - timedelta(hours=2)
+        tma_time = now - timedelta(minutes=30)  # TMA updated after last calc
+
+        session = self._mock_session(
+            last_factor_calc=last_calc,
+            last_ohlcv_update=None,  # No OHLCV
+        )
+        tma_freshness = {"market_123": tma_time}
+
+        result = await service._needs_recalculation(
+            "market_123", "outcome_1", session, tma_freshness=tma_freshness
+        )
+        assert result is True
+
+    @pytest.mark.asyncio
+    async def test_no_ohlcv_no_tma(self, service):
+        """Market with NO OHLCV and NO TMA should NOT recalculate."""
+        now = datetime.now(timezone.utc)
+        last_calc = now - timedelta(hours=2)
+
+        session = self._mock_session(
+            last_factor_calc=last_calc,
+            last_ohlcv_update=None,
+        )
+        tma_freshness = {}  # No TMA for this market
+
+        result = await service._needs_recalculation(
+            "market_123", "outcome_1", session, tma_freshness=tma_freshness
+        )
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_ohlcv_fresh_tma_stale(self, service):
+        """Market with fresh OHLCV but stale TMA should recalculate (OHLCV triggers)."""
+        now = datetime.now(timezone.utc)
+        last_calc = now - timedelta(hours=2)
+        ohlcv_time = now - timedelta(minutes=30)  # Fresh
+        tma_time = now - timedelta(hours=3)  # Stale (before last calc)
+
+        session = self._mock_session(
+            last_factor_calc=last_calc,
+            last_ohlcv_update=ohlcv_time,
+        )
+        tma_freshness = {"market_123": tma_time}
+
+        result = await service._needs_recalculation(
+            "market_123", "outcome_1", session, tma_freshness=tma_freshness
+        )
+        assert result is True
+
+    @pytest.mark.asyncio
+    async def test_both_stale(self, service):
+        """Market with both OHLCV and TMA older than last calc should NOT recalculate."""
+        now = datetime.now(timezone.utc)
+        last_calc = now - timedelta(hours=1)
+        ohlcv_time = now - timedelta(hours=2)  # Stale
+        tma_time = now - timedelta(hours=3)  # Stale
+
+        session = self._mock_session(
+            last_factor_calc=last_calc,
+            last_ohlcv_update=ohlcv_time,
+        )
+        tma_freshness = {"market_123": tma_time}
+
+        result = await service._needs_recalculation(
+            "market_123", "outcome_1", session, tma_freshness=tma_freshness
+        )
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_tma_freshness_none_backward_compat(self, service):
+        """When tma_freshness is None (not provided), TMA check is skipped — backward compatible."""
+        now = datetime.now(timezone.utc)
+        last_calc = now - timedelta(hours=1)
+
+        session = self._mock_session(
+            last_factor_calc=last_calc,
+            last_ohlcv_update=None,  # No OHLCV
+        )
+
+        # tma_freshness=None (default) — old callers don't pass it
+        result = await service._needs_recalculation(
+            "market_123", "outcome_1", session, tma_freshness=None
+        )
+        assert result is False  # No OHLCV, no TMA check → skip
+
+    @pytest.mark.asyncio
+    async def test_no_previous_calc_always_recalculates(self, service):
+        """Market with no previous factor calculation should always recalculate."""
+        session = AsyncMock()
+        factor_result = Mock()
+        factor_result.scalar_one_or_none.return_value = None  # No previous calc
+        session.execute = AsyncMock(return_value=factor_result)
+
+        result = await service._needs_recalculation(
+            "market_123", "outcome_1", session, tma_freshness={}
+        )
+        assert result is True
+
+    @pytest.mark.asyncio
+    async def test_incremental_disabled_always_recalculates(self, service):
+        """When incremental updates are disabled, should always return True."""
+        service._enable_incremental_updates = False
+        session = AsyncMock()
+
+        result = await service._needs_recalculation(
+            "market_123", "outcome_1", session, tma_freshness={}
+        )
+        assert result is True
+        # Should not have queried the DB at all
+        session.execute.assert_not_called()
+
+
+class TestBatchFetchTmaFreshness:
+    """Test _batch_fetch_tma_freshness() batch query."""
+
+    @pytest.fixture
+    def mock_database(self):
+        db = Mock()
+        db.async_session.return_value.__aenter__ = AsyncMock(return_value=AsyncMock())
+        db.async_session.return_value.__aexit__ = AsyncMock(return_value=None)
+        return db
+
+    @pytest.fixture
+    def service(self, mock_database):
+        return FactorCalculationService(database=mock_database)
+
+    @pytest.mark.asyncio
+    async def test_batch_fetch_empty_input(self, service):
+        """Empty market_ids list should return empty dict without querying."""
+        session = AsyncMock()
+        result = await service._batch_fetch_tma_freshness([], session)
+        assert result == {}
+        session.execute.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_batch_fetch_returns_timestamps(self, service):
+        """Should return market_id -> timestamp mapping from query results."""
+        now = datetime.now(timezone.utc)
+        session = AsyncMock()
+
+        row1 = Mock()
+        row1.market_id = "market_1"
+        row1.latest_activity = now - timedelta(hours=1)
+        row2 = Mock()
+        row2.market_id = "market_2"
+        row2.latest_activity = now - timedelta(hours=2)
+
+        query_result = Mock()
+        query_result.fetchall.return_value = [row1, row2]
+        session.execute = AsyncMock(return_value=query_result)
+
+        result = await service._batch_fetch_tma_freshness(
+            ["market_1", "market_2", "market_3"], session
+        )
+
+        assert len(result) == 2
+        assert result["market_1"] == row1.latest_activity
+        assert result["market_2"] == row2.latest_activity
+        assert "market_3" not in result  # No TMA data
+
+    @pytest.mark.asyncio
+    async def test_batch_fetch_error_returns_empty(self, service):
+        """On DB error, should return empty dict (graceful degradation)."""
+        session = AsyncMock()
+        session.execute = AsyncMock(side_effect=Exception("DB connection lost"))
+
+        result = await service._batch_fetch_tma_freshness(
+            ["market_1", "market_2"], session
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_batch_fetch_filters_none_timestamps(self, service):
+        """Rows with None latest_activity should be excluded."""
+        session = AsyncMock()
+
+        row1 = Mock()
+        row1.market_id = "market_1"
+        row1.latest_activity = datetime.now(timezone.utc)
+        row2 = Mock()
+        row2.market_id = "market_2"
+        row2.latest_activity = None  # Should be filtered out
+
+        query_result = Mock()
+        query_result.fetchall.return_value = [row1, row2]
+        session.execute = AsyncMock(return_value=query_result)
+
+        result = await service._batch_fetch_tma_freshness(
+            ["market_1", "market_2"], session
+        )
+
+        assert len(result) == 1
+        assert "market_1" in result
+        assert "market_2" not in result
