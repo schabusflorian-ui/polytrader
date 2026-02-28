@@ -4,7 +4,7 @@ Repository for OHLCV bar operations.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, Iterator, Generator
 
@@ -104,9 +104,9 @@ class OHLCVBarRepository:
                 try:
                     nested.rollback()
                 except Exception:
-                    # Savepoint rollback failed; re-raise so outer transaction
-                    # is rolled back by session context manager (avoids leaving
-                    # connection in aborted state).
+                    # Savepoint rollback failed; session is in aborted state.
+                    # Re-raise so the caller's session context manager handles
+                    # the full rollback (prevents poisoned session cascading).
                     raise
                 logger.warning(
                     "metrics_calculation_failed",
@@ -115,13 +115,17 @@ class OHLCVBarRepository:
                 )
 
         except Exception as e:
-            # Don't fail bar creation if metrics calculation fails
+            # Savepoint rollback itself failed — session is poisoned.
+            # Re-raise so the caller's session context manager does a
+            # full rollback (silently swallowing would leave the session
+            # in "aborted" state, causing cascading query failures).
             logger.error(
-                "metrics_calculation_failed",
+                "metrics_calculation_failed_session_poisoned",
                 market_id=bar.market_id[:16] if bar.market_id else None,
                 error=str(e),
                 exc_info=True
             )
+            raise
 
     @track_query_latency("ohlcv_get_recent")
     def get_recent(
@@ -293,7 +297,7 @@ class OHLCVBarRepository:
         if not market_ids:
             return {}
         
-        since = datetime.utcnow() - timedelta(hours=hours)
+        since = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         # Query all bars for the markets in one go
         query = (
@@ -356,7 +360,7 @@ class OHLCVBarRepository:
         if not market_ids:
             return
 
-        since = datetime.utcnow() - timedelta(hours=hours)
+        since = datetime.now(timezone.utc) - timedelta(hours=hours)
 
         # Use yield_per for server-side cursor streaming
         query = (

@@ -554,11 +554,17 @@ class FactorCalculator:
         # For external services that can't use batch data, we still call them sequentially
         if include_phase2_factors:
             try:
-                # Helper to safely await factor calculation
+                # Helper to safely await factor calculation.
+                # On exception, rollback the session to clear any "aborted"
+                # transaction state so subsequent queries can still succeed.
                 async def safe_calc(coro) -> Optional[float]:
                     try:
                         return await coro
                     except Exception:
+                        try:
+                            await self.session.rollback()
+                        except Exception:
+                            pass
                         return None
 
                 # Trading behavior factors - USE BATCH DATA (no additional queries!)
@@ -1869,7 +1875,7 @@ class FactorCalculator:
     async def _calculate_quality_factor(self, market_id: str) -> Optional[float]:
         """
         Calculate market quality factor (0-1).
-        
+
         Measures resolution quality and trustworthiness.
         Higher values = cleaner resolution history.
         """
@@ -1877,12 +1883,16 @@ class FactorCalculator:
             return await self.quality_tracker.calculate_resolution_quality(market_id)
         except Exception as e:
             self.logger.warning("quality_calculation_failed", market_id=market_id, error=str(e))
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
             return None
     
     async def _calculate_manipulation_risk_factor(self, market_id: str) -> Optional[float]:
         """
         Calculate manipulation risk factor (0-1).
-        
+
         Detects suspicious price/volume patterns.
         Higher values = more risky/suspicious.
         """
@@ -1891,6 +1901,10 @@ class FactorCalculator:
             return float(manipulation_score)
         except Exception as e:
             self.logger.warning("manipulation_risk_calculation_failed", market_id=market_id, error=str(e))
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
             return None
     
     async def _calculate_flow_imbalance_factor(
@@ -1912,6 +1926,10 @@ class FactorCalculator:
             return float(imbalance)
         except Exception as e:
             self.logger.warning("flow_imbalance_calculation_failed", market_id=market_id, error=str(e))
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
             return None
     
     async def _calculate_orderbook_pressure_factor(
@@ -1930,6 +1948,10 @@ class FactorCalculator:
             return pressure.imbalance
         except Exception as e:
             self.logger.warning("orderbook_pressure_calculation_failed", market_id=market_id, error=str(e))
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
             return None
     
     async def _calculate_correlation_factor(self, market_id: str) -> Optional[float]:
@@ -1999,10 +2021,10 @@ class FactorCalculator:
     async def _calculate_sentiment_divergence_factor(self, market_id: str) -> Optional[float]:
         """
         Calculate sentiment divergence factor (-1 to 1).
-        
+
         Measures disagreement between whale/smart money and retail traders.
         Professional quant approach: Trade when smart money disagrees with crowd.
-        
+
         Returns:
             +1: Whales buying, retail selling (bullish signal)
             -1: Whales selling, retail buying (bearish signal)
@@ -2019,6 +2041,10 @@ class FactorCalculator:
                 market_id=market_id,
                 error=str(e)
             )
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
             return None
     
     async def _calculate_crowding_risk_factor(self, market_id: str) -> Optional[float]:
@@ -2039,15 +2065,19 @@ class FactorCalculator:
                 market_id=market_id,
                 error=str(e)
             )
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
             return None
-    
+
     async def _calculate_smart_money_momentum_factor(self, market_id: str) -> Optional[float]:
         """
         Calculate smart money momentum factor (-1 to 1).
-        
+
         Measures recent changes in whale positioning - timing matters!
         Professional insight: Recent whale entry > stale positions.
-        
+
         Returns:
             +1: Strong recent accumulation
             -1: Strong recent distribution
@@ -2064,8 +2094,12 @@ class FactorCalculator:
                 market_id=market_id,
                 error=str(e)
             )
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
             return None
-    
+
     async def _calculate_tier_performance_factor(
         self,
         market_id: Optional[str],
@@ -2073,10 +2107,10 @@ class FactorCalculator:
     ) -> Optional[float]:
         """
         Calculate tier performance factor (0-1).
-        
+
         Returns whale win rate in this market/category.
         Professional insight: Follow whales only where they have proven edge.
-        
+
         Returns:
             0-1, higher = whales more successful in this market/category
         """
@@ -2093,6 +2127,10 @@ class FactorCalculator:
                 category=category,
                 error=str(e)
             )
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
             return None
     
     # ========================================
@@ -2324,22 +2362,26 @@ class FactorCalculator:
                 market_id=market_id,
                 outcome_id=outcome_id
             )
-            
+
             self.logger.debug(
                 "steam_move_factor_calculated",
                 market_id=market_id,
                 outcome_id=outcome_id,
                 factor=factor
             )
-            
+
             return factor
-            
+
         except Exception as e:
             self.logger.warning(
                 "steam_move_factor_calculation_failed",
                 market_id=market_id,
                 error=str(e)
             )
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
             return None
     
     async def _calculate_reverse_line_factor(
@@ -2370,22 +2412,26 @@ class FactorCalculator:
                 market_id=market_id,
                 outcome_id=outcome_id
             )
-            
+
             self.logger.debug(
                 "reverse_line_factor_calculated",
                 market_id=market_id,
                 outcome_id=outcome_id,
                 factor=factor
             )
-            
+
             return factor
-            
+
         except Exception as e:
             self.logger.warning(
                 "reverse_line_factor_calculation_failed",
                 market_id=market_id,
                 error=str(e)
             )
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
             return None
     
     # ========================================
