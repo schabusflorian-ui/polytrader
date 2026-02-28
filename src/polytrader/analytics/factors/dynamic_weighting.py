@@ -145,10 +145,36 @@ class DynamicFactorWeighter:
         },
     }
     
-    def __init__(self):
-        """Initialize the dynamic factor weighter."""
+    # IC-based blending ratio: 30% IC-optimized weights, 70% regime weights
+    IC_BLEND_RATIO = 0.3
+
+    def __init__(self, ic_weight_overrides: Optional[Dict[str, float]] = None):
+        """Initialize the dynamic factor weighter.
+
+        Args:
+            ic_weight_overrides: Optional IC-optimized factor weights.
+                When provided, blended with regime weights at IC_BLEND_RATIO.
+                When None/empty, pure regime weights are used (equal weight fallback).
+        """
         self.logger = logger
-    
+        self.ic_weight_overrides: Dict[str, float] = ic_weight_overrides or {}
+
+    def update_ic_weights(self, weights: Dict[str, float]) -> None:
+        """Update IC-optimized weight overrides at runtime.
+
+        Called by RecalibrationOrchestrator subscriber when IC-based
+        weights are updated (hourly/daily recalibration).
+
+        Args:
+            weights: New IC-optimized factor weights.
+        """
+        self.ic_weight_overrides = weights
+        self.logger.info(
+            "ic_weight_overrides_updated",
+            num_factors=len(weights),
+            factors=list(weights.keys()),
+        )
+
     def calculate_composite_score(
         self,
         factors: MarketFactors,
@@ -156,15 +182,18 @@ class DynamicFactorWeighter:
     ) -> WeightedFactorScore:
         """
         Calculate weighted composite score based on regime.
-        
+
+        When IC weight overrides are available, blends regime-based weights
+        with IC-optimized weights (30% IC, 70% regime by default).
+
         Args:
             factors: Market factors
             regime: Detected market regime
-            
+
         Returns:
             WeightedFactorScore with composite and breakdown
         """
-        weights = self.REGIME_WEIGHTS.get(regime, self.REGIME_WEIGHTS[MarketRegime.UNKNOWN])
+        weights = self._get_blended_weights(regime)
         
         score = 0.0
         contributions = {}
@@ -201,6 +230,41 @@ class DynamicFactorWeighter:
             weights_used=weights
         )
     
+    def _get_blended_weights(self, regime: MarketRegime) -> Dict[str, float]:
+        """Get factor weights blended from regime defaults and IC overrides.
+
+        Blends regime-based weights (70%) with IC-optimized weights (30%).
+        Falls back to pure regime weights when IC overrides are unavailable.
+
+        Args:
+            regime: Current market regime.
+
+        Returns:
+            Blended weight dictionary, normalized to sum to 1.0.
+        """
+        regime_weights = self.REGIME_WEIGHTS.get(
+            regime, self.REGIME_WEIGHTS[MarketRegime.UNKNOWN]
+        )
+
+        if not self.ic_weight_overrides:
+            return regime_weights
+
+        # Blend: (1 - ratio) * regime + ratio * IC
+        blend = self.IC_BLEND_RATIO
+        all_factors = set(regime_weights.keys()) | set(self.ic_weight_overrides.keys())
+        blended = {}
+        for factor in all_factors:
+            rw = regime_weights.get(factor, 0.0)
+            iw = self.ic_weight_overrides.get(factor, 0.0)
+            blended[factor] = (1 - blend) * rw + blend * iw
+
+        # Renormalize to sum to 1.0
+        total = sum(blended.values())
+        if total > 0:
+            blended = {f: w / total for f, w in blended.items()}
+
+        return blended
+
     def detect_regime(
         self,
         factors: MarketFactors,

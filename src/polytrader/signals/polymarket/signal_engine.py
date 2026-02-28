@@ -397,11 +397,29 @@ class SignalEngine:
             latency_ms = (time.time() - start_time) * 1000
             result.execution_latency_ms = latency_ms
 
+            # Per-strategy signal generation latency
+            if latency_ms > 500:
+                logger.warning(
+                    "signal_gen_slow",
+                    strategy=strategy.name,
+                    market_id=market.id,
+                    latency_ms=f"{latency_ms:.1f}",
+                )
+            else:
+                sampled_debug(
+                    logger,
+                    "signal_gen_latency",
+                    strategy=strategy.name,
+                    market_id=market.id,
+                    latency_ms=f"{latency_ms:.1f}",
+                    has_signal=bool(result and result.signals),
+                )
+
             # AGENT ATTRIBUTION: Tag signals with agent_name for performance tracking
             self._add_agent_attribution(result)
 
             return result
-            
+
         except Exception as e:
             logger.error(
                 "signal_generation_error",
@@ -410,7 +428,7 @@ class SignalEngine:
                 error=str(e),
             )
             return None
-    
+
     async def _generate_signal_with_data_async(
         self,
         market: Market,
@@ -472,11 +490,29 @@ class SignalEngine:
             latency_ms = (time.time() - start_time) * 1000
             result.execution_latency_ms = latency_ms
 
+            # Per-strategy signal generation latency
+            if latency_ms > 500:
+                logger.warning(
+                    "signal_gen_slow",
+                    strategy=strategy.name,
+                    market_id=market.id,
+                    latency_ms=f"{latency_ms:.1f}",
+                )
+            else:
+                sampled_debug(
+                    logger,
+                    "signal_gen_latency",
+                    strategy=strategy.name,
+                    market_id=market.id,
+                    latency_ms=f"{latency_ms:.1f}",
+                    has_signal=bool(result and result.signals),
+                )
+
             # AGENT ATTRIBUTION: Tag signals with agent_name for performance tracking
             self._add_agent_attribution(result)
 
             return result
-            
+
         except Exception as e:
             logger.error(
                 "signal_generation_error",
@@ -485,7 +521,7 @@ class SignalEngine:
                 error=str(e),
             )
             return None
-    
+
     def _enrich_context(
         self,
         market: Market,

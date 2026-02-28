@@ -84,6 +84,21 @@ class MonitoringTasks:
             source="monitoring_tasks",
         )
 
+        # Service memory snapshot for Railway constraint monitoring
+        try:
+            import resource
+            import platform
+
+            rusage = resource.getrusage(resource.RUSAGE_SELF)
+            # macOS reports ru_maxrss in bytes, Linux in KB
+            if platform.system() == "Darwin":
+                memory_mb = rusage.ru_maxrss / (1024 * 1024)
+            else:
+                memory_mb = rusage.ru_maxrss / 1024
+            logger.info("service_memory_snapshot", memory_mb=f"{memory_mb:.1f}")
+        except Exception:
+            pass  # resource module not available on all platforms
+
     async def deliver_alerts_task(self) -> None:
         """Scheduled task for delivering pending alerts to external channels.
 
@@ -198,6 +213,14 @@ class MonitoringTasks:
                         "threshold": drawdown_state.max_drawdown_threshold,
                     },
                     source="drawdown_protector",
+                )
+            else:
+                # Periodic drawdown snapshot during normal operation
+                logger.info(
+                    "drawdown_snapshot",
+                    status=drawdown_state.status.value,
+                    current_drawdown=f"{drawdown_state.current_drawdown:.4f}",
+                    threshold=f"{drawdown_state.max_drawdown_threshold:.4f}",
                 )
 
         except Exception as e:
@@ -328,6 +351,42 @@ class MonitoringTasks:
                     source="recalibration_orchestrator",
                 )
 
+            # Create persistent alert for degraded factors → Slack delivery
+            alerts = event.details.get("alerts", {})
+            degraded_factors = [
+                f for f, status in alerts.items() if status == "DEGRADED"
+            ]
+            if degraded_factors:
+                try:
+                    from polytrader.observability.alerts import get_alert_manager
+
+                    drift = event.details.get("ic_drift", {})
+                    drift_summary = ", ".join(
+                        f"{f}: {drift.get(f, 0) * 100:.1f}%"
+                        for f in degraded_factors
+                    )
+                    alert_manager = get_alert_manager()
+                    alert_manager.create_alert(
+                        severity="warning",
+                        title=f"Factor IC Degradation: {len(degraded_factors)} factor(s)",
+                        message=(
+                            f"30-day IC drift detected in: {drift_summary}. "
+                            f"Reason: {event.details.get('update_reason', 'N/A')}"
+                        ),
+                        component="recalibration_orchestrator",
+                        alert_rule="ic_drift_degradation",
+                        metadata={
+                            "degraded_factors": degraded_factors,
+                            "drift": {f: drift.get(f) for f in degraded_factors},
+                        },
+                    )
+                    logger.info(
+                        "ic_degradation_alert_created",
+                        degraded_factors=degraded_factors,
+                    )
+                except Exception as e:
+                    logger.error("ic_degradation_alert_failed", error=str(e))
+
             logger.debug(
                 "recalibration_ic_check_completed",
                 success=event.success,
@@ -404,6 +463,39 @@ class MonitoringTasks:
                     source="recalibration_orchestrator",
                 )
 
+                # Create persistent alert for factor retirement → Slack delivery
+                retired = event.details.get("retired_this_check", [])
+                if retired:
+                    try:
+                        from polytrader.observability.alerts import get_alert_manager
+
+                        at_risk = event.details.get("at_risk_factors", [])
+                        at_risk_names = [
+                            f.get("factor", f) if isinstance(f, dict) else str(f)
+                            for f in at_risk
+                        ]
+                        alert_manager = get_alert_manager()
+                        alert_manager.create_alert(
+                            severity="critical",
+                            title=f"Factor Auto-Retired: {', '.join(retired)}",
+                            message=(
+                                f"Factors retired due to consistently low IC: {retired}. "
+                                f"At-risk factors: {at_risk_names or 'none'}"
+                            ),
+                            component="recalibration_orchestrator",
+                            alert_rule="factor_retirement",
+                            metadata={
+                                "retired_factors": retired,
+                                "at_risk_factors": at_risk,
+                            },
+                        )
+                        logger.info(
+                            "factor_retirement_alert_created",
+                            retired_factors=retired,
+                        )
+                    except Exception as e:
+                        logger.error("factor_retirement_alert_failed", error=str(e))
+
             logger.debug(
                 "recalibration_retirement_check_completed",
                 success=event.success,
@@ -457,3 +549,51 @@ class MonitoringTasks:
 
         except Exception as e:
             logger.error("recalibration_category_failed", error=str(e), exc_info=True)
+
+    async def log_execution_quality_task(self) -> None:
+        """Scheduled task for hourly aggregated execution quality logging.
+
+        Logs fill rate and slippage metrics from the last hour to structured logs,
+        enabling monitoring via Railway log queries without new infrastructure.
+        """
+        try:
+            from datetime import datetime, timedelta, timezone
+
+            from polytrader.execution.polymarket.execution_quality import (
+                get_execution_quality_tracker,
+            )
+            from polytrader.execution.polymarket.slippage_tracker import (
+                get_slippage_tracker,
+            )
+
+            since = datetime.now(timezone.utc) - timedelta(hours=1)
+
+            # Fill rate metrics
+            eq_tracker = get_execution_quality_tracker()
+            eq_metrics = eq_tracker.calculate_metrics(since=since)
+            if eq_metrics.total_orders > 0:
+                logger.info(
+                    "execution_quality_hourly",
+                    total_orders=eq_metrics.total_orders,
+                    fill_rate=f"{eq_metrics.fill_rate:.3f}",
+                    full_fill_rate=f"{eq_metrics.full_fill_rate:.3f}",
+                    rejection_rate=f"{eq_metrics.rejection_rate:.3f}",
+                    avg_time_to_fill_ms=f"{eq_metrics.average_time_to_fill_ms:.1f}",
+                    p95_time_to_fill_ms=f"{eq_metrics.p95_time_to_fill_ms:.1f}",
+                )
+
+            # Slippage metrics
+            slip_tracker = get_slippage_tracker()
+            slip_metrics = slip_tracker.calculate_metrics(since=since)
+            if slip_metrics.total_trades > 0:
+                logger.info(
+                    "slippage_hourly",
+                    total_trades=slip_metrics.total_trades,
+                    avg_slippage_bps=f"{slip_metrics.average_slippage_bps:.2f}",
+                    p95_slippage_bps=f"{slip_metrics.p95_slippage_bps:.2f}",
+                    positive_count=slip_metrics.positive_slippage_count,
+                    negative_count=slip_metrics.negative_slippage_count,
+                )
+
+        except Exception as e:
+            logger.error("execution_quality_log_failed", error=str(e), exc_info=True)
