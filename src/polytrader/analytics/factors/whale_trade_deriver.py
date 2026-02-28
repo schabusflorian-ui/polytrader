@@ -867,13 +867,18 @@ class WhaleTradeDeriver:
         This enables factor calculation to see whale activity in specific markets.
         Only syncs markets that exist in the markets table.
 
+        whale_derived_trades stores condition_id (hex) as market_id, while
+        trader_market_activity.market_id is an FK to markets.id (numeric).
+        We resolve via markets.condition_id to bridge the format gap.
+
         Returns:
             Statistics dictionary.
         """
         stats = {"synced": 0, "errors": 0}
 
         try:
-            # Only sync for markets that exist in the markets table
+            # Resolve condition_id (hex) in whale_derived_trades to numeric
+            # markets.id via the markets.condition_id column.
             sync_query = text("""
                 INSERT INTO trader_market_activity (
                     trader_id,
@@ -884,14 +889,14 @@ class WhaleTradeDeriver:
                 )
                 SELECT
                     wdt.whale_address as trader_id,
-                    wdt.market_id,
+                    m.id as market_id,
                     COUNT(*) as total_trades,
                     SUM(wdt.entry_value_usd) as total_volume,
                     MAX(COALESCE(wdt.exit_timestamp, wdt.entry_timestamp)) as last_trade_timestamp
                 FROM whale_derived_trades wdt
-                INNER JOIN markets m ON wdt.market_id = m.id
+                INNER JOIN markets m ON m.condition_id = wdt.market_id
                 WHERE wdt.market_id IS NOT NULL AND wdt.market_id != ''
-                GROUP BY wdt.whale_address, wdt.market_id
+                GROUP BY wdt.whale_address, m.id
                 ON CONFLICT (trader_id, market_id) DO UPDATE SET
                     total_trades = EXCLUDED.total_trades,
                     total_volume = EXCLUDED.total_volume,
@@ -905,9 +910,9 @@ class WhaleTradeDeriver:
             count_query = text("""
                 SELECT COUNT(*)
                 FROM (
-                    SELECT DISTINCT wdt.whale_address, wdt.market_id
+                    SELECT DISTINCT wdt.whale_address, m.id
                     FROM whale_derived_trades wdt
-                    INNER JOIN markets m ON wdt.market_id = m.id
+                    INNER JOIN markets m ON m.condition_id = wdt.market_id
                     WHERE wdt.market_id IS NOT NULL AND wdt.market_id != ''
                 ) sub
             """)
@@ -944,6 +949,8 @@ class WhaleTradeDeriver:
         try:
             # Create alerts for open trades (entries) from last 24 hours
             # Only for markets/outcomes that exist (to satisfy FK constraints)
+            # Resolve condition_id (hex) in whale_derived_trades to numeric
+            # markets.id via markets.condition_id column.
             alerts_query = text("""
                 INSERT INTO whale_alerts (
                     trader_id,
@@ -957,7 +964,7 @@ class WhaleTradeDeriver:
                 )
                 SELECT
                     wdt.whale_address as trader_id,
-                    wdt.market_id,
+                    m.id as market_id,
                     o.id as outcome_id,
                     CASE
                         WHEN wdt.trade_status = 'open' THEN 'position_opened_high'
@@ -969,7 +976,7 @@ class WhaleTradeDeriver:
                     COALESCE(tp.win_rate, 0.5) as trader_win_rate,
                     COALESCE(wdt.exit_timestamp, wdt.entry_timestamp) as timestamp
                 FROM whale_derived_trades wdt
-                INNER JOIN markets m ON wdt.market_id = m.id
+                INNER JOIN markets m ON m.condition_id = wdt.market_id
                 INNER JOIN outcomes o ON m.id = o.market_id
                 LEFT JOIN trader_profiles tp ON wdt.whale_address = tp.trader_id
                 WHERE (wdt.entry_timestamp >= NOW() - INTERVAL '24 hours'

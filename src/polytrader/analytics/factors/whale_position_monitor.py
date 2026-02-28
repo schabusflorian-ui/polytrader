@@ -630,56 +630,61 @@ class WhalePositionMonitor:
             await self.session.commit()
 
             # Update trader_market_activity for factor calculations (best-effort)
-            # Group positions by market_id to aggregate per-market activity
+            # Group positions by condition_id (hex) to aggregate per-market activity
             try:
                 market_activity = {}
                 for pos in snapshot.positions:
                     if isinstance(pos, dict):
-                        market_id = pos.get("market_id", pos.get("conditionId", ""))
+                        condition_id = pos.get("market_id", pos.get("conditionId", ""))
                         value = float(pos.get("position_value_usd", pos.get("currentValue", 0)) or 0)
                         volume = float(pos.get("total_bought", pos.get("initialValue", value)) or 0)
                     else:
-                        market_id = getattr(pos, "market_id", "")
+                        condition_id = getattr(pos, "market_id", "")
                         value = float(getattr(pos, "position_value_usd", 0) or 0)
                         volume = float(getattr(pos, "total_bought", value) or 0)
 
-                    if market_id:
-                        if market_id not in market_activity:
-                            market_activity[market_id] = {"count": 0, "volume": 0, "value": 0}
-                        market_activity[market_id]["count"] += 1
-                        market_activity[market_id]["volume"] += volume
-                        market_activity[market_id]["value"] += value
+                    if condition_id:
+                        if condition_id not in market_activity:
+                            market_activity[condition_id] = {"count": 0, "volume": 0, "value": 0}
+                        market_activity[condition_id]["count"] += 1
+                        market_activity[condition_id]["volume"] += volume
+                        market_activity[condition_id]["value"] += value
 
-                # Insert/update trader_market_activity records
-                # First, check which markets exist in our DB to prevent FK violations
-                market_ids_to_check = list(market_activity.keys())
-                existing_market_ids = set()
-                if market_ids_to_check:
-                    existing_markets_query = text(
-                        "SELECT id FROM markets WHERE id = ANY(:market_ids)"
+                # Resolve condition_ids (hex) to numeric market IDs via markets.condition_id.
+                # trader_market_activity.market_id is an FK to markets.id (numeric).
+                condition_ids_to_check = list(market_activity.keys())
+                condition_to_market_id = {}
+                if condition_ids_to_check:
+                    resolve_query = text(
+                        "SELECT id, condition_id FROM markets WHERE condition_id = ANY(:condition_ids)"
                     )
-                    existing_result = await self.session.execute(
-                        existing_markets_query,
-                        {"market_ids": market_ids_to_check}
+                    resolve_result = await self.session.execute(
+                        resolve_query,
+                        {"condition_ids": condition_ids_to_check}
                     )
-                    existing_market_ids = {row[0] for row in existing_result.fetchall()}
+                    condition_to_market_id = {
+                        row.condition_id: row.id for row in resolve_result.fetchall()
+                    }
 
-                # Use actual table schema columns: total_trades, last_trade_timestamp
-                for market_id, activity in market_activity.items():
-                    if market_id not in existing_market_ids:
-                        # Skip markets not in our DB - prevents FK constraint violations
+                for condition_id, activity in market_activity.items():
+                    numeric_market_id = condition_to_market_id.get(condition_id)
+                    if not numeric_market_id:
+                        # Market not in our DB — skip to prevent FK constraint violations
                         continue
 
+                    # Upsert TMA: only update volume and timestamp from snapshots.
+                    # total_trades is owned by WhaleTradeDeriver which detects
+                    # actual trade events from position deltas — snapshots are
+                    # observations, not trades, so we don't increment trade count.
                     activity_query = text("""
                         INSERT INTO trader_market_activity
                         (trader_id, market_id, total_trades, total_volume,
                          last_trade_timestamp, updated_at)
                         VALUES
-                        (:trader_id, :market_id, :total_trades, :total_volume,
+                        (:trader_id, :market_id, 0, :total_volume,
                          :last_trade_timestamp, NOW())
                         ON CONFLICT (trader_id, market_id)
                         DO UPDATE SET
-                            total_trades = GREATEST(trader_market_activity.total_trades, EXCLUDED.total_trades),
                             total_volume = GREATEST(trader_market_activity.total_volume, EXCLUDED.total_volume),
                             last_trade_timestamp = GREATEST(trader_market_activity.last_trade_timestamp, EXCLUDED.last_trade_timestamp),
                             updated_at = NOW()
@@ -687,8 +692,7 @@ class WhalePositionMonitor:
 
                     await self.session.execute(activity_query, {
                         "trader_id": snapshot.whale_address,
-                        "market_id": market_id,
-                        "total_trades": activity["count"],
+                        "market_id": numeric_market_id,
                         "total_volume": activity["volume"],
                         "last_trade_timestamp": snapshot_timestamp,
                     })
