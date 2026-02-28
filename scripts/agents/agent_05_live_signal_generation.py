@@ -26,7 +26,7 @@ import argparse
 import asyncio
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -92,7 +92,7 @@ class Agent05LiveEngine:
         self.trade_history = []
         
         # Stats
-        self.start_time = datetime.utcnow()
+        self.start_time = datetime.now(timezone.utc)
         self.logger = logger
         
         # Initialize async session
@@ -184,7 +184,7 @@ class Agent05LiveEngine:
             # Create market data
             market_data = MarketData(
                 market=market,
-                timestamp=datetime.utcnow()
+                timestamp=datetime.now(timezone.utc)
             )
             
             # Create context
@@ -245,7 +245,7 @@ class Agent05LiveEngine:
                 market_id=signal.market_id,
                 direction=signal.direction,
                 strength=signal.strength,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 source="agent_05_enhanced",
                 metadata=signal.metadata
             )
@@ -260,7 +260,7 @@ class Agent05LiveEngine:
     
     def print_status(self):
         """Print current status."""
-        runtime = (datetime.utcnow() - self.start_time).total_seconds()
+        runtime = (datetime.now(timezone.utc) - self.start_time).total_seconds()
         runtime_minutes = runtime / 60
         
         print("\n" + "="*80)
@@ -289,7 +289,7 @@ class Agent05LiveEngine:
     
     async def run_single_cycle(self, session: AsyncSession):
         """Run a single analysis cycle."""
-        cycle_start = datetime.utcnow()
+        cycle_start = datetime.now(timezone.utc)
         
         self.logger.info("cycle_starting")
         
@@ -316,7 +316,7 @@ class Agent05LiveEngine:
                 if self.mode in ["paper", "live"]:
                     await self.handle_signal(signal, market, session)
         
-        cycle_duration = (datetime.utcnow() - cycle_start).total_seconds()
+        cycle_duration = (datetime.now(timezone.utc) - cycle_start).total_seconds()
         
         self.logger.info(
             "cycle_complete",
@@ -370,7 +370,7 @@ class Agent05LiveEngine:
                     cycle += 1
                     
                     print(f"\n{'─'*80}")
-                    print(f"🔄 CYCLE {cycle} - {datetime.utcnow().strftime('%H:%M:%S')}")
+                    print(f"🔄 CYCLE {cycle} - {datetime.now(timezone.utc).strftime('%H:%M:%S')}")
                     print(f"{'─'*80}")
                     
                     # Run analysis cycle

@@ -6,7 +6,7 @@ Orchestrates all analysis components to provide comprehensive insights.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from polytrader.core.logging import get_logger
@@ -158,10 +158,10 @@ class DataExplorationAgent:
 
         # Build report
         report = {
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "summary": {
                 "total_markets": structure.get("total_markets", 0),
-                "analysis_timestamp": datetime.utcnow().isoformat(),
+                "analysis_timestamp": datetime.now(timezone.utc).isoformat(),
             },
             "structural_observations": structural_observations,
             "strategy_recommendations": strategy_recommendations,

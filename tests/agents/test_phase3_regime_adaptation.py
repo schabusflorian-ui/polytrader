@@ -5,7 +5,7 @@ Validates that agents can detect regime changes and adapt parameters accordingly
 """
 
 from unittest.mock import Mock, MagicMock, patch
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -283,7 +283,7 @@ class TestStateManagerRegimeSupport:
             "agent_name": "agent_06",
             "from_regime": "QUIET",
             "to_regime": "HIGH_VOLATILITY",
-            "transition_time": datetime.utcnow(),
+            "transition_time": datetime.now(timezone.utc),
             "confidence": 0.9,
         }
         mock_result.fetchall.return_value = [mock_row]

@@ -12,14 +12,14 @@ Implements Tasks 1, 2, 3, 4, and 7 from the Factor Analysis Agent prompt:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from scipy import stats
 from scipy.optimize import curve_fit
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -180,16 +180,27 @@ class FactorICAnalyzer:
         lookforward_period: str = "to_resolution",
         min_markets: int = 50,
         reference_date: Optional[datetime] = None,
+        use_stored_snapshots: bool = False,
+        snapshot_lead_days: int = 30,
+        snapshot_tolerance_hours: int = 24,
     ) -> FactorICReport:
         """
         Calculate Information Coefficient for all factors.
-        
+
         Args:
             factors: List of factor names to analyze. If None, analyzes all available factors.
             lookforward_period: "to_resolution", "7_days", "14_days", or "30_days"
             min_markets: Minimum number of markets required
             reference_date: Reference date for factor calculation (default: now)
-        
+            use_stored_snapshots: If True, use stored factor snapshots from
+                market_factor_scores instead of on-demand computation. This
+                avoids look-ahead bias (on-demand uses current market attributes
+                regardless of reference_date). Requires sufficient stored snapshots.
+            snapshot_lead_days: When using stored snapshots, how many days before
+                resolution to look for a snapshot (default: 30).
+            snapshot_tolerance_hours: Maximum time difference between the target
+                date and actual snapshot date (default: 24 hours).
+
         Returns:
             FactorICReport with IC rankings and significance tests
         """
@@ -197,15 +208,16 @@ class FactorICAnalyzer:
             "factor_ic_calculation_started",
             factors=factors,
             lookforward_period=lookforward_period,
-            min_markets=min_markets
+            min_markets=min_markets,
+            use_stored_snapshots=use_stored_snapshots,
         )
-        
+
         if reference_date is None:
-            reference_date = datetime.utcnow()
-        
+            reference_date = datetime.now(timezone.utc)
+
         # Get resolved markets
         markets = await self._get_resolved_markets(lookforward_period, reference_date)
-        
+
         if len(markets) < min_markets:
             logger.warning(
                 "insufficient_markets",
@@ -217,21 +229,54 @@ class FactorICAnalyzer:
                 lookforward_period=lookforward_period,
                 total_markets=len(markets)
             )
-        
+
         # Get all available factor names if not specified
         if factors is None:
             factors = self._get_available_factor_names()
-        
+
+        # Pre-load stored snapshots if requested
+        snapshot_map: Optional[Dict[str, dict]] = None
+        if use_stored_snapshots:
+            snapshot_map = await self._load_stored_snapshots(
+                markets, snapshot_lead_days, snapshot_tolerance_hours
+            )
+            snapshot_coverage = len(snapshot_map) if snapshot_map else 0
+            logger.info(
+                "stored_snapshots_loaded",
+                total_markets=len(markets),
+                markets_with_snapshots=snapshot_coverage,
+                coverage_pct=round(snapshot_coverage / len(markets) * 100, 1) if markets else 0,
+            )
+            if snapshot_coverage < min_markets:
+                logger.warning(
+                    "insufficient_stored_snapshots",
+                    available=snapshot_coverage,
+                    required=min_markets,
+                    hint="FactorCalculationService must run long enough to accumulate snapshots",
+                )
+                # Fall back to on-demand with bias warning
+                logger.warning(
+                    "falling_back_to_on_demand_ic",
+                    reason="insufficient stored snapshots",
+                    bias_warning="On-demand IC uses current market attributes, introducing look-ahead bias",
+                )
+                snapshot_map = None
+
         # Calculate ICs for each factor
         factor_results = []
         for factor_name in factors:
             try:
-                result = await self._calculate_single_factor_ic(
-                    factor_name,
-                    markets,
-                    lookforward_period,
-                    reference_date
-                )
+                if snapshot_map is not None:
+                    result = self._calculate_single_factor_ic_from_snapshots(
+                        factor_name, markets, snapshot_map
+                    )
+                else:
+                    result = await self._calculate_single_factor_ic(
+                        factor_name,
+                        markets,
+                        lookforward_period,
+                        reference_date
+                    )
                 if result:
                     factor_results.append(result)
             except Exception as e:
@@ -241,24 +286,25 @@ class FactorICAnalyzer:
                     error=str(e),
                     exc_info=True
                 )
-        
+
         # Apply multiple comparison correction (FDR)
         factor_results = self._apply_fdr_correction(factor_results)
-        
+
         # Sort by absolute IC
         factor_results.sort(key=lambda x: abs(x.ic), reverse=True)
-        
+
         # Separate significant and non-significant
         significant = [r.factor for r in factor_results if r.significant]
         non_significant = [r.factor for r in factor_results if not r.significant]
-        
+
         logger.info(
             "factor_ic_calculation_complete",
             total_factors=len(factor_results),
             significant=len(significant),
-            top_factor=factor_results[0].factor if factor_results else None
+            top_factor=factor_results[0].factor if factor_results else None,
+            used_stored_snapshots=snapshot_map is not None,
         )
-        
+
         return FactorICReport(
             report_date=reference_date.strftime("%Y-%m-%d"),
             lookforward_period=lookforward_period,
@@ -291,7 +337,7 @@ class FactorICAnalyzer:
             horizons = [1, 3, 7, 14, 30, 60, 90]
         
         if reference_date is None:
-            reference_date = datetime.utcnow()
+            reference_date = datetime.now(timezone.utc)
         
         logger.info(
             "decay_analysis_started",
@@ -411,7 +457,7 @@ class FactorICAnalyzer:
             categories = ["politics", "crypto", "sports", "entertainment", "science", "economics", "other"]
         
         if reference_date is None:
-            reference_date = datetime.utcnow()
+            reference_date = datetime.now(timezone.utc)
         
         logger.info(
             "category_ic_calculation_started",
@@ -500,7 +546,7 @@ class FactorICAnalyzer:
             RegimeICReport with regime-specific ICs
         """
         if reference_date is None:
-            reference_date = datetime.utcnow()
+            reference_date = datetime.now(timezone.utc)
         
         logger.info(
             "regime_ic_calculation_started",
@@ -578,7 +624,7 @@ class FactorICAnalyzer:
             FactorTurnoverResult with turnover metrics
         """
         if reference_date is None:
-            reference_date = datetime.utcnow()
+            reference_date = datetime.now(timezone.utc)
         
         logger.info(
             "turnover_calculation_started",
@@ -819,7 +865,162 @@ class FactorICAnalyzer:
             significant=False,  # Will be updated by FDR correction
             sample_size=len(factor_scores)
         )
-    
+
+    async def _load_stored_snapshots(
+        self,
+        markets: List[MarketModel],
+        lead_days: int,
+        tolerance_hours: int,
+    ) -> Dict[str, dict]:
+        """Load stored factor snapshots closest to (resolution_date - lead_days).
+
+        Uses a bulk SQL query to find the closest snapshot for each market
+        within the tolerance window. This avoids look-ahead bias because
+        stored snapshots reflect the market state at the time they were
+        computed, not the current state.
+
+        Args:
+            markets: Resolved markets to find snapshots for
+            lead_days: Days before resolution to target
+            tolerance_hours: Maximum time offset from target date
+
+        Returns:
+            Dict of market_id -> snapshot row (as dict with factor column values)
+        """
+        if not markets:
+            return {}
+
+        market_ids = [m.id for m in markets]
+        target_dates = [
+            m.resolution_date - timedelta(days=lead_days)
+            for m in markets
+            if m.resolution_date
+        ]
+        # Filter to markets that have resolution_date
+        valid = [
+            (mid, td)
+            for mid, m, td in zip(market_ids, markets, target_dates)
+            if m.resolution_date
+        ]
+        if not valid:
+            return {}
+
+        v_ids = [v[0] for v in valid]
+        v_dates = [v[1] for v in valid]
+
+        query = text("""
+            WITH targets AS (
+                SELECT
+                    unnest(:market_ids::text[]) AS market_id,
+                    unnest(:target_dates::timestamptz[]) AS target_date
+            ),
+            ranked AS (
+                SELECT
+                    mfs.*,
+                    t.market_id AS ref_market_id,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY mfs.market_id
+                        ORDER BY ABS(EXTRACT(EPOCH FROM (mfs.score_date - t.target_date)))
+                    ) AS rn
+                FROM market_factor_scores mfs
+                JOIN targets t ON t.market_id = mfs.market_id
+                WHERE mfs.score_date BETWEEN t.target_date - make_interval(hours => :tol)
+                                         AND t.target_date + make_interval(hours => :tol)
+            )
+            SELECT * FROM ranked WHERE rn = 1
+        """)
+
+        result = await self.session.execute(
+            query,
+            {
+                "market_ids": v_ids,
+                "target_dates": v_dates,
+                "tol": tolerance_hours,
+            },
+        )
+        rows = result.mappings().all()
+
+        snapshot_map = {}
+        for row in rows:
+            mid = row["market_id"]
+            snapshot_map[mid] = dict(row)
+
+        return snapshot_map
+
+    def _calculate_single_factor_ic_from_snapshots(
+        self,
+        factor_name: str,
+        markets: List[MarketModel],
+        snapshot_map: Dict[str, dict],
+    ) -> Optional[FactorICResult]:
+        """Calculate IC for a single factor using pre-loaded stored snapshots.
+
+        This method avoids look-ahead bias by using factor values that were
+        stored at the time of computation rather than recomputing with current
+        market attributes.
+
+        Args:
+            factor_name: Name of the factor column in market_factor_scores
+            markets: Resolved markets with outcomes eagerly loaded
+            snapshot_map: Pre-loaded snapshots from _load_stored_snapshots
+
+        Returns:
+            FactorICResult or None if insufficient data
+        """
+        # Map MarketFactors attribute names to DB column names
+        column_name = factor_name
+        # Category factors have different names in DB vs MarketFactors
+        db_column_map = {
+            "is_politics": "category_politics",
+            "is_crypto": "category_crypto",
+            "is_sports": "category_sports",
+        }
+        if factor_name in db_column_map:
+            column_name = db_column_map[factor_name]
+
+        factor_scores = []
+        forward_returns = []
+
+        for market in markets:
+            snapshot = snapshot_map.get(market.id)
+            if snapshot is None:
+                continue
+
+            factor_value = snapshot.get(column_name)
+            if factor_value is None:
+                continue
+
+            # Determine forward return
+            outcome_id = market.outcomes[0].id if market.outcomes else None
+            if not outcome_id or not market.resolved_outcome_id:
+                continue
+
+            outcome_won = (market.resolved_outcome_id == outcome_id)
+            forward_return = 1.0 if outcome_won else 0.0
+
+            factor_scores.append(float(factor_value))
+            forward_returns.append(forward_return)
+
+        if len(factor_scores) < 10:
+            return None
+
+        ic, t_stat, p_value = self._calculate_spearman_ic(
+            np.array(factor_scores),
+            np.array(forward_returns),
+        )
+        ic_std = self._bootstrap_ic_std(factor_scores, forward_returns)
+
+        return FactorICResult(
+            factor=factor_name,
+            ic=ic,
+            ic_std=ic_std,
+            t_stat=t_stat,
+            p_value=p_value,
+            p_value_adjusted=p_value,
+            significant=False,
+            sample_size=len(factor_scores),
+        )
+
     def _calculate_spearman_ic(
         self,
         factor_scores: np.ndarray,

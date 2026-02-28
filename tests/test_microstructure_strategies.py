@@ -7,7 +7,7 @@ Tests:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock, MagicMock, patch
 
@@ -45,7 +45,7 @@ def mock_market(mock_outcome):
     market = Mock()
     market.id = "test_market_id"
     market.question = "Test Market?"
-    market.end_date = datetime.utcnow() + timedelta(hours=24)  # 24 hours (within 6-48h window)
+    market.end_date = datetime.now(timezone.utc) + timedelta(hours=24)  # 24 hours (within 6-48h window)
     market.liquidity_tier = "HIGH"
     market.outcomes = [mock_outcome]
     return market
@@ -112,7 +112,7 @@ class TestImbalanceReversionStrategy:
         ob_signals = OrderbookSignals(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=2.0,  # Low spread
             imbalance_ratio=4.0,  # 4:1 bid imbalance (extreme)
             total_depth=Decimal("5000"),
@@ -129,7 +129,7 @@ class TestImbalanceReversionStrategy:
         mock_orderbook_analyzer.calculate_flow_toxicity.return_value = FlowToxicity(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             toxicity_score=0.3,  # Low toxicity
             vpin=0.3,
             trade_imbalance=0.2,
@@ -156,7 +156,7 @@ class TestImbalanceReversionStrategy:
         ob_signals = OrderbookSignals(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=2.0,
             imbalance_ratio=0.25,  # 1:4 ask imbalance (extreme)
             total_depth=Decimal("5000"),
@@ -173,7 +173,7 @@ class TestImbalanceReversionStrategy:
         mock_orderbook_analyzer.calculate_flow_toxicity.return_value = FlowToxicity(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             toxicity_score=0.3,
             vpin=0.3,
             trade_imbalance=-0.2,
@@ -197,7 +197,7 @@ class TestImbalanceReversionStrategy:
         ob_signals = OrderbookSignals(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=2.0,
             imbalance_ratio=4.0,  # Extreme imbalance
             total_depth=Decimal("5000"),
@@ -214,7 +214,7 @@ class TestImbalanceReversionStrategy:
         mock_orderbook_analyzer.calculate_flow_toxicity.return_value = FlowToxicity(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             toxicity_score=0.8,  # HIGH toxicity (bad for reversion)
             vpin=0.8,
             trade_imbalance=0.5,
@@ -236,7 +236,7 @@ class TestImbalanceReversionStrategy:
         ob_signals = OrderbookSignals(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=5.0,  # Wide spread (>3%)
             imbalance_ratio=4.0,
             total_depth=Decimal("5000"),
@@ -253,7 +253,7 @@ class TestImbalanceReversionStrategy:
         mock_orderbook_analyzer.calculate_flow_toxicity.return_value = FlowToxicity(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             toxicity_score=0.3,
             vpin=0.3,
             trade_imbalance=0.2,
@@ -277,7 +277,7 @@ class TestImbalanceReversionStrategy:
         entry_signals = OrderbookSignals(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=2.0,
             imbalance_ratio=4.0,
             total_depth=Decimal("5000"),
@@ -294,7 +294,7 @@ class TestImbalanceReversionStrategy:
         mock_orderbook_analyzer.calculate_flow_toxicity.return_value = FlowToxicity(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             toxicity_score=0.3,
             vpin=0.3,
             trade_imbalance=0.2,
@@ -311,7 +311,7 @@ class TestImbalanceReversionStrategy:
         normalized_signals = OrderbookSignals(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=2.0,
             imbalance_ratio=1.2,  # Normalized (< 1.5:1)
             total_depth=Decimal("5000"),
@@ -352,7 +352,7 @@ class TestInformedFlowFollowingStrategy:
         ob_signals = OrderbookSignals(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=2.0,
             imbalance_ratio=1.5,
             total_depth=Decimal("5000"),
@@ -385,7 +385,7 @@ class TestInformedFlowFollowingStrategy:
         ob_signals = OrderbookSignals(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=2.0,
             imbalance_ratio=1.5,
             total_depth=Decimal("5000"),
@@ -403,7 +403,7 @@ class TestInformedFlowFollowingStrategy:
             HiddenOrderSignal(
                 market_id="test_market_id",
                 outcome_id="test_outcome_id",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="BID",
                 estimated_size=Decimal("1000"),
                 confidence=0.8,
@@ -431,7 +431,7 @@ class TestInformedFlowFollowingStrategy:
         ob_signals = OrderbookSignals(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=2.0,
             imbalance_ratio=1.5,
             total_depth=Decimal("5000"),
@@ -462,7 +462,7 @@ class TestInformedFlowFollowingStrategy:
         entry_signals = OrderbookSignals(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=2.0,
             imbalance_ratio=1.5,
             total_depth=Decimal("5000"),
@@ -486,7 +486,7 @@ class TestInformedFlowFollowingStrategy:
         exit_signals = OrderbookSignals(
             market_id="test_market_id",
             outcome_id="test_outcome_id",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=2.0,
             imbalance_ratio=1.5,
             total_depth=Decimal("5000"),
@@ -522,13 +522,13 @@ class TestMicrostructureSignalDataclass:
             direction=SignalDirection.LONG,  # Use IntEnum, not string
             strength=0.8,  # Required field
             source="test_strategy",  # Not strategy_name
-            timestamp=datetime.utcnow()
+            timestamp=datetime.now(timezone.utc)
         )
         
         ob_signals = OrderbookSignals(
             market_id="test",
             outcome_id="test",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=2.0,
             imbalance_ratio=1.5,
             total_depth=Decimal("5000"),

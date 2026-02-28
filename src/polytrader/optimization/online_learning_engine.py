@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -257,7 +257,7 @@ class OnlineLearningEngine:
                 new_value=new_value,
                 gradient=gradient,
                 learning_rate=learning_rate,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
             self.update_history.append(update_record)
             

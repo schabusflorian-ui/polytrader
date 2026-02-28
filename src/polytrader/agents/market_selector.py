@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -442,7 +442,7 @@ class AgentMarketSelector:
         criteria.confidence = min(1.0, (sample_size / 100) * abs(win_rate - 0.5) * 4)
 
         criteria.sample_size = sample_size
-        criteria.last_updated = datetime.utcnow()
+        criteria.last_updated = datetime.now(timezone.utc)
 
         logger.info(
             "optimal_criteria_computed",
@@ -522,7 +522,7 @@ class AgentMarketSelector:
                         "agent_name": agent_name,
                         "criteria": criteria_json,
                         "sample_size": criteria.sample_size,
-                        "last_updated": criteria.last_updated or datetime.utcnow(),
+                        "last_updated": criteria.last_updated or datetime.now(timezone.utc),
                     },
                 )
                 conn.commit()

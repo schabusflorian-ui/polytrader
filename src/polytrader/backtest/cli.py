@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -298,7 +298,7 @@ class BacktestCLI:
         result_data["strategy_name"] = strategy_name
         result_data["start_date"] = start_date.isoformat()
         result_data["end_date"] = end_date.isoformat()
-        result_data["created_at"] = datetime.utcnow().isoformat()
+        result_data["created_at"] = datetime.now(timezone.utc).isoformat()
 
         with open(result_path, "w") as f:
             json.dump(result_data, f, indent=2, default=str)

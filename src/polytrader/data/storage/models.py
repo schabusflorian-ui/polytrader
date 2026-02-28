@@ -6,7 +6,7 @@ These models map to the database schema and provide ORM functionality.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -50,8 +50,8 @@ class MarketModel(Base):
     volume_total = Column(Numeric(20, 8), default=0)
     volume_24h = Column(Numeric(20, 8), default=0)
     liquidity = Column(Numeric(20, 8), default=0)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     # Relationships
     outcomes = relationship(
@@ -99,8 +99,8 @@ class OutcomeModel(Base):
     price = Column(Numeric(5, 4), default=0)
     resolved_price = Column(Numeric(5, 4), nullable=True)
     is_winning = Column(Boolean, nullable=True)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     # Relationships - use lazy="noload" to prevent MissingGreenlet errors in async contexts
     # When loading outcomes via Market.outcomes, we already have the market
@@ -140,7 +140,7 @@ class OrderbookSnapshotModel(Base):
     spread = Column(Numeric(5, 4), nullable=True)
     bids = Column(JSONB, nullable=True)
     asks = Column(JSONB, nullable=True)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     # Indexes (defined in migration, but can add here for documentation)
     __table_args__ = (
@@ -244,7 +244,7 @@ class OHLCVBarModel(Base):
     low = Column(Numeric(20, 8), nullable=False)
     close = Column(Numeric(20, 8), nullable=False)
     volume = Column(Numeric(20, 8), default=0)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     # Constraints
     __table_args__ = (
@@ -278,7 +278,7 @@ class OrderModel(Base):
     quantity = Column(Numeric(20, 8), nullable=False)
     price = Column(Numeric(20, 8), nullable=True)
     status = Column(String(50), nullable=False, default="PENDING")
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     filled_quantity = Column(Numeric(20, 8), default=0)
     filled_price = Column(Numeric(20, 8), nullable=True)
     broker_order_id = Column(String(255), nullable=True)
@@ -312,7 +312,7 @@ class PositionModel(Base):
     outcome_token_quantity = Column(Numeric(20, 8), nullable=True)  # For Polymarket
     entry_price = Column(Numeric(20, 8), nullable=True)
     current_price = Column(Numeric(20, 8), nullable=True)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     strategy_id = Column(String(255), nullable=True, index=True)  # Strategy/agent that opened position
 
     # Constraints
@@ -341,7 +341,7 @@ class TradeModel(Base):
     quantity = Column(Numeric(20, 8), nullable=False)
     price = Column(Numeric(20, 8), nullable=False)
     fee = Column(Numeric(20, 8), default=0)
-    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow)
+    timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     broker_trade_id = Column(String(255), nullable=True)
     strategy_id = Column(String(255), nullable=True, index=True)  # Strategy/agent that executed trade
 
@@ -372,7 +372,7 @@ class SignalModel(Base):
     outcome_direction = Column(String(50), nullable=True)  # For Polymarket
     direction = Column(Integer, nullable=False)  # 1 (LONG), -1 (SHORT), 0 (NEUTRAL)
     strength = Column(Numeric(3, 2), nullable=False)  # 0.00 to 1.00
-    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow)
+    timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     source = Column(String(255), nullable=True)
     signal_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
     # Time bucket for deduplication (configurable via signal_dedup_bucket_minutes)
@@ -412,8 +412,8 @@ class StrategyPerformanceModel(Base):
     last_signal_time = Column(DateTime(timezone=True), nullable=True)
     last_trade_time = Column(DateTime(timezone=True), nullable=True)
     performance_by_condition = Column(JSONB, nullable=True)  # Market condition breakdown
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     # Indexes for querying
     __table_args__ = (
@@ -436,8 +436,8 @@ class StrategyHealthModel(Base):
     last_error_time = Column(DateTime(timezone=True), nullable=True)
     last_success_time = Column(DateTime(timezone=True), nullable=True)
     circuit_breaker_opened_at = Column(DateTime(timezone=True), nullable=True)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     # Indexes for querying
     __table_args__ = (
@@ -460,7 +460,7 @@ class StrategyResultModel(Base):
     market_conditions = Column(JSONB, nullable=True)
     result_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
     execution_latency_ms = Column(Numeric(10, 2), nullable=False)
-    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False, index=True)
+    timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
 
     # Indexes for common queries
     __table_args__ = (
@@ -484,7 +484,7 @@ class StrategyExecutionModel(Base):
     error_message = Column(Text, nullable=True)
     error_type = Column(String(255), nullable=True)
     signals_generated = Column(Integer, default=0, nullable=False)
-    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False, index=True)
+    timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
 
     # Indexes for common queries
     __table_args__ = (
@@ -503,7 +503,7 @@ class KellyBetSizingHistoryModel(Base):
     bet_id = Column(String(255), nullable=False)  # market_id + outcome_id
     market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=False)
     outcome_id = Column(String(255), ForeignKey("outcomes.id", ondelete="CASCADE"), nullable=False)
-    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     
     # Inputs
     raw_probability = Column(Numeric(5, 4), nullable=False)
@@ -541,7 +541,7 @@ class KellyCorrelationCacheModel(Base):
     bet_id_1 = Column(String(255), nullable=False)
     bet_id_2 = Column(String(255), nullable=False)
     correlation = Column(Numeric(5, 4), nullable=False)  # -1.0 to 1.0
-    last_updated = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    last_updated = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     correlation_metadata = Column(JSONB, name="metadata", nullable=True)  # Additional correlation metadata, column name is 'metadata' in DB
     
     # Constraints
@@ -565,7 +565,7 @@ class FactorWeightHistoryModel(Base):
     optimization_run_id = Column(UUID(as_uuid=True), nullable=True)
     reason = Column(Text, nullable=True)  # ic_improvement, daily_recalib, category_adjustment
     extra_metadata = Column(JSONB, name="metadata", nullable=True)  # Optimization metrics, IC values
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     __table_args__ = (
         Index("idx_factor_weight_time", "factor_name", "created_at"),
@@ -584,7 +584,7 @@ class RecalibrationEventModel(Base):
     event_type = Column(Text, nullable=False)  # ic_check, weight_update, retirement, etc.
     details = Column(JSONB, nullable=True)  # Event-specific data
     changes_made = Column(JSONB, nullable=True)  # What changed
-    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     success = Column(Boolean, nullable=False, default=True)
     error_message = Column(Text, nullable=True)
     extra_metadata = Column(JSONB, name="metadata", nullable=True)  # Additional context
@@ -613,8 +613,8 @@ class AlertModel(Base):
     acknowledged_at = Column(DateTime(timezone=True), nullable=True)
     resolved = Column(Boolean, nullable=False, default=False)
     resolved_at = Column(DateTime(timezone=True), nullable=True)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     # Indexes for common queries
     __table_args__ = (
@@ -640,8 +640,8 @@ class StrategyStateModel(Base):
     strategy_version = Column(String(50), nullable=False)
     state_data = Column(JSONB, nullable=False)  # Strategy-specific state data
     state_version = Column(String(50), nullable=False, default="1.0.0")  # For state schema migration
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     # Indexes
     __table_args__ = (
@@ -663,7 +663,7 @@ class AccountModel(Base):
     margin_available = Column(Numeric(20, 8), nullable=False, default=0)
     unrealized_pnl = Column(Numeric(20, 8), nullable=False, default=0)
     realized_pnl = Column(Numeric(20, 8), nullable=False, default=0)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
 
     # Indexes
     __table_args__ = (
@@ -687,7 +687,7 @@ class AccountTransactionModel(Base):
     reference_id = Column(String(255), nullable=True, index=True)  # order_id, trade_id, market_id
     description = Column(Text, nullable=True)
     transaction_metadata = Column(JSONB, name="metadata", nullable=True)  # Column name is 'metadata' in DB
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
 
     # Indexes
     __table_args__ = (
@@ -717,7 +717,7 @@ class RiskControlModel(Base):
     
     # Status and lifecycle
     status = Column(String(50), nullable=False, default="active")  # 'active', 'triggered', 'cancelled', 'expired'
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     triggered_at = Column(DateTime(timezone=True), nullable=True)
     trigger_reason = Column(Text, nullable=True)
     exit_order_id = Column(String(255), nullable=True)
@@ -748,7 +748,7 @@ class MarketMetricsModel(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     market_id = Column(String(255), ForeignKey("markets.id", ondelete="CASCADE"), nullable=False)
     outcome_id = Column(String(255), ForeignKey("outcomes.id", ondelete="CASCADE"), nullable=True)
-    timestamp = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    timestamp = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     timeframe = Column(String(50), nullable=False)
     
     # Liquidity Metrics
@@ -790,8 +790,8 @@ class MarketMetricsModel(Base):
     days_to_resolution = Column(Integer, nullable=True)  # Days until market resolves
     
     # Metadata
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
     
     # Relationships - use lazy="noload" to prevent MissingGreenlet errors in async contexts
     # If these relationships are needed, use joinedload() explicitly in queries
@@ -842,7 +842,7 @@ class UnifiedSignalModel(Base):
     signal_id = Column(String(36), primary_key=True)  # UUID
     market_id = Column(String(255), nullable=False)
     outcome_id = Column(String(255), nullable=False)
-    created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     
     # Core signal
     direction = Column(String(10), nullable=False)  # BUY, SELL, NEUTRAL
@@ -916,7 +916,7 @@ class SignalOutcomeModel(Base):
     realized_pnl = Column(Numeric(20, 8), nullable=True)
     actual_edge = Column(Numeric(6, 4), nullable=True)  # Realized edge
     was_profitable = Column(Boolean, nullable=True)
-    created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     
     # Relationships
     signal = relationship("UnifiedSignalModel", back_populates="outcomes")

@@ -15,7 +15,7 @@ import argparse
 import json
 import sys
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -259,7 +259,7 @@ def run_validation_campaign(
     )
     
     report = ValidationReport(
-        report_date=datetime.utcnow().isoformat(),
+        report_date=datetime.now(timezone.utc).isoformat(),
         start_date=start_date.isoformat(),
         end_date=end_date.isoformat(),
         train_period_days=train_days,

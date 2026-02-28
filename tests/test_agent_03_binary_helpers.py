@@ -8,7 +8,7 @@ Tests the helper functions in helpers_binary.py:
 """
 
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 import pytest
 
 from polytrader.core.models_polymarket import Outcome, MarketType
@@ -32,8 +32,8 @@ class TestCreateImpliedOppositeOutcome:
             name="Yes",
             price=Decimal("0.65"),
             clob_token_id="token1",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         implied = create_implied_opposite_outcome(yes_outcome)
@@ -52,8 +52,8 @@ class TestCreateImpliedOppositeOutcome:
             name="No",
             price=Decimal("0.42"),
             clob_token_id="token2",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         implied = create_implied_opposite_outcome(no_outcome)
@@ -71,8 +71,8 @@ class TestCreateImpliedOppositeOutcome:
             name="Yes",
             price=Decimal("0.01"),
             clob_token_id="token3",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         implied_low = create_implied_opposite_outcome(outcome_low)
         assert implied_low.price == Decimal("0.99")
@@ -84,8 +84,8 @@ class TestCreateImpliedOppositeOutcome:
             name="Yes",
             price=Decimal("0.99"),
             clob_token_id="token4",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         implied_high = create_implied_opposite_outcome(outcome_high)
         assert implied_high.price == Decimal("0.01")
@@ -98,8 +98,8 @@ class TestCreateImpliedOppositeOutcome:
             name="Yes",
             price=Decimal("0.50"),
             clob_token_id="token5",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         implied = create_implied_opposite_outcome(outcome)
@@ -113,8 +113,8 @@ class TestCreateImpliedOppositeOutcome:
             name="Yes",
             price=Decimal("0.75"),
             clob_token_id="token6",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         implied = create_implied_opposite_outcome(outcome)
@@ -132,8 +132,8 @@ class TestGetAllOutcomesWithImplied:
             name="Yes",
             price=Decimal("0.65"),
             clob_token_id="token1",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         all_outcomes = get_all_outcomes_with_implied([outcome], "binary")
@@ -153,8 +153,8 @@ class TestGetAllOutcomesWithImplied:
             name="Yes",
             price=Decimal("0.60"),
             clob_token_id="token2",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         outcome2 = Outcome(
             id="market2-no",
@@ -162,8 +162,8 @@ class TestGetAllOutcomesWithImplied:
             name="No",
             price=Decimal("0.38"),
             clob_token_id="token3",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         all_outcomes = get_all_outcomes_with_implied(
@@ -190,8 +190,8 @@ class TestGetAllOutcomesWithImplied:
                 name="Option 1",
                 price=Decimal("0.30"),
                 clob_token_id="token4",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             Outcome(
                 id="market3-opt2",
@@ -199,8 +199,8 @@ class TestGetAllOutcomesWithImplied:
                 name="Option 2",
                 price=Decimal("0.40"),
                 clob_token_id="token5",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             Outcome(
                 id="market3-opt3",
@@ -208,8 +208,8 @@ class TestGetAllOutcomesWithImplied:
                 name="Option 3",
                 price=Decimal("0.28"),
                 clob_token_id="token6",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -230,8 +230,8 @@ class TestCalculateArbitrageOpportunityBinary:
                 name="Yes",
                 price=Decimal("0.60"),
                 clob_token_id="token1",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             ImpliedOutcome(
                 id="market1-no-implied",
@@ -255,8 +255,8 @@ class TestCalculateArbitrageOpportunityBinary:
                 name="Yes",
                 price=Decimal("0.68"),
                 clob_token_id="token2",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             ImpliedOutcome(
                 id="market2-no-implied",
@@ -284,8 +284,8 @@ class TestCalculateArbitrageOpportunityBinary:
                 name="Yes",
                 price=Decimal("0.42"),
                 clob_token_id="token3",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             ImpliedOutcome(
                 id="market3-no-implied",
@@ -314,8 +314,8 @@ class TestCalculateArbitrageOpportunityBinary:
                 name="Yes",
                 price=Decimal("0.605"),  # Total = 1.005 (0.5% deviation)
                 clob_token_id="token4",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             ImpliedOutcome(
                 id="market4-no-implied",
@@ -323,8 +323,8 @@ class TestCalculateArbitrageOpportunityBinary:
                 name="No",
                 price=Decimal("0.40"),
                 clob_token_id=None,
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
                 is_implied=True,
             ),
         ]
@@ -361,8 +361,8 @@ class TestCalculateArbitrageOpportunityBinary:
                 name="Yes",
                 price=Decimal("0.85"),
                 clob_token_id="token5",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             ImpliedOutcome(
                 id="market5-no-implied",
@@ -389,8 +389,8 @@ class TestCalculateArbitrageOpportunityBinary:
                 name="Yes",
                 price=Decimal("0.65"),
                 clob_token_id="token6",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             ImpliedOutcome(
                 id="market6-no-implied",
@@ -421,8 +421,8 @@ class TestEdgeCases:
             name="Yes",
             price=Decimal("0.65"),
             clob_token_id="token1",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         # Current implementation preserves None market_id
@@ -437,8 +437,8 @@ class TestEdgeCases:
             name="Yes",
             price=Decimal("0.00"),
             clob_token_id="token7",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         implied = create_implied_opposite_outcome(outcome)
@@ -452,8 +452,8 @@ class TestEdgeCases:
             name="Yes",
             price=Decimal("1.00"),
             clob_token_id="token8",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         implied = create_implied_opposite_outcome(outcome)
@@ -468,8 +468,8 @@ class TestEdgeCases:
                 name="Yes",
                 price=Decimal("0.600001"),
                 clob_token_id="token9",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             ImpliedOutcome(
                 id="market9-no-implied",
@@ -499,8 +499,8 @@ class TestIntegrationWithRealData:
             name="Yes",
             price=Decimal("0.6234"),  # Real price from market
             clob_token_id="token123",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         # Get all outcomes including implied
@@ -532,8 +532,8 @@ class TestIntegrationWithRealData:
             name="Yes",
             price=Decimal("0.00"),  # Stale/default price
             clob_token_id="token456",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         all_outcomes = get_all_outcomes_with_implied(

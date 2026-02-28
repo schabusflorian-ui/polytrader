@@ -30,7 +30,7 @@ Inspired by:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional, Tuple
 
 from sqlalchemy import text
@@ -64,7 +64,7 @@ class CascadeSignal:
     reversal_velocity: float  # Expected speed of reversal
     
     # Optional fields (with defaults)
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def to_dict(self) -> Dict:
         return {
@@ -260,7 +260,7 @@ class InformationCascadeDetector:
         outcome_id: str
     ) -> List[TradeSequence]:
         """Get recent trade sequence for analysis."""
-        cutoff_time = datetime.utcnow() - timedelta(minutes=self.lookback_minutes)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=self.lookback_minutes)
         
         query = text("""
             SELECT 
@@ -465,7 +465,7 @@ class InformationCascadeDetector:
     
     async def _get_active_markets(self) -> List[Dict]:
         """Get markets with recent trading activity."""
-        cutoff_time = datetime.utcnow() - timedelta(minutes=self.lookback_minutes)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=self.lookback_minutes)
         
         query = text("""
             SELECT DISTINCT

@@ -11,7 +11,7 @@ Includes real-time sentiment aggregation, multi-timeframe analysis, and adaptive
 import asyncio
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import time
 
@@ -106,14 +106,14 @@ class EnhancedPaperTrader:
         print(f"Duration: {duration_hours} hours")
         print("\nStarting trading loop...\n")
         
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         end_time = start_time + timedelta(hours=duration_hours)
         scan_count = 0
         
-        while datetime.utcnow() < end_time:
+        while datetime.now(timezone.utc) < end_time:
             scan_count += 1
             print(f"\n{'='*60}")
-            print(f"SCAN #{scan_count} - {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')}")
+            print(f"SCAN #{scan_count} - {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}")
             print(f"{'='*60}")
             
             try:
@@ -127,7 +127,7 @@ class EnhancedPaperTrader:
                 print(f"❌ Scan failed: {str(e)}")
             
             # Sleep until next scan
-            if datetime.utcnow() < end_time:
+            if datetime.now(timezone.utc) < end_time:
                 sleep_seconds = self.scan_interval_minutes * 60
                 print(f"\n💤 Sleeping for {self.scan_interval_minutes} minutes...")
                 await asyncio.sleep(sleep_seconds)
@@ -161,7 +161,7 @@ class EnhancedPaperTrader:
                 outcomes = await self.outcome_repo.get_by_market(market.id)
                 ohlcv = await self.ohlcv_repo.get_by_market_id(
                     market.id,
-                    start_time=datetime.utcnow() - timedelta(days=30)
+                    start_time=datetime.now(timezone.utc) - timedelta(days=30)
                 )
                 
                 if len(ohlcv) < 30:
@@ -204,7 +204,7 @@ class EnhancedPaperTrader:
                                     self.positions[signal.signal_id] = {
                                         'signal': signal,
                                         'size': position_size,
-                                        'entry_time': datetime.utcnow(),
+                                        'entry_time': datetime.now(timezone.utc),
                                         'strategy': strategy.name,
                                     }
                                     print(f"   ✅ Position opened: ${float(position_size):,.2f}")

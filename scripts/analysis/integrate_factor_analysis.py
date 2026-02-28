@@ -11,7 +11,7 @@ Connects factor analysis with existing Polytrader systems:
 
 import asyncio
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Add project root to path
@@ -39,7 +39,7 @@ async def calculate_and_store_factors(min_liquidity: float = 100.0):
         calculator = FactorCalculator(session)
         
         # Calculate factors
-        reference_date = datetime.utcnow()
+        reference_date = datetime.now(timezone.utc)
         factors_dict = await calculator.calculate_all_factors(
             reference_date=reference_date,
             min_liquidity=min_liquidity,

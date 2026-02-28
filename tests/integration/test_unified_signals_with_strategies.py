@@ -5,7 +5,7 @@ Tests the complete integration of unified signals with the existing strategy sys
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -40,8 +40,8 @@ def test_market():
         market_type="binary",
         volume_24h=Decimal("10000"),
         liquidity=Decimal("50000"),
-        start_date=datetime.utcnow() - timedelta(days=1),
-        end_date=datetime.utcnow() + timedelta(days=1),
+        start_date=datetime.now(timezone.utc) - timedelta(days=1),
+        end_date=datetime.now(timezone.utc) + timedelta(days=1),
     )
 
 
@@ -183,12 +183,12 @@ class TestSignalFusionWithStrategies:
                 "confidence": 0.75,
                 "num_strategies": 3,
                 "age_seconds": 10.0,
-                "timestamp": datetime.utcnow(),
+                "timestamp": datetime.now(timezone.utc),
             },
             "whale_net_flow": {
                 "score": 0.6,
                 "age_seconds": 15.0,
-                "timestamp": datetime.utcnow(),
+                "timestamp": datetime.now(timezone.utc),
             },
         })
         

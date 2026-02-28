@@ -16,7 +16,7 @@ Usage:
 import os
 import sys
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 # Add src to path
@@ -71,7 +71,7 @@ def main():
             outcome_direction="Yes",
             direction=SignalDirection.LONG,
             strength=0.85,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source=test_source,
             metadata={"test": "e2e_cache_validation"},
         )
@@ -162,7 +162,7 @@ def main():
             outcome_direction="Yes",
             direction=SignalDirection.SHORT,  # Changed direction
             strength=0.90,  # Changed strength
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source=test_source,
             metadata={"test": "updated"},
         )

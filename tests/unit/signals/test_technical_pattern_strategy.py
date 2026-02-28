@@ -2,7 +2,7 @@
 Unit tests for Technical Pattern Recognition strategy (Technical Execution Agent).
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import numpy as np
@@ -303,7 +303,7 @@ class TestTechnicalPatternStrategy:
     def test_time_to_close_filter_rejects_out_of_range(self, context):
         """Test that time-to-close filter rejects when outside min/max hours."""
         # end_date in 30 minutes -> 0.5 hours < min_hours_to_close=1.0
-        end_date = datetime.utcnow() + timedelta(minutes=30)
+        end_date = datetime.now(timezone.utc) + timedelta(minutes=30)
         market = Market(
             id="market_1",
             slug="test-market",

@@ -11,7 +11,7 @@ Tests cover:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock, MagicMock
 
@@ -95,7 +95,7 @@ class TestTimeDecayStrategy:
             id="test-market-2",
             question="Test market?",
             status=MarketStatus.OPEN,
-            end_date=datetime.utcnow() + timedelta(days=3),
+            end_date=datetime.now(timezone.utc) + timedelta(days=3),
         )
         
         # Not enough OHLCV bars
@@ -126,7 +126,7 @@ class TestTimeDecayStrategy:
             id="test-market-3",
             question="Test market?",
             status=MarketStatus.OPEN,
-            end_date=datetime.utcnow() + timedelta(hours=1),
+            end_date=datetime.now(timezone.utc) + timedelta(hours=1),
         )
         
         market_data = MarketData(
@@ -156,7 +156,7 @@ class TestTimeDecayStrategy:
             id="test-market-4",
             question="Test market?",
             status=MarketStatus.OPEN,
-            end_date=datetime.utcnow() + timedelta(days=10),
+            end_date=datetime.now(timezone.utc) + timedelta(days=10),
         )
         
         market_data = MarketData(
@@ -226,7 +226,7 @@ class TestTimeDecayStrategy:
     def _create_mock_ohlcv_bars(self, count: int) -> list:
         """Create mock OHLCV bars for testing."""
         bars = []
-        base_time = datetime.utcnow() - timedelta(hours=count)
+        base_time = datetime.now(timezone.utc) - timedelta(hours=count)
         
         for i in range(count):
             bar = OHLCVBar(
@@ -304,7 +304,7 @@ class TestTemporalPatternStrategy:
                 market_id="test",
                 outcome_id="out-1",
                 timeframe="5m",
-                timestamp=datetime.utcnow() - timedelta(minutes=i*5),
+                timestamp=datetime.now(timezone.utc) - timedelta(minutes=i*5),
                 open=Decimal("0.50"),
                 high=Decimal("0.60"),  # Large range
                 low=Decimal("0.40"),
@@ -324,7 +324,7 @@ class TestTemporalPatternStrategy:
                 market_id="test",
                 outcome_id="out-1",
                 timeframe="5m",
-                timestamp=datetime.utcnow() - timedelta(minutes=i*5),
+                timestamp=datetime.now(timezone.utc) - timedelta(minutes=i*5),
                 open=Decimal("0.50"),
                 high=Decimal("0.505"),  # Small range
                 low=Decimal("0.495"),
@@ -411,7 +411,7 @@ class TestOptimalTimingStrategy:
             id="test-market",
             question="Test?",
             status=MarketStatus.OPEN,
-            end_date=datetime.utcnow() + timedelta(hours=1),
+            end_date=datetime.now(timezone.utc) + timedelta(hours=1),
         )
         
         market_data = MarketData(
@@ -457,7 +457,7 @@ class TestOptimalTimingStrategy:
         time_exit = next(c for c in controls if c.control_type == RiskControlType.TIME_BASED_EXIT)
         assert time_exit.time_based_exit_at is not None
         
-        time_diff = (time_exit.time_based_exit_at - datetime.utcnow()).total_seconds() / 3600
+        time_diff = (time_exit.time_based_exit_at - datetime.now(timezone.utc)).total_seconds() / 3600
         assert time_diff <= 3.0 * 24 + 1  # Max 3 days + 1 hour buffer
 
 
@@ -478,7 +478,7 @@ class TestBiasPrevention:
                 id=f"test-market-{status}",
                 question="Test?",
                 status=status,
-                end_date=datetime.utcnow() + timedelta(days=3),
+                end_date=datetime.now(timezone.utc) + timedelta(days=3),
             )
             # Should not raise error based on status alone
             assert market.status == status
@@ -494,8 +494,8 @@ class TestBiasPrevention:
             id="test-market",
             question="Test?",
             status=MarketStatus.OPEN,
-            end_date=datetime.utcnow() + timedelta(days=3),
-            resolution_date=datetime.utcnow() + timedelta(days=5),  # Future info
+            end_date=datetime.now(timezone.utc) + timedelta(days=3),
+            resolution_date=datetime.now(timezone.utc) + timedelta(days=5),  # Future info
         )
         
         # Analyze should work without using resolution_date

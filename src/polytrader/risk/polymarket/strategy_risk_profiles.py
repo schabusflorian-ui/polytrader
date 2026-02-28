@@ -8,7 +8,7 @@ Each strategy type has optimal risk controls matching its trading characteristic
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -311,7 +311,7 @@ class StrategyRiskProfileModel:
         # Calculate time exit
         time_exit_at = None
         if profile.max_hold_hours is not None:
-            time_exit_at = datetime.utcnow() + timedelta(hours=profile.max_hold_hours)
+            time_exit_at = datetime.now(timezone.utc) + timedelta(hours=profile.max_hold_hours)
 
         # Trailing stop for momentum strategies
         trailing_stop = None

@@ -17,7 +17,7 @@ import argparse
 import asyncio
 import sys
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import List
@@ -52,7 +52,7 @@ class InsiderDetectionStressTest:
         print("INSIDER DETECTION STRESS TEST")
         print("=" * 60)
         print(f"Trades to simulate: {self.num_trades}")
-        print(f"Started: {datetime.utcnow().isoformat()}")
+        print(f"Started: {datetime.now(timezone.utc).isoformat()}")
         print("=" * 60 + "\n")
 
         async with self.database.async_session() as session:
@@ -112,7 +112,7 @@ class InsiderDetectionStressTest:
         from polytrader.analytics.new_trader_detector import DetectedTrade
 
         trades = []
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
 
         # Generate mix of trade sizes
         sizes = [

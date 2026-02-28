@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy import create_engine, select, func, text
 from sqlalchemy.orm import sessionmaker
@@ -123,8 +123,8 @@ def upload_markets(source_session, target_session):
                 "volume_total": market.volume_total,
                 "volume_24h": market.volume_24h,
                 "liquidity": market.liquidity,
-                "created_at": datetime.utcnow(),
-                "updated_at": datetime.utcnow(),
+                "created_at": datetime.now(timezone.utc),
+                "updated_at": datetime.now(timezone.utc),
             }
             batch.append(market_dict)
 
@@ -198,8 +198,8 @@ def upload_outcomes(source_session, target_session):
                 "price": outcome.price,
                 "resolved_price": outcome.resolved_price,
                 "is_winning": outcome.is_winning,
-                "created_at": datetime.utcnow(),
-                "updated_at": datetime.utcnow(),
+                "created_at": datetime.now(timezone.utc),
+                "updated_at": datetime.now(timezone.utc),
             }
             batch.append(outcome_dict)
 
@@ -272,7 +272,7 @@ def upload_ohlcv_bars(source_session, target_session):
                 "low": bar.low,
                 "close": bar.close,
                 "volume": bar.volume,
-                "created_at": datetime.utcnow(),
+                "created_at": datetime.now(timezone.utc),
             }
             batch.append(bar_dict)
 

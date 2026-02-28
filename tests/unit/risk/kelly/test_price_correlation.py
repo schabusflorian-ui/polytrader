@@ -6,7 +6,7 @@ actual OHLCV price data.
 """
 
 import math
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -27,10 +27,10 @@ class TestPriceCorrelation:
         
         # Perfect doubling sequence: 1, 2, 4, 8
         prices = [
-            (datetime.utcnow(), Decimal("1.0")),
-            (datetime.utcnow(), Decimal("2.0")),
-            (datetime.utcnow(), Decimal("4.0")),
-            (datetime.utcnow(), Decimal("8.0")),
+            (datetime.now(timezone.utc), Decimal("1.0")),
+            (datetime.now(timezone.utc), Decimal("2.0")),
+            (datetime.now(timezone.utc), Decimal("4.0")),
+            (datetime.now(timezone.utc), Decimal("8.0")),
         ]
         
         returns = estimator._calculate_log_returns(prices)
@@ -50,17 +50,17 @@ class TestPriceCorrelation:
         
         # Both markets: 0.5 -> 0.6 -> 0.7 -> 0.8
         prices1 = [
-            (datetime.utcnow(), Decimal("0.5")),
-            (datetime.utcnow(), Decimal("0.6")),
-            (datetime.utcnow(), Decimal("0.7")),
-            (datetime.utcnow(), Decimal("0.8")),
+            (datetime.now(timezone.utc), Decimal("0.5")),
+            (datetime.now(timezone.utc), Decimal("0.6")),
+            (datetime.now(timezone.utc), Decimal("0.7")),
+            (datetime.now(timezone.utc), Decimal("0.8")),
         ]
         
         prices2 = [
-            (datetime.utcnow(), Decimal("0.5")),
-            (datetime.utcnow(), Decimal("0.6")),
-            (datetime.utcnow(), Decimal("0.7")),
-            (datetime.utcnow(), Decimal("0.8")),
+            (datetime.now(timezone.utc), Decimal("0.5")),
+            (datetime.now(timezone.utc), Decimal("0.6")),
+            (datetime.now(timezone.utc), Decimal("0.7")),
+            (datetime.now(timezone.utc), Decimal("0.8")),
         ]
         
         returns1 = estimator._calculate_log_returns(prices1)
@@ -80,17 +80,17 @@ class TestPriceCorrelation:
         
         # Market 1 goes up, Market 2 goes down
         prices1 = [
-            (datetime.utcnow(), Decimal("0.4")),
-            (datetime.utcnow(), Decimal("0.5")),
-            (datetime.utcnow(), Decimal("0.6")),
-            (datetime.utcnow(), Decimal("0.7")),
+            (datetime.now(timezone.utc), Decimal("0.4")),
+            (datetime.now(timezone.utc), Decimal("0.5")),
+            (datetime.now(timezone.utc), Decimal("0.6")),
+            (datetime.now(timezone.utc), Decimal("0.7")),
         ]
         
         prices2 = [
-            (datetime.utcnow(), Decimal("0.7")),
-            (datetime.utcnow(), Decimal("0.6")),
-            (datetime.utcnow(), Decimal("0.5")),
-            (datetime.utcnow(), Decimal("0.4")),
+            (datetime.now(timezone.utc), Decimal("0.7")),
+            (datetime.now(timezone.utc), Decimal("0.6")),
+            (datetime.now(timezone.utc), Decimal("0.5")),
+            (datetime.now(timezone.utc), Decimal("0.4")),
         ]
         
         returns1 = estimator._calculate_log_returns(prices1)
@@ -109,17 +109,17 @@ class TestPriceCorrelation:
         
         # Random-ish movements
         prices1 = [
-            (datetime.utcnow(), Decimal("0.5")),
-            (datetime.utcnow(), Decimal("0.6")),
-            (datetime.utcnow(), Decimal("0.55")),
-            (datetime.utcnow(), Decimal("0.65")),
+            (datetime.now(timezone.utc), Decimal("0.5")),
+            (datetime.now(timezone.utc), Decimal("0.6")),
+            (datetime.now(timezone.utc), Decimal("0.55")),
+            (datetime.now(timezone.utc), Decimal("0.65")),
         ]
         
         prices2 = [
-            (datetime.utcnow(), Decimal("0.3")),
-            (datetime.utcnow(), Decimal("0.29")),
-            (datetime.utcnow(), Decimal("0.35")),
-            (datetime.utcnow(), Decimal("0.32")),
+            (datetime.now(timezone.utc), Decimal("0.3")),
+            (datetime.now(timezone.utc), Decimal("0.29")),
+            (datetime.now(timezone.utc), Decimal("0.35")),
+            (datetime.now(timezone.utc), Decimal("0.32")),
         ]
         
         returns1 = estimator._calculate_log_returns(prices1)
@@ -236,7 +236,7 @@ class TestCorrelationCaching:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         bet2 = ActiveBet(
@@ -248,7 +248,7 @@ class TestCorrelationCaching:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         market1 = Market(id="market1", question="Test 1", category="politics")
@@ -274,8 +274,8 @@ class TestCorrelationCaching:
         estimator = CorrelationEstimator(config)
         
         # Add some cache entries
-        estimator._correlation_cache[("bet1", "bet2")] = (0.5, datetime.utcnow())
-        estimator._correlation_cache[("bet3", "bet4")] = (0.7, datetime.utcnow())
+        estimator._correlation_cache[("bet1", "bet2")] = (0.5, datetime.now(timezone.utc))
+        estimator._correlation_cache[("bet3", "bet4")] = (0.7, datetime.now(timezone.utc))
         
         assert len(estimator._correlation_cache) == 2
         

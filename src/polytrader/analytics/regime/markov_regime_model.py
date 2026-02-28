@@ -28,7 +28,7 @@ Unified regime types are defined in: polytrader.core.types
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Dict, List, Optional
 
@@ -281,7 +281,7 @@ class MarkovRegimeModel:
         category: Optional[str]
     ) -> List[Dict]:
         """Get historical observations for HMM fitting."""
-        cutoff_date = datetime.utcnow() - timedelta(days=self.lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=self.lookback_days)
         
         # Build query
         params = {"cutoff_date": cutoff_date}
@@ -434,7 +434,7 @@ class MarkovRegimeModel:
             regime_probabilities=regime_probs,
             transition_probabilities=transition_probs,
             expected_duration_days=expected_duration,
-            regime_start_date=datetime.utcnow(),
+            regime_start_date=datetime.now(timezone.utc),
             confidence=confidence
         )
     
@@ -582,7 +582,7 @@ class MarkovRegimeModel:
             )
             
             return RegimeTransition(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 from_regime=previous_regime,
                 to_regime=new_state.current_regime,
                 transition_probability=trans_prob,

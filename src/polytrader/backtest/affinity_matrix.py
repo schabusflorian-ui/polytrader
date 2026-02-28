@@ -17,7 +17,7 @@ persisted to the database (for cross-session learning).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -48,7 +48,7 @@ class AffinityEntry:
     # Statistical confidence
     sample_size: int = 0  # Number of backtest windows contributing
     confidence_score: float = 0.0  # 0-1, based on sample size and consistency
-    last_updated: datetime = field(default_factory=datetime.utcnow)
+    last_updated: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     # Decay tracking
     recent_sharpe: float = 0.0  # Sharpe from last 30 days of backtesting
@@ -140,7 +140,7 @@ class AffinityMatrix:
                         avg_edge=float(row.avg_edge or 0),
                         sample_size=int(row.sample_size or 0),
                         confidence_score=float(row.confidence_score or 0),
-                        last_updated=row.last_updated or datetime.utcnow(),
+                        last_updated=row.last_updated or datetime.now(timezone.utc),
                         recent_sharpe=float(row.recent_sharpe or 0),
                         baseline_sharpe=float(row.baseline_sharpe or 0),
                         edge_decay_rate=float(row.edge_decay_rate or 0),
@@ -282,7 +282,7 @@ class AffinityMatrix:
                 profit_factor=profit_factor,
                 max_drawdown_pct=max_drawdown_pct,
                 sample_size=1,
-                last_updated=datetime.utcnow(),
+                last_updated=datetime.now(timezone.utc),
             )
             if is_recent:
                 entry.recent_sharpe = sharpe_ratio
@@ -306,7 +306,7 @@ class AffinityMatrix:
                 entry.max_drawdown_pct, max_drawdown_pct
             )
             entry.sample_size += 1
-            entry.last_updated = datetime.utcnow()
+            entry.last_updated = datetime.now(timezone.utc)
 
             # Update decay tracking
             if is_recent:

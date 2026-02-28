@@ -9,7 +9,7 @@ Provides inspection of integrated strategy evaluation results including:
 - Action recommendations
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -47,7 +47,7 @@ async def get_recent_evaluations(
         from polytrader.data.storage.models import StrategyResultModel
         
         with database.session() as session:
-            cutoff_time = datetime.utcnow() - timedelta(hours=hours_back)
+            cutoff_time = datetime.now(timezone.utc) - timedelta(hours=hours_back)
             
             query = session.query(StrategyResultModel).filter(
                 StrategyResultModel.timestamp >= cutoff_time

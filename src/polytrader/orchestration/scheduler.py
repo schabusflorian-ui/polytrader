@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -238,7 +238,7 @@ class TaskScheduler:
             - tasks: Dictionary of task_id -> task status
             - stale_tasks: List of tasks that haven't run within expected interval
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         health: dict[str, Any] = {
             "is_healthy": True,
             "scheduler_running": self._running,
@@ -273,7 +273,8 @@ class TaskScheduler:
 
             # Check if task is overdue (next_run_time should be in the future)
             if scheduler_job.next_run_time:
-                seconds_until_next = (scheduler_job.next_run_time.replace(tzinfo=None) - now).total_seconds()
+                next_run = scheduler_job.next_run_time.replace(tzinfo=timezone.utc) if scheduler_job.next_run_time.tzinfo is None else scheduler_job.next_run_time
+                seconds_until_next = (next_run - now).total_seconds()
                 task_info["seconds_until_next"] = seconds_until_next
 
                 # If a task's next run is more than 2x its interval overdue, it's stale

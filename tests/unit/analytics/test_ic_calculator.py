@@ -3,7 +3,7 @@ Tests for IC Calculator and related analytics components.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from polytrader.core.models import Signal
@@ -31,7 +31,7 @@ class TestICCalculator:
             Signal(
                 market_id=f"market_{i}",
                 outcome_id="yes",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 direction=SignalDirection.LONG,
                 strength=min(0.1 * i, 1.0),  # 0.1, 0.2, ... 1.0
                 source="test_strategy",
@@ -48,7 +48,7 @@ class TestICCalculator:
                 exit_price=0.5 + 0.05 * i,  # Increasing returns
                 return_pct=0.05 * i,
                 pnl=50.0 * i,
-                exit_timestamp=datetime.utcnow(),
+                exit_timestamp=datetime.now(timezone.utc),
                 strategy_name="test_strategy",
             )
             for i, signal in enumerate(signals, 1)
@@ -76,7 +76,7 @@ class TestICCalculator:
             Signal(
                 market_id=f"market_{i}",
                 outcome_id="yes",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 direction=SignalDirection.LONG,
                 strength=min(0.1 * i, 1.0),
                 source="bad_strategy",
@@ -93,7 +93,7 @@ class TestICCalculator:
                 exit_price=0.5 - 0.05 * i,  # Decreasing returns
                 return_pct=-0.05 * i,
                 pnl=-50.0 * i,
-                exit_timestamp=datetime.utcnow(),
+                exit_timestamp=datetime.now(timezone.utc),
                 strategy_name="bad_strategy",
             )
             for i, signal in enumerate(signals, 1)
@@ -120,7 +120,7 @@ class TestICCalculator:
             Signal(
                 market_id=f"market_{i}",
                 outcome_id="yes",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 direction=SignalDirection.LONG,
                 strength=0.5,
                 source="new_strategy",
@@ -136,7 +136,7 @@ class TestICCalculator:
                 exit_price=0.6,
                 return_pct=0.20,
                 pnl=100.0,
-                exit_timestamp=datetime.utcnow(),
+                exit_timestamp=datetime.now(timezone.utc),
                 strategy_name="new_strategy",
             )
             for i, signal in enumerate(signals)
@@ -166,7 +166,7 @@ class TestRollingICTracker:
             Signal(
                 market_id=f"market_{i}",
                 outcome_id="yes",
-                timestamp=datetime.utcnow() - timedelta(days=i),  # Spread over time
+                timestamp=datetime.now(timezone.utc) - timedelta(days=i),  # Spread over time
                 direction=SignalDirection.LONG,
                 strength=0.5,
                 source="test_strategy",
@@ -251,7 +251,7 @@ class TestDynamicStrategySelector:
             Signal(
                 market_id=f"market_{i}",
                 outcome_id="yes",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 direction=SignalDirection.LONG,
                 strength=0.5 + 0.01 * i,  # 0.51, 0.52, ... 1.0 (max 50*0.01 + 0.5 = 1.0)
                 source="strong_strategy",
@@ -268,7 +268,7 @@ class TestDynamicStrategySelector:
                 exit_price=0.5 + 0.02 * (i + 1),  # Increasing returns
                 return_pct=0.02 * (i + 1),
                 pnl=20.0 * (i + 1),
-                exit_timestamp=datetime.utcnow(),
+                exit_timestamp=datetime.now(timezone.utc),
                 strategy_name="strong_strategy",
             )
             for i, signal in enumerate(signals)
@@ -296,7 +296,7 @@ class TestDynamicStrategySelector:
             Signal(
                 market_id=f"market_{i}",
                 outcome_id="yes",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 direction=SignalDirection.LONG,
                 strength=0.5,
                 source="weak_strategy",
@@ -312,7 +312,7 @@ class TestDynamicStrategySelector:
                 exit_price=0.5 + random.uniform(-0.05, 0.05),  # Random returns
                 return_pct=random.uniform(-0.10, 0.10),
                 pnl=random.uniform(-50, 50),
-                exit_timestamp=datetime.utcnow(),
+                exit_timestamp=datetime.now(timezone.utc),
                 strategy_name="weak_strategy",
             )
             for i, signal in enumerate(signals)

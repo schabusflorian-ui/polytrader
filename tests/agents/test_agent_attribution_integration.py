@@ -40,7 +40,7 @@ class TestAgentAttributionFlow:
             source="orderflow_strategy",
         )
 
-        from datetime import datetime
+        from datetime import datetime, timezone
 
         result = StrategyResult(
             strategy_name="orderflow_strategy",
@@ -48,7 +48,7 @@ class TestAgentAttributionFlow:
             confidence=0.75,
             market_conditions={},
             metadata={},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
         # Call _add_agent_attribution
@@ -79,7 +79,7 @@ class TestAgentAttributionFlow:
             confidence=0.0,
             market_conditions={},
             metadata={},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
         # Should not raise error
@@ -107,7 +107,7 @@ class TestAgentAttributionFlow:
             confidence=0.5,
             market_conditions={},
             metadata={},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
         engine._add_agent_attribution(result)
@@ -143,7 +143,7 @@ class TestAgentAttributionFlow:
             confidence=0.9,
             market_conditions={},
             metadata={},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
         # Extract metadata
@@ -177,7 +177,7 @@ class TestAgentAttributionFlow:
             confidence=0.5,
             market_conditions={},
             metadata={},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
         # Should not crash
@@ -211,7 +211,7 @@ class TestAgentAttributionFlow:
             confidence=0.80,
             market_conditions={},
             metadata={},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
         # Step 2: SignalEngine adds agent attribution

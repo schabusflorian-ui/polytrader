@@ -306,7 +306,7 @@ Examples:
 
     # Save results
     cache_data = {
-        "discovery_date": datetime.utcnow().isoformat(),
+        "discovery_date": datetime.now(timezone.utc).isoformat(),
         "time_window": {
             "days_back": args.days_back,
             "days_ahead": args.days_ahead,

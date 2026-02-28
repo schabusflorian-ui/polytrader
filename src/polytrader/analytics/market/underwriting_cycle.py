@@ -22,7 +22,7 @@ Applications:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional
 
 from sqlalchemy import text
@@ -173,8 +173,8 @@ class UnderwritingCycleDetector:
     ) -> Dict[str, float]:
         """Get spread metrics for phase detection."""
         # Historical average
-        historical_cutoff = datetime.utcnow() - timedelta(days=self.historical_window_days)
-        recent_cutoff = datetime.utcnow() - timedelta(days=self.analysis_window_days)
+        historical_cutoff = datetime.now(timezone.utc) - timedelta(days=self.historical_window_days)
+        recent_cutoff = datetime.now(timezone.utc) - timedelta(days=self.analysis_window_days)
         
         params = {"historical_cutoff": historical_cutoff, "recent_cutoff": recent_cutoff}
         category_filter = ""
@@ -225,8 +225,8 @@ class UnderwritingCycleDetector:
         category: Optional[str]
     ) -> Dict[str, float]:
         """Get edge metrics for phase detection."""
-        recent_cutoff = datetime.utcnow() - timedelta(days=self.analysis_window_days)
-        historical_cutoff = datetime.utcnow() - timedelta(days=self.historical_window_days)
+        recent_cutoff = datetime.now(timezone.utc) - timedelta(days=self.analysis_window_days)
+        historical_cutoff = datetime.now(timezone.utc) - timedelta(days=self.historical_window_days)
         
         params = {"historical_cutoff": historical_cutoff, "recent_cutoff": recent_cutoff}
         category_filter = ""
@@ -267,7 +267,7 @@ class UnderwritingCycleDetector:
         - Bot activity level
         - Spread tightness
         """
-        recent_cutoff = datetime.utcnow() - timedelta(days=7)
+        recent_cutoff = datetime.now(timezone.utc) - timedelta(days=7)
         
         params = {"recent_cutoff": recent_cutoff}
         category_filter = ""
@@ -397,7 +397,7 @@ class UnderwritingCycleDetector:
         
         return CategoryCycle(
             category=category,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             phase=phase.phase,
             intensity=phase.intensity,
             current_avg_spread=spread_metrics.get("current_avg", 0),
@@ -426,7 +426,7 @@ class UnderwritingCycleDetector:
         if current_phase.phase == "HARD":
             # Hard markets tend to soften as competition enters
             forecasts.append((
-                datetime.utcnow() + timedelta(days=30),
+                datetime.now(timezone.utc) + timedelta(days=30),
                 CyclePhase(
                     phase="NEUTRAL",
                     intensity=0.5,
@@ -434,7 +434,7 @@ class UnderwritingCycleDetector:
                 )
             ))
             forecasts.append((
-                datetime.utcnow() + timedelta(days=60),
+                datetime.now(timezone.utc) + timedelta(days=60),
                 CyclePhase(
                     phase="SOFT",
                     intensity=0.3,
@@ -444,7 +444,7 @@ class UnderwritingCycleDetector:
         elif current_phase.phase == "SOFT":
             # Soft markets tend to harden as players exit
             forecasts.append((
-                datetime.utcnow() + timedelta(days=30),
+                datetime.now(timezone.utc) + timedelta(days=30),
                 CyclePhase(
                     phase="NEUTRAL",
                     intensity=0.5,

@@ -6,7 +6,7 @@ Manages recording and retrieval of learnings from YAML files and changelog.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -131,7 +131,7 @@ class LearningManager:
         learnings = self._load_yaml(self.strategy_learnings_path, "strategy_learnings")
         
         entry = {
-            "date": datetime.utcnow().strftime("%Y-%m-%d"),
+            "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "strategy": strategy,
             "finding": finding,
             "evidence": evidence,
@@ -168,7 +168,7 @@ class LearningManager:
         discoveries = self._load_yaml(self.edge_discoveries_path, "edge_discoveries")
         
         entry = {
-            "date": datetime.utcnow().strftime("%Y-%m-%d"),
+            "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "discovery": discovery,
             "edge_type": edge_type,
             "exploitability": exploitability,
@@ -202,7 +202,7 @@ class LearningManager:
         hypotheses = self._load_yaml(self.failed_hypotheses_path, "failed_hypotheses")
         
         entry = {
-            "date": datetime.utcnow().strftime("%Y-%m-%d"),
+            "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "hypothesis": hypothesis,
             "result": result,
             "evidence": evidence,
@@ -237,7 +237,7 @@ class LearningManager:
         insights = self._load_yaml(self.parameter_insights_path, "parameter_insights")
         
         entry = {
-            "date": datetime.utcnow().strftime("%Y-%m-%d"),
+            "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "strategy": strategy,
             "parameter": parameter,
             "insight": insight,
@@ -272,7 +272,7 @@ class LearningManager:
         learnings = self._load_yaml(self.regime_learnings_path, "regime_learnings")
         
         entry = {
-            "date": datetime.utcnow().strftime("%Y-%m-%d"),
+            "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "regime": regime,
             "finding": finding,
             "affected_strategies": affected_strategies,
@@ -416,7 +416,7 @@ class LearningManager:
                 agent_01["open_questions"] = existing_questions
             
             # Update last_updated
-            agent_01["last_updated"] = datetime.utcnow().strftime("%Y-%m-%d")
+            agent_01["last_updated"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
             
             # Save back
             kb["agent_01_value"] = agent_01

@@ -5,7 +5,7 @@ Unit tests for PositionPriceUpdateService.
 from __future__ import annotations
 
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -36,7 +36,7 @@ def sample_position_model():
         outcome_token_quantity=Decimal("10.0"),
         entry_price=Decimal("0.50"),
         current_price=Decimal("0.50"),
-        updated_at=datetime.utcnow(),
+        updated_at=datetime.now(timezone.utc),
     )
 
 
@@ -49,8 +49,8 @@ def sample_outcome_model():
         name="YES",
         clob_token_id="token_1",
         price=Decimal("0.55"),
-        created_at=datetime.utcnow(),
-        updated_at=datetime.utcnow(),
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
     )
 
 
@@ -298,7 +298,7 @@ class TestPositionPriceUpdateService:
             outcome_token_quantity=Decimal("5.0"),
             entry_price=Decimal("0.60"),
             current_price=Decimal("0.60"),
-            updated_at=datetime.utcnow(),
+            updated_at=datetime.now(timezone.utc),
         )
 
         outcome2 = OutcomeModel(
@@ -307,8 +307,8 @@ class TestPositionPriceUpdateService:
             name="YES",
             clob_token_id="token_2",
             price=Decimal("0.65"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
 
         mock_session = MagicMock()

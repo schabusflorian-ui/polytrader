@@ -14,7 +14,7 @@ Usage:
 import argparse
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
@@ -34,7 +34,7 @@ def check_collection_status(detailed: bool = False):
     print("=" * 80)
     print("ORDERBOOK COLLECTION STATUS")
     print("=" * 80)
-    print(f"Checked at: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}")
+    print(f"Checked at: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}")
     print()
 
     with db.session() as session:
@@ -99,7 +99,7 @@ def check_collection_status(detailed: bool = False):
             print()
 
         # Recent activity (last hour)
-        one_hour_ago = datetime.utcnow() - timedelta(hours=1)
+        one_hour_ago = datetime.now(timezone.utc) - timedelta(hours=1)
         result = session.execute(
             text(
                 """
@@ -248,7 +248,7 @@ def watch_collection(interval_seconds: int = 10):
                     rate = new_snapshots / interval_seconds * 60  # per minute
 
                     print(
-                        f"[{datetime.utcnow().strftime('%H:%M:%S')}] "
+                        f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] "
                         f"Total: {current_count:,} | "
                         f"New: {new_snapshots:+} | "
                         f"Rate: {rate:.1f}/min | "
@@ -256,7 +256,7 @@ def watch_collection(interval_seconds: int = 10):
                     )
                 else:
                     print(
-                        f"[{datetime.utcnow().strftime('%H:%M:%S')}] "
+                        f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] "
                         f"Total: {current_count:,}"
                     )
 

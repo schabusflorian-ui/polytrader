@@ -5,7 +5,7 @@ Tests real-time statistical arbitrage detection via WebSocket price updates.
 """
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -239,7 +239,7 @@ class TestRealtimeArbitrageDetector:
                 "outcome_yes": Decimal("0.50"),
                 "outcome_no": Decimal("0.40"),
             },
-            detected_at=datetime.utcnow(),
+            detected_at=datetime.now(timezone.utc),
         )
 
         signal = detector.create_signal_from_opportunity(opportunity)
@@ -261,7 +261,7 @@ class TestRealtimeArbitrageDetector:
                 "outcome_yes": Decimal("0.60"),
                 "outcome_no": Decimal("0.50"),
             },
-            detected_at=datetime.utcnow(),
+            detected_at=datetime.now(timezone.utc),
         )
 
         signal = detector.create_signal_from_opportunity(opportunity)
@@ -286,7 +286,7 @@ class TestRealtimeArbitrageDetector:
     def test_clear_state(self, detector):
         """Test state clearing."""
         detector._market_states["m1"] = MarketPriceState(market_id="m1")
-        detector._last_signal_time["m1"] = datetime.utcnow()
+        detector._last_signal_time["m1"] = datetime.now(timezone.utc)
 
         detector.clear_state()
 
@@ -305,7 +305,7 @@ class TestArbitrageOpportunity:
             deviation=Decimal("0.05"),
             direction=SignalDirection.LONG,
             outcomes={"yes": Decimal("0.45"), "no": Decimal("0.50")},
-            detected_at=datetime.utcnow(),
+            detected_at=datetime.now(timezone.utc),
             urgency="HIGH",
         )
 

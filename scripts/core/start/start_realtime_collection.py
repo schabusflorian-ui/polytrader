@@ -25,7 +25,7 @@ import argparse
 import asyncio
 import sys
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Tuple
 
@@ -60,7 +60,7 @@ class RealtimeCollector:
         self.database = get_database()
         self.ingestion_service = RealtimeIngestionService(self.database)
         self.ohlcv_interval = timedelta(minutes=ohlcv_interval_minutes)
-        self.last_ohlcv_save = datetime.utcnow()
+        self.last_ohlcv_save = datetime.now(timezone.utc)
         self.running = False
 
     async def start(self, market_outcomes: List[Tuple[str, str]]) -> None:
@@ -139,7 +139,7 @@ class RealtimeCollector:
                 return
 
             # Buffer price tick for OHLCV creation
-            timestamp = datetime.utcnow()
+            timestamp = datetime.now(timezone.utc)
             price_decimal = Decimal(str(price))
             price_buffer[outcome_id].append((timestamp, price_decimal))
 
@@ -182,7 +182,7 @@ class RealtimeCollector:
             await asyncio.sleep(10)  # Check every 10 seconds
 
             # Check if it's time to create bars
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             if now - self.last_ohlcv_save >= self.ohlcv_interval:
                 await self._create_ohlcv_bars()
                 self.last_ohlcv_save = now

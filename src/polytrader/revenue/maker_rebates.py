@@ -7,7 +7,7 @@ This system tracks rebates and adjusts strategy parameters to maximize profitabi
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -61,7 +61,7 @@ class MakerRebateTracker:
         self.total_rebates_earned = Decimal("0")
         self.rebates_by_market: dict[str, Decimal] = {}
         self.rebates_by_tier: dict[str, Decimal] = {}
-        self.last_updated = datetime.utcnow()
+        self.last_updated = datetime.now(timezone.utc)
 
     def classify_market_tier(self, market: Market) -> str:
         """Classify market into rebate tier based on volume.
@@ -180,7 +180,7 @@ class MakerRebateTracker:
                 self.rebates_by_tier[tier] = Decimal("0")
             self.rebates_by_tier[tier] += rebate_amount
 
-        self.last_updated = datetime.utcnow()
+        self.last_updated = datetime.now(timezone.utc)
 
         logger.info(
             "rebate_earned",

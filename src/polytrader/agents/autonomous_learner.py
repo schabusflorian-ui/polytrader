@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -43,7 +43,7 @@ class ParameterVersion:
     version: int
     parameters: dict[str, Any]
     source: str  # "default", "optimization", "manual"
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     # Performance when this version was tested
     test_sharpe: Optional[float] = None
@@ -61,7 +61,7 @@ class LearningAction:
 
     action_type: str  # "parameter_update", "market_filter", "reoptimize", "retire"
     strategy_name: str
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     details: dict[str, Any] = field(default_factory=dict)
     reason: str = ""
     confidence: float = 0.0  # 0-1, how confident the action is beneficial
@@ -152,7 +152,7 @@ class AutonomousLearner:
         logger.info("learning_cycle_started")
 
         # Reset daily counter if new day
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         if self._last_change_time and (now - self._last_change_time).days >= 1:
             self._changes_today = 0
 
@@ -457,7 +457,7 @@ class AutonomousLearner:
         applied = self._apply_to_registry(strategy_name, new_parameters)
 
         self._changes_today += 1
-        self._last_change_time = datetime.utcnow()
+        self._last_change_time = datetime.now(timezone.utc)
 
         action = LearningAction(
             action_type="parameter_update",
@@ -549,7 +549,7 @@ class AutonomousLearner:
             cooldown = timedelta(
                 hours=self.config.cooldown_after_change_hours
             )
-            if datetime.utcnow() - self._last_change_time < cooldown:
+            if datetime.now(timezone.utc) - self._last_change_time < cooldown:
                 return False
 
         return True

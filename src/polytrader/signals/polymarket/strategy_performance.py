@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -93,7 +93,7 @@ class StrategyPerformanceTracker:
             signal: The signal.
             market_conditions: Optional market conditions when signal was generated.
         """
-        timestamp = datetime.utcnow()
+        timestamp = datetime.now(timezone.utc)
         self._signals.append((strategy_name, signal, timestamp))
         
         # Update performance
@@ -133,7 +133,7 @@ class StrategyPerformanceTracker:
             outcome: Trade outcome.
             market_conditions: Optional market conditions when trade was executed.
         """
-        timestamp = datetime.utcnow()
+        timestamp = datetime.now(timezone.utc)
         self._outcomes.append((strategy_name, outcome, timestamp))
         
         # Update performance
@@ -264,7 +264,7 @@ class StrategyPerformanceTracker:
         """
         import math
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         # decay_rate such that weight = 0.5 at halflife_days
         halflife_seconds = halflife_days * 86400.0
         decay_rate = math.log(2) / halflife_seconds
@@ -405,7 +405,7 @@ class StrategyPerformanceTracker:
         if not perf or perf.total_trades < 20:
             return None
         
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         recent_cutoff = now - timedelta(days=recent_window_days)
         baseline_cutoff = now - timedelta(days=baseline_window_days)
         

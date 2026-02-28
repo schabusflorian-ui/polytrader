@@ -12,7 +12,7 @@ Provides detailed analytics for individual strategies including:
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from decimal import Decimal
 
@@ -115,7 +115,7 @@ def _get_performance_history_sync(name: str, interval: str, days_back: int, metr
     with database.session() as session:
         result_repo = StrategyResultRepository(session)
         
-        since = datetime.utcnow() - timedelta(days=days_back)
+        since = datetime.now(timezone.utc) - timedelta(days=days_back)
         results = result_repo.get_recent(strategy_name=name, since=since, limit=10000)
         
         if not results:
@@ -134,7 +134,7 @@ def _get_performance_history_sync(name: str, interval: str, days_back: int, metr
         
         # Group results by interval
         current_time = since
-        end_time = datetime.utcnow()
+        end_time = datetime.now(timezone.utc)
         
         while current_time < end_time:
             interval_end = current_time + delta
@@ -181,7 +181,7 @@ def _get_execution_timeline_sync(name: str, days_back: int, include_errors: bool
     with database.session() as session:
         exec_repo = StrategyExecutionRepository(session)
 
-        since = datetime.utcnow() - timedelta(days=days_back)
+        since = datetime.now(timezone.utc) - timedelta(days=days_back)
         success_filter = None if include_errors else True
 
         executions = exec_repo.get_recent(
@@ -268,7 +268,7 @@ def _get_signal_lifecycle_sync(name: str, days_back: int, limit: int) -> list[Si
         signal_repo = SignalRepository(session)
         trade_repo = TradeRepository(session)
 
-        since = datetime.utcnow() - timedelta(days=days_back)
+        since = datetime.now(timezone.utc) - timedelta(days=days_back)
 
         # Get signals from this strategy
         signals = signal_repo.get_recent(source=name, since=since, limit=limit)
@@ -317,7 +317,7 @@ def _get_signal_quality_metrics_sync(name: str) -> SignalQualityMetrics:
         perf_repo = StrategyPerformanceRepository(session)
         
         # Get recent signals (last 30 days)
-        since = datetime.utcnow() - timedelta(days=30)
+        since = datetime.now(timezone.utc) - timedelta(days=30)
         signals = signal_repo.get_recent(source=name, since=since, limit=10000)
         
         perf = perf_repo.get(name)
@@ -408,7 +408,7 @@ def _get_live_status_sync(name: str) -> LiveStatusResponse:
         exec_repo = StrategyExecutionRepository(session)
         
         # Get recent signals (last hour)
-        recent_since = datetime.utcnow() - timedelta(hours=1)
+        recent_since = datetime.now(timezone.utc) - timedelta(hours=1)
         recent_signals = signal_repo.get_recent(source=name, since=recent_since, limit=1000)
         
         # Get active positions (simplified - would need to filter by strategy)

@@ -17,7 +17,7 @@ import json
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List
 
 import httpx
@@ -250,7 +250,7 @@ class CLOBMarketDiscovery:
         markets_with_data = [r for r in results if r["has_data"]]
 
         cache_data = {
-            "discovery_date": datetime.utcnow().isoformat(),
+            "discovery_date": datetime.now(timezone.utc).isoformat(),
             "total_tested": len(results),
             "markets_with_data": len(markets_with_data),
             "total_bars": sum(m["bar_count"] for m in markets_with_data),

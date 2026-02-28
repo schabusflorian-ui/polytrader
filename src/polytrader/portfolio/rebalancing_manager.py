@@ -6,7 +6,7 @@ Manages when and how to rebalance the portfolio based on multiple triggers.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from polytrader.core.logging import get_logger
@@ -73,7 +73,7 @@ class RebalancingManager:
         if self._last_rebalance is None:
             return (True, "initial_rebalance")
         
-        days_since_rebalance = (datetime.utcnow() - self._last_rebalance).days
+        days_since_rebalance = (datetime.now(timezone.utc) - self._last_rebalance).days
         if days_since_rebalance >= self.rebalance_interval:
             logger.info(
                 "rebalance_trigger_time",
@@ -172,7 +172,7 @@ class RebalancingManager:
             allocation: New portfolio allocation.
             portfolio_variance: Portfolio variance after rebalance.
         """
-        self._last_rebalance = datetime.utcnow()
+        self._last_rebalance = datetime.now(timezone.utc)
         self._last_allocation = allocation
         
         if portfolio_variance is not None:

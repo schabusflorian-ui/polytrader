@@ -9,7 +9,7 @@ for strategy development.
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Add src to path
@@ -37,7 +37,7 @@ def analyze_data_requirements() -> dict:
     database = get_database()
     
     results = {
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "markets": {},
         "ohlcv": {},
         "resolutions": {},

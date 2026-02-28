@@ -15,7 +15,7 @@ Usage:
 import argparse
 import asyncio
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Add src to path
@@ -54,7 +54,7 @@ async def calculate_ic_from_resolutions(min_predictions: int = 30) -> dict:
         "predictions_generated": 0,
         "factors_validated": 0,
         "ic_results": {},
-        "timestamp": datetime.utcnow().isoformat()
+        "timestamp": datetime.now(timezone.utc).isoformat()
     }
     
     try:

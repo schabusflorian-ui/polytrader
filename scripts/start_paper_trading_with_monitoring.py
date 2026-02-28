@@ -15,7 +15,7 @@ import asyncio
 import os
 import signal
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 # IMPORTANT: Set latency-optimized pool sizes BEFORE any database imports
@@ -90,7 +90,7 @@ async def main():
 
     logger.info(
         "paper_trading_starting",
-        start_time=datetime.utcnow().isoformat(),
+        start_time=datetime.now(timezone.utc).isoformat(),
         execution_mode="PAPER TRADING" if settings.paper_trading else "LIVE",
         environment=settings.environment,
         database_url=settings.get_database_url_safe(),
@@ -103,7 +103,7 @@ async def main():
     print(f"  Execution Mode: PAPER TRADING (Simulated)")
     print(f"  Environment: {settings.environment}")
     print(f"  Database: {settings.get_database_url_safe()}")
-    print(f"  Start Time: {datetime.utcnow().isoformat()}")
+    print(f"  Start Time: {datetime.now(timezone.utc).isoformat()}")
     print("="*80)
     print("\n  Operational Safeguards Active:")
     print("    ✓ Position Reconciliation (every 5 min)")

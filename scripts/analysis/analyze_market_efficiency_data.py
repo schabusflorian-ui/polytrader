@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import sys
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -95,7 +95,7 @@ def analyze_market_efficiency_data(database=None) -> dict:
                 raise
     
     results = {
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "market_efficiency_assessment": {},
         "temporal_patterns": {},
         "time_decay": {},
@@ -311,7 +311,7 @@ def analyze_market_efficiency_data(database=None) -> dict:
         ).scalar()
         
         # Markets approaching resolution (within 7 days)
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         markets_approaching_resolution = session.query(func.count(MarketModel.id)).filter(
             and_(
                 MarketModel.end_date.isnot(None),

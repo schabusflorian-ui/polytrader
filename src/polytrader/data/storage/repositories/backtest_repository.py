@@ -6,7 +6,7 @@ Provides CRUD operations for storing and querying backtest results.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 from uuid import UUID
@@ -302,7 +302,7 @@ class BacktestResultRepository:
         Returns:
             List of BacktestResultModel with learnings
         """
-        since = datetime.utcnow() - timedelta(days=days)
+        since = datetime.now(timezone.utc) - timedelta(days=days)
         
         return self.session.query(BacktestResultModel).filter(
             BacktestResultModel.agent_name == agent_name,
@@ -357,7 +357,7 @@ class BacktestResultRepository:
         Returns:
             Summary statistics dict
         """
-        since = datetime.utcnow() - timedelta(days=days)
+        since = datetime.now(timezone.utc) - timedelta(days=days)
         
         results = self.session.query(
             func.count(BacktestResultModel.id).label("total_runs"),

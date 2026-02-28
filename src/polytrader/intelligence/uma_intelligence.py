@@ -7,7 +7,7 @@ for Polymarket markets using UMA oracle data.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -268,7 +268,7 @@ class UMAIntelligenceService:
         
         assessment = ResolutionRiskAssessment(
             market_id=market_id,
-            assessed_at=datetime.utcnow(),
+            assessed_at=datetime.now(timezone.utc),
             dispute_probability=dispute_probability,
             ambiguity_score=ambiguity_score,
             controversy_level=controversy_level,

@@ -26,9 +26,11 @@ sys.path.insert(0, str(_project_root))
 sys.path.insert(0, str(_src))
 
 from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import get_database
 from polytrader.data.storage.models import OHLCVBarModel, MarketModel
+from polytrader.data.storage.trader_models import MarketFlowMetricsModel
 
 logger = get_logger(__name__)
 
@@ -247,11 +249,12 @@ async def calculate_flow_metrics_for_all(
             lookback_hours=lookback_hours
         )
         
+        # Collect all metrics first, then batch-insert
+        all_metrics = []
         for row in market_outcomes:
             market_id, outcome_id = row
-            
+
             try:
-                # Calculate flow metrics
                 metrics = await calculate_flow_from_ohlcv(
                     market_id=market_id,
                     outcome_id=outcome_id,
@@ -259,42 +262,12 @@ async def calculate_flow_metrics_for_all(
                     interval_minutes=interval_minutes,
                     lookback_hours=lookback_hours
                 )
-                
-                if not metrics:
-                    continue
-                
-                # Store in database (bound created_at works for PG and SQLite; ON CONFLICT needs unique index)
-                if not dry_run:
-                    insert_query = text("""
-                        INSERT INTO market_flow_metrics
-                        (market_id, outcome_id, timestamp, buy_volume, sell_volume,
-                         total_volume, net_flow, flow_imbalance, whale_buy_volume,
-                         whale_sell_volume, whale_net_flow, whale_imbalance,
-                         orderbook_imbalance, bid_depth, ask_depth, spread_bps,
-                         price_impact_1k, price_impact_10k, interval_minutes, created_at)
-                        VALUES
-                        (:market_id, :outcome_id, :timestamp, :buy_volume, :sell_volume,
-                         :total_volume, :net_flow, :flow_imbalance, :whale_buy_volume,
-                         :whale_sell_volume, :whale_net_flow, :whale_imbalance,
-                         :orderbook_imbalance, :bid_depth, :ask_depth, :spread_bps,
-                         :price_impact_1k, :price_impact_10k, :interval_minutes, :created_at)
-                        ON CONFLICT (market_id, outcome_id, timestamp)
-                        DO UPDATE SET
-                            buy_volume = EXCLUDED.buy_volume,
-                            sell_volume = EXCLUDED.sell_volume,
-                            total_volume = EXCLUDED.total_volume,
-                            net_flow = EXCLUDED.net_flow,
-                            flow_imbalance = EXCLUDED.flow_imbalance,
-                            whale_imbalance = EXCLUDED.whale_imbalance
-                    """)
-                    params = {
-                        **metrics,
-                        "created_at": datetime.now(timezone.utc).replace(tzinfo=None),
-                    }
-                    await session.execute(insert_query, params)
-                
-                stats["metrics_calculated"] += 1
-                
+
+                if metrics:
+                    metrics["created_at"] = datetime.now(timezone.utc).replace(tzinfo=None)
+                    all_metrics.append(metrics)
+                    stats["metrics_calculated"] += 1
+
             except Exception as e:
                 logger.warning(
                     "flow_calculation_failed",
@@ -302,11 +275,42 @@ async def calculate_flow_metrics_for_all(
                     error=str(e)
                 )
                 stats["errors"] += 1
-            
+
             stats["markets_processed"] += 1
-        
-        if not dry_run:
+
+        # Batch upsert: single multi-row INSERT ... ON CONFLICT
+        # Reduces ~100 individual SQL round-trips to 1, cutting WAL overhead
+        if not dry_run and all_metrics:
+            BATCH_SIZE = 500
+            for i in range(0, len(all_metrics), BATCH_SIZE):
+                batch = all_metrics[i:i + BATCH_SIZE]
+                stmt = pg_insert(MarketFlowMetricsModel).values(batch)
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["market_id", "outcome_id", "timestamp"],
+                    set_={
+                        "buy_volume": stmt.excluded.buy_volume,
+                        "sell_volume": stmt.excluded.sell_volume,
+                        "total_volume": stmt.excluded.total_volume,
+                        "net_flow": stmt.excluded.net_flow,
+                        "flow_imbalance": stmt.excluded.flow_imbalance,
+                        "whale_buy_volume": stmt.excluded.whale_buy_volume,
+                        "whale_sell_volume": stmt.excluded.whale_sell_volume,
+                        "whale_net_flow": stmt.excluded.whale_net_flow,
+                        "whale_imbalance": stmt.excluded.whale_imbalance,
+                        "orderbook_imbalance": stmt.excluded.orderbook_imbalance,
+                        "bid_depth": stmt.excluded.bid_depth,
+                        "ask_depth": stmt.excluded.ask_depth,
+                        "spread_bps": stmt.excluded.spread_bps,
+                    },
+                )
+                await session.execute(stmt)
             await session.commit()
+
+            logger.info(
+                "flow_metrics_batch_upsert",
+                rows=len(all_metrics),
+                batches=(len(all_metrics) + BATCH_SIZE - 1) // BATCH_SIZE,
+            )
     
     logger.info(
         "flow_metrics_calculation_complete",

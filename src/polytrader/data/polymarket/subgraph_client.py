@@ -18,7 +18,7 @@ References:
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from functools import lru_cache
@@ -307,7 +307,7 @@ class PolymarketSubgraphClient:
         """Get cached result if still valid."""
         if cache_key in self._cache:
             cached_at, data = self._cache[cache_key]
-            if datetime.utcnow() - cached_at < self._cache_ttl:
+            if datetime.now(timezone.utc) - cached_at < self._cache_ttl:
                 return data
             else:
                 del self._cache[cache_key]
@@ -315,7 +315,7 @@ class PolymarketSubgraphClient:
     
     def _set_cache(self, cache_key: str, data: Any) -> None:
         """Cache query result."""
-        self._cache[cache_key] = (datetime.utcnow(), data)
+        self._cache[cache_key] = (datetime.now(timezone.utc), data)
         if len(self._cache) > 1000:
             sorted_keys = sorted(self._cache.keys(), key=lambda k: self._cache[k][0])
             for key in sorted_keys[:100]:
@@ -664,7 +664,7 @@ class PolymarketSubgraphClient:
                     entry_price=avg_price,
                     current_price=None,
                     pnl=pnl,
-                    opened_at=datetime.utcnow(),
+                    opened_at=datetime.now(timezone.utc),
                     closed_at=None,
                     status="OPEN" if size_usd > 0 else "CLOSED",
                 )
@@ -757,7 +757,7 @@ class PolymarketSubgraphClient:
             else:
                 win_rate = 0.45
         
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         user = SubgraphUser(
             address=address.lower(),

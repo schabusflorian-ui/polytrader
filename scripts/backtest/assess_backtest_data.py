@@ -16,7 +16,7 @@ import json
 import sys
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 sys.path.insert(0, '/Users/florianschabus/polytrader')
@@ -384,7 +384,7 @@ def run_assessment(include_details: bool = False) -> BacktestDataAssessment:
                 })
         
         return BacktestDataAssessment(
-            assessment_date=datetime.utcnow().isoformat(),
+            assessment_date=datetime.now(timezone.utc).isoformat(),
             total_markets=total_markets,
             markets_with_data=markets_with_data,
             markets_backtest_ready=backtest_ready_count,

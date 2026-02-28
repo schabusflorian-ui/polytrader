@@ -9,7 +9,7 @@ Provides repository classes for UMA dispute resolution:
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import desc
@@ -127,7 +127,7 @@ class UMADisputeRepository:
         db_dispute.evidence_for = dispute.evidence_for
         db_dispute.evidence_against = dispute.evidence_against
         db_dispute.metadata = dispute.metadata
-        db_dispute.updated_at = datetime.utcnow()
+        db_dispute.updated_at = datetime.now(timezone.utc)
 
         self.session.flush()
         return db_dispute
@@ -172,7 +172,7 @@ class UMAVoterRepository:
             db_voter.avg_time_to_vote_seconds = (
                 int(voter.avg_time_to_vote.total_seconds()) if voter.avg_time_to_vote else None
             )
-            db_voter.last_updated = datetime.utcnow()
+            db_voter.last_updated = datetime.now(timezone.utc)
         else:
             # Create new
             db_voter = UMAVoterModel(

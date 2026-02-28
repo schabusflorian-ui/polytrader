@@ -49,7 +49,7 @@ import asyncio
 import json
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 
@@ -109,7 +109,7 @@ class ResolvedMarketBackfill:
             "markets_failed": 0,
             "markets_skipped": 0,
             "bars_backfilled": 0,
-            "start_time": datetime.utcnow(),
+            "start_time": datetime.now(timezone.utc),
             "errors": [],
         }
         
@@ -148,7 +148,7 @@ class ResolvedMarketBackfill:
             checkpoint = {
                 "processed_market_ids": list(self.processed_market_ids),
                 "stats": stats_copy,
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             }
             with open(self.checkpoint_file, "w") as f:
                 json.dump(checkpoint, f, indent=2)
@@ -356,7 +356,7 @@ class ResolvedMarketBackfill:
             self.stats["errors"].append({
                 "market_id": str(market_id),  # Ensure it's a string for JSON serialization
                 "error": str(e),
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             })
             
             logger.error(
@@ -446,7 +446,7 @@ class ResolvedMarketBackfill:
             self.load_checkpoint()
         
         # Calculate date range
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=self.days)
         
         logger.info(
@@ -549,7 +549,7 @@ class ResolvedMarketBackfill:
         start_time = self.stats["start_time"]
         if isinstance(start_time, str):
             start_time = datetime.fromisoformat(start_time)
-        elapsed = datetime.utcnow() - start_time
+        elapsed = datetime.now(timezone.utc) - start_time
         self.stats["elapsed_seconds"] = elapsed.total_seconds()
         self.stats["markets_per_second"] = (
             self.stats["markets_processed"] / elapsed.total_seconds()

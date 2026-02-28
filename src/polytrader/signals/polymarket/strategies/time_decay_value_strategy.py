@@ -243,18 +243,21 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         # IMPORTANT: Use market_data.timestamp (simulation time) instead of datetime.now(timezone.utc)
         # This is critical for backtesting to work correctly with historical data
         time_to_close = None
-        current_time = market_data.timestamp.replace(tzinfo=None) if market_data.timestamp else datetime.now(timezone.utc)
-        
+        current_time = (market_data.timestamp.replace(tzinfo=timezone.utc) if market_data.timestamp.tzinfo is None else market_data.timestamp) if market_data.timestamp else datetime.now(timezone.utc)
+
         if market.end_date:
             # Use actual end_date relative to simulation time
-            time_to_close = (market.end_date.replace(tzinfo=None) - current_time).total_seconds() / 3600
+            end_date = market.end_date.replace(tzinfo=timezone.utc) if market.end_date.tzinfo is None else market.end_date
+            time_to_close = (end_date - current_time).total_seconds() / 3600
         elif market_data.ohlcv is not None and len(market_data.ohlcv) > 0:
             # Estimate from OHLCV data: assume market closes when data stops updating
             # Use time since last bar + some buffer
             if "timestamp" in market_data.ohlcv.columns:
                 last_timestamp = market_data.ohlcv["timestamp"].iloc[-1]
                 if isinstance(last_timestamp, pd.Timestamp):
-                    time_since_last_bar = (current_time - last_timestamp.to_pydatetime().replace(tzinfo=None)).total_seconds() / 3600
+                    last_ts = last_timestamp.to_pydatetime()
+                    last_ts = last_ts.replace(tzinfo=timezone.utc) if last_ts.tzinfo is None else last_ts
+                    time_since_last_bar = (current_time - last_ts).total_seconds() / 3600
                     # Heuristic: if data is recent (< 6h old), assume market closes in 12-24h
                     # If data is stale (> 24h old), assume market is closing soon or closed
                     if time_since_last_bar < 6:
@@ -271,7 +274,8 @@ class TimeDecayValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                     )
         elif market.created_at:
             # Fallback: use created_at + default duration (7 days for most markets)
-            time_since_created = (current_time - market.created_at.replace(tzinfo=None)).total_seconds() / 3600
+            created_at = market.created_at.replace(tzinfo=timezone.utc) if market.created_at.tzinfo is None else market.created_at
+            time_since_created = (current_time - created_at).total_seconds() / 3600
             default_duration = 168.0  # 7 days in hours
             time_to_close = max(1.0, default_duration - time_since_created)
             logger.debug(

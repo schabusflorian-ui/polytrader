@@ -7,7 +7,7 @@ Analyzes performance by strategy, market, and risk factors with risk-adjusted me
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -119,9 +119,9 @@ class PerformanceAttributor:
             StrategyAttribution with metrics and contributions.
         """
         if start_date is None:
-            start_date = datetime.utcnow() - timedelta(days=30)
+            start_date = datetime.now(timezone.utc) - timedelta(days=30)
         if end_date is None:
-            end_date = datetime.utcnow()
+            end_date = datetime.now(timezone.utc)
 
         with self.database.session() as session:
             # Get all trades for strategy in date range
@@ -274,9 +274,9 @@ class PerformanceAttributor:
             PerformanceMetrics for entire portfolio.
         """
         if start_date is None:
-            start_date = datetime.utcnow() - timedelta(days=30)
+            start_date = datetime.now(timezone.utc) - timedelta(days=30)
         if end_date is None:
-            end_date = datetime.utcnow()
+            end_date = datetime.now(timezone.utc)
 
         with self.database.session() as session:
             # Get all trades in date range

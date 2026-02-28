@@ -7,7 +7,7 @@ Allows strategies to access any data source: OHLCV, orderbook, external APIs, et
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 import pandas as pd
@@ -159,7 +159,7 @@ class MarketData:
     In live trading: Calculated from real-time market activity
     """
 
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     """Timestamp when this data was collected."""
     
     # Backward compatibility for strategies expecting ohlcv_bars as a list

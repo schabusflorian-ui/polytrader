@@ -15,7 +15,7 @@ These models are designed to be:
 from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
@@ -275,7 +275,7 @@ class MarketContext:
     
     market_id: str
     outcome_id: Optional[str] = None
-    calculated_at: datetime = field(default_factory=datetime.utcnow)
+    calculated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     
     # Sub-components
     factors: FactorScores = field(default_factory=FactorScores)
@@ -314,7 +314,7 @@ class MarketContext:
         if isinstance(calculated_at, str):
             calculated_at = datetime.fromisoformat(calculated_at)
         elif calculated_at is None:
-            calculated_at = datetime.utcnow()
+            calculated_at = datetime.now(timezone.utc)
         
         tier_value = data.get("calculation_tier", 2)
         if isinstance(tier_value, int):
@@ -354,7 +354,7 @@ class MarketContext:
         return cls(
             market_id=data["market_id"],
             outcome_id=data.get("outcome_id"),
-            calculated_at=data.get("calculated_at", datetime.utcnow()),
+            calculated_at=data.get("calculated_at", datetime.now(timezone.utc)),
             factors=FactorScores(
                 liquidity_factor=data.get("liquidity_factor"),
                 volume_factor=data.get("volume_factor"),

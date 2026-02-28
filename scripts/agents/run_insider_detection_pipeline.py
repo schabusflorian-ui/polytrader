@@ -37,7 +37,7 @@ import argparse
 import asyncio
 import os
 import signal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Add project root to path
@@ -111,7 +111,7 @@ class InsiderDetectionPipeline:
         print(f"Paper Trading:      {paper_trading}")
         print(f"Signal Conversion:  {self.enable_signal_conversion}")
         print(f"Cache Refresh:      {self.enable_cache_refresh}")
-        print(f"Started:            {datetime.utcnow().isoformat()}")
+        print(f"Started:            {datetime.now(timezone.utc).isoformat()}")
         print("=" * 60 + "\n")
         
         tasks = []
@@ -168,7 +168,7 @@ class InsiderDetectionPipeline:
         Switches to polling mode and schedules a retry of WebSocket mode.
         """
         self._fallback_count += 1
-        self._last_fallback_time = datetime.utcnow()
+        self._last_fallback_time = datetime.now(timezone.utc)
         self._current_mode = "polling"
 
         logger.warning(
@@ -294,7 +294,7 @@ class InsiderDetectionPipeline:
         logger.info(
             "websocket_retry_scheduled",
             retry_in_seconds=cooldown_seconds,
-            retry_at=(datetime.utcnow() + timedelta(seconds=cooldown_seconds)).isoformat(),
+            retry_at=(datetime.now(timezone.utc) + timedelta(seconds=cooldown_seconds)).isoformat(),
         )
 
         await asyncio.sleep(cooldown_seconds)

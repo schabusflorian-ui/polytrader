@@ -16,7 +16,7 @@ Inspired by Bill Benter's dynamic model updating approach.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from polytrader.analytics.regime.markov_regime_model import (
@@ -227,7 +227,7 @@ class RegimeStrategySelector:
         )
         
         return RegimeStrategyAllocation(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             regime=current_regime,
             regime_confidence=regime_state.confidence,
             strategy_weights=blended_strategies,

@@ -4,7 +4,7 @@ Bet Results API endpoints.
 Provides win/loss tracking and performance analysis by strategy/category.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Any
 
 from fastapi import APIRouter, HTTPException, Query, Depends
@@ -67,7 +67,7 @@ async def get_bet_performance_summary(
     Shows overall win rate, P&L, ROI, and profit factor.
     """
     try:
-        cutoff = datetime.utcnow() - timedelta(days=days_back)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days_back)
         
         query = select(BetResultModel).filter(BetResultModel.resolution_timestamp >= cutoff)
         if strategy_name:
@@ -242,7 +242,7 @@ async def get_bet_performance_history(
     Shows cumulative P&L and win rate trends.
     """
     try:
-        cutoff = datetime.utcnow() - timedelta(days=days_back)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days_back)
         
         query = select(BetResultModel).filter(BetResultModel.resolution_timestamp >= cutoff)
         if strategy_name:

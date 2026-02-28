@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -189,7 +189,7 @@ class AutomatedRankingLoop:
         Returns:
             List of ranking changes made.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         logger.info(
             "ranking_cycle_started",
@@ -326,8 +326,8 @@ class AutomatedRankingLoop:
             # Create minimal BacktestResult for ranking
             result = BacktestResult(
                 strategy_names=[strategy_name],
-                start_date=datetime.utcnow() - timedelta(days=self.config.performance_window_days),
-                end_date=datetime.utcnow(),
+                start_date=datetime.now(timezone.utc) - timedelta(days=self.config.performance_window_days),
+                end_date=datetime.now(timezone.utc),
                 initial_capital=Decimal("10000"),  # Default
                 final_capital=Decimal("10000") + metrics["total_pnl"],
                 total_return=Decimal(str(metrics["total_return"])),

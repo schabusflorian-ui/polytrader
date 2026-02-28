@@ -7,7 +7,7 @@ portfolio-level diversification and risk management.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -412,7 +412,7 @@ class HRPTradePlanner:
         if not self.rebalancing_manager._last_rebalance:
             return None
         
-        delta = datetime.utcnow() - self.rebalancing_manager._last_rebalance
+        delta = datetime.now(timezone.utc) - self.rebalancing_manager._last_rebalance
         return delta.days
     
     def _extract_signals_from_orders(
@@ -515,7 +515,7 @@ class HRPTradePlanner:
         try:
             with self.database.session() as session:
                 bar_repo = OHLCVBarRepository(session)
-                cutoff = datetime.utcnow() - timedelta(days=lookback_days)
+                cutoff = datetime.now(timezone.utc) - timedelta(days=lookback_days)
                 
                 for market_id in market_ids:
                     # Get OHLCV bars for this market

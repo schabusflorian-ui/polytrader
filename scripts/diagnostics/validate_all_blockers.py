@@ -16,7 +16,7 @@ This is the definitive diagnostic to identify why signals aren't generating.
 
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -55,7 +55,7 @@ def check_data_availability():
         if total_bars == 0:
             issues.append(("CRITICAL", "NO OHLCV DATA", "Run data collection scripts"))
         elif latest_bar:
-            age_hours = (datetime.utcnow() - latest_bar).total_seconds() / 3600
+            age_hours = (datetime.now(timezone.utc) - latest_bar).total_seconds() / 3600
             print(f"  Latest: {latest_bar} ({age_hours:.1f}h ago)")
             if age_hours > 24:
                 issues.append(("CRITICAL", f"OHLCV data is {age_hours:.0f}h stale", "Start start_realtime_collection.py"))
@@ -65,7 +65,7 @@ def check_data_availability():
         # Recent bars count
         recent_1h = session.execute(text(
             "SELECT COUNT(*) FROM ohlcv_bars WHERE timestamp >= :since"
-        ), {"since": datetime.utcnow() - timedelta(hours=1)}).scalar()
+        ), {"since": datetime.now(timezone.utc) - timedelta(hours=1)}).scalar()
         print(f"  Bars in last hour: {recent_1h}")
         
         # Orderbook
@@ -126,7 +126,7 @@ def check_market_filters():
             "SELECT COUNT(*) FROM markets WHERE status = 'open' AND volume_24h >= :min"
         ), {"min": min_volume}).scalar()
         
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         pass_time = session.execute(text("""
             SELECT COUNT(*) FROM markets 
             WHERE status = 'open' 
@@ -383,7 +383,7 @@ def main():
     print("\n" + "=" * 70)
     print("   COMPREHENSIVE SIGNAL GENERATION BLOCKER VALIDATION")
     print("=" * 70)
-    print(f"   Time: {datetime.utcnow().isoformat()}Z")
+    print(f"   Time: {datetime.now(timezone.utc).isoformat()}Z")
     
     all_issues = []
     

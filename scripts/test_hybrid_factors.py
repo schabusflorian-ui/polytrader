@@ -13,7 +13,7 @@ Usage:
 import asyncio
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, str(__file__).rsplit("/scripts/", 1)[0] + "/src")
 
@@ -264,7 +264,7 @@ async def main():
     print("\n" + "=" * 60)
     print("HYBRID FACTOR CALCULATION TEST")
     print("=" * 60)
-    print(f"Timestamp: {datetime.utcnow().isoformat()}")
+    print(f"Timestamp: {datetime.now(timezone.utc).isoformat()}")
 
     # Check factor coverage first
     await check_factor_coverage()

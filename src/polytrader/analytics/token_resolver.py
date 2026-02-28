@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, Optional, List
 from functools import lru_cache
@@ -73,7 +73,7 @@ class TokenInfo:
     def time_to_resolution(self) -> Optional[timedelta]:
         """Get time remaining until market end date."""
         if self.end_date:
-            return self.end_date - datetime.utcnow()
+            return self.end_date - datetime.now(timezone.utc)
         return None
     
     def short_description(self) -> str:
@@ -185,9 +185,9 @@ class TokenResolver:
                         current_price=Decimal(str(row.current_price)) if row.current_price else Decimal("0"),
                         end_date=row.end_date,
                         created_at=row.created_at,
-                        resolved_at=datetime.utcnow(),
+                        resolved_at=datetime.now(timezone.utc),
                     )
-                    self._cache[row.token_id] = (info, datetime.utcnow())
+                    self._cache[row.token_id] = (info, datetime.now(timezone.utc))
                     count += 1
             
             self.logger.info(
@@ -302,7 +302,7 @@ class TokenResolver:
                         current_price=Decimal(str(row.current_price)) if row.current_price else Decimal("0"),
                         end_date=row.end_date,
                         created_at=row.created_at,
-                        resolved_at=datetime.utcnow(),
+                        resolved_at=datetime.now(timezone.utc),
                     )
                     results[row.token_id] = info
                     self._add_to_cache(row.token_id, info)
@@ -321,7 +321,7 @@ class TokenResolver:
         """Get token info from cache if not expired."""
         if token_id in self._cache:
             info, timestamp = self._cache[token_id]
-            if datetime.utcnow() - timestamp < self.cache_ttl:
+            if datetime.now(timezone.utc) - timestamp < self.cache_ttl:
                 return info
             else:
                 # Expired - remove
@@ -340,7 +340,7 @@ class TokenResolver:
             for key, _ in sorted_items[:len(self._cache) // 4]:
                 del self._cache[key]
         
-        self._cache[token_id] = (info, datetime.utcnow())
+        self._cache[token_id] = (info, datetime.now(timezone.utc))
     
     async def _lookup_from_db(self, token_id: str) -> Optional[TokenInfo]:
         """Look up token info from database."""
@@ -384,7 +384,7 @@ class TokenResolver:
                     current_price=Decimal(str(row.current_price)) if row.current_price else Decimal("0"),
                     end_date=row.end_date,
                     created_at=row.created_at,
-                    resolved_at=datetime.utcnow(),
+                    resolved_at=datetime.now(timezone.utc),
                 )
             
             return None

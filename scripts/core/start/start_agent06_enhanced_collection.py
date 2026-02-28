@@ -9,7 +9,7 @@ with WebSocket fallback for Agent 6 market making strategies.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from polytrader.core.logging import get_logger
@@ -78,7 +78,7 @@ async def start_enhanced_collection():
     print("\n" + "=" * 80)
     print("AGENT 6 ENHANCED COLLECTION - STARTING")
     print("=" * 80)
-    print(f"Date: {datetime.utcnow().isoformat()}")
+    print(f"Date: {datetime.now(timezone.utc).isoformat()}")
     print("\nEnhancements:")
     print("  ✅ RTDS (Ultra-low latency < 10ms)")
     print("  ✅ WebSocket fallback (Reliability)")
@@ -150,7 +150,7 @@ async def start_enhanced_collection():
             # Get feed statistics
             stats = data_feed.get_stats()
 
-            print(f"\n[{datetime.utcnow().strftime('%H:%M:%S')}] Stats:")
+            print(f"\n[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Stats:")
             print(f"   RTDS: {'✅ Active' if stats['rtds_enabled'] else '❌ Disabled'}")
 
             if stats["rtds_enabled"]:

@@ -6,7 +6,7 @@ Tests should_skip_market, is_arbitrage_dominated, and arbitrage persistence.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -43,7 +43,7 @@ def _make_orderbook(best_bid: float, best_ask: float):
         best_ask=lambda: (ask_val, size),
         best_bid_price=bid_val,
         best_ask_price=ask_val,
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
     )
 
 

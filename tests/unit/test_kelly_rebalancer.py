@@ -2,7 +2,7 @@
 Unit tests for rebalancer.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -62,7 +62,7 @@ class TestRebalancer:
         rebalancer = Rebalancer(config)
         
         # Set last rebalance to 6 minutes ago
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(seconds=360)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(seconds=360)
         
         should_rebalance, trigger = rebalancer.should_rebalance()
         
@@ -92,7 +92,7 @@ class TestRebalancer:
         trigger = RebalanceTrigger(
             trigger_type="signal",
             reason="Test",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         rebalancer.record_rebalance(

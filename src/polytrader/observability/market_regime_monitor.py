@@ -8,7 +8,7 @@ Call from trading loop or a periodic job (e.g. every 5 minutes).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from polytrader.core.logging import get_logger
@@ -151,7 +151,7 @@ class MarketRegimeMonitor:
             market_id=market_id,
             old_regime=previous_str,
             new_regime=current_str,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         self._previous_regime[market_id] = current_str
         logger.info(

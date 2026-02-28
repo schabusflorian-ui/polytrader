@@ -1,6 +1,6 @@
 """Unit tests for ResolutionRiskDetector."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -25,7 +25,7 @@ def objective_market():
         description="This market will resolve YES if candidate X is officially declared winner by the Federal Election Commission. Market resolves NO otherwise.",
         category="Politics",
         status=MarketStatus.OPEN,
-        end_date=datetime.utcnow(),
+        end_date=datetime.now(timezone.utc),
     )
 
 
@@ -38,7 +38,7 @@ def subjective_market():
         description="This market resolves based on consensus opinion of success.",
         category="Politics",
         status=MarketStatus.OPEN,
-        end_date=datetime.utcnow(),
+        end_date=datetime.now(timezone.utc),
     )
 
 

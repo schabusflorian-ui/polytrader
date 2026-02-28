@@ -14,7 +14,7 @@ Usage:
 """
 
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[2]))
@@ -34,7 +34,7 @@ def audit_insider_data():
     
     print("\n" + "=" * 70)
     print("INSIDER TRADING DATA AUDIT")
-    print(f"Generated: {datetime.utcnow().isoformat()}")
+    print(f"Generated: {datetime.now(timezone.utc).isoformat()}")
     print("=" * 70)
     
     with db.session() as session:

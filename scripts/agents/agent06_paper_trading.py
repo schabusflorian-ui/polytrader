@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import argparse
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -109,7 +109,7 @@ class Agent6PaperTrading:
         self.total_rewards = Decimal("0")
         self.trades_executed = 0
         self.signals_generated = 0
-        self.start_time = datetime.utcnow()
+        self.start_time = datetime.now(timezone.utc)
 
         logger.info(
             "agent06_paper_trading_initialized",
@@ -363,7 +363,7 @@ class Agent6PaperTrading:
         # Create minimal market data (strategies may not use all fields)
         market_data = MarketData(
             market=market,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
         # Create risk limits
@@ -460,7 +460,7 @@ class Agent6PaperTrading:
                 "signal": signal,
                 "entry_price": limit_price,
                 "size": order_size,
-                "entry_time": datetime.utcnow(),
+                "entry_time": datetime.now(timezone.utc),
                 "market": market,
             }
 
@@ -490,7 +490,7 @@ class Agent6PaperTrading:
             entry_price = position["entry_price"]
 
             # Time-based exit (4-24 hours for market making)
-            time_held = datetime.utcnow() - entry_time
+            time_held = datetime.now(timezone.utc) - entry_time
             if time_held > timedelta(hours=6):  # 6 hour average
                 to_exit.append((position_id, "time_exit"))
                 continue
@@ -552,12 +552,12 @@ class Agent6PaperTrading:
             reason=reason,
             pnl=str(pnl),
             return_pct=f"{((exit_price - entry_price) / entry_price * 100):.2f}%",
-            time_held=str(datetime.utcnow() - entry_time),
+            time_held=str(datetime.now(timezone.utc) - entry_time),
         )
 
     def print_stats(self):
         """Print current statistics."""
-        elapsed = datetime.utcnow() - self.start_time
+        elapsed = datetime.now(timezone.utc) - self.start_time
         total_return = self.total_pnl + self.total_rebates + self.total_rewards
         return_pct = (total_return / self.initial_capital) * 100
 
@@ -591,7 +591,7 @@ class Agent6PaperTrading:
             duration_hours: How long to run (hours).
             check_interval: How often to check for signals (seconds).
         """
-        end_time = datetime.utcnow() + timedelta(hours=duration_hours)
+        end_time = datetime.now(timezone.utc) + timedelta(hours=duration_hours)
 
         print("\n" + "=" * 80)
         print("🎯 AGENT 6 PAPER TRADING - STARTING")
@@ -606,7 +606,7 @@ class Agent6PaperTrading:
         iteration = 0
 
         try:
-            while datetime.utcnow() < end_time:
+            while datetime.now(timezone.utc) < end_time:
                 iteration += 1
 
                 logger.info("paper_trading_iteration", iteration=iteration)
@@ -656,7 +656,7 @@ class Agent6PaperTrading:
         """Save paper trading results to file."""
         results = {
             "start_time": self.start_time.isoformat(),
-            "end_time": datetime.utcnow().isoformat(),
+            "end_time": datetime.now(timezone.utc).isoformat(),
             "initial_capital": str(self.initial_capital),
             "final_capital": str(self.current_capital),
             "total_pnl": str(self.total_pnl),

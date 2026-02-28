@@ -12,7 +12,7 @@ import asyncio
 import time
 from decimal import Decimal
 from unittest.mock import patch, MagicMock, AsyncMock
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import httpx
@@ -131,7 +131,7 @@ class TestNetworkPartition:
         def mock_post_with_timeout(*args, **kwargs):
             """Simulate network timeout after order sent."""
             order_attempts.append({
-                "time": datetime.utcnow(),
+                "time": datetime.now(timezone.utc),
                 "args": args,
                 "kwargs": kwargs,
             })
@@ -339,11 +339,11 @@ class TestNetworkPartition:
 
         # Simulate network failure sequence
         events = [
-            {"time": datetime.utcnow(), "event": "primary_endpoint_timeout", "details": "REST API timeout after 5s"},
-            {"time": datetime.utcnow(), "event": "fallback_endpoint_timeout", "details": "Backup endpoint timeout after 5s"},
-            {"time": datetime.utcnow(), "event": "websocket_disconnect", "details": "WebSocket connection lost"},
-            {"time": datetime.utcnow(), "event": "partition_detected", "details": "All CLOB endpoints unreachable"},
-            {"time": datetime.utcnow(), "event": "trading_halted", "details": "Automatic halt on partition"},
+            {"time": datetime.now(timezone.utc), "event": "primary_endpoint_timeout", "details": "REST API timeout after 5s"},
+            {"time": datetime.now(timezone.utc), "event": "fallback_endpoint_timeout", "details": "Backup endpoint timeout after 5s"},
+            {"time": datetime.now(timezone.utc), "event": "websocket_disconnect", "details": "WebSocket connection lost"},
+            {"time": datetime.now(timezone.utc), "event": "partition_detected", "details": "All CLOB endpoints unreachable"},
+            {"time": datetime.now(timezone.utc), "event": "trading_halted", "details": "Automatic halt on partition"},
         ]
 
         for event in events:

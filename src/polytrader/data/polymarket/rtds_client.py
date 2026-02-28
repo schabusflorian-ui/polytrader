@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Callable, Optional
 
@@ -240,7 +240,7 @@ class RTDSClient:
 
                 # Receive message
                 message = await self.connection.recv()
-                receive_time = datetime.utcnow()
+                receive_time = datetime.now(timezone.utc)
 
                 # Parse message
                 data = json.loads(message)
@@ -372,10 +372,10 @@ class RTDSClient:
                 spread = best_ask_price - best_bid_price
 
             return OrderbookSnapshot(
-                id=f"rtds_{market_id}_{outcome_id}_{int(datetime.utcnow().timestamp())}",
+                id=f"rtds_{market_id}_{outcome_id}_{int(datetime.now(timezone.utc).timestamp())}",
                 market_id=market_id,
                 outcome_id=outcome_id,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 best_bid_price=best_bid_price,
                 best_bid_size=best_bid_size,
                 best_ask_price=best_ask_price,

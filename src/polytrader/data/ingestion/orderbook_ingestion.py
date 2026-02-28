@@ -11,7 +11,7 @@ best_ask for YES comes from (1 - NO_best_bid), which Gamma API computes.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Literal, Optional
 
@@ -192,7 +192,7 @@ class OrderbookIngestionService:
             Number of snapshots successfully ingested.
         """
         snapshots = []
-        timestamp = datetime.utcnow()
+        timestamp = datetime.now(timezone.utc)
 
         with self.database.session() as session:
             market_repo = MarketRepository(session)

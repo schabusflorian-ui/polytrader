@@ -7,7 +7,7 @@ Enables agent-level governance and capital allocation decisions.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -115,7 +115,7 @@ class AgentPerformanceTracker:
         Returns:
             AgentPerformanceMetrics with calculated metrics.
         """
-        cutoff = datetime.utcnow() - timedelta(days=days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
 
         with self.database.session() as session:
             from sqlalchemy import func

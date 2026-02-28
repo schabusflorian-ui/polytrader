@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional
 
@@ -74,7 +74,7 @@ class KillSwitch:
                 row = result.fetchone()
                 is_active = row[0] if row else False
 
-                self._last_check_time = datetime.utcnow()
+                self._last_check_time = datetime.now(timezone.utc)
                 self._check_count += 1
 
                 # Log check every 100 checks (reduce log noise)
@@ -410,7 +410,7 @@ async def _cancel_all_pending_orders() -> int:
                         order = order_repo.get(order_id)
                         if order and order.status == "PENDING":
                             order.status = "CANCELLED"
-                            order.cancelled_at = datetime.utcnow()
+                            order.cancelled_at = datetime.now(timezone.utc)
                             order.cancellation_reason = "Kill switch activated"
                             session.commit()
                             logger.info(

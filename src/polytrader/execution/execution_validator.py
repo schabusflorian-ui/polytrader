@@ -9,7 +9,7 @@ Includes slippage estimation and market quality scoring.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, List, Dict
 
@@ -234,7 +234,7 @@ class ExecutionAnalytics:
             market_id=market_id,
             outcome_id=outcome_id,
             direction=direction,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             expected_price=expected_price,
             expected_slippage_pct=expected_slippage_pct,
             order_size=order_size,
@@ -609,7 +609,7 @@ class ExecutionValidator:
             spread_cost_pct = 0.0
 
         # Calculate orderbook age
-        age_seconds = (datetime.utcnow() - orderbook.timestamp).total_seconds()
+        age_seconds = (datetime.now(timezone.utc) - orderbook.timestamp).total_seconds()
         is_stale = age_seconds > self.max_orderbook_age_seconds
 
         # Estimate slippage if order size provided

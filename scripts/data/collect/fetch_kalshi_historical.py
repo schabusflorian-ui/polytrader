@@ -14,7 +14,7 @@ Usage:
 import asyncio
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 import json
 import argparse
@@ -56,7 +56,7 @@ async def fetch_trade_history(
     save_to_file: Optional[str] = None,
 ):
     """Fetch historical trade data for a market."""
-    end_time = datetime.utcnow()
+    end_time = datetime.now(timezone.utc)
     start_time = end_time - timedelta(days=days)
     
     print(f"\n📊 Fetching trade history for {ticker}")
@@ -118,7 +118,7 @@ async def fetch_candlesticks(
     save_to_file: Optional[str] = None,
 ):
     """Fetch historical candlestick/OHLCV data for a market."""
-    end_time = datetime.utcnow()
+    end_time = datetime.now(timezone.utc)
     start_time = end_time - timedelta(days=days)
     
     print(f"\n📊 Fetching candlestick data for {ticker}")

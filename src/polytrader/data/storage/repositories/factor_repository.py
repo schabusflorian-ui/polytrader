@@ -4,7 +4,7 @@ Repository for factor analysis operations.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Dict, List, Optional
 
 from sqlalchemy import and_, desc
@@ -58,7 +58,7 @@ class FactorRepository:
             "score_date": score_date,
             "universe_size": universe_size,
             "calculation_version": calculation_version,
-            "updated_at": datetime.utcnow(),
+            "updated_at": datetime.now(timezone.utc),
         }
         
         # Add all factor values
@@ -124,7 +124,7 @@ class FactorRepository:
         """
         from datetime import timedelta
 
-        cutoff = datetime.utcnow() - timedelta(hours=max_age_hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
 
         return (
             self.session.query(MarketFactorScoreModel)
@@ -159,7 +159,7 @@ class FactorRepository:
         if not market_ids:
             return {}
 
-        cutoff = datetime.utcnow() - timedelta(hours=max_age_hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
 
         # Fetch all recent factors in a single query
         results = (
@@ -269,7 +269,7 @@ class FactorRepository:
             "return_date": return_date,
             "universe_size": universe_size,
             "calculation_method": calculation_method,
-            "created_at": datetime.utcnow(),
+            "created_at": datetime.now(timezone.utc),
         }
         
         # Add all factor return values
@@ -347,7 +347,7 @@ class FactorRepository:
             "portfolio_id": portfolio_id,
             "strategy_name": strategy_name,
             "snapshot_date": snapshot_date,
-            "updated_at": datetime.utcnow(),
+            "updated_at": datetime.now(timezone.utc),
         }
         
         # Add all exposure values
@@ -418,7 +418,7 @@ class FactorRepository:
             "analysis_date": analysis_date,
             "lookback_days": lookback_days,
             "observations": observations,
-            "created_at": datetime.utcnow(),
+            "created_at": datetime.now(timezone.utc),
         }
         
         # Add beta values

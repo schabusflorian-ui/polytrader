@@ -11,7 +11,7 @@ Tests:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import numpy as np
@@ -176,7 +176,7 @@ class TestEdgeDecayModel:
         # Fast-decaying: tight stops, short time exit
         assert controls.stop_loss_pct <= Decimal("0.01")
         assert controls.urgency == "HIGH"
-        assert controls.time_exit_at < datetime.utcnow() + timedelta(minutes=5)
+        assert controls.time_exit_at < datetime.now(timezone.utc) + timedelta(minutes=5)
     
     def test_statistical_risk_controls(self):
         """Test risk controls for statistical arbitrage."""
@@ -191,7 +191,7 @@ class TestEdgeDecayModel:
         # Medium-decaying: moderate stops
         assert Decimal("0.008") <= controls.stop_loss_pct <= Decimal("0.02")
         assert controls.urgency == "MEDIUM"
-        assert controls.time_exit_at < datetime.utcnow() + timedelta(minutes=15)
+        assert controls.time_exit_at < datetime.now(timezone.utc) + timedelta(minutes=15)
     
     def test_correlation_risk_controls(self):
         """Test risk controls for correlation arbitrage."""
@@ -206,7 +206,7 @@ class TestEdgeDecayModel:
         # Slow-decaying: wide stops, long time exit
         assert controls.stop_loss_pct >= Decimal("0.02")
         assert controls.urgency == "LOW"
-        assert controls.time_exit_at > datetime.utcnow() + timedelta(hours=12)
+        assert controls.time_exit_at > datetime.now(timezone.utc) + timedelta(hours=12)
     
     def test_edge_decay_rate(self):
         """Test edge decay rate calculation."""
@@ -276,7 +276,7 @@ class TestAdaptiveExecution:
         assert plan.estimated_slippage_pct <= Decimal("0.005")
         
         # High urgency: immediate execution
-        assert plan.orders[0].scheduled_time <= datetime.utcnow() + timedelta(seconds=5)
+        assert plan.orders[0].scheduled_time <= datetime.now(timezone.utc) + timedelta(seconds=5)
     
     def test_medium_urgency_execution(self):
         """Test execution plan for medium urgency."""

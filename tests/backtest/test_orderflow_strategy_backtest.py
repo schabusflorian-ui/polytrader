@@ -10,7 +10,7 @@ This requires a fix in the core model (either unfreezing or calculating metrics 
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -74,7 +74,7 @@ class OrderFlowBacktest:
         if scenario == "trending_up":
             # Uptrend with strong bid imbalances
             for i in range(50):
-                timestamp = datetime.utcnow() + timedelta(minutes=i)
+                timestamp = datetime.now(timezone.utc) + timedelta(minutes=i)
                 price = base_price + Decimal(str(i * 0.001))  # Gradually increasing
 
                 # Strong bid depth
@@ -116,7 +116,7 @@ class OrderFlowBacktest:
         elif scenario == "trending_down":
             # Downtrend with strong ask imbalances
             for i in range(50):
-                timestamp = datetime.utcnow() + timedelta(minutes=i)
+                timestamp = datetime.now(timezone.utc) + timedelta(minutes=i)
                 price = base_price - Decimal(str(i * 0.001))  # Gradually decreasing
 
                 # Strong ask depth
@@ -158,7 +158,7 @@ class OrderFlowBacktest:
         elif scenario == "choppy":
             # Choppy market with balanced orderbook
             for i in range(50):
-                timestamp = datetime.utcnow() + timedelta(minutes=i)
+                timestamp = datetime.now(timezone.utc) + timedelta(minutes=i)
                 price = base_price + Decimal(str((i % 10 - 5) * 0.001))  # Oscillating
 
                 # Balanced orderbook
@@ -230,7 +230,7 @@ class OrderFlowBacktest:
                     price=Decimal("0.50"),
                 )
             ],
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         for timestamp, snapshot, trades in data_points:

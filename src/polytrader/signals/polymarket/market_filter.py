@@ -6,7 +6,7 @@ Filters markets based on criteria for trading opportunities.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -765,7 +765,7 @@ class MarketFilter:
                     max_age_hours=MAX_FACTOR_AGE_HOURS,
                 )
 
-                now = datetime.utcnow()
+                now = datetime.now(timezone.utc)
                 for market in markets:
                     factor_score = precomputed_factors.get(market.id)
 

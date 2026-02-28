@@ -8,7 +8,7 @@ Provides endpoints for:
 - Factor regression results
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -316,7 +316,7 @@ async def calculate_factors(
 
     calculator = FactorCalculator(session)
     
-    reference_date = datetime.utcnow()
+    reference_date = datetime.now(timezone.utc)
     
     try:
         factors_dict = await calculator.calculate_all_factors(

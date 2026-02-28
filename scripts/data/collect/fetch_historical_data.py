@@ -12,7 +12,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from polytrader.core.logging import setup_logging, get_logger
@@ -47,7 +47,7 @@ def fetch_price_history(
 
     # Default to last 30 days if not specified
     if end_date is None:
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
     if start_date is None:
         start_date = end_date - timedelta(days=30)
 

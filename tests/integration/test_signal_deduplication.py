@@ -19,7 +19,7 @@ Then run tests:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import pytest
 from sqlalchemy import text
@@ -89,7 +89,7 @@ class TestSignalDeduplicationIntegration:
             outcome_direction="Yes",
             direction=direction,
             strength=strength,
-            timestamp=timestamp or datetime.utcnow(),
+            timestamp=timestamp or datetime.now(timezone.utc),
             source=source,
             metadata={"test": True},
         )

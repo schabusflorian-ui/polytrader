@@ -38,7 +38,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Callable, Optional
 
 from polytrader.core.logging import get_logger
@@ -206,7 +206,7 @@ class LeaderElection:
         self._single_instance_mode = True
         self._is_leader = True
         self._running = True
-        self._leader_since = datetime.utcnow()
+        self._leader_since = datetime.now(timezone.utc)
         self._fencing_token = 1  # Always token 1 in single-instance mode
         
         # Call callback
@@ -286,7 +286,7 @@ class LeaderElection:
                 # We got the lock! Increment fencing token
                 self._fencing_token = await self._redis.incr(self.token_key)
                 self._is_leader = True
-                self._leader_since = datetime.utcnow()
+                self._leader_since = datetime.now(timezone.utc)
                 
                 # Store leader info
                 await self._redis.hset(
@@ -342,7 +342,7 @@ class LeaderElection:
                 await self._redis.hset(
                     self.info_key,
                     "last_heartbeat",
-                    datetime.utcnow().isoformat(),
+                    datetime.now(timezone.utc).isoformat(),
                 )
                 
                 logger.debug("leader_renewed", node_id=self.node_id)
@@ -425,8 +425,8 @@ class LeaderElection:
             return LeaderInfo(
                 instance_id=self.instance_id,
                 hostname=self.hostname,
-                acquired_at=self._leader_since or datetime.utcnow(),
-                last_heartbeat=datetime.utcnow(),
+                acquired_at=self._leader_since or datetime.now(timezone.utc),
+                last_heartbeat=datetime.now(timezone.utc),
                 fencing_token=self._fencing_token,
             )
         

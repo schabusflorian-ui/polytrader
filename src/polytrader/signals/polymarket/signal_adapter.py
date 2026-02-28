@@ -91,7 +91,7 @@ class SignalAdapter:
         Returns:
             UnifiedSignal with enriched metadata.
         """
-        from datetime import datetime, timedelta
+        from datetime import datetime, timedelta, timezone
         from polytrader.signals.polymarket.unified_signals import UnifiedSignal
         
         # Map SignalDirection enum to string
@@ -118,7 +118,7 @@ class SignalAdapter:
             signal_id=signal_id,
             market_id=agg.market_id,
             outcome_id=agg.outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             direction=direction,
             strength=agg.strength,
             confidence=agg.confidence,
@@ -134,7 +134,7 @@ class SignalAdapter:
             contrary_signals=explanation.get("contrary", []),
             signal_quality="medium",  # Default quality
             recommended_position_size=0.0,  # Will be calculated by bet sizing
-            expires_at=datetime.utcnow() + timedelta(minutes=5),
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
         )
         
         logger.debug(

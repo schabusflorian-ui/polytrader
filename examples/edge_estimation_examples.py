@@ -6,7 +6,7 @@ for robust Kelly bet sizing.
 """
 
 from decimal import Decimal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from polytrader.core.models_polymarket import Market, MarketStatus
 from polytrader.risk.polymarket.edge_integration import create_edge_integration
@@ -37,7 +37,7 @@ def example_basic_edge_estimation():
         question="Will BTC hit $100k by EOY?",
         category="crypto",
         status=MarketStatus.OPEN,
-        end_date=datetime.utcnow() + timedelta(days=30),
+        end_date=datetime.now(timezone.utc) + timedelta(days=30),
         volume_24h=Decimal("50000"),
         liquidity=Decimal("100000"),
     )
@@ -119,7 +119,7 @@ def example_with_historical_performance():
         question="Will Democrats win Senate?",
         category="politics",
         status=MarketStatus.OPEN,
-        end_date=datetime.utcnow() + timedelta(hours=48),
+        end_date=datetime.now(timezone.utc) + timedelta(hours=48),
         volume_24h=Decimal("200000"),
         liquidity=Decimal("500000"),
     )
@@ -257,7 +257,7 @@ def example_kelly_integration():
         id="kelly_example",
         question="Will it rain tomorrow?",
         status=MarketStatus.OPEN,
-        end_date=datetime.utcnow() + timedelta(hours=24),
+        end_date=datetime.now(timezone.utc) + timedelta(hours=24),
         volume_24h=Decimal("50000"),
         liquidity=Decimal("100000"),
     )

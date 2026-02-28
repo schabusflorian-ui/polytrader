@@ -10,7 +10,7 @@ from tests.integration.conftest import requires_postgres_compatible_db
 # Skip all tests in this module if SQLite cannot handle the schema
 pytestmark = requires_postgres_compatible_db
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from polytrader.core.models_polymarket import Market
 from polytrader.data.alternative.sentiment_engine import SentimentEngine
@@ -29,7 +29,7 @@ class TestAlternativeDataPipeline:
             id=market_id,
             question=question,
             description="Test market",
-            end_date=datetime.utcnow(),
+            end_date=datetime.now(timezone.utc),
             liquidity=Decimal("1000"),
             volume=Decimal("5000"),
             outcomes=[],
@@ -68,7 +68,7 @@ class TestAlternativeDataPipeline:
             url="https://example.com/article",
             title="Trump Leads in Polls",
             description="Latest polling shows Trump ahead",
-            published_at=datetime.utcnow(),
+            published_at=datetime.now(timezone.utc),
             source="Test News",
             author="Test Author",
         )

@@ -16,7 +16,7 @@ This is the foundation for dynamic strategy selection and allocation.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 from collections import defaultdict
@@ -182,7 +182,7 @@ class ICTracker:
         Returns:
             Signal ID for later reference.
         """
-        signal_id = f"{strategy_name}_{signal.market_id}_{signal.outcome_id}_{datetime.utcnow().timestamp()}"
+        signal_id = f"{strategy_name}_{signal.market_id}_{signal.outcome_id}_{datetime.now(timezone.utc).timestamp()}"
         
         record = SignalRecord(
             signal_id=signal_id,
@@ -192,7 +192,7 @@ class ICTracker:
             direction=signal.direction,
             strength=signal.strength,
             confidence=confidence,
-            timestamp=timestamp or datetime.utcnow(),
+            timestamp=timestamp or datetime.now(timezone.utc),
             price_at_signal=price_at_signal,
             metadata=signal.metadata or {},
         )
@@ -258,7 +258,7 @@ class ICTracker:
         
         record.exit_price = exit_price
         record.realized_return = realized_return
-        record.exit_timestamp = exit_timestamp or datetime.utcnow()
+        record.exit_timestamp = exit_timestamp or datetime.now(timezone.utc)
         record.was_correct = was_correct
         
         # Invalidate cache
@@ -292,7 +292,7 @@ class ICTracker:
         """
         # Check cache
         if not force_refresh and strategy_name in self._cached_metrics:
-            if datetime.utcnow() < self._cache_valid_until.get(strategy_name, datetime.min):
+            if datetime.now(timezone.utc) < self._cache_valid_until.get(strategy_name, datetime.min):
                 return self._cached_metrics[strategy_name]
         
         # Calculate metrics
@@ -300,7 +300,7 @@ class ICTracker:
         
         # Cache result
         self._cached_metrics[strategy_name] = metrics
-        self._cache_valid_until[strategy_name] = datetime.utcnow() + self._cache_ttl
+        self._cache_valid_until[strategy_name] = datetime.now(timezone.utc) + self._cache_ttl
         
         return metrics
     
@@ -321,7 +321,7 @@ class ICTracker:
             resolved_count=len(resolved),
             first_signal=min(r.timestamp for r in records),
             last_signal=max(r.timestamp for r in records),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         if len(resolved) < self.thresholds.min_samples:
@@ -353,7 +353,7 @@ class ICTracker:
                 metrics.ic_ir = ic / ic_std if ic_std > 0 else 0.0
         
         # Calculate rolling IC at different windows
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         resolved_30d = [r for r in resolved if (now - r.timestamp) <= timedelta(days=30)]
         if len(resolved_30d) >= 20:
@@ -573,7 +573,7 @@ class ICTracker:
         lines = [
             "=" * 70,
             "STRATEGY IC PERFORMANCE REPORT",
-            f"Generated: {datetime.utcnow().isoformat()}",
+            f"Generated: {datetime.now(timezone.utc).isoformat()}",
             "=" * 70,
             "",
         ]

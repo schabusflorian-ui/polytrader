@@ -9,7 +9,7 @@ Integrates with existing signal generation infrastructure.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -129,7 +129,7 @@ class AlternativeDataSignalGenerator:
         
         # Create signal dict with quality metadata
         signal = {
-            "id": f"sentiment_{market.id}_{datetime.utcnow().timestamp()}",
+            "id": f"sentiment_{market.id}_{datetime.now(timezone.utc).timestamp()}",
             "market_id": market.id,
             "outcome_id": market.outcomes[outcome_idx].id if market.outcomes else None,
             "direction": direction,
@@ -151,7 +151,7 @@ class AlternativeDataSignalGenerator:
                 "avg_quality": combined["avg_quality_score"],
                 "avg_credibility": combined["avg_credibility"],
             },
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
         }
         
         logger.info("sentiment_signal_generated",
@@ -198,7 +198,7 @@ class AlternativeDataSignalGenerator:
             return None
         
         signal = {
-            "id": f"breaking_news_{market.id}_{datetime.utcnow().timestamp()}",
+            "id": f"breaking_news_{market.id}_{datetime.now(timezone.utc).timestamp()}",
             "market_id": market.id,
             "outcome_id": market.outcomes[outcome_idx].id if market.outcomes else None,
             "direction": direction,
@@ -213,7 +213,7 @@ class AlternativeDataSignalGenerator:
                 "avg_impact": news["avg_impact"],
                 "hours_since_news": news["hours_since_news"],
             },
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
         }
         
         logger.info("breaking_news_signal_generated",
@@ -264,7 +264,7 @@ class AlternativeDataSignalGenerator:
             return None
         
         signal = {
-            "id": f"trending_{market.id}_{datetime.utcnow().timestamp()}",
+            "id": f"trending_{market.id}_{datetime.now(timezone.utc).timestamp()}",
             "market_id": market.id,
             "outcome_id": market.outcomes[outcome_idx].id if market.outcomes else None,
             "direction": direction,
@@ -281,7 +281,7 @@ class AlternativeDataSignalGenerator:
                 "buy_mentions": social["buy_mentions"],
                 "sell_mentions": social["sell_mentions"],
             },
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
         }
         
         logger.info("trending_signal_generated",
@@ -335,7 +335,7 @@ class AlternativeDataSignalGenerator:
             outcome_idx = 1
         
         signal = {
-            "id": f"arbitrage_{market.id}_{datetime.utcnow().timestamp()}",
+            "id": f"arbitrage_{market.id}_{datetime.now(timezone.utc).timestamp()}",
             "market_id": market.id,
             "outcome_id": market.outcomes[outcome_idx].id if market.outcomes else None,
             "direction": direction,
@@ -352,7 +352,7 @@ class AlternativeDataSignalGenerator:
                 "price_differential": differential,
                 "arbitrage_size": market_opp["arbitrage_size"],
             },
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
         }
         
         logger.info("arbitrage_signal_generated",

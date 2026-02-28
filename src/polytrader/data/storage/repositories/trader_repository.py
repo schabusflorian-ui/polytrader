@@ -4,7 +4,7 @@ Repository for trader analysis operations.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Optional
 
@@ -70,8 +70,8 @@ class TraderRepository:
             "win_rate": win_rate,
             "total_pnl": total_pnl,
             "trader_tier": trader_tier,
-            "last_trade_date": last_trade_date or datetime.utcnow(),
-            "updated_at": datetime.utcnow(),
+            "last_trade_date": last_trade_date or datetime.now(timezone.utc),
+            "updated_at": datetime.now(timezone.utc),
         }
         
         # Add any additional fields from kwargs (like quality_score)
@@ -213,7 +213,7 @@ class TraderRepository:
             "net_position": net_position,
             "realized_pnl": realized_pnl,
             "unrealized_pnl": unrealized_pnl,
-            "updated_at": datetime.utcnow(),
+            "updated_at": datetime.now(timezone.utc),
         }
         
         # Add any additional fields from kwargs
@@ -327,7 +327,7 @@ class TraderRepository:
             alert_type=alert_type,
             trade_size=trade_size,
             trade_price=trade_price,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             **kwargs
         )
         
@@ -357,7 +357,7 @@ class TraderRepository:
         query = self.session.query(WhaleAlertModel)
         
         # Filter by time
-        cutoff_time = datetime.utcnow() - timedelta(hours=hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=hours)
         query = query.filter(WhaleAlertModel.timestamp >= cutoff_time)
         
         if unnotified_only:

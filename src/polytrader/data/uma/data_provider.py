@@ -7,7 +7,7 @@ Fetches UMA dispute and voter data from:
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -298,7 +298,7 @@ class UMAContractProvider:
                 block_number=block_number,
                 error=str(e)
             )
-            return datetime.utcnow()
+            return datetime.now(timezone.utc)
 
 
 class SnapshotProvider:
@@ -517,7 +517,7 @@ class DisputeDataProvider:
 
             # Cache results
             self._cache[cache_key] = disputes
-            self._last_fetch[cache_key] = datetime.utcnow()
+            self._last_fetch[cache_key] = datetime.now(timezone.utc)
 
             logger.info("active_disputes_fetched", count=len(disputes))
             return disputes
@@ -591,7 +591,7 @@ class DisputeDataProvider:
 
             # Cache results
             self._cache[cache_key] = result
-            self._last_fetch[cache_key] = datetime.utcnow()
+            self._last_fetch[cache_key] = datetime.now(timezone.utc)
 
             logger.info(
                 "dispute_votes_fetched",
@@ -636,12 +636,12 @@ class DisputeDataProvider:
                 uma_token_balance=balance,
                 voting_power=voting_power,
                 is_whale=voting_power >= 0.05,  # 5% threshold
-                last_updated=datetime.utcnow(),
+                last_updated=datetime.now(timezone.utc),
             )
 
             # Cache result
             self._cache[cache_key] = voter
-            self._last_fetch[cache_key] = datetime.utcnow()
+            self._last_fetch[cache_key] = datetime.now(timezone.utc)
 
             logger.debug(
                 "voter_info_fetched",
@@ -690,7 +690,7 @@ class DisputeDataProvider:
         if not last_fetch:
             return False
 
-        return datetime.utcnow() - last_fetch < self._cache_ttl
+        return datetime.now(timezone.utc) - last_fetch < self._cache_ttl
 
     def _extract_market_id(self, event: Dict) -> str:
         """Extract Polymarket market ID from event.

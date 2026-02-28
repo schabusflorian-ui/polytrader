@@ -4,7 +4,7 @@ Repository for Information Coefficient (IC) metrics operations.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from sqlalchemy import and_, desc
@@ -53,7 +53,7 @@ class ICRepository:
             "strategy_name": strategy_name,
             "analysis_timestamp": analysis_timestamp,
             "lookback_days": lookback_days,
-            "created_at": datetime.utcnow(),
+            "created_at": datetime.now(timezone.utc),
         }
         
         # Add all IC metric values
@@ -234,7 +234,7 @@ class ICRepository:
         values = {
             "strategy_name": strategy_name,
             "analysis_timestamp": analysis_timestamp,
-            "created_at": datetime.utcnow(),
+            "created_at": datetime.now(timezone.utc),
         }
         
         # Add all decay metric values

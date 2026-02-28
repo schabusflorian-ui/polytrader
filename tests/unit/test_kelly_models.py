@@ -2,7 +2,7 @@
 Unit tests for Kelly data models.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import numpy as np
@@ -25,7 +25,7 @@ class TestActiveBet:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.05,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
             strategy_confidence=0.8,
         )
         
@@ -44,7 +44,7 @@ class TestActiveBet:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         edge = bet.calculate_edge()
@@ -61,7 +61,7 @@ class TestActiveBet:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         edge = bet.calculate_edge()
@@ -78,7 +78,7 @@ class TestActiveBet:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         kelly = bet.calculate_kelly_fraction()
@@ -97,7 +97,7 @@ class TestActiveBet:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         kelly = bet.calculate_kelly_fraction()
@@ -119,7 +119,7 @@ class TestCorrelationMatrix:
         corr_matrix = CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=matrix,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         assert len(corr_matrix.bet_ids) == 3
@@ -137,7 +137,7 @@ class TestCorrelationMatrix:
         corr_matrix = CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=matrix,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         assert corr_matrix is not None
         
@@ -147,7 +147,7 @@ class TestCorrelationMatrix:
             CorrelationMatrix(
                 bet_ids=bet_ids,
                 matrix=matrix,
-                last_updated=datetime.utcnow(),
+                last_updated=datetime.now(timezone.utc),
             )
         
         # Invalid: not symmetric
@@ -159,7 +159,7 @@ class TestCorrelationMatrix:
             CorrelationMatrix(
                 bet_ids=bet_ids,
                 matrix=matrix,
-                last_updated=datetime.utcnow(),
+                last_updated=datetime.now(timezone.utc),
             )
 
     def test_get_correlation(self):
@@ -174,7 +174,7 @@ class TestCorrelationMatrix:
         corr_matrix = CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=matrix,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         assert corr_matrix.get_correlation("bet1", "bet2") == 0.5
@@ -189,7 +189,7 @@ class TestCorrelationMatrix:
         corr_matrix = CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=matrix,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         # Should return 0.0 for non-existent bets
@@ -206,7 +206,7 @@ class TestCorrelationMatrix:
         corr_matrix = CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=matrix,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
             decay_factor=0.95,
         )
         
@@ -229,7 +229,7 @@ class TestCorrelationMatrix:
         corr_matrix = CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=matrix,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         variances = np.array([0.1, 0.2])

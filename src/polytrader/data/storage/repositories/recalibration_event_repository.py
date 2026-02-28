@@ -1,6 +1,6 @@
 """Repository for recalibration event persistence."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -46,7 +46,7 @@ class RecalibrationEventRepository:
             event_type=event_type,
             details=details,
             changes_made=changes_made,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             success=success,
             error_message=error_message,
             extra_metadata=metadata,

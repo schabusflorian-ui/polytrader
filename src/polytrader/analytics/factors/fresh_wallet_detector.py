@@ -66,7 +66,7 @@ class FreshWalletAlert:
     contributing_factors: Dict = field(default_factory=dict)
     
     # Timing
-    trade_timestamp: datetime = field(default_factory=datetime.utcnow)
+    trade_timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     market_resolution_date: Optional[datetime] = None
 
 

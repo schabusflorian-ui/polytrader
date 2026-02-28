@@ -5,7 +5,7 @@ Unit tests for PositionSyncService.
 from __future__ import annotations
 
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -44,7 +44,7 @@ def sample_local_position():
         outcome_token_quantity=Decimal("10.0"),
         entry_price=Decimal("0.50"),
         current_price=Decimal("0.55"),
-        updated_at=datetime.utcnow(),
+        updated_at=datetime.now(timezone.utc),
     )
 
 

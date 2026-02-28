@@ -6,7 +6,7 @@ Stores trade outcomes (signals + realized returns) for IC computation.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from polytrader.analytics.ic_calculator import TradeOutcome
@@ -121,7 +121,7 @@ class OutcomeStore:
             List of TradeOutcome objects.
         """
         try:
-            cutoff = datetime.utcnow() - timedelta(days=days)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
             
             query = """
                 SELECT 
@@ -184,7 +184,7 @@ class OutcomeStore:
             List of TradeOutcome objects.
         """
         try:
-            cutoff = datetime.utcnow() - timedelta(days=days)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
             
             query = """
                 SELECT 
@@ -234,7 +234,7 @@ class OutcomeStore:
         try:
             from sqlalchemy import text
 
-            cutoff = datetime.utcnow() - timedelta(days=days)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
 
             query = text("""
                 SELECT strategy_name, COUNT(*) as outcome_count

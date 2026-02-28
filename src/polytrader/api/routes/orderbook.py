@@ -113,13 +113,13 @@ async def get_markets_with_orderbook_data(
     try:
         database = get_database()
         
-        from datetime import datetime, timedelta
+        from datetime import datetime, timedelta, timezone
         from sqlalchemy import desc
         from polytrader.data.storage.models import OrderbookSnapshotModel
         
         with database.session() as session:
             # Get markets with recent orderbook snapshots
-            cutoff_time = datetime.utcnow() - timedelta(hours=1)
+            cutoff_time = datetime.now(timezone.utc) - timedelta(hours=1)
             
             recent_snapshots = session.query(
                 OrderbookSnapshotModel.market_id,

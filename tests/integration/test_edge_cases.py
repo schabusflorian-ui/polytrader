@@ -167,7 +167,7 @@ class TestTimestampEdgeCases:
     def test_naive_timestamp(self):
         """Test handling of naive (non-timezone-aware) timestamp."""
         # Use utcnow() to get current UTC time without timezone info
-        naive = datetime.utcnow()  # No timezone, but in UTC
+        naive = datetime.now(timezone.utc)  # No timezone, but in UTC
 
         # Should handle by adding UTC timezone
         validate_timestamp(naive, allow_future=False)

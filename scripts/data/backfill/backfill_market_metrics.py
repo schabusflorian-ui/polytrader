@@ -21,7 +21,7 @@ Usage:
 
 import argparse
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 sys.path.insert(0, "src")
@@ -65,7 +65,7 @@ def backfill_market_metrics(
         'metrics_calculated': 0,
         'metrics_saved': 0,
         'errors': 0,
-        'start_time': datetime.utcnow(),
+        'start_time': datetime.now(timezone.utc),
     }
     
     with db.session() as session:
@@ -178,7 +178,7 @@ def backfill_market_metrics(
                     print(f"  ✗ Market failed: {str(e)}")
     
     # Finalize stats
-    stats['end_time'] = datetime.utcnow()
+    stats['end_time'] = datetime.now(timezone.utc)
     stats['duration_seconds'] = (stats['end_time'] - stats['start_time']).total_seconds()
     
     return stats

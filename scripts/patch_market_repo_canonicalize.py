@@ -85,7 +85,7 @@ CANONICALIZE_METHOD = '''
                 "volume_24h": market.volume_24h,
                 "liquidity": market.liquidity,
                 "condition_id": old_id,
-                "updated_at": datetime.utcnow(),
+                "updated_at": datetime.now(timezone.utc),
                 "temp": temp_id,
             },
         )

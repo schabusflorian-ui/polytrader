@@ -6,7 +6,7 @@ These models represent prediction market entities: markets, outcomes, and orderb
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -62,8 +62,8 @@ class Market(BaseModel):
     volume_24h: Decimal = Field(default=Decimal("0"), ge=0, description="24-hour volume")
     liquidity: Decimal = Field(default=Decimal("0"), ge=0, description="Market liquidity")
     condition_id: Optional[str] = Field(None, description="Ethereum condition ID for OHLCV matching")
-    created_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Creation time (UTC)")
-    updated_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Last update time (UTC)")
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Creation time (UTC)")
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update time (UTC)")
     outcomes: Optional[list["Outcome"]] = Field(None, description="Market outcomes (YES/NO or options)")
 
     @field_validator("id")
@@ -103,7 +103,7 @@ class Market(BaseModel):
         if self.end_date is None or self.is_resolved():
             return None
 
-        delta = self.end_date - datetime.utcnow()
+        delta = self.end_date - datetime.now(timezone.utc)
         return delta.total_seconds()
 
     model_config = ConfigDict(frozen=False)
@@ -123,8 +123,8 @@ class Outcome(BaseModel):
     price: Decimal = Field(default=Decimal("0"), ge=0, le=1, description="Current price (0.00 to 1.00)")
     resolved_price: Optional[Decimal] = Field(None, ge=0, le=1, description="Final price after resolution (0 or 1)")
     is_winning: Optional[bool] = Field(None, description="True if this outcome won (None if not resolved)")
-    created_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Creation time (UTC)")
-    updated_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Last update time (UTC)")
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Creation time (UTC)")
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update time (UTC)")
 
     @field_validator("price", "resolved_price")
     @classmethod
@@ -173,7 +173,7 @@ class OrderbookSnapshot(BaseModel):
     id: Optional[int] = Field(None, description="Snapshot ID (database primary key)")
     market_id: str = Field(..., description="Market ID")
     outcome_id: str = Field(..., description="Outcome ID")
-    timestamp: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Snapshot time (UTC)")
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Snapshot time (UTC)")
     best_bid_price: Optional[Decimal] = Field(None, ge=0, le=1, description="Best bid price")
     best_bid_size: Optional[Decimal] = Field(None, ge=0, description="Best bid size")
     best_ask_price: Optional[Decimal] = Field(None, ge=0, le=1, description="Best ask price")

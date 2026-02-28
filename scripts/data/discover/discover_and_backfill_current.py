@@ -5,7 +5,7 @@ Discover markets from various sources and backfill data for any that have histor
 
 import argparse
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 # Add src to path
 sys.path.insert(0, "src")
@@ -96,7 +96,7 @@ def main():
                 market_id = market_data['id']
 
                 # Try to get recent data
-                end_date = datetime.utcnow()
+                end_date = datetime.now(timezone.utc)
                 start_date = end_date - timedelta(days=args.days)
 
                 try:

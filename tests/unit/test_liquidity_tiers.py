@@ -4,7 +4,7 @@ Tests for liquidity tier system.
 
 import pytest
 from decimal import Decimal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from polytrader.core.liquidity_tiers import (
     LiquidityTier,
@@ -32,7 +32,7 @@ def create_test_market(liquidity: Decimal, market_id: str = "test_market") -> Ma
         category="test",
         liquidity=liquidity,
         volume_24h=liquidity,  # Set volume same as liquidity for simplicity
-        end_date=datetime.utcnow() + timedelta(days=7),
+        end_date=datetime.now(timezone.utc) + timedelta(days=7),
     )
 
 

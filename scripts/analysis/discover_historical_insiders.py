@@ -22,7 +22,7 @@ import json
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, asdict
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import List, Dict, Optional
@@ -369,7 +369,7 @@ class HistoricalInsiderDiscovery:
     def save_report(self, output_path: str):
         """Save report to JSON file."""
         report = {
-            "generated_at": datetime.utcnow().isoformat(),
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "criteria": {
                 "min_win_rate": self.min_win_rate,
                 "min_positions": self.min_positions,

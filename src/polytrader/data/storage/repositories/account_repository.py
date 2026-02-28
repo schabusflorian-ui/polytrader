@@ -4,7 +4,7 @@ Repository for account and account transaction operations.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -93,7 +93,7 @@ class AccountRepository:
         db_account.margin_available = account.margin_available
         db_account.unrealized_pnl = account.unrealized_pnl
         db_account.realized_pnl = account.realized_pnl
-        db_account.updated_at = datetime.utcnow()
+        db_account.updated_at = datetime.now(timezone.utc)
 
         return db_account
 
@@ -143,7 +143,7 @@ class AccountRepository:
         db_account.cash += delta
         if db_account.cash < 0:
             logger.warning("account_cash_negative", account_id=account_id, cash=db_account.cash)
-        db_account.updated_at = datetime.utcnow()
+        db_account.updated_at = datetime.now(timezone.utc)
 
         return db_account
 
@@ -165,7 +165,7 @@ class AccountRepository:
             raise DataNotFoundError(f"Account not found: {account_id}")
 
         db_account.equity = equity
-        db_account.updated_at = datetime.utcnow()
+        db_account.updated_at = datetime.now(timezone.utc)
 
         return db_account
 

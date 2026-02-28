@@ -8,7 +8,7 @@ This script runs Agent 5 with all Phase 1 enhancements in paper trading mode.
 import argparse
 import asyncio
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 print("\n" + "="*80)
 print("🚀 AGENT 5 ENHANCED - PAPER TRADING")
 print("="*80)
-print(f"Started: {datetime.utcnow().isoformat()}Z")
+print(f"Started: {datetime.now(timezone.utc).isoformat()}Z")
 print()
 print("Phase 1 Enhancements Active:")
 print("  ✅ Smart Money Validation (+0.4 Sharpe)")

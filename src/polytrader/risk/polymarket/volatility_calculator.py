@@ -50,7 +50,7 @@ class VolatilityCalculator:
         # Check cache
         if market_id in self._volatility_cache:
             cached_time, cached_vol = self._volatility_cache[market_id]
-            age_seconds = (datetime.utcnow() - cached_time).total_seconds()
+            age_seconds = (datetime.now(timezone.utc) - cached_time).total_seconds()
             if age_seconds < self._cache_ttl_seconds:
                 logger.debug(
                     "volatility_from_cache",
@@ -103,7 +103,7 @@ class VolatilityCalculator:
             clamped_vol = max(0.0, min(1.0, annualized_vol))
             
             # Cache result
-            self._volatility_cache[market_id] = (datetime.utcnow(), clamped_vol)
+            self._volatility_cache[market_id] = (datetime.now(timezone.utc), clamped_vol)
             
             logger.debug(
                 "volatility_calculated",

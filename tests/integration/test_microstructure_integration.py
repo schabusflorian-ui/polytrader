@@ -16,7 +16,7 @@ Usage:
 
 import asyncio
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -111,7 +111,7 @@ def main():
         event = LiquidityEvent(
             market_id="test_market",
             outcome_id="test_outcome",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             event_type="ADD",
             side="BID",
             size_change=Decimal("100"),
@@ -132,7 +132,7 @@ def main():
         hidden_order = HiddenOrderSignal(
             market_id="test_market",
             outcome_id="test_outcome",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             side="BID",
             estimated_size=Decimal("500"),
             confidence=0.75,
@@ -150,7 +150,7 @@ def main():
         toxicity = FlowToxicity(
             market_id="test_market",
             outcome_id="test_outcome",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             toxicity_score=0.6,
             vpin=0.55,
             trade_imbalance=0.3,
@@ -364,7 +364,7 @@ def main():
         mock_signals = OrderbookSignals(
             market_id="mock_market",
             outcome_id="mock_outcome",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=2.5,
             imbalance_ratio=3.5,  # Extreme imbalance
             total_depth=Decimal("5000"),

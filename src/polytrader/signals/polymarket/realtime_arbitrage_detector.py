@@ -56,7 +56,7 @@ class MarketPriceState:
 
     market_id: str
     outcome_prices: dict[str, Decimal] = field(default_factory=dict)
-    last_update: datetime = field(default_factory=datetime.utcnow)
+    last_update: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     outcome_count: int = 0  # Expected number of outcomes
 
 

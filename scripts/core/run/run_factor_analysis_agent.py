@@ -18,7 +18,7 @@ Output: FACTOR_ANALYSIS_REPORT.yaml
 import sys
 import asyncio
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 import yaml
@@ -70,7 +70,7 @@ async def run_factor_analysis_agent(
         alpha_decomposer = AlphaDecomposer(session)
         factor_discovery = FactorDiscovery(session)
         
-        reference_date = datetime.utcnow()
+        reference_date = datetime.now(timezone.utc)
         
         # Task 1: Calculate Factor IC for All Factors
         logger.info("task_1_started", task="Calculate Factor IC for All Factors")

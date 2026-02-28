@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -114,7 +114,7 @@ class HeartbeatManager:
             cycle_duration_seconds: Optional duration of last cycle.
             metadata: Optional additional metadata to include.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         self._last_beat = now
         self._cycle_count += 1
         
@@ -172,7 +172,7 @@ class HeartbeatManager:
         Args:
             reason: Reason for unhealthy state.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         data = {
             "service": self.service_name,
             "timestamp": now.isoformat() + "Z",

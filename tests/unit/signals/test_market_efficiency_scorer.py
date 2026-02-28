@@ -7,7 +7,7 @@ and priority scoring.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -43,7 +43,7 @@ def _make_market(
 
 def _make_orderbook(best_bid: float, best_ask: float, timestamp=None):
     """Orderbook-like object with .best_bid_price, .best_ask_price for scorer."""
-    ts = timestamp or datetime.utcnow()
+    ts = timestamp or datetime.now(timezone.utc)
     bid_val = Decimal(str(best_bid))
     ask_val = Decimal(str(best_ask))
     return SimpleNamespace(
@@ -192,14 +192,14 @@ class TestMarketEfficiencyStrategy:
             question="Test?",
             status=MarketStatus.OPEN,
             market_type=MarketType.BINARY,
-            start_date=datetime.utcnow(),
-            end_date=datetime.utcnow() + timedelta(days=7),
+            start_date=datetime.now(timezone.utc),
+            end_date=datetime.now(timezone.utc) + timedelta(days=7),
             volume_24h=Decimal("20000"),
             liquidity=Decimal("30000"),
             category="politics",
         )
         # 15 bars so strategy can pass OHLCV check
-        base = datetime.utcnow()
+        base = datetime.now(timezone.utc)
         outcome_id = "o1"
         ohlcv_bars = [
             OHLCVBar(

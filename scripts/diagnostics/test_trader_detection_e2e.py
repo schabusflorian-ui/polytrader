@@ -25,7 +25,7 @@ import asyncio
 import argparse
 import sys
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass
@@ -445,7 +445,7 @@ class TestRunner:
             side="buy",
             size_usd=Decimal("5000"),
             price=0.65,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         # Check if this would be detected as new trader

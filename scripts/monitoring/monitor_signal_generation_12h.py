@@ -9,7 +9,7 @@ Creates a summary report at the end.
 import sys
 import time
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
@@ -56,12 +56,12 @@ def monitor_signal_generation(duration_hours: int = 12):
     print("Signal Generation Monitoring")
     print("=" * 80)
     print(f"Duration: {duration_hours} hours")
-    print(f"Start Time: {datetime.utcnow().isoformat()}Z")
-    print(f"End Time: {(datetime.utcnow() + timedelta(hours=duration_hours)).isoformat()}Z")
+    print(f"Start Time: {datetime.now(timezone.utc).isoformat()}Z")
+    print(f"End Time: {(datetime.now(timezone.utc) + timedelta(hours=duration_hours)).isoformat()}Z")
     print()
     
     database = get_database()
-    start_time = datetime.utcnow()
+    start_time = datetime.now(timezone.utc)
     end_time = start_time + timedelta(hours=duration_hours)
     check_interval = 300  # 5 minutes
     
@@ -80,9 +80,9 @@ def monitor_signal_generation(duration_hours: int = 12):
     print()
     
     try:
-        while datetime.utcnow() < end_time:
+        while datetime.now(timezone.utc) < end_time:
             check_count += 1
-            current_time = datetime.utcnow()
+            current_time = datetime.now(timezone.utc)
             elapsed = current_time - start_time
             remaining = end_time - current_time
             
@@ -119,7 +119,7 @@ def monitor_signal_generation(duration_hours: int = 12):
     
     # Final summary
     final_signals = check_signals_in_db(database, start_time)
-    total_duration = datetime.utcnow() - start_time
+    total_duration = datetime.now(timezone.utc) - start_time
     
     print("\n" + "=" * 80)
     print("Monitoring Summary")
@@ -147,7 +147,7 @@ def monitor_signal_generation(duration_hours: int = 12):
     with open(history_file, 'w') as f:
         json.dump({
             "start_time": start_time.isoformat(),
-            "end_time": datetime.utcnow().isoformat(),
+            "end_time": datetime.now(timezone.utc).isoformat(),
             "duration_seconds": total_duration.total_seconds(),
             "total_signals": final_signals['count'],
             "checks": check_count,

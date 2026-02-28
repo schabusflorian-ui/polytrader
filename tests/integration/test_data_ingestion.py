@@ -10,7 +10,7 @@ from tests.integration.conftest import requires_postgres_compatible_db
 # Skip all tests in this module if SQLite cannot handle the schema
 pytestmark = requires_postgres_compatible_db
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from polytrader.core.models_polymarket import Market, MarketStatus, MarketType, Outcome
@@ -66,8 +66,8 @@ def test_orderbook_ingestion_workflow(test_database):
             category="Test",
             status=MarketStatus.OPEN,
             market_type=MarketType.BINARY,
-            start_date=datetime.utcnow(),
-            end_date=datetime.utcnow(),
+            start_date=datetime.now(timezone.utc),
+            end_date=datetime.now(timezone.utc),
         )
         market_repo.create(test_market)
         
@@ -101,7 +101,7 @@ def test_price_ingestion_workflow(test_database):
     bar = OHLCVBar(
         market_id="test_market_1",
         outcome_id="test_outcome_1",
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         timeframe=Timeframe.MINUTE_1,
         open=Decimal("0.5"),
         high=Decimal("0.52"),

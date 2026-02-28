@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "src"))
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from polytrader.core.logging import get_logger, setup_logging
 from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
@@ -37,7 +37,7 @@ logger = get_logger(__name__)
 def get_markets_to_track(limit: int = 200):
     """Same logic as start_orderbook_collection._get_markets_to_track."""
     database = get_database()
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     current_markets = []
 
     with database.session() as session:

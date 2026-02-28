@@ -6,7 +6,7 @@ MarketEfficiencyMixin and TimeDecayMixin.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock
 import pandas as pd
@@ -48,7 +48,7 @@ def market_with_expiry():
         category="sports",
         status="open",
         market_type="binary",
-        end_date=datetime.utcnow() + timedelta(hours=12),
+        end_date=datetime.now(timezone.utc) + timedelta(hours=12),
         liquidity=Decimal("10000"),
         volume_total=Decimal("50000"),
     )
@@ -57,7 +57,7 @@ def market_with_expiry():
 @pytest.fixture
 def ohlcv_data():
     """Create sample OHLCV data."""
-    dates = pd.date_range(end=datetime.utcnow(), periods=30, freq='1H')
+    dates = pd.date_range(end=datetime.now(timezone.utc), periods=30, freq='1H')
     # Create trending data
     prices = [0.5 + i * 0.01 for i in range(30)]  # Uptrend
     

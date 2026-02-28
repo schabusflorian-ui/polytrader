@@ -15,7 +15,7 @@ Usage:
 import argparse
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from decimal import Decimal
 
@@ -36,7 +36,7 @@ class PaperTradingMonitor:
     def __init__(self):
         """Initialize monitor."""
         self.engine = get_engine()
-        self.start_time = datetime.utcnow()
+        self.start_time = datetime.now(timezone.utc)
 
     def get_summary(self, days: int = 7) -> dict:
         """Get summary of self-learning activity over last N days.
@@ -47,12 +47,12 @@ class PaperTradingMonitor:
         Returns:
             Summary dict with all metrics.
         """
-        cutoff = datetime.utcnow() - timedelta(days=days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
 
         summary = {
             "period_days": days,
             "start_date": cutoff.isoformat(),
-            "end_date": datetime.utcnow().isoformat(),
+            "end_date": datetime.now(timezone.utc).isoformat(),
         }
 
         with self.engine.connect() as conn:
@@ -255,7 +255,7 @@ class PaperTradingMonitor:
             while True:
                 summary = self.get_summary(days=1)  # Last 24 hours
 
-                print(f"\n[{datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')}]")
+                print(f"\n[{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}]")
                 print(f"  Learning events: {summary['learning_events']['total']}")
                 print(f"  Trade outcomes: {summary['trade_performance']['total_trades']}")
                 print(f"  Regime transitions: {summary['regime_transitions']['total']}")

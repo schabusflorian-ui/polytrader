@@ -7,7 +7,7 @@ Extracts alpha signals from order book depth, spread, flow, and informed trading
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from statistics import stdev
 from typing import Optional
@@ -212,7 +212,7 @@ class OrderbookAnalyzer:
         return OrderbookSignals(
             market_id=market_id,
             outcome_id=outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             spread_pct=spread_pct,
             spread_percentile=spread_percentile,
             imbalance_ratio=imbalance_ratio,
@@ -273,7 +273,7 @@ class OrderbookAnalyzer:
         return InformedTradingScore(
             market_id=market_id,
             outcome_id=outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             score=total_score,
             indicators=indicators,
         )
@@ -446,7 +446,7 @@ class OrderbookAnalyzer:
             return (0.5, 0.5, 0.0)  # Neutral
 
         # Filter to last 5 minutes
-        cutoff = datetime.utcnow() - timedelta(minutes=5)
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
         recent = [t for t in recent_trades if t.timestamp >= cutoff]
 
         if not recent:
@@ -475,8 +475,8 @@ class OrderbookAnalyzer:
             return None
 
         # Split into two periods
-        cutoff_recent = datetime.utcnow() - timedelta(minutes=3)
-        cutoff_older = datetime.utcnow() - timedelta(minutes=6)
+        cutoff_recent = datetime.now(timezone.utc) - timedelta(minutes=3)
+        cutoff_older = datetime.now(timezone.utc) - timedelta(minutes=6)
 
         recent_period = [t for t in recent_trades if t.timestamp >= cutoff_recent]
         older_period = [t for t in recent_trades if cutoff_older <= t.timestamp < cutoff_recent]
@@ -536,7 +536,7 @@ class OrderbookAnalyzer:
             return None
 
         # Filter to large trades in last 15 minutes
-        cutoff = datetime.utcnow() - timedelta(minutes=15)
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
         large_trades = [
             t
             for t in recent_trades
@@ -641,7 +641,7 @@ class OrderbookAnalyzer:
         if len(recent_trades) < 5:
             return 0.5  # Neutral
 
-        cutoff = datetime.utcnow() - timedelta(minutes=15)
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
         large_trades = [
             t
             for t in recent_trades
@@ -677,9 +677,9 @@ class OrderbookAnalyzer:
             return 0.5
 
         # Split into 3 time buckets
-        cutoff_1 = datetime.utcnow() - timedelta(minutes=5)
-        cutoff_2 = datetime.utcnow() - timedelta(minutes=10)
-        cutoff_3 = datetime.utcnow() - timedelta(minutes=15)
+        cutoff_1 = datetime.now(timezone.utc) - timedelta(minutes=5)
+        cutoff_2 = datetime.now(timezone.utc) - timedelta(minutes=10)
+        cutoff_3 = datetime.now(timezone.utc) - timedelta(minutes=15)
 
         period_1 = [t for t in recent_trades if t.timestamp >= cutoff_1]
         period_2 = [t for t in recent_trades if cutoff_1 > t.timestamp >= cutoff_2]
@@ -730,7 +730,7 @@ class OrderbookAnalyzer:
             return 0.5
 
         # Look for quick reversals (buy followed by sell within 5 minutes)
-        cutoff = datetime.utcnow() - timedelta(minutes=5)
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
         recent = [t for t in recent_trades if t.timestamp >= cutoff]
 
         if len(recent) < 4:
@@ -1070,7 +1070,7 @@ class OrderbookAnalyzer:
             return FlowToxicity(
                 market_id=market_id,
                 outcome_id=outcome_id,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 toxicity_score=toxicity_score,
                 vpin=vpin,
                 trade_imbalance=trade_imbalance,
@@ -1166,7 +1166,7 @@ class OrderbookAnalyzer:
                     signal = HiddenOrderSignal(
                         market_id=market_id,
                         outcome_id=outcome_id,
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                         side=side,
                         estimated_size=max(estimated_size, Decimal("0")),
                         confidence=confidence,
@@ -1386,5 +1386,5 @@ class OrderbookAnalyzer:
         self.recent_trades[key] = self.recent_trades[key][-1000:]
 
         # Clean up old trades (older than 1 hour)
-        cutoff = datetime.utcnow() - timedelta(hours=1)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
         self.recent_trades[key] = [t for t in self.recent_trades[key] if t.timestamp >= cutoff]

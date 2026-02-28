@@ -4,7 +4,7 @@ Repository for order operations.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -53,7 +53,7 @@ class OrderRepository:
                 )
 
         db_order = OrderModel(
-            id=order.id or f"order_{datetime.utcnow().timestamp()}",
+            id=order.id or f"order_{datetime.now(timezone.utc).timestamp()}",
             symbol=order.symbol,
             market_id=order.market_id,
             outcome_id=order.outcome_id,

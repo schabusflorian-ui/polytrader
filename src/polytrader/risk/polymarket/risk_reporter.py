@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import csv
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from io import StringIO
 from typing import Optional
@@ -41,8 +41,8 @@ class RiskReporter:
             Dictionary with daily summary.
         """
         summary = {
-            "date": datetime.utcnow().date().isoformat(),
-            "timestamp": datetime.utcnow().isoformat(),
+            "date": datetime.now(timezone.utc).date().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "risk_metrics": {
                 "portfolio_exposure": str(metrics.portfolio_exposure),
                 "portfolio_exposure_pct": metrics.portfolio_exposure_pct,
@@ -84,7 +84,7 @@ class RiskReporter:
         """
         report = {
             "report_type": "risk_report",
-            "generated_at": datetime.utcnow().isoformat(),
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "metrics": {
                 "timestamp": metrics.timestamp.isoformat(),
                 "portfolio_exposure": str(metrics.portfolio_exposure),
@@ -145,7 +145,7 @@ class RiskReporter:
         writer = csv.writer(output)
 
         # Header
-        writer.writerow(["Risk Report", datetime.utcnow().isoformat()])
+        writer.writerow(["Risk Report", datetime.now(timezone.utc).isoformat()])
         writer.writerow([])
 
         # Metrics section
@@ -226,7 +226,7 @@ class RiskReporter:
         """
         lines = []
         lines.append("# Risk Report")
-        lines.append(f"Generated: {datetime.utcnow().isoformat()}")
+        lines.append(f"Generated: {datetime.now(timezone.utc).isoformat()}")
         lines.append("")
 
         # Metrics section
@@ -316,7 +316,7 @@ class RiskReporter:
         html.append("</head>")
         html.append("<body>")
         html.append(f"<h1>Risk Report</h1>")
-        html.append(f"<p>Generated: {datetime.utcnow().isoformat()}</p>")
+        html.append(f"<p>Generated: {datetime.now(timezone.utc).isoformat()}</p>")
 
         # Metrics section
         html.append("<h2>Risk Metrics</h2>")

@@ -8,7 +8,7 @@ enabling dynamic strategy selection and capital allocation.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from polytrader.analytics.ic_calculator import ICCalculator, SignalOutcomePair
@@ -64,7 +64,7 @@ class ICComputationService:
             min_samples=min_samples,
         )
         
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         strategies_computed = 0
         strategies_skipped = 0
         errors = 0
@@ -127,10 +127,10 @@ class ICComputationService:
                     errors += 1
             
             # Update last run time
-            self._last_run = datetime.utcnow()
+            self._last_run = datetime.now(timezone.utc)
             self._computation_count += 1
             
-            duration = (datetime.utcnow() - start_time).total_seconds()
+            duration = (datetime.now(timezone.utc) - start_time).total_seconds()
             
             logger.info(
                 "ic_computation_completed",
@@ -378,7 +378,7 @@ class ICComputationService:
         """
         try:
             # Use timestamp from ICAnalysis or current time
-            analysis_timestamp = getattr(ic_analysis, 'timestamp', None) or datetime.utcnow()
+            analysis_timestamp = getattr(ic_analysis, 'timestamp', None) or datetime.now(timezone.utc)
 
             query = """
                 INSERT INTO strategy_ic_metrics (

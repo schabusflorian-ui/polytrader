@@ -32,7 +32,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Optional
@@ -281,7 +281,7 @@ class BlueGreenDeployer:
             self.state.blue_version = image
         else:
             self.state.green_version = image
-        self.state.last_deploy = datetime.utcnow()
+        self.state.last_deploy = datetime.now(timezone.utc)
         self._save_state()
         
         # Step 6: Stop old services (optional, for resource savings)
@@ -344,7 +344,7 @@ class BlueGreenDeployer:
         # Switch traffic
         old_slot = self.state.active_slot
         self.state.active_slot = inactive_slot
-        self.state.last_rollback = datetime.utcnow()
+        self.state.last_rollback = datetime.now(timezone.utc)
         self._save_state()
         
         # Stop old slot

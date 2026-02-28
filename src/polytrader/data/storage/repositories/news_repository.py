@@ -6,7 +6,7 @@ CRUD operations for news events.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -140,7 +140,7 @@ class NewsRepository:
         """
         from polytrader.data.storage.models import NewsEventModel
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         return (
             self.session.query(NewsEventModel)
@@ -170,7 +170,7 @@ class NewsRepository:
         """
         from polytrader.data.storage.models import NewsEventModel
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         return (
             self.session.query(NewsEventModel)
@@ -202,7 +202,7 @@ class NewsRepository:
         """
         from polytrader.data.storage.models import NewsEventModel
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         return (
             self.session.query(NewsEventModel)
@@ -234,7 +234,7 @@ class NewsRepository:
         """
         from polytrader.data.storage.models import NewsEventModel
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         return (
             self.session.query(NewsEventModel)
@@ -259,7 +259,7 @@ class NewsRepository:
         """
         from polytrader.data.storage.models import NewsEventModel
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         return (
             self.session.query(func.count(NewsEventModel.id))
@@ -279,7 +279,7 @@ class NewsRepository:
         """
         from polytrader.data.storage.models import NewsEventModel
         
-        cutoff = datetime.utcnow() - timedelta(days=days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         
         count = (
             self.session.query(NewsEventModel)

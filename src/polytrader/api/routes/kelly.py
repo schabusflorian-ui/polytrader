@@ -4,7 +4,7 @@ Kelly Criterion Position Sizing API endpoints.
 Provides access to Kelly-based bet sizing calculations and portfolio optimization.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -92,13 +92,13 @@ async def calculate_kelly_position(request: KellySizingRequest):
         # Create mock signal and market for calculation
         from polytrader.core.types import OrderSide
         signal = Signal(
-            id=f"kelly_calc_{datetime.utcnow().isoformat()}",
+            id=f"kelly_calc_{datetime.now(timezone.utc).isoformat()}",
             market_id=request.market_id,
             outcome_id="",
             direction=OrderSide.BUY if request.signal_direction.upper() == "BUY" else OrderSide.SELL,
             strength=request.signal_strength,
             source="api_request",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         # Create mock market (minimal required fields)
@@ -118,8 +118,8 @@ async def calculate_kelly_position(request: KellySizingRequest):
             category="Unknown",
             liquidity=Decimal("1000"),
             volume=Decimal("1000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         # Build bet sizing request
@@ -194,7 +194,7 @@ async def optimize_portfolio(request: PortfolioOptimizationRequest):
                 size=Decimal(str(pos.get("size", 100))),
                 win_probability=pos.get("win_probability", 0.5),
                 strategy_name=pos.get("strategy", "unknown"),
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
             active_bets.append(bet)
         

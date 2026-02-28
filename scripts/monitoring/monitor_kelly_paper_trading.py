@@ -9,7 +9,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 # Add src to path
@@ -27,7 +27,7 @@ class KellyPaperTradingMonitor:
     
     def __init__(self):
         self.database = get_database()
-        self.start_time = datetime.utcnow()
+        self.start_time = datetime.now(timezone.utc)
     
     def get_current_positions(self):
         """Get current open positions."""
@@ -79,9 +79,9 @@ class KellyPaperTradingMonitor:
         print()
         
         # Runtime
-        runtime = datetime.utcnow() - self.start_time
+        runtime = datetime.now(timezone.utc) - self.start_time
         print(f"Runtime: {runtime}")
-        print(f"Time: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}")
+        print(f"Time: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}")
         print()
         
         # Kelly Configuration

@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import create_engine, select, func, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.dialects.postgresql import insert
@@ -92,8 +92,8 @@ def upload_outcomes(source_session, target_session, valid_market_ids):
                 "price": outcome.price,
                 "resolved_price": outcome.resolved_price,
                 "is_winning": outcome.is_winning,
-                "created_at": datetime.utcnow(),
-                "updated_at": datetime.utcnow(),
+                "created_at": datetime.now(timezone.utc),
+                "updated_at": datetime.now(timezone.utc),
             }
             batch.append(outcome_dict)
 
@@ -157,7 +157,7 @@ def upload_ohlcv_bars(source_session, target_session, valid_outcome_ids):
                 "low": bar.low,
                 "close": bar.close,
                 "volume": bar.volume,
-                "created_at": datetime.utcnow(),
+                "created_at": datetime.now(timezone.utc),
             }
             batch.append(bar_dict)
 

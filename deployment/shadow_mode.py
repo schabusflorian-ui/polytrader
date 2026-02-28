@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -112,14 +112,14 @@ class ShadowModeRunner:
             baseline_orders = []
         
         # Run HRP planner (synchronous)
-        hrp_start = datetime.utcnow()
+        hrp_start = datetime.now(timezone.utc)
         try:
             hrp_orders = self.hrp_planner.plan_trades(
                 account_equity=account_equity,
                 max_trades=max_trades,
                 min_signal_strength=min_signal_strength,
             )
-            hrp_duration_ms = (datetime.utcnow() - hrp_start).total_seconds() * 1000
+            hrp_duration_ms = (datetime.now(timezone.utc) - hrp_start).total_seconds() * 1000
         except Exception as e:
             logger.error("hrp_planner_failed", error=str(e))
             hrp_orders = []
@@ -173,7 +173,7 @@ class ShadowModeRunner:
             size_diff = float((hrp_total - baseline_total) / baseline_total)
         
         comparison = ShadowComparison(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             baseline_n_orders=len(baseline_orders),
             baseline_total_size=baseline_total,
             baseline_markets=baseline_markets,

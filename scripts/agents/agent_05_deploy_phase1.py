@@ -16,7 +16,7 @@ Usage:
 
 import argparse
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -57,7 +57,7 @@ async def analyze_market_with_phase1(
     # Create market data (simplified - real version would load OHLCV)
     market_data = MarketData(
         market=market,
-        timestamp=datetime.utcnow()
+        timestamp=datetime.now(timezone.utc)
     )
     
     # Create context
@@ -224,7 +224,7 @@ async def main():
     print("="*80)
     print(f"Mode: {args.mode.upper()}")
     print(f"Database: {args.db_url}")
-    print(f"Timestamp: {datetime.utcnow().isoformat()}")
+    print(f"Timestamp: {datetime.now(timezone.utc).isoformat()}")
     print("="*80)
     print("\nPhase 1 Enhancements Enabled:")
     print("  ✅ Smart Money Validation (+0.4 Sharpe)")

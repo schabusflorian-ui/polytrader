@@ -21,7 +21,7 @@ import json
 import sys
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List
 
@@ -398,7 +398,7 @@ Examples:
     # Save to file if requested
     if args.output:
         output_data = {
-            "collection_date": datetime.utcnow().isoformat(),
+            "collection_date": datetime.now(timezone.utc).isoformat(),
             "trades_fetched": len(trades),
             "markets": len(ohlcv_by_market),
             "interval": args.interval,

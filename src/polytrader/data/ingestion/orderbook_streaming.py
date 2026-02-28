@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Callable, Optional
 
@@ -362,7 +362,7 @@ class OrderbookStreamingService:
             if timestamp_ms:
                 timestamp = datetime.fromtimestamp(timestamp_ms / 1000.0)
             else:
-                timestamp = datetime.utcnow()
+                timestamp = datetime.now(timezone.utc)
 
             # Parse bids and asks
             parsed_bids = [{"price": Decimal(str(b["price"])), "size": Decimal(str(b["size"]))} for b in bids]
@@ -433,7 +433,7 @@ class OrderbookStreamingService:
             if timestamp_ms:
                 timestamp = datetime.fromtimestamp(timestamp_ms / 1000.0)
             else:
-                timestamp = datetime.utcnow()
+                timestamp = datetime.now(timezone.utc)
 
             # Note: id field not present in last_trade_price events
             # Use timestamp as unique identifier

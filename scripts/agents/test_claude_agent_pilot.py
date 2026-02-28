@@ -10,7 +10,7 @@ import asyncio
 import json
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 # Add src to path for local imports
@@ -75,7 +75,7 @@ async def test_agent_01_pilot():
         def __init__(self):
             self.name = bundle_name
             self.lifecycle_stage = AgentLifecycleStage.PAPER
-            self.stage_entry_time = datetime.utcnow()
+            self.stage_entry_time = datetime.now(timezone.utc)
             self.metrics = mock_metrics
 
     autonomous_agent = MockAutonomousAgent()

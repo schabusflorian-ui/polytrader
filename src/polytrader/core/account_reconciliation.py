@@ -7,7 +7,7 @@ Reconciles account balances by comparing transaction history with actual account
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -66,7 +66,7 @@ class AccountReconciliationService:
             Reconciliation report.
         """
         if reconciliation_date is None:
-            reconciliation_date = datetime.utcnow()
+            reconciliation_date = datetime.now(timezone.utc)
 
         # Get actual account state
         try:

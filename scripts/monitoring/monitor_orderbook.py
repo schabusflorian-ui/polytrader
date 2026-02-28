@@ -7,7 +7,7 @@ Displays real-time orderbook metrics, signals, and performance.
 
 import asyncio
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -37,7 +37,7 @@ class OrderbookMonitor:
         # Statistics
         self.snapshot_count = 0
         self.signal_count = 0
-        self.start_time = datetime.utcnow()
+        self.start_time = datetime.now(timezone.utc)
 
     async def run(self, markets: list[tuple[str, str]], duration_seconds: int = 60):
         """Run monitoring for specified markets.
@@ -71,10 +71,10 @@ class OrderbookMonitor:
             print("LIVE METRICS")
             print("=" * 80)
 
-            end_time = datetime.utcnow().timestamp() + duration_seconds
+            end_time = datetime.now(timezone.utc).timestamp() + duration_seconds
             update_interval = 5  # Update display every 5 seconds
 
-            while datetime.utcnow().timestamp() < end_time:
+            while datetime.now(timezone.utc).timestamp() < end_time:
                 await asyncio.sleep(update_interval)
                 self._display_metrics()
 
@@ -117,10 +117,10 @@ class OrderbookMonitor:
 
     def _display_metrics(self):
         """Display current metrics."""
-        uptime = (datetime.utcnow() - self.start_time).total_seconds()
+        uptime = (datetime.now(timezone.utc) - self.start_time).total_seconds()
         snapshot_rate = self.snapshot_count / uptime if uptime > 0 else 0
 
-        print(f"\r[{datetime.utcnow().strftime('%H:%M:%S')}] "
+        print(f"\r[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] "
               f"Snapshots: {self.snapshot_count} "
               f"({snapshot_rate:.1f}/sec) | "
               f"Signals: {self.signal_count} | "
@@ -128,7 +128,7 @@ class OrderbookMonitor:
 
     def _display_final_summary(self):
         """Display final summary."""
-        uptime = (datetime.utcnow() - self.start_time).total_seconds()
+        uptime = (datetime.now(timezone.utc) - self.start_time).total_seconds()
         snapshot_rate = self.snapshot_count / uptime if uptime > 0 else 0
 
         print(f"\nTotal Snapshots: {self.snapshot_count}")

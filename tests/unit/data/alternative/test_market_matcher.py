@@ -13,14 +13,14 @@ class TestMarketMatcher:
     
     def create_test_market(self, market_id: str, question: str) -> Market:
         """Create a test market."""
-        from datetime import datetime
+        from datetime import datetime, timezone
         from decimal import Decimal
         
         return Market(
             id=market_id,
             question=question,
             description="Test market",
-            end_date=datetime.utcnow(),
+            end_date=datetime.now(timezone.utc),
             liquidity=Decimal("1000"),
             volume=Decimal("5000"),
             outcomes=[],

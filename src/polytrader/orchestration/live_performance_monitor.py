@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Callable, Optional
 
@@ -267,7 +267,7 @@ class LivePerformanceMonitor:
             strategy_name: Name of strategy.
             trade_outcome: Trade outcome with PnL and details.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Update all rolling windows for this strategy
         for window_seconds, rolling_metrics in self.metrics[strategy_name].items():
@@ -445,7 +445,7 @@ class LivePerformanceMonitor:
         """
         snapshot = PerformanceSnapshot(
             strategy_name=strategy_name,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         # Get metrics for each window

@@ -7,7 +7,7 @@ Self-managing agents that make trading decisions, monitor performance, and trigg
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Optional
@@ -118,7 +118,7 @@ class AutonomousAgent:
         self.state_manager = state_manager or get_state_manager()
 
         self.metrics = AgentPerformanceMetrics()
-        self.stage_entry_time = datetime.utcnow()
+        self.stage_entry_time = datetime.now(timezone.utc)
 
         # Current regime
         self.current_regime: Optional[str] = None
@@ -226,11 +226,11 @@ class AutonomousAgent:
             metrics: New performance metrics.
         """
         self.metrics = metrics
-        self.metrics.last_updated = datetime.utcnow()
+        self.metrics.last_updated = datetime.now(timezone.utc)
 
         # Update days in stage
         self.metrics.days_in_stage = (
-            datetime.utcnow() - self.stage_entry_time
+            datetime.now(timezone.utc) - self.stage_entry_time
         ).days
 
         logger.debug(
@@ -354,7 +354,7 @@ class AutonomousAgent:
                 "stage_entry_time": self.stage_entry_time.isoformat(),
                 "consecutive_losses": self.metrics.consecutive_losses,
             },
-            last_state_update=datetime.utcnow(),
+            last_state_update=datetime.now(timezone.utc),
         )
 
         self.state_manager.save_agent_state(state)

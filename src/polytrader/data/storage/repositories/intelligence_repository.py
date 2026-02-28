@@ -9,7 +9,7 @@ Provides repository classes for market intelligence:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, TYPE_CHECKING
 
 from sqlalchemy import desc, or_
@@ -72,7 +72,7 @@ class IntelligenceRepository:
             "liquidity": intel.liquidity,
             "price_trend": price_trend_value,
             "structural_features": intel.structural_features or {},
-            "last_updated": datetime.utcnow(),
+            "last_updated": datetime.now(timezone.utc),
         }
 
         stmt = insert(MarketIntelligenceModel).values(**values)
@@ -89,7 +89,7 @@ class IntelligenceRepository:
                 "price_trend": stmt.excluded.price_trend,
                 "structural_features": stmt.excluded.structural_features,
                 "last_updated": stmt.excluded.last_updated,
-                "updated_at": datetime.utcnow(),
+                "updated_at": datetime.now(timezone.utc),
             },
         )
         self.session.execute(stmt)
@@ -108,7 +108,7 @@ class IntelligenceRepository:
         """
         from polytrader.data.storage.models import MarketIntelligenceModel
 
-        cutoff = datetime.utcnow() - timedelta(hours=max_age_hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
         return (
             self.session.query(MarketIntelligenceModel)
             .filter(
@@ -135,7 +135,7 @@ class IntelligenceRepository:
         if not market_ids:
             return {}
 
-        cutoff = datetime.utcnow() - timedelta(hours=max_age_hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
         results = (
             self.session.query(MarketIntelligenceModel)
             .filter(
@@ -250,7 +250,7 @@ class TradingOpportunityRepository:
             fair_value=opp.fair_value,
             reasons=opp.reasons if opp.reasons else [],
             opp_metadata=opp.metadata if hasattr(opp, "metadata") else {},
-            detected_at=opp.detected_at or datetime.utcnow(),
+            detected_at=opp.detected_at or datetime.now(timezone.utc),
             expires_at=opp.expires_at,
         )
         self.session.add(db_opp)
@@ -279,7 +279,7 @@ class TradingOpportunityRepository:
             "current_price": opp.current_price,
             "fair_value": opp.fair_value,
             "reasons": opp.reasons if opp.reasons else [],
-            "detected_at": opp.detected_at or datetime.utcnow(),
+            "detected_at": opp.detected_at or datetime.now(timezone.utc),
             "expires_at": opp.expires_at,
         }
 
@@ -315,7 +315,7 @@ class TradingOpportunityRepository:
         """
         from polytrader.data.storage.models import TradingOpportunityModel
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         query = self.session.query(TradingOpportunityModel).filter(
             TradingOpportunityModel.confidence >= min_confidence,
             or_(
@@ -350,7 +350,7 @@ class TradingOpportunityRepository:
         )
 
         if not include_expired:
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             query = query.filter(
                 or_(
                     TradingOpportunityModel.expires_at.is_(None),
@@ -371,7 +371,7 @@ class TradingOpportunityRepository:
         """
         from polytrader.data.storage.models import TradingOpportunityModel
 
-        cutoff = datetime.utcnow() - timedelta(hours=older_than_hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=older_than_hours)
         deleted = (
             self.session.query(TradingOpportunityModel)
             .filter(
@@ -396,7 +396,7 @@ class TradingOpportunityRepository:
         query = self.session.query(TradingOpportunityModel)
 
         if active_only:
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             query = query.filter(
                 or_(
                     TradingOpportunityModel.expires_at.is_(None),

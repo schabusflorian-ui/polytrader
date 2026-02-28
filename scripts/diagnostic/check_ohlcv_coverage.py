@@ -3,7 +3,7 @@
 
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 # Ensure we can import from src
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../src'))
@@ -21,7 +21,7 @@ def main():
 
     print("=" * 80)
     print("OHLCV COVERAGE CHECK FOR FILTERED MARKETS")
-    print(f"Timestamp: {datetime.utcnow().isoformat()}Z")
+    print(f"Timestamp: {datetime.now(timezone.utc).isoformat()}Z")
     print("=" * 80)
 
     engine = create_engine(db_url)

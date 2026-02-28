@@ -6,7 +6,7 @@ CRUD operations for social sentiment (Reddit, Twitter, etc.).
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -163,7 +163,7 @@ class SocialSentimentRepository:
         """
         from polytrader.data.storage.models import SocialSentimentModel
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         query = self.session.query(SocialSentimentModel).filter(
             SocialSentimentModel.market_id == market_id,
@@ -194,7 +194,7 @@ class SocialSentimentRepository:
         """
         from polytrader.data.storage.models import SocialSentimentModel
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         query = self.session.query(SocialSentimentModel).filter(
             SocialSentimentModel.market_id == market_id,
@@ -259,7 +259,7 @@ class SocialSentimentRepository:
         """
         from polytrader.data.storage.models import SocialSentimentModel
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         # Group by market and count mentions
         results = (
@@ -299,7 +299,7 @@ class SocialSentimentRepository:
         """
         from polytrader.data.storage.models import SocialSentimentModel
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         return (
             self.session.query(SocialSentimentModel)
@@ -329,7 +329,7 @@ class SocialSentimentRepository:
         """
         from polytrader.data.storage.models import SocialSentimentModel
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         query = self.session.query(func.count(SocialSentimentModel.id)).filter(
             SocialSentimentModel.timestamp >= cutoff
@@ -352,7 +352,7 @@ class SocialSentimentRepository:
         """
         from polytrader.data.storage.models import SocialSentimentModel
         
-        cutoff = datetime.utcnow() - timedelta(days=days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         
         count = (
             self.session.query(SocialSentimentModel)

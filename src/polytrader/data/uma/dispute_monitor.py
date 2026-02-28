@@ -3,7 +3,7 @@
 Monitors and tracks UMA oracle disputes for Polymarket markets.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -72,7 +72,7 @@ class DisputeMonitor:
             dispute.status = status
         if final_outcome is not None:
             dispute.final_outcome = final_outcome
-            dispute.resolved_at = datetime.utcnow()
+            dispute.resolved_at = datetime.now(timezone.utc)
             # Move to resolved disputes
             self.resolved_disputes[dispute_id] = dispute
             del self.active_disputes[dispute_id]
@@ -127,7 +127,7 @@ class DisputeMonitor:
         Returns:
             List of timed-out dispute IDs.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         timed_out = []
 
         for dispute_id, dispute in self.active_disputes.items():

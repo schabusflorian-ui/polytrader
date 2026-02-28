@@ -14,7 +14,7 @@ Usage:
 
 import argparse
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -58,7 +58,7 @@ def print_banner():
     print("\n" + "="*80)
     print("🚀 AGENT 5 PHASE 1 - PRODUCTION DEPLOYMENT")
     print("="*80)
-    print(f"Timestamp: {datetime.utcnow().isoformat()}Z")
+    print(f"Timestamp: {datetime.now(timezone.utc).isoformat()}Z")
     print(f"Version: 2.0.0 (Phase 1 Enhanced)")
     print("="*80 + "\n")
 
@@ -221,7 +221,7 @@ def create_deployment_config(profile_name: str, dry_run: bool):
             "version": "2.0.0",
             "profile": profile_name,
             "dry_run": dry_run,
-            "deployed_at": datetime.utcnow().isoformat(),
+            "deployed_at": datetime.now(timezone.utc).isoformat(),
             
             "capital": {
                 "initial": profile["initial_capital"],

@@ -5,7 +5,7 @@ Covers the condition_id guard: create() must reject snapshots with market_id
 in condition_id format (0x...) so FK violations are prevented at the repository layer.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import MagicMock
 
@@ -23,7 +23,7 @@ def test_create_rejects_condition_id_market_id():
     snapshot = OrderbookSnapshot(
         market_id="0x19da64a3f1b53b26b99bee3bb130d763e92e9f5f78436cb914b40f476665842d",
         outcome_id="outcome-db-id",
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         best_bid_price=Decimal("0.5"),
         best_bid_size=Decimal("100"),
         best_ask_price=Decimal("0.52"),
@@ -46,7 +46,7 @@ def test_create_accepts_db_market_id():
     snapshot = OrderbookSnapshot(
         market_id="12345",
         outcome_id="outcome-db-id",
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         best_bid_price=Decimal("0.5"),
         best_bid_size=Decimal("100"),
         best_ask_price=Decimal("0.52"),

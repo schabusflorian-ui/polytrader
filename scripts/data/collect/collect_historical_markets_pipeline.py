@@ -23,7 +23,7 @@ import asyncio
 import json
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -80,7 +80,7 @@ class HistoricalMarketPipeline:
             "discovery": {},
             "prioritization": {},
             "collection": {},
-            "start_time": datetime.utcnow(),
+            "start_time": datetime.now(timezone.utc),
         }
     
     def discover_markets(
@@ -346,7 +346,7 @@ class HistoricalMarketPipeline:
         )
         
         # Final statistics
-        elapsed = (datetime.utcnow() - self.stats["start_time"]).total_seconds()
+        elapsed = (datetime.now(timezone.utc) - self.stats["start_time"]).total_seconds()
         self.stats["elapsed_seconds"] = elapsed
         self.stats["final_market_count"] = len(prioritized_markets)
         

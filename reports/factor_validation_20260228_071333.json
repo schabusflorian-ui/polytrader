@@ -1,0 +1,40 @@
+{
+  "timestamp": "2026-02-28T07:13:32.774892+00:00",
+  "data_stats": {
+    "total_resolved_markets": 192868,
+    "earliest_resolution": "2020-11-05T17:12:41",
+    "latest_resolution": "2026-01-26T20:19:27.997558",
+    "total_ohlcv_bars": 7817395
+  },
+  "markets_analyzed": 5,
+  "tests": {
+    "lead_time_ic": {
+      "test_name": "lead_time_ic",
+      "description": "IC at T-N days before resolution. Sharp drop from T-7 to T-30 = look-ahead bias.",
+      "lead_times": {
+        "7d": {
+          "markets_computed": 0,
+          "factors": {}
+        },
+        "14d": {
+          "markets_computed": 0,
+          "factors": {}
+        },
+        "30d": {
+          "markets_computed": 0,
+          "factors": {}
+        },
+        "60d": {
+          "markets_computed": 0,
+          "factors": {}
+        },
+        "90d": {
+          "markets_computed": 0,
+          "factors": {}
+        }
+      },
+      "convergence_analysis": {},
+      "verdict": "CLEAN"
+    }
+  }
+}

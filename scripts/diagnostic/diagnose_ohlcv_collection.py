@@ -12,7 +12,7 @@ import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../src'))
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from sqlalchemy import text, func
 from polytrader.data.storage import get_database
@@ -80,7 +80,7 @@ def check_ohlcv_freshness():
 
         # Calculate data age
         if latest:
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             age = now - latest
             age_minutes = age.total_seconds() / 60
             age_hours = age_minutes / 60
@@ -135,7 +135,7 @@ def check_recent_collection_activity():
 
     with db.session() as session:
         # Get bars added in last 24 hours
-        cutoff = datetime.utcnow() - timedelta(hours=24)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
 
         recent_bars = session.execute(
             text("""
@@ -279,7 +279,7 @@ def check_market_discovery():
         ).scalar()
 
         if latest_market:
-            age = datetime.utcnow() - latest_market
+            age = datetime.now(timezone.utc) - latest_market
             age_minutes = age.total_seconds() / 60
 
             print(f"\n  Latest Market Discovery:")

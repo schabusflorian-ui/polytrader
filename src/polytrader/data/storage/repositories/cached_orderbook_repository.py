@@ -14,7 +14,7 @@ Performance characteristics:
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -246,7 +246,7 @@ class CachedOrderbookRepository:
             Percentile (0.0-1.0) or None if insufficient data (<10 samples).
         """
         repo = OrderbookSnapshotRepository(self._session)
-        since = datetime.utcnow() - timedelta(hours=lookback_hours)
+        since = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
 
         # CRITICAL: Use Phase 2 optimized method (only fetches spread field, not JSONB)
         # This was deployed in commit 7ed8cad - 90% data transfer reduction

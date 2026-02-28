@@ -6,7 +6,7 @@ to learning updates, regime adaptation, and automation.
 """
 
 from unittest.mock import Mock, MagicMock, patch
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -47,7 +47,7 @@ class TestEndToEndSelfLearningLoop:
         mock_state_mgr.load_deployment_state.return_value = {
             "agent_name": "agent_06",
             "active_strategy_names": ["orderflow_strategy"],
-            "last_optimization_date": datetime.utcnow().isoformat(),
+            "last_optimization_date": datetime.now(timezone.utc).isoformat(),
         }
         mock_state_mgr.load_optimal_parameters.return_value = {
             "min_imbalance": 0.15,
@@ -67,7 +67,7 @@ class TestEndToEndSelfLearningLoop:
             strategy_name="orderflow_strategy",
             agent_name="agent_06",
             original_signal=original_signal,
-            entry_timestamp=datetime.utcnow() - timedelta(hours=2),
+            entry_timestamp=datetime.now(timezone.utc) - timedelta(hours=2),
             entry_price=Decimal("0.55"),
             position_size=Decimal("100"),
             market_id="market_1",
@@ -77,7 +77,7 @@ class TestEndToEndSelfLearningLoop:
 
         closure = PositionClosure(
             metadata=metadata,
-            exit_timestamp=datetime.utcnow(),
+            exit_timestamp=datetime.now(timezone.utc),
             exit_price=Decimal("0.65"),
             realized_pnl=Decimal("10.0"),
             was_profitable=True,
@@ -204,7 +204,7 @@ class TestIntegrationWithExistingComponents:
             "agent_name": "agent_06",
             "active_strategy_names": ["orderflow_strategy"],
             "last_optimization_date": (
-                datetime.utcnow() - timedelta(days=100)
+                datetime.now(timezone.utc) - timedelta(days=100)
             ).isoformat(),
             "backtest_sharpe_ratio": 1.5,
         }
@@ -264,7 +264,7 @@ class TestMultiAgentScenarios:
             return {
                 "agent_name": agent_name,
                 "active_strategy_names": ["strategy_1"],
-                "last_optimization_date": datetime.utcnow().isoformat(),
+                "last_optimization_date": datetime.now(timezone.utc).isoformat(),
             }
 
         mock_state_mgr.load_deployment_state.side_effect = load_state_for_agent
@@ -403,7 +403,7 @@ class TestPerformanceAndScalability:
             return {
                 "agent_name": agent_name,
                 "active_strategy_names": ["strategy_1", "strategy_2"],
-                "last_optimization_date": datetime.utcnow().isoformat(),
+                "last_optimization_date": datetime.now(timezone.utc).isoformat(),
             }
 
         mock_state_mgr.load_deployment_state.side_effect = load_state_for_agent

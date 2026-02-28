@@ -29,7 +29,7 @@ Usage:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Set
 
@@ -72,7 +72,7 @@ class ResolutionAnalysis:
     exit_urgency: str
     reasoning: str
     
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class ResolutionPathService:
@@ -143,7 +143,7 @@ class ResolutionPathService:
             ResolutionAnalysis with recommendations.
         """
         # Check cache
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         if not force_refresh and market_id in self._cache:
             cache_time = self._cache_timestamps.get(market_id)
             if cache_time and (now - cache_time).total_seconds() < self._cache_ttl_seconds:
@@ -396,7 +396,7 @@ class PositionLifecycleManager:
             from_state=from_state,
             to_state=to_state,
             trigger=trigger,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             details=details or {},
         )
         self._events.append(event)

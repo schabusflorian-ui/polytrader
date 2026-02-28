@@ -8,7 +8,7 @@ Execute only on Polymarket (one-sided arbitrage).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, List
 from enum import Enum
@@ -223,7 +223,7 @@ class ArbitrageSignalGenerator:
             polymarket_price=polymarket_mid,
             spread=spread,
             spread_pct=spread_pct,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             reason=reason,
             confidence_score=confidence,
             polymarket_liquidity=polymarket_liquidity,

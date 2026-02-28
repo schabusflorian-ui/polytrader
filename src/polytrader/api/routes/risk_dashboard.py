@@ -6,7 +6,7 @@ Provides real-time risk metrics via WebSocket for professional traders.
 
 import asyncio
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -81,7 +81,7 @@ async def broadcast_risk_update():
 
         # Prepare update message
         update = {
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "metrics": {
                 "portfolio_exposure": str(metrics.portfolio_exposure),
                 "portfolio_exposure_pct": metrics.portfolio_exposure_pct,

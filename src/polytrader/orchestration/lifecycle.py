@@ -7,7 +7,7 @@ Handles graceful startup, shutdown, and health monitoring.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable, Optional
 
@@ -71,7 +71,7 @@ class LifecycleManager:
 
             async with self._lock:
                 self.state = SystemState.RUNNING
-                self.start_time = datetime.utcnow()
+                self.start_time = datetime.now(timezone.utc)
 
             logger.info("system_startup_completed", start_time=self.start_time.isoformat())
 
@@ -160,7 +160,7 @@ class LifecycleManager:
         }
 
         if self.start_time:
-            uptime = (datetime.utcnow() - self.start_time).total_seconds()
+            uptime = (datetime.now(timezone.utc) - self.start_time).total_seconds()
             results["uptime_seconds"] = uptime
 
         # Run health checks
@@ -222,4 +222,4 @@ class LifecycleManager:
         """
         if not self.start_time:
             return None
-        return (datetime.utcnow() - self.start_time).total_seconds()
+        return (datetime.now(timezone.utc) - self.start_time).total_seconds()

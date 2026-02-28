@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Callable, Dict, List, Optional, TYPE_CHECKING
 
@@ -693,11 +693,11 @@ class RecalibrationOrchestrator:
                             drift_pct=f"{drift.get(factor, 0)*100:.1f}%"
                         )
             
-            self.last_ic_check = datetime.utcnow()
+            self.last_ic_check = datetime.now(timezone.utc)
             self.total_ic_checks += 1
             
             event = RecalibrationEvent(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 event_type=RecalibrationEventType.IC_CHECK,
                 details=details,
                 changes_made=changes_made,
@@ -707,7 +707,7 @@ class RecalibrationOrchestrator:
         except Exception as e:
             logger.error("hourly_ic_check_failed", error=str(e), exc_info=True)
             event = RecalibrationEvent(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 event_type=RecalibrationEventType.ERROR,
                 details={"error": str(e)},
                 success=False,
@@ -802,10 +802,10 @@ class RecalibrationOrchestrator:
                         weeks_to_retirement=factor_data.get("weeks_to_retirement", "unknown"),
                     )
             
-            self.last_weight_update = datetime.utcnow()
+            self.last_weight_update = datetime.now(timezone.utc)
             
             event = RecalibrationEvent(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 event_type=RecalibrationEventType.WEIGHT_UPDATE,
                 details=details,
                 changes_made=changes_made,
@@ -815,7 +815,7 @@ class RecalibrationOrchestrator:
         except Exception as e:
             logger.error("daily_recalibration_failed", error=str(e), exc_info=True)
             event = RecalibrationEvent(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 event_type=RecalibrationEventType.ERROR,
                 details={"error": str(e)},
                 success=False,
@@ -939,7 +939,7 @@ class RecalibrationOrchestrator:
                 continue
 
             # Create time series (assume weekly observations)
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             timestamps = [
                 now - timedelta(weeks=len(ic_history) - i - 1)
                 for i in range(len(ic_history))
@@ -1037,10 +1037,10 @@ class RecalibrationOrchestrator:
                             self.weight_optimizer.save_weights_to_config(self.current_weights)
                         changes_made.append(f"Renormalized weights after retirement: {self.current_weights}")
             
-            self.last_retirement_check = datetime.utcnow()
+            self.last_retirement_check = datetime.now(timezone.utc)
             
             event = RecalibrationEvent(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 event_type=RecalibrationEventType.FACTOR_RETIREMENT,
                 details=details,
                 changes_made=changes_made,
@@ -1050,7 +1050,7 @@ class RecalibrationOrchestrator:
         except Exception as e:
             logger.error("weekly_retirement_check_failed", error=str(e), exc_info=True)
             event = RecalibrationEvent(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 event_type=RecalibrationEventType.ERROR,
                 details={"error": str(e)},
                 success=False,
@@ -1124,7 +1124,7 @@ class RecalibrationOrchestrator:
                         self.weight_optimizer.save_weights_to_config(self.current_weights)
             
             event = RecalibrationEvent(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 event_type=RecalibrationEventType.FACTOR_REINSTATEMENT,
                 details=details,
                 changes_made=changes_made,
@@ -1134,7 +1134,7 @@ class RecalibrationOrchestrator:
         except Exception as e:
             logger.error("factor_reinstatement_failed", factor=factor_name, error=str(e))
             event = RecalibrationEvent(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 event_type=RecalibrationEventType.ERROR,
                 details={"factor": factor_name, "error": str(e)},
                 success=False,
@@ -1152,21 +1152,21 @@ class RecalibrationOrchestrator:
         """Check if IC check should run."""
         if self.last_ic_check is None:
             return True
-        elapsed = (datetime.utcnow() - self.last_ic_check).total_seconds() / 3600
+        elapsed = (datetime.now(timezone.utc) - self.last_ic_check).total_seconds() / 3600
         return elapsed >= self.config.ic_check_interval_hours
     
     def should_run_weight_update(self) -> bool:
         """Check if weight update should run."""
         if self.last_weight_update is None:
             return True
-        elapsed = (datetime.utcnow() - self.last_weight_update).total_seconds() / 3600
+        elapsed = (datetime.now(timezone.utc) - self.last_weight_update).total_seconds() / 3600
         return elapsed >= self.config.weight_update_interval_hours
     
     def should_run_retirement_check(self) -> bool:
         """Check if retirement check should run."""
         if self.last_retirement_check is None:
             return True
-        elapsed = (datetime.utcnow() - self.last_retirement_check).total_seconds() / 3600
+        elapsed = (datetime.now(timezone.utc) - self.last_retirement_check).total_seconds() / 3600
         return elapsed >= self.config.factor_retirement_interval_hours
     
     # =========================================================================
@@ -1188,7 +1188,7 @@ class RecalibrationOrchestrator:
             paused_strategies = list(self.feedback_controller.get_paused_strategies())
         
         return RecalibrationStatus(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             is_running=self.is_running,
             last_ic_check=self.last_ic_check,
             last_weight_update=self.last_weight_update,
@@ -1308,7 +1308,7 @@ class RecalibrationOrchestrator:
                 if not category_ics:
                     logger.info("no_ic_data_for_category", category=category)
                     return RecalibrationEvent(
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                         event_type=RecalibrationEventType.IC_CHECK,
                         details=details,
                         success=True,
@@ -1360,7 +1360,7 @@ class RecalibrationOrchestrator:
                     details["new_weights"] = new_weights
             
             event = RecalibrationEvent(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 event_type=RecalibrationEventType.IC_CHECK,
                 details=details,
                 changes_made=changes_made,
@@ -1370,7 +1370,7 @@ class RecalibrationOrchestrator:
         except Exception as e:
             logger.error("category_ic_check_failed", category=category, error=str(e), exc_info=True)
             event = RecalibrationEvent(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 event_type=RecalibrationEventType.ERROR,
                 details={"category": category, "error": str(e)},
                 success=False,
@@ -1400,7 +1400,7 @@ class RecalibrationOrchestrator:
         from sqlalchemy import select, text
         from polytrader.data.storage.models import MarketModel
         
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         # Get resolved markets in this category
         query = text("""

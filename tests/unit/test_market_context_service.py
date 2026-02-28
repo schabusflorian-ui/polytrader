@@ -11,7 +11,7 @@ Tests cover:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, AsyncMock, MagicMock, patch
 from decimal import Decimal
 
@@ -153,7 +153,7 @@ class TestMarketContextModels:
         """Test MarketContext deserialization."""
         data = {
             "market_id": "test_market",
-            "calculated_at": datetime.utcnow().isoformat(),
+            "calculated_at": datetime.now(timezone.utc).isoformat(),
             "factors": {"liquidity_factor": 5.5, "composite_score": 70.0},
             "metrics": {"edge": 0.03},
             "exploitability": {"exploitability_score": 60.0, "cascade": {"active": False}},
@@ -405,7 +405,7 @@ class TestBacktestSupport:
         row_data = {
             "market_id": "test_market",
             "outcome_id": None,
-            "calculated_at": datetime.utcnow(),
+            "calculated_at": datetime.now(timezone.utc),
             "liquidity_factor": 5.5,
             "volume_factor": 6.2,
             "momentum_factor": 0.05,

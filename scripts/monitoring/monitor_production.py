@@ -18,7 +18,7 @@ from __future__ import annotations
 import sys
 import time
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import DefaultDict
 
@@ -78,7 +78,7 @@ class ProductionMonitor:
                 from datetime import datetime, timedelta
                 from sqlalchemy import func
 
-                one_hour_ago = datetime.utcnow() - timedelta(hours=1)
+                one_hour_ago = datetime.now(timezone.utc) - timedelta(hours=1)
 
                 stats["recent_snapshots"] = (
                     session.query(OrderbookSnapshotModel)
@@ -121,7 +121,7 @@ class ProductionMonitor:
         print("\n" + "=" * 80)
         print("POLYTRADER PRODUCTION MONITOR")
         print("=" * 80)
-        print(f"Time: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}")
+        print(f"Time: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}")
         print(f"Uptime: {elapsed:.1f} seconds")
         print("\nDatabase Statistics:")
         print(f"  Markets: {stats.get('markets', 0)}")

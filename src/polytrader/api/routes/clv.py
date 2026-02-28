@@ -5,7 +5,7 @@ Provides edge verification metrics using Ed Thorp's methodology.
 Tracks whether you're consistently getting good prices.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Any
 
 from fastapi import APIRouter, HTTPException, Query, Depends
@@ -65,7 +65,7 @@ async def get_clv_summary(
     Positive CLV means you consistently get better prices than the closing line.
     """
     try:
-        cutoff = datetime.utcnow() - timedelta(days=days_back)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days_back)
         
         # Build base query
         query = select(BetCLVTrackingModel).filter(BetCLVTrackingModel.timestamp >= cutoff)
@@ -222,7 +222,7 @@ async def get_clv_history(
     Shows trend of CLV performance for identifying improvement or degradation.
     """
     try:
-        cutoff = datetime.utcnow() - timedelta(days=days_back)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days_back)
         
         query = select(BetCLVTrackingModel).filter(BetCLVTrackingModel.timestamp >= cutoff)
         if strategy_name:

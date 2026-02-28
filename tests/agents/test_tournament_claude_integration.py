@@ -28,9 +28,9 @@ class TestTournamentClaudeIntegration:
         mock_autonomous_agent.lifecycle_stage = Mock(value="TRAINING")
         mock_autonomous_agent.metrics = Mock()
         mock_autonomous_agent.metrics.sharpe_ratio_7d = None
-        from datetime import datetime
+        from datetime import datetime, timezone
 
-        mock_autonomous_agent.stage_entry_time = datetime.utcnow()
+        mock_autonomous_agent.stage_entry_time = datetime.now(timezone.utc)
 
         # Create BundleClaudeAgent
         bundle_agent = BundleClaudeAgent(

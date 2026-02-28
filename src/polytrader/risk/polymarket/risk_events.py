@@ -7,7 +7,7 @@ Handles risk-related events (violations, breaches, warnings, etc.).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -148,7 +148,7 @@ class RiskEventHandler:
         """
         event = RiskEvent(
             event_type=RiskEventType.LIMIT_VIOLATION,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             severity=severity,
             message=f"{limit_name} limit violated: {actual_value} > {limit_value}",
             account_id=account_id,
@@ -175,7 +175,7 @@ class RiskEventHandler:
         """
         event = RiskEvent(
             event_type=RiskEventType.DRAWDOWN_BREACH,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             severity="critical",
             message=f"Drawdown threshold breached: {current_drawdown:.2%} > {threshold:.2%}",
             account_id=account_id,
@@ -203,7 +203,7 @@ class RiskEventHandler:
         """
         event = RiskEvent(
             event_type=RiskEventType.EXPOSURE_WARNING,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             severity="warning",
             message=f"{exposure_type} exposure at {utilization:.1%} of limit",
             account_id=account_id,
@@ -230,7 +230,7 @@ class RiskEventHandler:
         """
         event = RiskEvent(
             event_type=RiskEventType.COMPLIANCE_FAILURE,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             severity="warning",
             message=description,
             account_id=account_id,
@@ -254,7 +254,7 @@ class RiskEventHandler:
         """
         event = RiskEvent(
             event_type=RiskEventType.POLICY_UPDATE,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             severity="info",
             message=f"Risk policy updated: {policy_id} v{version}",
             account_id=account_id,

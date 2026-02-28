@@ -11,7 +11,7 @@ These tests focus on boundary conditions, failure modes, and real-world stress s
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict
 from unittest.mock import AsyncMock, Mock, patch
@@ -56,7 +56,7 @@ class TestDecayTrackerStress:
                 initial_ic=0.10,
                 current_ic=0.0,
                 ic_decay_pct=100.0,
-                estimated_death_date=datetime.utcnow(),
+                estimated_death_date=datetime.now(timezone.utc),
                 r_squared=0.95,
                 decay_status="dead",
             )
@@ -98,7 +98,7 @@ class TestDecayTrackerStress:
             initial_ic=0.10,
             current_ic=0.0,
             ic_decay_pct=100.0,
-            estimated_death_date=datetime.utcnow(),
+            estimated_death_date=datetime.now(timezone.utc),
             r_squared=0.95,
             decay_status="dead",
         )
@@ -132,7 +132,7 @@ class TestDecayTrackerStress:
             initial_ic=0.10,
             current_ic=0.02,
             ic_decay_pct=80.0,
-            estimated_death_date=datetime.utcnow() + timedelta(days=2),
+            estimated_death_date=datetime.now(timezone.utc) + timedelta(days=2),
             r_squared=0.80,
             decay_status="critical",  # Critical status
         )
@@ -160,7 +160,7 @@ class TestDecayTrackerStress:
                 initial_ic=0.10,
                 current_ic=0.05 if status == "healthy" else 0.01,
                 ic_decay_pct=50.0 if status == "healthy" else 90.0,
-                estimated_death_date=None if status == "healthy" else datetime.utcnow(),
+                estimated_death_date=None if status == "healthy" else datetime.now(timezone.utc),
                 r_squared=0.85,
                 decay_status=status,
             )
@@ -330,7 +330,7 @@ class TestCapacityAnalyzerStress:
             recent_pnl_30d=Decimal("5000"),
             recent_pnl_90d=Decimal("12000"),
             tier="elite",
-            calculated_at=datetime.utcnow(),
+            calculated_at=datetime.now(timezone.utc),
             lookback_days=90,
         )
 
@@ -610,7 +610,7 @@ class TestIntegrationStress:
             initial_ic=0.10,
             current_ic=0.03,
             ic_decay_pct=70.0,
-            estimated_death_date=datetime.utcnow() + timedelta(days=10),
+            estimated_death_date=datetime.now(timezone.utc) + timedelta(days=10),
             r_squared=0.75,
             decay_status="decaying",
         )

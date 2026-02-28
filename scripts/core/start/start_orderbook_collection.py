@@ -107,7 +107,7 @@ class OrderbookCollectionService:
 
     async def start(self) -> None:
         """Start collection service based on mode."""
-        self.stats["start_time"] = datetime.utcnow()
+        self.stats["start_time"] = datetime.now(timezone.utc)
         self.running = True
 
         print("=" * 80)
@@ -166,7 +166,7 @@ class OrderbookCollectionService:
             "orderbook_collection_starting",
             message="Ensure markets/outcomes are populated (e.g. run discovery) to avoid outcome_not_in_db failures",
         )
-        print(f"Next snapshot: {datetime.utcnow() + timedelta(seconds=self.interval)}")
+        print(f"Next snapshot: {datetime.now(timezone.utc) + timedelta(seconds=self.interval)}")
         print("Press Ctrl+C to stop gracefully")
         print()
 
@@ -177,7 +177,7 @@ class OrderbookCollectionService:
         try:
             while self.running:
                 cycle += 1
-                cycle_start = datetime.utcnow()
+                cycle_start = datetime.now(timezone.utc)
 
                 print(f"[Cycle {cycle}] Starting collection...")
 
@@ -268,7 +268,7 @@ class OrderbookCollectionService:
                         else:
                             logger.debug("orderbook_skip_list_insert", error=str(e))
 
-                cycle_duration = (datetime.utcnow() - cycle_start).total_seconds()
+                cycle_duration = (datetime.now(timezone.utc) - cycle_start).total_seconds()
 
                 if failed_pairs:
                     sample_size = min(10, len(failed_pairs))
@@ -298,7 +298,7 @@ class OrderbookCollectionService:
                 self._display_stats()
 
                 # Wait for next interval
-                next_cycle = datetime.utcnow() + timedelta(seconds=self.interval)
+                next_cycle = datetime.now(timezone.utc) + timedelta(seconds=self.interval)
                 print(f"Next collection: {next_cycle.strftime('%H:%M:%S')}")
                 print()
 
@@ -360,7 +360,7 @@ class OrderbookCollectionService:
             self.stats["snapshots_collected"] += 1
             if self.stats["snapshots_collected"] % 100 == 0:
                 print(
-                    f"[{datetime.utcnow().strftime('%H:%M:%S')}] "
+                    f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] "
                     f"Collected {self.stats['snapshots_collected']} snapshots"
                 )
 
@@ -485,7 +485,7 @@ class OrderbookCollectionService:
         if not self.stats["start_time"]:
             return
 
-        uptime = (datetime.utcnow() - self.stats["start_time"]).total_seconds()
+        uptime = (datetime.now(timezone.utc) - self.stats["start_time"]).total_seconds()
         rate = self.stats["snapshots_collected"] / uptime if uptime > 0 else 0
 
         print(
@@ -505,7 +505,7 @@ class OrderbookCollectionService:
         if not self.stats["start_time"]:
             return
 
-        uptime = (datetime.utcnow() - self.stats["start_time"]).total_seconds()
+        uptime = (datetime.now(timezone.utc) - self.stats["start_time"]).total_seconds()
         rate = self.stats["snapshots_collected"] / uptime if uptime > 0 else 0
 
         print(f"Markets Tracked: {self.stats['markets_tracked']}")

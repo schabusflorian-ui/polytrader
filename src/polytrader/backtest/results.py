@@ -7,7 +7,7 @@ Tracks backtest execution results and calculates performance metrics.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, Dict
 
@@ -156,8 +156,8 @@ class BacktestResult:
     """Total P&L from market resolutions."""
     
     # Metadata
-    start_date: datetime = field(default_factory=datetime.utcnow)
-    end_date: datetime = field(default_factory=datetime.utcnow)
+    start_date: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    end_date: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     strategies_tested: list[str] = field(default_factory=list)
     
     # Factor analysis metrics

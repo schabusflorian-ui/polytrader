@@ -1,7 +1,7 @@
 """Quick diagnostic: Check market liquidity distribution in Railway database."""
 
 from polytrader.data.storage import get_database
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 
 def main():
@@ -46,7 +46,7 @@ def main():
         print()
 
         # Check how many markets would pass the current filter
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         one_week_later = now + timedelta(hours=168)
         one_hour_later = now + timedelta(hours=1)
 

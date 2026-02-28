@@ -393,7 +393,7 @@ class ActiveMarketDiscovery:
         markets_with_data = [r for r in results if r["has_data"]]
 
         cache_data = {
-            "discovery_date": datetime.utcnow().isoformat(),
+            "discovery_date": datetime.now(timezone.utc).isoformat(),
             "filters": {
                 "min_volume_24h": self.min_volume_24h,
                 "min_liquidity": self.min_liquidity,

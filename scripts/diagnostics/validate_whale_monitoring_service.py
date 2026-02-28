@@ -22,7 +22,7 @@ import argparse
 import asyncio
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 # Add project paths
 _project_root = Path(__file__).resolve().parent.parent.parent
@@ -121,7 +121,7 @@ async def check_database_state():
                 """))
                 latest = result.scalar()
                 if latest:
-                    age = datetime.utcnow() - latest.replace(tzinfo=None)
+                    age = datetime.now(timezone.utc) - (latest.replace(tzinfo=timezone.utc) if latest.tzinfo is None else latest)
                     print(f"   Latest: {latest} ({age.total_seconds()/60:.1f}m ago)")
                     results["snapshot_age_minutes"] = age.total_seconds() / 60
         except Exception as e:
@@ -335,7 +335,7 @@ async def main():
 
     print("\n" + "=" * 70)
     print("WHALE MONITORING SERVICE VALIDATION")
-    print(f"Time: {datetime.utcnow().isoformat()}")
+    print(f"Time: {datetime.now(timezone.utc).isoformat()}")
     print("=" * 70)
 
     all_results = {}

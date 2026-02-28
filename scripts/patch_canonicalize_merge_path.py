@@ -3,7 +3,7 @@
 
 PATH = "src/polytrader/data/storage/repositories/market_repository.py"
 
-# Block to insert after "new_id = market.id" and before "now = datetime.utcnow()"
+# Block to insert after "new_id = market.id" and before "now = datetime.now(timezone.utc)"
 MERGE_PATH = '''
         # If numeric row already exists (e.g. same slug discovered with numeric id), merge: repoint children and delete hex row
         existing = self.get(new_id)
@@ -44,7 +44,7 @@ def main():
     # Insert merge path after "new_id = market.id" and the next line (now = ...)
     old = """        old_id = db_market.id
         new_id = market.id
-        now = datetime.utcnow()"""
+        now = datetime.now(timezone.utc)"""
 
     new = """        old_id = db_market.id
         new_id = market.id
@@ -78,7 +78,7 @@ def main():
                 new_id=new_id,
             )
             return self.get(new_id)
-        now = datetime.utcnow()"""
+        now = datetime.now(timezone.utc)"""
 
     if "canonicalized_to_numeric_merge" in content:
         print("Already patched (merge path present)")

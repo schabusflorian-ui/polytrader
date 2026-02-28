@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import Column, String, Text, TIMESTAMP, select, update
@@ -24,7 +24,7 @@ class SystemStateModel(Base):
     value = Column(Text, nullable=False)
     value_type = Column(String(50), default="string")
     description = Column(Text)
-    updated_at = Column(TIMESTAMP, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at = Column(TIMESTAMP, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     updated_by = Column(String(255))
     extra_metadata = Column("metadata", JSONB, default=dict)  # Use "metadata" as DB column name
 
@@ -95,7 +95,7 @@ class SystemStateRepository:
                 value=value,
                 value_type=value_type,
                 description=description,
-                updated_at=datetime.utcnow(),
+                updated_at=datetime.now(timezone.utc),
                 updated_by=updated_by,
                 extra_metadata=metadata or {},
             )
@@ -109,7 +109,7 @@ class SystemStateRepository:
                 value=value,
                 value_type=value_type,
                 description=description,
-                updated_at=datetime.utcnow(),
+                updated_at=datetime.now(timezone.utc),
                 updated_by=updated_by,
                 extra_metadata=metadata or {},
             )

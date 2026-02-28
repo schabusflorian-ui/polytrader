@@ -4,7 +4,7 @@ Detects markets at risk of dispute or problematic resolution.
 """
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -155,7 +155,7 @@ class ResolutionRiskDetector:
         # Build assessment
         assessment = ResolutionRiskAssessment(
             market_id=market.id,
-            assessed_at=datetime.utcnow(),
+            assessed_at=datetime.now(timezone.utc),
             dispute_probability=dispute_probability,
             ambiguity_score=ambiguity_score,
             controversy_level=controversy,

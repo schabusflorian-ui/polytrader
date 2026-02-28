@@ -96,7 +96,7 @@ class FactorDiscovery:
             FactorDiscoveryResult with test results
         """
         if reference_date is None:
-            reference_date = datetime.utcnow()
+            reference_date = datetime.now(timezone.utc)
         
         logger.info(
             "new_factor_test_started",

@@ -8,7 +8,7 @@ Processes in batches to avoid long-running transactions.
 
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 sys.path.insert(0, '/Users/florianschabus/polytrader')
 
@@ -93,7 +93,7 @@ def main():
     print("\n" + "="*70)
     print("OHLCV BARS DEDUPLICATION")
     print("="*70)
-    print(f"Started: {datetime.utcnow().isoformat()}")
+    print(f"Started: {datetime.now(timezone.utc).isoformat()}")
     
     db = get_database()
     
@@ -161,7 +161,7 @@ def main():
         print("    (There may still be duplicates - run again)")
     
     print("\n" + "="*70)
-    print(f"Completed: {datetime.utcnow().isoformat()}")
+    print(f"Completed: {datetime.now(timezone.utc).isoformat()}")
     print("="*70)
 
 

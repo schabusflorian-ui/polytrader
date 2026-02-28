@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy import select, func
 from tqdm import tqdm
@@ -247,7 +247,7 @@ def main():
 
     # Write metadata
     metadata = {
-        "extraction_date": datetime.utcnow().isoformat(),
+        "extraction_date": datetime.now(timezone.utc).isoformat(),
         "counts": {
             "markets": market_count,
             "outcomes": outcome_count,

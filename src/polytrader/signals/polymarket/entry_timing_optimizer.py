@@ -7,7 +7,7 @@ using convergence patterns from TimeDecayAnalyzer.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional, Protocol, Union
 
@@ -175,7 +175,7 @@ class EntryTimingOptimizer:
         Returns:
             TimingDecision with action ENTER, WAIT, or SKIP.
         """
-        now = as_of_time or datetime.utcnow()
+        now = as_of_time or datetime.now(timezone.utc)
         strength = _signal_strength(signal)
         confidence = _signal_confidence(signal)
         signal_score = (strength + confidence) / 2.0 if (strength or confidence) else 0.0
@@ -293,7 +293,7 @@ class EntryTimingOptimizer:
         convergence = self.analyzer.calculate_convergence_rate(market)
         if market.end_date:
             recommended_exit = market.end_date - convergence.acceleration_threshold
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             horizon = recommended_exit - now
             return max(horizon, timedelta(0))
         return convergence.half_life

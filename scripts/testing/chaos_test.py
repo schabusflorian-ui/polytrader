@@ -277,7 +277,7 @@ async def test_invalid_data(result: ChaosTestResult) -> None:
         validate_market_data,
         validate_timestamp,
     )
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
 
     # Test 1: Invalid price data
     print("\n1. Testing invalid price rejection...")
@@ -324,7 +324,7 @@ async def test_invalid_data(result: ChaosTestResult) -> None:
     # Test 3: Future timestamps
     print("\n3. Testing future timestamp detection...")
     try:
-        future_time = datetime.utcnow() + timedelta(days=1)
+        future_time = datetime.now(timezone.utc) + timedelta(days=1)
 
         try:
             validate_timestamp(future_time, allow_future=False)

@@ -7,7 +7,7 @@ Handles persistence and retrieval of agent state, learned parameters, and deploy
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional
 from enum import Enum
@@ -202,7 +202,7 @@ class AgentStateManager:
                     "retirement_date": state.retirement_date,
                     "retirement_reason": state.retirement_reason,
                     "state_data": state_data_json,
-                    "last_state_update": state.last_state_update or datetime.utcnow(),
+                    "last_state_update": state.last_state_update or datetime.now(timezone.utc),
                 },
             )
             conn.commit()

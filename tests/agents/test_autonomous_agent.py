@@ -5,7 +5,7 @@ Tests agent lifecycle, governance, and circuit breakers.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock
 
@@ -86,7 +86,7 @@ class TestAutonomousAgentLifecycle:
     def test_check_promotion_eligibility_insufficient_time(self, sample_agent):
         """Test promotion check fails with insufficient time."""
         # Set stage entry time to yesterday
-        sample_agent.stage_entry_time = datetime.utcnow() - timedelta(days=1)
+        sample_agent.stage_entry_time = datetime.now(timezone.utc) - timedelta(days=1)
         sample_agent.metrics.total_trades = 50
         sample_agent.metrics.sharpe_ratio_7d = Decimal("1.0")
 
@@ -98,7 +98,7 @@ class TestAutonomousAgentLifecycle:
     def test_check_promotion_eligibility_insufficient_trades(self, sample_agent):
         """Test promotion check fails with insufficient trades."""
         # Set stage entry time to 8 days ago
-        sample_agent.stage_entry_time = datetime.utcnow() - timedelta(days=8)
+        sample_agent.stage_entry_time = datetime.now(timezone.utc) - timedelta(days=8)
         sample_agent.metrics.total_trades = 20  # Less than 30
         sample_agent.metrics.sharpe_ratio_7d = Decimal("1.0")
 
@@ -110,7 +110,7 @@ class TestAutonomousAgentLifecycle:
     def test_check_promotion_eligibility_low_sharpe(self, sample_agent):
         """Test promotion check fails with low Sharpe ratio."""
         # Set valid time and trades
-        sample_agent.stage_entry_time = datetime.utcnow() - timedelta(days=8)
+        sample_agent.stage_entry_time = datetime.now(timezone.utc) - timedelta(days=8)
         sample_agent.metrics.total_trades = 50
         sample_agent.metrics.sharpe_ratio_7d = Decimal("0.5")  # Less than 0.8
 
@@ -122,7 +122,7 @@ class TestAutonomousAgentLifecycle:
     def test_check_promotion_eligibility_success(self, sample_agent):
         """Test promotion check passes with good metrics."""
         # Set all requirements met
-        sample_agent.stage_entry_time = datetime.utcnow() - timedelta(days=8)
+        sample_agent.stage_entry_time = datetime.now(timezone.utc) - timedelta(days=8)
         sample_agent.metrics.total_trades = 50
         sample_agent.metrics.sharpe_ratio_7d = Decimal("1.0")
 
@@ -192,7 +192,7 @@ class TestAgentGovernance:
     ):
         """Test promotion from PAPER to CANARY fails with insufficient time."""
         sample_agent.lifecycle_stage = AgentLifecycleStage.PAPER
-        sample_agent.stage_entry_time = datetime.utcnow() - timedelta(days=3)
+        sample_agent.stage_entry_time = datetime.now(timezone.utc) - timedelta(days=3)
         sample_agent.metrics.total_trades = 50
 
         decision = governance.evaluate_promotion(sample_agent)
@@ -205,7 +205,7 @@ class TestAgentGovernance:
     ):
         """Test successful promotion from PAPER to CANARY."""
         sample_agent.lifecycle_stage = AgentLifecycleStage.PAPER
-        sample_agent.stage_entry_time = datetime.utcnow() - timedelta(days=8)
+        sample_agent.stage_entry_time = datetime.now(timezone.utc) - timedelta(days=8)
         sample_agent.metrics.total_trades = 50
         sample_agent.metrics.sharpe_ratio_7d = Decimal("1.0")
 
@@ -324,7 +324,7 @@ class TestAgentIntegration:
         assert sample_agent.lifecycle_stage == AgentLifecycleStage.PAPER
 
         # 3. Simulate paper trading with good performance
-        sample_agent.stage_entry_time = datetime.utcnow() - timedelta(days=8)
+        sample_agent.stage_entry_time = datetime.now(timezone.utc) - timedelta(days=8)
         sample_agent.metrics.total_trades = 50
         sample_agent.metrics.sharpe_ratio_7d = Decimal("1.0")
 

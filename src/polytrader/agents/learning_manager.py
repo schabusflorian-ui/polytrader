@@ -8,7 +8,7 @@ based on trade outcomes and performance monitoring.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -267,7 +267,7 @@ class LearningManager:
         last_opt = deployment_state.get("last_optimization_date")
         if last_opt:
             last_opt_date = datetime.fromisoformat(last_opt) if isinstance(last_opt, str) else last_opt
-            days_since_opt = (datetime.utcnow() - last_opt_date).total_seconds() / 86400
+            days_since_opt = (datetime.now(timezone.utc) - last_opt_date).total_seconds() / 86400
         else:
             last_opt_date = None
             days_since_opt = None
@@ -389,7 +389,7 @@ class LearningManager:
             self.state_manager.update_deployment_state(
                 agent_name=agent_name,
                 updates={
-                    "last_optimization_date": datetime.utcnow(),
+                    "last_optimization_date": datetime.now(timezone.utc),
                 },
             )
 

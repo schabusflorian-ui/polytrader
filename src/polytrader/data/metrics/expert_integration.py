@@ -12,7 +12,7 @@ This service is called automatically by the data collection pipeline.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -164,7 +164,7 @@ class ExpertMetricsIntegration:
                 'outcome_id': outcome_id,
                 'predicted_probability': predicted_probability,
                 'actual_outcome': None,  # Will be updated when market resolves
-                'prediction_timestamp': datetime.utcnow(),
+                'prediction_timestamp': datetime.now(timezone.utc),
                 'category': category,
             })
             
@@ -253,7 +253,7 @@ class ExpertMetricsIntegration:
             # Store calibration metrics
             self.calibration_repo.create_calibration({
                 'strategy_name': strategy_name,
-                'calculation_date': datetime.utcnow(),
+                'calculation_date': datetime.now(timezone.utc),
                 'brier_score': brier,
                 'log_score': log_score,
                 'expected_calibration_error': ece,

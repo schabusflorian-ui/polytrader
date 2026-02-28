@@ -9,7 +9,7 @@ Tests the complete workflow:
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -71,13 +71,13 @@ def test_uma_end_to_end_workflow(test_db):
     dispute = UMADispute(
         dispute_id="e2e_test_dispute_001",
         market_id="e2e_test_market_001",
-        disputed_at=datetime.utcnow(),
+        disputed_at=datetime.now(timezone.utc),
         disputer_address="0xe2e_disputer",
         original_outcome="YES",
         disputed_outcome="NO",
         bond_amount=Decimal("10000"),
         status="voting",
-        voting_ends_at=datetime.utcnow() + timedelta(days=2),
+        voting_ends_at=datetime.now(timezone.utc) + timedelta(days=2),
         total_votes_for=Decimal("5000000"),
         total_votes_against=Decimal("3000000"),
         votes_revealed=25,
@@ -125,7 +125,7 @@ def test_uma_end_to_end_workflow(test_db):
         description="This market will resolve YES if candidate X wins according to official FEC certification. Resolves NO otherwise.",
         category="Politics",
         status=MarketStatus.OPEN,
-        end_date=datetime.utcnow() + timedelta(days=30),
+        end_date=datetime.now(timezone.utc) + timedelta(days=30),
     )
     print(f"✓ Market created: {market.id}")
     

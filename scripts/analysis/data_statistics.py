@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from polytrader.core.logging import setup_logging, get_logger
 from polytrader.core.types import Timeframe
@@ -138,8 +138,8 @@ def print_statistics(detailed: bool = False) -> None:
 
     # Data freshness
     print(f"\n🕒 DATA FRESHNESS")
-    cutoff_24h = datetime.utcnow() - timedelta(hours=24)
-    cutoff_7d = datetime.utcnow() - timedelta(days=7)
+    cutoff_24h = datetime.now(timezone.utc) - timedelta(hours=24)
+    cutoff_7d = datetime.now(timezone.utc) - timedelta(days=7)
 
     fresh_24h = 0
     fresh_7d = 0

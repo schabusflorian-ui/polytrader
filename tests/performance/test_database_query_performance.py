@@ -8,7 +8,7 @@ Run with: pytest tests/performance/test_database_query_performance.py -v
 
 import statistics
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List
 
@@ -194,7 +194,7 @@ class TestSignalQueryPerformance:
         from datetime import datetime, timedelta
         
         def query(session):
-            cutoff = datetime.utcnow() - timedelta(hours=24)
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
             session.query(SignalModel).filter(
                 SignalModel.market_id == "test-market",
                 SignalModel.timestamp >= cutoff,
@@ -326,7 +326,7 @@ class TestAggregateQueryPerformance:
         from datetime import datetime, timedelta
         
         def query(session):
-            cutoff = datetime.utcnow() - timedelta(hours=24)
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
             session.query(
                 SignalModel.source,
                 func.count(SignalModel.id),

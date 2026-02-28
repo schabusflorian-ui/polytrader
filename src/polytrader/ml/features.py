@@ -7,7 +7,7 @@ Extracts 20+ features from market data for improved probability estimation.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -257,16 +257,18 @@ class FeatureExtractor:
             features: MarketFeatures to populate.
             market: Market instance.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Time to close
         if market.end_date:
-            time_to_close = market.end_date.replace(tzinfo=None) - now
+            end_date = market.end_date.replace(tzinfo=timezone.utc) if market.end_date.tzinfo is None else market.end_date
+            time_to_close = end_date - now
             features.time_to_close_hours = time_to_close.total_seconds() / 3600
         
         # Time since created
         if market.created_at:
-            time_since_created = now - market.created_at.replace(tzinfo=None)
+            created_at = market.created_at.replace(tzinfo=timezone.utc) if market.created_at.tzinfo is None else market.created_at
+            time_since_created = now - created_at
             features.time_since_created_hours = time_since_created.total_seconds() / 3600
         
         # Time of day features

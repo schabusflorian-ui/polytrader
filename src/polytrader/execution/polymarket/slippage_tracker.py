@@ -8,7 +8,7 @@ Implements recommendations from Crypto Trader expert.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -53,7 +53,7 @@ class SlippageMeasurement:
     market_liquidity: Optional[Decimal] = None
     """Market liquidity at time of execution."""
 
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     """Measurement timestamp."""
 
 

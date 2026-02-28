@@ -8,7 +8,7 @@ to optimize order execution and reduce market impact.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -422,7 +422,7 @@ class SmartOrderRouter:
         interval_seconds = window_seconds / num_chunks
 
         schedule = []
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
 
         remaining = order.quantity
         for i in range(num_chunks):
@@ -468,7 +468,7 @@ class SmartOrderRouter:
         interval_seconds = window_seconds / num_chunks
 
         schedule = []
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
 
         # Weight chunks by available liquidity (simplified)
         # In practice, would use historical volume patterns

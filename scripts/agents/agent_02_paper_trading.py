@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import asyncio
 import signal as signal_lib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, Dict, List
 from dataclasses import dataclass, field
@@ -456,7 +456,7 @@ class Agent02PaperTrader:
                             market_question=market.question,
                             direction=signal.direction,
                             entry_price=entry_price,
-                            entry_time=datetime.utcnow(),
+                            entry_time=datetime.now(timezone.utc),
                             size=position_size,
                             stop_loss=stop_loss,
                             take_profit=take_profit,
@@ -499,7 +499,7 @@ class Agent02PaperTrader:
     
     async def _check_exits(self):
         """Check if any positions should be exited."""
-        current_time = datetime.utcnow()
+        current_time = datetime.now(timezone.utc)
         exits = []
         
         with self.database.session() as session:
@@ -528,7 +528,7 @@ class Agent02PaperTrader:
             exit_price = position.current_price
             pnl = position.unrealized_pnl
             pnl_pct = float(pnl / (position.size * position.entry_price) * 100)
-            hold_duration = (datetime.utcnow() - position.entry_time).total_seconds() / 3600
+            hold_duration = (datetime.now(timezone.utc) - position.entry_time).total_seconds() / 3600
             
             # Create trade record
             trade = PaperTrade(
@@ -538,7 +538,7 @@ class Agent02PaperTrader:
                 entry_price=position.entry_price,
                 exit_price=exit_price,
                 entry_time=position.entry_time,
-                exit_time=datetime.utcnow(),
+                exit_time=datetime.now(timezone.utc),
                 size=position.size,
                 pnl=pnl,
                 pnl_pct=pnl_pct,
@@ -570,7 +570,7 @@ class Agent02PaperTrader:
         """Print current status."""
         self.metrics.update(self.trades, self.current_capital, len(self.positions))
         
-        runtime = (datetime.utcnow() - self.start_time).total_seconds() / 3600
+        runtime = (datetime.now(timezone.utc) - self.start_time).total_seconds() / 3600
         
         print(f"\n{'='*80}")
         print(f"  AGENT 02 - PAPER TRADING STATUS")
@@ -615,7 +615,7 @@ class Agent02PaperTrader:
             print(f"OPEN POSITIONS ({len(self.positions)})")
             print(f"{'─'*80}")
             for pos in list(self.positions.values())[:5]:  # Show top 5
-                age_hours = (datetime.utcnow() - pos.entry_time).total_seconds() / 3600
+                age_hours = (datetime.now(timezone.utc) - pos.entry_time).total_seconds() / 3600
                 print(f"  {pos.position_id}: {pos.market_question[:50]}")
                 print(f"    Entry: ${float(pos.entry_price):.3f} | P&L: ${float(pos.unrealized_pnl):+.2f} | Age: {age_hours:.1f}h")
         
@@ -624,8 +624,8 @@ class Agent02PaperTrader:
     def _save_results(self):
         """Save results to file."""
         results = {
-            "timestamp": datetime.utcnow().isoformat(),
-            "runtime_hours": (datetime.utcnow() - self.start_time).total_seconds() / 3600,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "runtime_hours": (datetime.now(timezone.utc) - self.start_time).total_seconds() / 3600,
             "metrics": {
                 "starting_capital": float(self.metrics.starting_capital),
                 "current_capital": float(self.metrics.current_capital),
@@ -669,7 +669,7 @@ class Agent02PaperTrader:
             duration_hours: How long to run (None = run indefinitely).
         """
         self.running = True
-        self.start_time = datetime.utcnow()
+        self.start_time = datetime.now(timezone.utc)
         
         logger.info(
             "paper_trading_started",
@@ -703,7 +703,7 @@ class Agent02PaperTrader:
                 self.iteration += 1
                 
                 # Check if time to stop
-                if end_time and datetime.utcnow() >= end_time:
+                if end_time and datetime.now(timezone.utc) >= end_time:
                     logger.info("duration_complete")
                     break
                 
@@ -728,7 +728,7 @@ class Agent02PaperTrader:
                 self._save_results()
                 
                 # Wait for next scan
-                self.last_scan = datetime.utcnow()
+                self.last_scan = datetime.now(timezone.utc)
                 
                 if self.running:
                     logger.info(

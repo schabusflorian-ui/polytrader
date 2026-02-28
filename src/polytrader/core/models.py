@@ -7,7 +7,7 @@ price bars, orders, positions, trades, signals, and account state.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -117,7 +117,7 @@ class Order(BaseModel):
     quantity: Decimal = Field(..., gt=0, description="Order quantity")
     price: Optional[Decimal] = Field(None, gt=0, description="Limit price (required for limit orders)")
     status: OrderStatus = Field(default=OrderStatus.PENDING, description="Current order status")
-    created_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Order creation time (UTC)")
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Order creation time (UTC)")
     filled_quantity: Decimal = Field(default=Decimal("0"), ge=0, description="Quantity filled so far")
     filled_price: Optional[Decimal] = Field(None, gt=0, description="Average fill price")
     broker_order_id: Optional[str] = Field(None, description="Order ID from broker")
@@ -199,7 +199,7 @@ class Position(BaseModel):
     outcome_token_quantity: Optional[Decimal] = Field(None, description="Outcome token quantity (Polymarket)")
     entry_price: Optional[Decimal] = Field(None, gt=0, description="Average entry price")
     current_price: Optional[Decimal] = Field(None, gt=0, description="Current market price")
-    updated_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Last update time (UTC)")
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update time (UTC)")
     strategy_id: Optional[str] = Field(None, description="Strategy/agent that opened this position")
 
     def direction(self) -> PositionDirection:
@@ -314,7 +314,7 @@ class Trade(BaseModel):
     quantity: Decimal = Field(..., gt=0, description="Filled quantity")
     price: Decimal = Field(..., gt=0, description="Fill price")
     fee: Decimal = Field(default=Decimal("0"), ge=0, description="Trading fee")
-    timestamp: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Fill time (UTC)")
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Fill time (UTC)")
     broker_trade_id: Optional[str] = Field(None, description="Trade ID from broker")
     strategy_id: Optional[str] = Field(None, description="Strategy/agent that executed this trade")
 
@@ -377,7 +377,7 @@ class Signal(BaseModel):
 
     direction: SignalDirection = Field(..., description="Signal direction (LONG, SHORT, NEUTRAL)")
     strength: float = Field(..., ge=0.0, le=1.0, description="Signal strength [0.0, 1.0]")
-    timestamp: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Signal generation time (UTC)")
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Signal generation time (UTC)")
     source: Optional[str] = Field(None, description="Signal source/strategy name")
     metadata: dict[str, MetadataValue] = Field(default_factory=dict, description="Additional signal metadata (JSON-serializable values)")
 
@@ -427,7 +427,7 @@ class Account(BaseModel):
     margin_available: Decimal = Field(default=Decimal("0"), ge=0, description="Available margin")
     unrealized_pnl: Decimal = Field(default=Decimal("0"), description="Unrealized profit/loss")
     realized_pnl: Decimal = Field(default=Decimal("0"), description="Realized profit/loss")
-    updated_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Last update time (UTC)")
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Last update time (UTC)")
 
     def buying_power(self) -> Decimal:
         """Calculate buying power (cash + margin_available).
@@ -461,7 +461,7 @@ class RiskControl(BaseModel):
     
     # Status and lifecycle
     status: RiskControlStatus = Field(default=RiskControlStatus.ACTIVE, description="Control status")
-    created_at: datetime = Field(default_factory=lambda: datetime.utcnow(), description="Creation time")
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Creation time")
     triggered_at: Optional[datetime] = Field(None, description="Time when control was triggered")
     trigger_reason: Optional[str] = Field(None, description="Reason for trigger")
     exit_order_id: Optional[str] = Field(None, description="Order ID of exit order")

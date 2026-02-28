@@ -12,7 +12,7 @@ These models support production-grade quantitative trading metrics.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean,
@@ -54,8 +54,8 @@ class BetCLVTrackingModel(Base):
     positive_clv = Column(Boolean, nullable=False)
     category = Column(String(100), nullable=True)
     strategy_name = Column(String(100), nullable=True)
-    timestamp = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    timestamp = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     # Relationships
     market = relationship("MarketModel")
@@ -94,9 +94,9 @@ class BetResultModel(Base):
     category = Column(String(100), nullable=True)
     strategy_name = Column(String(100), nullable=True)
     bet_timestamp = Column(DateTime(timezone=True), nullable=False)
-    resolution_timestamp = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    resolution_timestamp = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     days_to_resolution = Column(Integer, nullable=True)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     # Relationships
     market = relationship("MarketModel")
@@ -134,7 +134,7 @@ class StrategyCalibrationModel(Base):
     calibration_curve = Column(JSONB, nullable=True)
     is_well_calibrated = Column(Boolean, nullable=True)
     simons_approved = Column(Boolean, nullable=True)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     # Constraints and Indexes
     __table_args__ = (
@@ -162,7 +162,7 @@ class StrategyPredictionModel(Base):
     outcome_id = Column(String(255), nullable=True)
     predicted_probability = Column(Numeric(5, 4), nullable=False)
     actual_outcome = Column(Boolean, nullable=True)  # NULL if not yet resolved
-    prediction_timestamp = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    prediction_timestamp = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     resolution_timestamp = Column(DateTime(timezone=True), nullable=True)
     category = Column(String(100), nullable=True)
 
@@ -192,7 +192,7 @@ class PortfolioCorrelationModel(Base):
     position_id_1 = Column(String(255), nullable=False)
     position_id_2 = Column(String(255), nullable=False)
     correlation = Column(Numeric(5, 4), nullable=False)
-    calculation_timestamp = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    calculation_timestamp = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     lookback_hours = Column(Integer, nullable=False, default=168)
     n_observations = Column(Integer, nullable=False)
     p_value = Column(Numeric(10, 6), nullable=True)
@@ -228,8 +228,8 @@ class ActivePositionModel(Base):
     position_std = Column(Numeric(10, 6), nullable=True)
     category = Column(String(100), nullable=True)
     strategy_name = Column(String(100), nullable=True)
-    opened_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
-    last_updated = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    opened_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    last_updated = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     # Relationships
     market = relationship("MarketModel")

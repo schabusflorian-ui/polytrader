@@ -23,7 +23,7 @@ import pytest
 
 # Skip entire module if DB driver unavailable (e.g. aiosqlite for async)
 pytest.importorskip("aiosqlite", reason="aiosqlite required for integration DB")
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from polytrader.core.models_polymarket import Market, MarketStatus, MarketType, Outcome
@@ -60,8 +60,8 @@ def _make_market(
         question=f"Test market {mid}?",
         status=MarketStatus.OPEN,
         market_type=MarketType.BINARY,
-        start_date=datetime.utcnow(),
-        end_date=datetime.utcnow() + timedelta(days=7),
+        start_date=datetime.now(timezone.utc),
+        end_date=datetime.now(timezone.utc) + timedelta(days=7),
         volume_total=volume_24h * 2,
         volume_24h=volume_24h,
         liquidity=liquidity,

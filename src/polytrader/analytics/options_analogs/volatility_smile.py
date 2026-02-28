@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from sqlalchemy import text
@@ -205,7 +205,7 @@ class VolatilitySmileAnalyzer:
             ImpliedVolatility metrics or None
         """
         # Get recent price history
-        cutoff_time = datetime.utcnow() - timedelta(days=self.vol_estimation_window_days)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(days=self.vol_estimation_window_days)
         
         query = text("""
             SELECT 
@@ -244,7 +244,7 @@ class VolatilitySmileAnalyzer:
         if not time_row or not time_row.end_date:
             time_to_resolution = 30.0  # Default
         else:
-            time_to_resolution = (time_row.end_date - datetime.utcnow()).total_seconds() / 86400
+            time_to_resolution = (time_row.end_date - datetime.now(timezone.utc)).total_seconds() / 86400
             time_to_resolution = max(0.1, time_to_resolution)
         
         # Calculate implied vol
@@ -267,7 +267,7 @@ class VolatilitySmileAnalyzer:
         return ImpliedVolatility(
             market_id=market_id,
             outcome_id=outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             current_price=current_price,
             implied_vol=implied_vol,
             realized_vol=realized_vol,
@@ -292,7 +292,7 @@ class VolatilitySmileAnalyzer:
             VolatilitySmile or None
         """
         # Get price history to analyze smile at different levels
-        cutoff_time = datetime.utcnow() - timedelta(days=self.vol_estimation_window_days)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(days=self.vol_estimation_window_days)
         
         query = text("""
             SELECT 
@@ -350,7 +350,7 @@ class VolatilitySmileAnalyzer:
         # Calculate smile characteristics
         smile = self._calculate_smile_characteristics(price_level_vols)
         smile.market_id = market_id
-        smile.timestamp = datetime.utcnow()
+        smile.timestamp = datetime.now(timezone.utc)
         
         return smile
     
@@ -359,7 +359,7 @@ class VolatilitySmileAnalyzer:
         vol_by_level: Dict[float, float]
     ) -> VolatilitySmile:
         """Calculate smile characteristics from volatility by level."""
-        smile = VolatilitySmile(market_id="", timestamp=datetime.utcnow())
+        smile = VolatilitySmile(market_id="", timestamp=datetime.now(timezone.utc))
         smile.implied_vol_by_level = vol_by_level
         
         if not vol_by_level:

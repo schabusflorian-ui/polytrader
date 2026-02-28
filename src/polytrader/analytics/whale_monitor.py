@@ -14,7 +14,7 @@ Features:
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Callable, Optional
 
@@ -212,7 +212,7 @@ class WhalePositionMonitor:
                 # New position opened
                 if current_pos.size >= self.alert_threshold:
                     alert = WhaleAlert(
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                         trader_address=current_pos.user,
                         market_id=current_pos.market_id,
                         position_id=pos_id,
@@ -242,7 +242,7 @@ class WhalePositionMonitor:
                     change_type = "INCREASE" if size_delta > 0 else "DECREASE"
                     
                     alert = WhaleAlert(
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                         trader_address=current_pos.user,
                         market_id=current_pos.market_id,
                         position_id=pos_id,
@@ -270,7 +270,7 @@ class WhalePositionMonitor:
             if pos_id not in current_by_id:
                 if last_pos.size >= self.alert_threshold:
                     alert = WhaleAlert(
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                         trader_address=last_pos.user,
                         market_id=last_pos.market_id,
                         position_id=pos_id,
@@ -359,7 +359,7 @@ class WhalePositionMonitor:
             if strength >= 0.7:
                 consensus = WhaleConsensus(
                     market_id=market_id,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     bullish_whales=len(bullish_whales),
                     bearish_whales=len(bearish_whales),
                     total_bullish_size=bullish_size,

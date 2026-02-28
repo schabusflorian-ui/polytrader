@@ -10,7 +10,7 @@ Detects automated trading activity using simple heuristics:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import numpy as np
@@ -53,7 +53,7 @@ class BotActivityDetector:
         # Check cache
         if market_id in self._activity_cache:
             cached_time, cached_score = self._activity_cache[market_id]
-            age_seconds = (datetime.utcnow() - cached_time).total_seconds()
+            age_seconds = (datetime.now(timezone.utc) - cached_time).total_seconds()
             if age_seconds < self._cache_ttl_seconds:
                 return cached_score
         
@@ -95,7 +95,7 @@ class BotActivityDetector:
         final_score = max(0.0, min(1.0, final_score))
         
         # Cache result
-        self._activity_cache[market_id] = (datetime.utcnow(), final_score)
+        self._activity_cache[market_id] = (datetime.now(timezone.utc), final_score)
         
         logger.debug(
             "bot_activity_detected",

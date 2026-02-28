@@ -8,7 +8,7 @@ Provides strategy validation metrics including:
 - Auto-disable recommendations
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -76,7 +76,7 @@ async def get_strategy_ic(
             win_rate=ic_analysis.win_rate,
             sharpe_ratio=ic_analysis.sharpe_ratio,
             status=ic_analysis.status,
-            timestamp=ic_analysis.timestamp or datetime.utcnow(),
+            timestamp=ic_analysis.timestamp or datetime.now(timezone.utc),
         )
         
     except HTTPException:
@@ -111,7 +111,7 @@ async def get_ic_summary(
         from polytrader.data.storage.models import SignalModel
         
         with database.session() as session:
-            cutoff_date = datetime.utcnow() - timedelta(days=days_back)
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=days_back)
             
             # Get unique strategy names
             strategy_names = session.query(SignalModel.source).filter(
@@ -145,7 +145,7 @@ async def get_ic_summary(
                         win_rate=ic_analysis.win_rate,
                         sharpe_ratio=ic_analysis.sharpe_ratio,
                         status=ic_analysis.status,
-                        timestamp=ic_analysis.timestamp or datetime.utcnow(),
+                        timestamp=ic_analysis.timestamp or datetime.now(timezone.utc),
                     ))
             except Exception as e:
                 logger.warning(
@@ -169,7 +169,7 @@ async def get_ic_summary(
             strong_count=strong_count,
             weak_count=weak_count,
             negative_count=negative_count,
-            analysis_timestamp=datetime.utcnow(),
+            analysis_timestamp=datetime.now(timezone.utc),
         )
         
     except Exception as e:
@@ -203,7 +203,7 @@ async def get_rolling_ic(
         rolling_data = []
         
         for days_ago in range(0, total_days - window_days, 7):  # Weekly intervals
-            end_date = datetime.utcnow() - timedelta(days=days_ago)
+            end_date = datetime.now(timezone.utc) - timedelta(days=days_ago)
             start_date = end_date - timedelta(days=window_days)
             
             # Get signals in this window
@@ -261,7 +261,7 @@ async def _fetch_signal_outcomes(
     from polytrader.data.storage.models import SignalModel, TradeModel
     
     if end_date is None:
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
     
     start_date = end_date - timedelta(days=days_back)
     

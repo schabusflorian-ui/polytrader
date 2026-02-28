@@ -9,7 +9,7 @@ Implements Task 5 from the Factor Analysis Agent prompt:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -96,7 +96,7 @@ class FactorInteractionAnalyzer:
             FactorInteractionReport with interaction results
         """
         if reference_date is None:
-            reference_date = datetime.utcnow()
+            reference_date = datetime.now(timezone.utc)
         
         logger.info(
             "interaction_analysis_started",
@@ -160,7 +160,7 @@ class FactorInteractionAnalyzer:
             CompositeICResult with composite IC metrics
         """
         if reference_date is None:
-            reference_date = datetime.utcnow()
+            reference_date = datetime.now(timezone.utc)
         
         if weights is None:
             weights = [1.0 / len(factors)] * len(factors)

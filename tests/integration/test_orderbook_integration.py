@@ -6,7 +6,7 @@ Tests end-to-end orderbook streaming, analysis, and strategy execution.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -81,7 +81,7 @@ def test_market():
                 price=Decimal("0.40"),
             ),
         ],
-        created_at=datetime.utcnow(),
+        created_at=datetime.now(timezone.utc),
     )
 
 
@@ -113,7 +113,7 @@ class TestOrderbookIntegration:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="BUY",
                 price=Decimal("0.60"),
                 size=Decimal("1000"),
@@ -121,7 +121,7 @@ class TestOrderbookIntegration:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="BUY",
                 price=Decimal("0.61"),
                 size=Decimal("800"),
@@ -132,7 +132,7 @@ class TestOrderbookIntegration:
         snapshot = OrderbookSnapshot(
             market_id="market-123",
             outcome_id="outcome-456",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             best_bid_price=Decimal("0.60"),
             best_bid_size=Decimal("1000"),
             best_ask_price=Decimal("0.61"),
@@ -174,7 +174,7 @@ class TestOrderbookIntegration:
             return OrderbookSignals(
                 market_id=market_id,
                 outcome_id=outcome_id,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 spread_pct=2.0,
                 imbalance_ratio=4.0,  # Strong bid imbalance
                 total_depth=Decimal("50000"),  # Good liquidity
@@ -210,7 +210,7 @@ class TestOrderbookIntegration:
             return OrderbookSignals(
                 market_id=market_id,
                 outcome_id=outcome_id,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 spread_pct=2.0,
                 imbalance_ratio=0.25,  # Strong ask imbalance (inverse)
                 total_depth=Decimal("50000"),
@@ -245,7 +245,7 @@ class TestOrderbookIntegration:
             return OrderbookSignals(
                 market_id=market_id,
                 outcome_id=outcome_id,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 spread_pct=2.0,
                 imbalance_ratio=1.1,  # Weak imbalance
                 total_depth=Decimal("50000"),
@@ -279,7 +279,7 @@ class TestOrderbookIntegration:
             outcome_id="outcome-yes",
             direction=SignalDirection.LONG,
             strength=0.8,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source="orderflow_strategy",
         )
         orderflow_strategy.active_signals[("test-market-123", "outcome-yes")] = existing_signal
@@ -289,7 +289,7 @@ class TestOrderbookIntegration:
             return OrderbookSignals(
                 market_id=market_id,
                 outcome_id=outcome_id,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 spread_pct=2.0,
                 imbalance_ratio=0.9,  # Neutralized (was strong buy, now neutral)
                 total_depth=Decimal("50000"),
@@ -329,7 +329,7 @@ class TestOrderbookIntegration:
             outcome_id="outcome-1",
             direction=SignalDirection.LONG,
             strength=0.8,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source="orderflow_strategy",
         )
 
@@ -354,7 +354,7 @@ class TestOrderbookIntegration:
                 TradeExecution(
                     market_id="market-123",
                     outcome_id="outcome-456",
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     side="BUY",
                     price=Decimal("0.600") + Decimal(str(i * 0.0001)),  # Very small price change
                     size=Decimal("2000"),  # Large size
@@ -380,7 +380,7 @@ class TestOrderbookIntegration:
         snapshot = OrderbookSnapshot(
             market_id="market-123",
             outcome_id="outcome-456",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             best_bid_price=Decimal("0.60"),
             best_bid_size=Decimal("1000"),
             best_ask_price=Decimal("0.61"),
@@ -403,7 +403,7 @@ class TestOrderbookIntegration:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="BUY",
                 price=Decimal("0.60"),
                 size=Decimal("1000"),

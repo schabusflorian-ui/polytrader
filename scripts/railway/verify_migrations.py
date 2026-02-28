@@ -16,7 +16,7 @@ Usage:
 import argparse
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -69,7 +69,7 @@ def verify_migrations(database_url: str) -> bool:
     
     print(f"\n{'='*60}")
     print("Railway Database Migration Verification")
-    print(f"Started: {datetime.utcnow().isoformat()}Z")
+    print(f"Started: {datetime.now(timezone.utc).isoformat()}Z")
     print(f"{'='*60}\n")
     
     # Convert Railway URL format if needed

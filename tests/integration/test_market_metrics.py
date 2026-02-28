@@ -3,7 +3,7 @@ Integration tests for market metrics system.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from polytrader.core.models import OHLCVBar
@@ -67,7 +67,7 @@ def test_outcome(test_market, unique_id):
 def test_ohlcv_bars(test_market, test_outcome):
     """Create test OHLCV bars."""
     bars = []
-    base_time = datetime.utcnow() - timedelta(hours=5)
+    base_time = datetime.now(timezone.utc) - timedelta(hours=5)
     
     # Create 60 bars (5-minute bars for 5 hours)
     for i in range(60):
@@ -463,7 +463,7 @@ class TestRealTimeIntegration:
                 bar = OHLCVBar(
                     market_id=test_market.id,
                     outcome_id=test_outcome.id,
-                    timestamp=datetime.utcnow() - timedelta(minutes=(60 - i) * 5),
+                    timestamp=datetime.now(timezone.utc) - timedelta(minutes=(60 - i) * 5),
                     timeframe=Timeframe.MINUTE_5,
                     open=Decimal("0.65"),
                     high=Decimal("0.67"),

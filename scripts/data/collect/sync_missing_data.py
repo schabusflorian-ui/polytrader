@@ -17,7 +17,7 @@ import argparse
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -167,7 +167,7 @@ def sync_market_end_date(market_info: dict, gamma_client: GammaClient) -> dict:
             rows = session.execute(update_query, {
                 "market_id": market_id,
                 "end_date": end_date,
-                "updated_at": datetime.utcnow(),
+                "updated_at": datetime.now(timezone.utc),
             })
             session.commit()
             
@@ -241,7 +241,7 @@ def sync_outcome_clob_token(outcome_info: dict, gamma_client: GammaClient) -> di
             rows = session.execute(update_query, {
                 "outcome_id": outcome_id,
                 "clob_token_id": clob_token_id,
-                "updated_at": datetime.utcnow(),
+                "updated_at": datetime.now(timezone.utc),
             })
             session.commit()
             
@@ -319,7 +319,7 @@ def sync_outcome_price(outcome_info: dict, gamma_client: GammaClient) -> dict:
             rows = session.execute(update_query, {
                 "outcome_id": outcome_id,
                 "price": Decimal(str(price)),
-                "updated_at": datetime.utcnow(),
+                "updated_at": datetime.now(timezone.utc),
             })
             session.commit()
             
@@ -358,7 +358,7 @@ def sync_missing_market_data(
         "not_in_api": 0,
         "no_end_date_in_api": 0,
         "errors": 0,
-        "start_time": datetime.utcnow(),
+        "start_time": datetime.now(timezone.utc),
     }
     
     try:
@@ -419,7 +419,7 @@ def sync_missing_market_data(
         finally:
             gamma_client.close()
         
-        stats["end_time"] = datetime.utcnow()
+        stats["end_time"] = datetime.now(timezone.utc)
         stats["duration_seconds"] = (stats["end_time"] - stats["start_time"]).total_seconds()
         
         logger.info("market_end_date_sync_completed", **stats)
@@ -453,7 +453,7 @@ def sync_missing_outcome_data(
         "not_in_api": 0,
         "no_token_in_api": 0,
         "errors": 0,
-        "start_time": datetime.utcnow(),
+        "start_time": datetime.now(timezone.utc),
     }
     
     try:
@@ -514,7 +514,7 @@ def sync_missing_outcome_data(
         finally:
             gamma_client.close()
         
-        stats["end_time"] = datetime.utcnow()
+        stats["end_time"] = datetime.now(timezone.utc)
         stats["duration_seconds"] = (stats["end_time"] - stats["start_time"]).total_seconds()
         
         logger.info("outcome_clob_token_sync_completed", **stats)
@@ -548,7 +548,7 @@ def sync_missing_outcome_prices(
         "not_in_api": 0,
         "no_price_in_api": 0,
         "errors": 0,
-        "start_time": datetime.utcnow(),
+        "start_time": datetime.now(timezone.utc),
     }
     
     try:
@@ -609,7 +609,7 @@ def sync_missing_outcome_prices(
         finally:
             gamma_client.close()
         
-        stats["end_time"] = datetime.utcnow()
+        stats["end_time"] = datetime.now(timezone.utc)
         stats["duration_seconds"] = (stats["end_time"] - stats["start_time"]).total_seconds()
         
         logger.info("outcome_price_sync_completed", **stats)

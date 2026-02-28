@@ -10,7 +10,7 @@ prediction markets.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -146,7 +146,7 @@ class CLVTracker:
             'clv_percentage': clv_pct,
             'clv_dollars': clv_dollars,
             'positive_clv': clv > 0,
-            'timestamp': timestamp or datetime.utcnow()
+            'timestamp': timestamp or datetime.now(timezone.utc)
         }
         
         self.clv_history.append(clv_record)

@@ -7,7 +7,7 @@ Monitors agent performance and triggers emergency stops when risk thresholds are
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -135,7 +135,7 @@ class AgentCircuitBreaker:
         """
         event = CircuitBreakerEvent(
             agent_name=agent.name,
-            trigger_time=datetime.utcnow(),
+            trigger_time=datetime.now(timezone.utc),
             trigger_type=trigger_type,
             trigger_value=trigger_value,
             threshold_value=threshold_value,
@@ -189,7 +189,7 @@ class AgentCircuitBreaker:
 
         event = self._open_breakers[agent_name]
         event.breaker_opened = False
-        event.breaker_closed_time = datetime.utcnow()
+        event.breaker_closed_time = datetime.now(timezone.utc)
         event.auto_closed = auto_closed
         event.resolution_action = resolution_action
         event.resolved_by = resolved_by

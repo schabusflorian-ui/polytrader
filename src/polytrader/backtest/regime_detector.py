@@ -23,7 +23,7 @@ Unified regime types are defined in: polytrader.core.types
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Optional
 
@@ -366,7 +366,7 @@ class RegimeDetector:
             RegimeClassification with regime and indicators.
         """
         if timestamp is None:
-            timestamp = datetime.utcnow()
+            timestamp = datetime.now(timezone.utc)
         
         indicators = self.calculate_indicators(ohlcv_df)
         

@@ -11,7 +11,7 @@ Tests verify:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, AsyncMock, patch, MagicMock
 
 from polytrader.orchestration.recalibration_orchestrator import (
@@ -69,7 +69,7 @@ class TestRecalibrationEvent:
     def test_event_creation(self):
         """Test event can be created."""
         event = RecalibrationEvent(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             event_type=RecalibrationEventType.IC_CHECK,
             details={"ic_drift": {"momentum_factor": 0.05}},
             changes_made=["Updated weights"],
@@ -83,7 +83,7 @@ class TestRecalibrationEvent:
     def test_event_to_dict(self):
         """Test event serialization."""
         event = RecalibrationEvent(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             event_type=RecalibrationEventType.WEIGHT_UPDATE,
             details={"new_weights": {"momentum_factor": 0.5}},
             changes_made=[],
@@ -141,11 +141,11 @@ class TestRecalibrationOrchestrator:
     
     def test_should_run_ic_check_after_recent(self, orchestrator):
         """Test should_run_ic_check respects interval."""
-        orchestrator.last_ic_check = datetime.utcnow()
+        orchestrator.last_ic_check = datetime.now(timezone.utc)
         assert orchestrator.should_run_ic_check() is False
         
         # After interval passes
-        orchestrator.last_ic_check = datetime.utcnow() - timedelta(hours=2)
+        orchestrator.last_ic_check = datetime.now(timezone.utc) - timedelta(hours=2)
         assert orchestrator.should_run_ic_check() is True
     
     def test_should_run_weight_update(self, orchestrator):
@@ -154,11 +154,11 @@ class TestRecalibrationOrchestrator:
         assert orchestrator.should_run_weight_update() is True
         
         # After recent: should not run
-        orchestrator.last_weight_update = datetime.utcnow()
+        orchestrator.last_weight_update = datetime.now(timezone.utc)
         assert orchestrator.should_run_weight_update() is False
         
         # After 25 hours: should run
-        orchestrator.last_weight_update = datetime.utcnow() - timedelta(hours=25)
+        orchestrator.last_weight_update = datetime.now(timezone.utc) - timedelta(hours=25)
         assert orchestrator.should_run_weight_update() is True
     
     def test_should_run_retirement_check(self, orchestrator):
@@ -167,11 +167,11 @@ class TestRecalibrationOrchestrator:
         assert orchestrator.should_run_retirement_check() is True
         
         # After recent: should not run
-        orchestrator.last_retirement_check = datetime.utcnow()
+        orchestrator.last_retirement_check = datetime.now(timezone.utc)
         assert orchestrator.should_run_retirement_check() is False
         
         # After 8 days: should run
-        orchestrator.last_retirement_check = datetime.utcnow() - timedelta(days=8)
+        orchestrator.last_retirement_check = datetime.now(timezone.utc) - timedelta(days=8)
         assert orchestrator.should_run_retirement_check() is True
     
     def test_get_status(self, orchestrator):
@@ -187,13 +187,13 @@ class TestRecalibrationOrchestrator:
         """Test get_event_history."""
         # Add some events
         event1 = RecalibrationEvent(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             event_type=RecalibrationEventType.IC_CHECK,
             details={},
             success=True,
         )
         event2 = RecalibrationEvent(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             event_type=RecalibrationEventType.WEIGHT_UPDATE,
             details={},
             success=True,
@@ -207,7 +207,7 @@ class TestRecalibrationOrchestrator:
     def test_record_event(self, orchestrator):
         """Test _record_event."""
         event = RecalibrationEvent(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             event_type=RecalibrationEventType.FACTOR_RETIREMENT,
             details={"factor": "test_factor"},
             success=True,
@@ -322,9 +322,9 @@ class TestRecalibrationStatus:
     def test_status_creation(self):
         """Test status can be created."""
         status = RecalibrationStatus(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             is_running=True,
-            last_ic_check=datetime.utcnow(),
+            last_ic_check=datetime.now(timezone.utc),
             last_weight_update=None,
             last_retirement_check=None,
             retired_factors=["old_factor"],
@@ -343,7 +343,7 @@ class TestRecalibrationStatus:
     def test_status_to_dict(self):
         """Test status serialization."""
         status = RecalibrationStatus(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             is_running=False,
             last_ic_check=None,
             last_weight_update=None,

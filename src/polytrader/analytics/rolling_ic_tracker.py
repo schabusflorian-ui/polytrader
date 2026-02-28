@@ -8,7 +8,7 @@ regime changes and performance degradation.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 import numpy as np
@@ -294,7 +294,7 @@ class ICMonitorService:
         
         # Store results
         self._latest_results = results
-        self._last_update = datetime.utcnow()
+        self._last_update = datetime.now(timezone.utc)
         
         return results
     

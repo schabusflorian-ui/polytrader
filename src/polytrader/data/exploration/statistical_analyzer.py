@@ -9,7 +9,7 @@ Provides statistical analysis tools:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -190,7 +190,7 @@ class StatisticalAnalyzer:
         Returns:
             Dictionary mapping (market_id, outcome_id) to list of close prices.
         """
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=days_back)
 
         price_data: dict[tuple[str, str], list[float]] = {}

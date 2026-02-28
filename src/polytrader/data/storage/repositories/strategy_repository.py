@@ -4,7 +4,7 @@ Repository for strategy-related operations (performance, health, results, execut
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -113,7 +113,7 @@ class StrategyPerformanceRepository:
         if performance_by_condition is not None:
             perf.performance_by_condition = performance_by_condition
 
-        perf.updated_at = datetime.utcnow()
+        perf.updated_at = datetime.now(timezone.utc)
         return perf
 
     def get_all(self) -> list[StrategyPerformanceModel]:
@@ -228,7 +228,7 @@ class StrategyHealthRepository:
         if circuit_breaker_opened_at is not None:
             health.circuit_breaker_opened_at = circuit_breaker_opened_at
 
-        health.updated_at = datetime.utcnow()
+        health.updated_at = datetime.now(timezone.utc)
         return health
 
     def get_all(self) -> list[StrategyHealthModel]:
@@ -389,7 +389,7 @@ class StrategyExecutionRepository:
             error_message=error_message,
             error_type=error_type,
             signals_generated=signals_generated,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         self.session.add(db_execution)
         return db_execution
@@ -414,7 +414,7 @@ class StrategyExecutionRepository:
                 error_message=exec_data.get("error_message"),
                 error_type=exec_data.get("error_type"),
                 signals_generated=exec_data.get("signals_generated", 0),
-                timestamp=exec_data.get("timestamp", datetime.utcnow()),
+                timestamp=exec_data.get("timestamp", datetime.now(timezone.utc)),
             )
             db_executions.append(db_execution)
 
@@ -524,7 +524,7 @@ class StrategyStateRepository:
         if existing:
             existing.state_data = state_data
             existing.state_version = state_version
-            existing.updated_at = datetime.utcnow()
+            existing.updated_at = datetime.now(timezone.utc)
             return existing
         else:
             new_state = StrategyStateModel(

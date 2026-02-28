@@ -15,7 +15,7 @@ from pathlib import Path
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from polytrader.data.storage import get_database
 from polytrader.data.storage.models import MarketModel, OutcomeModel
@@ -122,7 +122,7 @@ def test_open_markets_basic():
             print(f"  5. + Volume >= ${min_volume}: {meets_volume:,} ({meets_volume/total_open*100:.1f}%)")
             
             # 6. Has end_date (for time to close check)
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             min_end = now + timedelta(hours=0.5)  # Min 30 minutes to close
             max_end = now + timedelta(hours=720)  # Max 30 days to close
             

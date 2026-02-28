@@ -7,7 +7,7 @@ Tracks which markets are filtered out by strategies to detect selection bias.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from polytrader.core.logging import get_logger
@@ -65,7 +65,7 @@ class MarketFilterTracker:
             reason: Reason for filtering (e.g., "low_liquidity", "category_excluded").
             metadata: Optional additional metadata about the filter decision.
         """
-        timestamp = datetime.utcnow()
+        timestamp = datetime.now(timezone.utc)
         self.filter_history.append((timestamp, market.id, reason, metadata or {}))
         
         # Update strategy stats

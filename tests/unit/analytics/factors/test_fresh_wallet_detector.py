@@ -9,7 +9,7 @@ Tests the core detection logic for suspicious fresh wallet activity including:
 - Edge cases and boundary conditions
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict
 from unittest.mock import AsyncMock, MagicMock
@@ -66,7 +66,7 @@ class TestSuspicionScoreCalculation:
         """
         wallet = WalletProfile(
             address="0xBrandNew",
-            first_seen_timestamp=datetime.utcnow(),
+            first_seen_timestamp=datetime.now(timezone.utc),
             wallet_age_hours=Decimal("0"),
             is_fresh=True,
             total_trades=0,
@@ -84,7 +84,7 @@ class TestSuspicionScoreCalculation:
             wallet=wallet,
             trade_size_usd=trade_size,
             market_context=market_context,
-            trade_timestamp=datetime.utcnow(),
+            trade_timestamp=datetime.now(timezone.utc),
             is_first_trade=True
         )
 
@@ -110,7 +110,7 @@ class TestSuspicionScoreCalculation:
         """
         wallet = WalletProfile(
             address="0xModerate",
-            first_seen_timestamp=datetime.utcnow() - timedelta(hours=60),
+            first_seen_timestamp=datetime.now(timezone.utc) - timedelta(hours=60),
             wallet_age_hours=Decimal("60"),  # Clearly < 72h
             is_fresh=True,
             total_trades=2,
@@ -128,7 +128,7 @@ class TestSuspicionScoreCalculation:
             wallet=wallet,
             trade_size_usd=trade_size,
             market_context=market_context,
-            trade_timestamp=datetime.utcnow(),
+            trade_timestamp=datetime.now(timezone.utc),
             is_first_trade=False
         )
 
@@ -145,7 +145,7 @@ class TestSuspicionScoreCalculation:
         """Test low suspicion: Older wallet, small trade."""
         wallet = WalletProfile(
             address="0xLegit",
-            first_seen_timestamp=datetime.utcnow() - timedelta(days=180),
+            first_seen_timestamp=datetime.now(timezone.utc) - timedelta(days=180),
             wallet_age_hours=Decimal("4320"),  # 180 days
             is_fresh=False,
             total_trades=50,
@@ -163,7 +163,7 @@ class TestSuspicionScoreCalculation:
             wallet=wallet,
             trade_size_usd=trade_size,
             market_context=market_context,
-            trade_timestamp=datetime.utcnow(),
+            trade_timestamp=datetime.now(timezone.utc),
             is_first_trade=False
         )
 
@@ -185,7 +185,7 @@ class TestSuspicionScoreCalculation:
             address="0x1", wallet_age_hours=Decimal("23"), is_fresh=True
         )
         score_24h, factors_24h = await detector._calculate_suspicion_score(
-            wallet_24h, Decimal("10000"), market_context, datetime.utcnow(), True
+            wallet_24h, Decimal("10000"), market_context, datetime.now(timezone.utc), True
         )
         assert factors_24h["fresh_wallet"] == Decimal("1.0")
 
@@ -194,7 +194,7 @@ class TestSuspicionScoreCalculation:
             address="0x2", wallet_age_hours=Decimal("50"), is_fresh=True
         )
         score_72h, factors_72h = await detector._calculate_suspicion_score(
-            wallet_72h, Decimal("10000"), market_context, datetime.utcnow(), True
+            wallet_72h, Decimal("10000"), market_context, datetime.now(timezone.utc), True
         )
         assert factors_72h["fresh_wallet"] == Decimal("0.8")
 
@@ -203,7 +203,7 @@ class TestSuspicionScoreCalculation:
             address="0x3", wallet_age_hours=Decimal("100"), is_fresh=True
         )
         score_168h, factors_168h = await detector._calculate_suspicion_score(
-            wallet_168h, Decimal("10000"), market_context, datetime.utcnow(), True
+            wallet_168h, Decimal("10000"), market_context, datetime.now(timezone.utc), True
         )
         assert factors_168h["fresh_wallet"] == Decimal("0.6")
 
@@ -212,7 +212,7 @@ class TestSuspicionScoreCalculation:
             address="0x4", wallet_age_hours=Decimal("200"), is_fresh=False
         )
         score_old, factors_old = await detector._calculate_suspicion_score(
-            wallet_old, Decimal("10000"), market_context, datetime.utcnow(), False
+            wallet_old, Decimal("10000"), market_context, datetime.now(timezone.utc), False
         )
         assert factors_old["fresh_wallet"] == Decimal("0.0")
 
@@ -230,31 +230,31 @@ class TestSuspicionScoreCalculation:
 
         # >= $15k = 1.0 (very large threshold)
         score_15k_plus, factors_15k_plus = await detector._calculate_suspicion_score(
-            wallet, Decimal("20000"), market_context, datetime.utcnow(), True
+            wallet, Decimal("20000"), market_context, datetime.now(timezone.utc), True
         )
         assert factors_15k_plus["large_bet"] == Decimal("1.0")
 
         # >= $15k = 1.0 (at very large threshold)
         score_15k, factors_15k = await detector._calculate_suspicion_score(
-            wallet, Decimal("15000"), market_context, datetime.utcnow(), True
+            wallet, Decimal("15000"), market_context, datetime.now(timezone.utc), True
         )
         assert factors_15k["large_bet"] == Decimal("1.0")
 
         # >= $5k = 0.8 (large * 2)
         score_5k, factors_5k = await detector._calculate_suspicion_score(
-            wallet, Decimal("7500"), market_context, datetime.utcnow(), True
+            wallet, Decimal("7500"), market_context, datetime.now(timezone.utc), True
         )
         assert factors_5k["large_bet"] == Decimal("0.8")
 
         # >= $2.5k = 0.5 (large)
         score_2_5k, factors_2_5k = await detector._calculate_suspicion_score(
-            wallet, Decimal("4000"), market_context, datetime.utcnow(), True
+            wallet, Decimal("4000"), market_context, datetime.now(timezone.utc), True
         )
         assert factors_2_5k["large_bet"] == Decimal("0.5")
 
         # < $2.5k = 0.0
         score_small, factors_small = await detector._calculate_suspicion_score(
-            wallet, Decimal("2000"), market_context, datetime.utcnow(), True
+            wallet, Decimal("2000"), market_context, datetime.now(timezone.utc), True
         )
         assert factors_small["large_bet"] == Decimal("0.0")
 
@@ -267,25 +267,25 @@ class TestSuspicionScoreCalculation:
         # >= 50% = 1.0
         market_50pct = {"volume_24h": Decimal("100000"), "liquidity": liquidity}
         score_50, factors_50 = await detector._calculate_suspicion_score(
-            wallet, Decimal("55000"), market_50pct, datetime.utcnow(), True
+            wallet, Decimal("55000"), market_50pct, datetime.now(timezone.utc), True
         )
         assert factors_50["liquidity_dominance"] == Decimal("1.0")
 
         # >= 20% = 0.7
         score_20, factors_20 = await detector._calculate_suspicion_score(
-            wallet, Decimal("25000"), market_50pct, datetime.utcnow(), True
+            wallet, Decimal("25000"), market_50pct, datetime.now(timezone.utc), True
         )
         assert factors_20["liquidity_dominance"] == Decimal("0.7")
 
         # >= 10% = 0.4
         score_10, factors_10 = await detector._calculate_suspicion_score(
-            wallet, Decimal("12000"), market_50pct, datetime.utcnow(), True
+            wallet, Decimal("12000"), market_50pct, datetime.now(timezone.utc), True
         )
         assert factors_10["liquidity_dominance"] == Decimal("0.4")
 
         # < 10% = 0.1
         score_5, factors_5 = await detector._calculate_suspicion_score(
-            wallet, Decimal("5000"), market_50pct, datetime.utcnow(), True
+            wallet, Decimal("5000"), market_50pct, datetime.now(timezone.utc), True
         )
         assert factors_5["liquidity_dominance"] == Decimal("0.1")
 
@@ -301,21 +301,21 @@ class TestSuspicionScoreCalculation:
         # < $50k = 1.0 (very niche)
         market_niche = {"volume_24h": Decimal("30000"), "liquidity": Decimal("50000")}
         score_niche, factors_niche = await detector._calculate_suspicion_score(
-            wallet, Decimal("10000"), market_niche, datetime.utcnow(), True
+            wallet, Decimal("10000"), market_niche, datetime.now(timezone.utc), True
         )
         assert factors_niche["niche_market"] == Decimal("1.0")
 
         # < $75k = 0.7 (niche threshold lowered from $100k)
         market_small = {"volume_24h": Decimal("60000"), "liquidity": Decimal("100000")}
         score_small, factors_small = await detector._calculate_suspicion_score(
-            wallet, Decimal("10000"), market_small, datetime.utcnow(), True
+            wallet, Decimal("10000"), market_small, datetime.now(timezone.utc), True
         )
         assert factors_small["niche_market"] == Decimal("0.7")
 
         # >= $75k = 0.3 (normal market, threshold lowered from $100k)
         market_normal = {"volume_24h": Decimal("100000"), "liquidity": Decimal("200000")}
         score_normal, factors_normal = await detector._calculate_suspicion_score(
-            wallet, Decimal("10000"), market_normal, datetime.utcnow(), True
+            wallet, Decimal("10000"), market_normal, datetime.now(timezone.utc), True
         )
         assert factors_normal["niche_market"] == Decimal("0.3")
 
@@ -545,7 +545,7 @@ class TestEdgeCases:
         market_context = {}
 
         score, factors = await detector._calculate_suspicion_score(
-            wallet, Decimal("10000"), market_context, datetime.utcnow(), True
+            wallet, Decimal("10000"), market_context, datetime.now(timezone.utc), True
         )
 
         # Should treat as 0 age (most suspicious)
@@ -558,7 +558,7 @@ class TestEdgeCases:
 
         # Empty market context
         score, factors = await detector._calculate_suspicion_score(
-            wallet, Decimal("10000"), {}, datetime.utcnow(), True
+            wallet, Decimal("10000"), {}, datetime.now(timezone.utc), True
         )
 
         # Should use defaults
@@ -573,7 +573,7 @@ class TestEdgeCases:
         market_context = {"volume_24h": Decimal("100000"), "liquidity": Decimal("0")}
 
         score, factors = await detector._calculate_suspicion_score(
-            wallet, Decimal("10000"), market_context, datetime.utcnow(), True
+            wallet, Decimal("10000"), market_context, datetime.now(timezone.utc), True
         )
 
         # Should use default liquidity score
@@ -586,7 +586,7 @@ class TestEdgeCases:
         market_context = {"liquidity": Decimal("2000000"), "volume_24h": Decimal("1000000")}
 
         score, factors = await detector._calculate_suspicion_score(
-            wallet, Decimal("1000000"), market_context, datetime.utcnow(), True
+            wallet, Decimal("1000000"), market_context, datetime.now(timezone.utc), True
         )
 
         # Max trade score

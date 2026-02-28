@@ -22,7 +22,7 @@ Usage:
 import argparse
 import asyncio
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Add src to path for imports
@@ -83,7 +83,7 @@ async def run_backfill(
     database = get_database()
 
     stats = {
-        "start_time": datetime.utcnow().isoformat(),
+        "start_time": datetime.now(timezone.utc).isoformat(),
         "whale_address": whale_address,
         "days": days,
         "dry_run": dry_run,
@@ -127,7 +127,7 @@ async def run_backfill(
             # Run backfill
             if whale_address:
                 # Single whale
-                since = datetime.utcnow() - timedelta(days=days) if days else None
+                since = datetime.now(timezone.utc) - timedelta(days=days) if days else None
                 events = await deriver.derive_trades_for_whale(whale_address, since)
                 stats["derivation_stats"] = {
                     "whales_processed": 1,
@@ -161,7 +161,7 @@ async def run_backfill(
         # Session cleanup is handled by the context manager
         pass
 
-    stats["end_time"] = datetime.utcnow().isoformat()
+    stats["end_time"] = datetime.now(timezone.utc).isoformat()
     return stats
 
 

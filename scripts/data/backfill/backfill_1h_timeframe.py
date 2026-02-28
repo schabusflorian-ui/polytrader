@@ -19,7 +19,7 @@ import argparse
 import asyncio
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -68,7 +68,7 @@ class OneHourTimeframeBackfill:
             "markets_failed": 0,
             "markets_skipped": 0,
             "bars_collected": 0,
-            "start_time": datetime.utcnow(),
+            "start_time": datetime.now(timezone.utc),
         }
     
     def get_markets_for_1h_backfill(
@@ -298,7 +298,7 @@ class OneHourTimeframeBackfill:
         logger.info("starting_1h_timeframe_backfill", days=self.days, min_bars=self.min_bars, max_runtime_hours=max_runtime_hours)
         
         # Calculate date range
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=self.days)
         
         # Calculate end time if runtime limit specified
@@ -313,7 +313,7 @@ class OneHourTimeframeBackfill:
             cycle += 1
             
             # Check if we've exceeded runtime
-            if end_time and datetime.utcnow() >= end_time:
+            if end_time and datetime.now(timezone.utc) >= end_time:
                 logger.info("max_runtime_reached", cycles=cycle, **self.stats)
                 break
             
@@ -337,7 +337,7 @@ class OneHourTimeframeBackfill:
             
             for batch_num in range(total_batches):
                 # Check runtime limit before each batch
-                if end_time and datetime.utcnow() >= end_time:
+                if end_time and datetime.now(timezone.utc) >= end_time:
                     logger.info("max_runtime_reached_during_batch", cycle=cycle, batch=batch_num, **self.stats)
                     break
                 
@@ -376,7 +376,7 @@ class OneHourTimeframeBackfill:
                 )
             
             # Log cycle completion
-            elapsed = (datetime.utcnow() - self.stats["start_time"]).total_seconds()
+            elapsed = (datetime.now(timezone.utc) - self.stats["start_time"]).total_seconds()
             logger.info(
                 "cycle_completed",
                 cycle=cycle,
@@ -389,7 +389,7 @@ class OneHourTimeframeBackfill:
                 await asyncio.sleep(60)  # Brief pause between cycles
         
         # Final statistics
-        elapsed = (datetime.utcnow() - self.stats["start_time"]).total_seconds()
+        elapsed = (datetime.now(timezone.utc) - self.stats["start_time"]).total_seconds()
         self.stats["elapsed_seconds"] = elapsed
         self.stats["cycles"] = cycle
         

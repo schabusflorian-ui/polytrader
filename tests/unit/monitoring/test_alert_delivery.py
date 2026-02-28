@@ -11,7 +11,7 @@ Tests:
 """
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -65,7 +65,7 @@ def sample_alert():
         strategy_name="test_strategy",
         component="test_component",
         alert_rule="test_rule",
-        created_at=datetime.utcnow(),
+        created_at=datetime.now(timezone.utc),
         resolved=False,
         acknowledged=False,
     )
@@ -121,7 +121,7 @@ def test_deduplication(alert_delivery_service, sample_alert):
         message="Different message",
         strategy_name="test_strategy",
         component="test_component",
-        created_at=datetime.utcnow(),
+        created_at=datetime.now(timezone.utc),
         resolved=False,
         acknowledged=False,
     )

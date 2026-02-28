@@ -6,7 +6,7 @@ This is a pragmatic approach until async repository support is fully implemented
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -194,7 +194,7 @@ async def list_signals(
     since: Optional[datetime] = Query(None, description="Get signals since this time"),
 ):
     """List signals with optional filters."""
-    since_time = since or (datetime.utcnow() - timedelta(days=1))
+    since_time = since or (datetime.now(timezone.utc) - timedelta(days=1))
     return await asyncio.to_thread(_list_signals_sync, market_id, source, limit, since_time)
 
 

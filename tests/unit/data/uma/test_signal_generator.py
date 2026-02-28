@@ -1,6 +1,6 @@
 """Unit tests for UMASignalGenerator."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -25,7 +25,7 @@ def high_risk_assessment():
     """Create a high-risk assessment."""
     return ResolutionRiskAssessment(
         market_id="market_001",
-        assessed_at=datetime.utcnow(),
+        assessed_at=datetime.now(timezone.utc),
         dispute_probability=0.8,
         ambiguity_score=0.75,
         controversy_level="high",
@@ -39,7 +39,7 @@ def medium_risk_assessment():
     """Create a medium-risk assessment."""
     return ResolutionRiskAssessment(
         market_id="market_002",
-        assessed_at=datetime.utcnow(),
+        assessed_at=datetime.now(timezone.utc),
         dispute_probability=0.5,
         ambiguity_score=0.45,
         controversy_level="medium",
@@ -54,13 +54,13 @@ def active_dispute():
     return UMADispute(
         dispute_id="dispute_001",
         market_id="market_003",
-        disputed_at=datetime.utcnow() - timedelta(hours=12),
+        disputed_at=datetime.now(timezone.utc) - timedelta(hours=12),
         disputer_address="0x1234",
         original_outcome="YES",
         disputed_outcome="NO",
         bond_amount=Decimal("10000"),
         status="voting",
-        voting_ends_at=datetime.utcnow() + timedelta(days=1),
+        voting_ends_at=datetime.now(timezone.utc) + timedelta(days=1),
         total_votes_for=Decimal("6000"),
         total_votes_against=Decimal("4000"),
         votes_revealed=25,
@@ -73,7 +73,7 @@ def confident_prediction():
     """Create a confident prediction."""
     return DisputeOutcomePrediction(
         dispute_id="dispute_001",
-        predicted_at=datetime.utcnow(),
+        predicted_at=datetime.now(timezone.utc),
         outcome_probabilities={"NO": 0.75, "YES": 0.25},
         confidence=0.85,
         revealed_vote_ratio=0.7,
@@ -150,7 +150,7 @@ def test_no_signal_with_low_confidence(signal_generator, active_dispute):
     """Test no signal generated with low confidence prediction."""
     low_confidence_prediction = DisputeOutcomePrediction(
         dispute_id="dispute_001",
-        predicted_at=datetime.utcnow(),
+        predicted_at=datetime.now(timezone.utc),
         outcome_probabilities={"NO": 0.55, "YES": 0.45},
         confidence=0.4,  # Below threshold
         revealed_vote_ratio=0.3,
@@ -175,7 +175,7 @@ def test_no_signal_with_high_unrevealed(signal_generator, active_dispute, confid
     """Test no signal with high unrevealed voting power."""
     high_unrevealed_prediction = DisputeOutcomePrediction(
         dispute_id="dispute_001",
-        predicted_at=datetime.utcnow(),
+        predicted_at=datetime.now(timezone.utc),
         outcome_probabilities={"NO": 0.75, "YES": 0.25},
         confidence=0.85,
         revealed_vote_ratio=0.3,

@@ -9,7 +9,7 @@ Tests the new microstructure methods:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock, MagicMock, patch
 
@@ -44,7 +44,7 @@ def sample_snapshot():
     return OrderbookSnapshot(
         market_id="test_market",
         outcome_id="test_outcome",
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         best_bid=Decimal("0.48"),
         best_ask=Decimal("0.52"),
         bid_depth=Decimal("5000"),
@@ -88,7 +88,7 @@ class TestLiquidityEventDetection:
         old_snapshot = OrderbookSnapshot(
             market_id="test_market",
             outcome_id="test_outcome",
-            timestamp=datetime.utcnow() - timedelta(seconds=10),
+            timestamp=datetime.now(timezone.utc) - timedelta(seconds=10),
             best_bid=Decimal("0.48"),
             best_ask=Decimal("0.52"),
             bid_depth=Decimal("1000"),  # Low depth
@@ -100,7 +100,7 @@ class TestLiquidityEventDetection:
         new_snapshot = OrderbookSnapshot(
             market_id="test_market",
             outcome_id="test_outcome",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             best_bid=Decimal("0.48"),
             best_ask=Decimal("0.52"),
             bid_depth=Decimal("2000"),  # 100% increase
@@ -130,7 +130,7 @@ class TestLiquidityEventDetection:
         old_snapshot = OrderbookSnapshot(
             market_id="test_market",
             outcome_id="test_outcome",
-            timestamp=datetime.utcnow() - timedelta(seconds=10),
+            timestamp=datetime.now(timezone.utc) - timedelta(seconds=10),
             best_bid=Decimal("0.48"),
             best_ask=Decimal("0.52"),
             bid_depth=Decimal("2000"),
@@ -142,7 +142,7 @@ class TestLiquidityEventDetection:
         new_snapshot = OrderbookSnapshot(
             market_id="test_market",
             outcome_id="test_outcome",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             best_bid=Decimal("0.48"),
             best_ask=Decimal("0.52"),
             bid_depth=Decimal("2000"),
@@ -235,7 +235,7 @@ class TestFlowToxicity:
             trade = Mock(spec=TradeExecution)
             trade.market_id = "test_market"
             trade.outcome_id = "test_outcome"
-            trade.timestamp = datetime.utcnow() - timedelta(seconds=i*10)
+            trade.timestamp = datetime.now(timezone.utc) - timedelta(seconds=i*10)
             trade.price = 0.50 + (i % 2) * 0.01
             trade.size = 100.0
             trade.is_buy = Mock(return_value=i % 2 == 0)
@@ -255,7 +255,7 @@ class TestFlowToxicity:
             trade = Mock(spec=TradeExecution)
             trade.market_id = "test_market"
             trade.outcome_id = "test_outcome"
-            trade.timestamp = datetime.utcnow() - timedelta(seconds=i*10)
+            trade.timestamp = datetime.now(timezone.utc) - timedelta(seconds=i*10)
             trade.price = 0.50
             trade.size = 100.0
             # Alternate buy/sell
@@ -280,7 +280,7 @@ class TestFlowToxicity:
             trade = Mock(spec=TradeExecution)
             trade.market_id = "test_market"
             trade.outcome_id = "test_outcome"
-            trade.timestamp = datetime.utcnow() - timedelta(seconds=i*10)
+            trade.timestamp = datetime.now(timezone.utc) - timedelta(seconds=i*10)
             trade.price = 0.50 + i * 0.001  # Trending up
             trade.size = 100.0
             # Mostly buys
@@ -314,7 +314,7 @@ class TestHiddenOrderDetection:
         trades = []
         for i in range(10):  # Only 10 trades (need 20+)
             trade = Mock(spec=TradeExecution)
-            trade.timestamp = datetime.utcnow() - timedelta(seconds=i*10)
+            trade.timestamp = datetime.now(timezone.utc) - timedelta(seconds=i*10)
             trade.price = 0.50
             trade.size = 100.0
             trade.is_buy = Mock(return_value=True)
@@ -334,7 +334,7 @@ class TestHiddenOrderDetection:
         trades = []
         for i in range(30):
             trade = Mock(spec=TradeExecution)
-            trade.timestamp = datetime.utcnow() - timedelta(seconds=i*5)  # 5 sec apart
+            trade.timestamp = datetime.now(timezone.utc) - timedelta(seconds=i*5)  # 5 sec apart
             trade.price = 0.48  # Same price level
             trade.size = 100.0
             trade.is_buy = Mock(return_value=True)
@@ -419,7 +419,7 @@ class TestDataclasses:
         event = LiquidityEvent(
             market_id="test_market",
             outcome_id="test_outcome",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             event_type="ADD",
             side="BID",
             size_change=Decimal("100"),
@@ -439,7 +439,7 @@ class TestDataclasses:
         signal = HiddenOrderSignal(
             market_id="test_market",
             outcome_id="test_outcome",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             side="BID",
             estimated_size=Decimal("500"),
             confidence=0.75,
@@ -456,7 +456,7 @@ class TestDataclasses:
         toxicity = FlowToxicity(
             market_id="test_market",
             outcome_id="test_outcome",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             toxicity_score=0.6,
             vpin=0.55,
             trade_imbalance=0.3,

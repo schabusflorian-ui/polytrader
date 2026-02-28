@@ -11,7 +11,7 @@ Provides endpoints for:
 
 import asyncio
 from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Depends, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
@@ -529,7 +529,7 @@ async def trader_alerts_websocket(websocket: WebSocket):
         # Send welcome message
         await websocket.send_json({
             "type": "connected",
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "message": "Connected to trader detection alerts"
         })
         
@@ -581,7 +581,7 @@ async def broadcast_new_trader_alert(
     """
     await alert_manager.send_alert({
         "type": "new_trader",
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "data": {
             "address": address,
             "trade_size_usd": trade_size,
@@ -610,7 +610,7 @@ async def broadcast_high_value_trade_alert(
     """
     await alert_manager.send_alert({
         "type": "high_value_trade",
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "data": {
             "address": address,
             "trade_size_usd": trade_size,
@@ -640,7 +640,7 @@ async def broadcast_insider_alert(
     """
     await alert_manager.send_alert({
         "type": "insider_alert",
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "data": {
             "address": address,
             "suspicion_score": suspicion_score,

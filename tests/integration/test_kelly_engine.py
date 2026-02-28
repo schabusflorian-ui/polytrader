@@ -2,7 +2,7 @@
 Integration tests for Kelly bet sizing engine.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -70,7 +70,7 @@ def sample_signal():
         outcome_id="outcome1",
         direction=SignalDirection.LONG,
         strength=0.8,
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         source="test_strategy",
     )
 
@@ -123,7 +123,7 @@ class TestKellyBetSizingEngine:
             outcome_id="",
             direction=SignalDirection.LONG,
             strength=0.8,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         request = BetSizingRequest(
@@ -149,7 +149,7 @@ class TestKellyBetSizingEngine:
                 outcome_id=f"outcome{i}",
                 direction=SignalDirection.LONG,
                 strength=0.7 + i * 0.05,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 source="test_strategy",
             )
             for i in range(3)
@@ -185,7 +185,7 @@ class TestKellyBetSizingEngine:
             outcome_id="outcome1",
             direction=SignalDirection.LONG,
             strength=0.8,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         market = Market(id="market1", question="Test?", status=MarketStatus.OPEN)
         

@@ -23,7 +23,7 @@ import argparse
 import json
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -364,7 +364,7 @@ class HistoricalDataDiscovery:
         markets_with_data = [r for r in results if r["has_data"]]
 
         cache_data = {
-            "discovery_date": datetime.utcnow().isoformat(),
+            "discovery_date": datetime.now(timezone.utc).isoformat(),
             "total_tested": len(results),
             "markets_with_data": len(markets_with_data),
             "markets": results,

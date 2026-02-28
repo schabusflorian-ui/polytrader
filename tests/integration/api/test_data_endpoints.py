@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import MagicMock, patch
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 
 # Import the FastAPI app
 from polytrader.api.main import app
@@ -202,8 +202,8 @@ class TestListPositions:
         mock_position.current_price = Decimal("0.55")
         mock_position.unrealized_pnl = Decimal("5")
         mock_position.realized_pnl = Decimal("0")
-        mock_position.created_at = datetime.utcnow()
-        mock_position.updated_at = datetime.utcnow()
+        mock_position.created_at = datetime.now(timezone.utc)
+        mock_position.updated_at = datetime.now(timezone.utc)
 
         mock_session.query.return_value.limit.return_value.all.return_value = [mock_position]
 

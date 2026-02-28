@@ -15,7 +15,7 @@ Usage:
 import asyncio
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 # Add project paths
 _project_root = Path(__file__).resolve().parent.parent.parent
@@ -98,7 +98,7 @@ async def verify_whale_pipeline():
             """))
             latest = result.scalar()
             if latest:
-                age = datetime.utcnow() - latest.replace(tzinfo=None)
+                age = datetime.now(timezone.utc) - (latest.replace(tzinfo=timezone.utc) if latest.tzinfo is None else latest)
                 print(f"   Latest snapshot: {latest} ({age.total_seconds()/3600:.1f}h ago)")
                 results["latest_snapshot_age_hours"] = age.total_seconds() / 3600
             else:

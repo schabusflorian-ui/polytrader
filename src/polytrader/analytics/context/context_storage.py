@@ -10,7 +10,7 @@ Provides:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, TYPE_CHECKING
 
 from sqlalchemy import text
@@ -376,7 +376,7 @@ class ContextStorage:
             Number of records deleted
         """
         async def _cleanup(sess: AsyncSession) -> int:
-            cutoff = datetime.utcnow() - timedelta(days=retention_days)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
             query = text("""
                 DELETE FROM market_context
                 WHERE calculated_at < :cutoff

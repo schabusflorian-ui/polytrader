@@ -10,7 +10,7 @@ Generates trading signals for all cross-platform strategies:
 from __future__ import annotations
 
 from typing import Dict, List, Any, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 
 from polytrader.core.logging import get_logger
 from polytrader.data.alternative.kalshi_signal_detector import SignalOpportunity, StrategyType
@@ -296,7 +296,7 @@ class EnhancedArbitrageSignalGenerator:
         
         # Create unified signal
         signal = {
-            "signal_id": f"arb_signal_{opportunity.market_match_id}_{int(datetime.utcnow().timestamp())}",
+            "signal_id": f"arb_signal_{opportunity.market_match_id}_{int(datetime.now(timezone.utc).timestamp())}",
             "signal_type": "cross_platform_arbitrage",
             "strategy_subtype": opportunity.strategy_type.value,
             "market_id": opportunity.polymarket_market_id,

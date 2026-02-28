@@ -5,7 +5,7 @@ Tests end-to-end signal fusion, validation, and monitoring.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from polytrader.signals.polymarket.unified_signals import UnifiedSignal
@@ -162,12 +162,12 @@ class TestSignalFusionEngine:
             "whale_net_flow": {
                 "score": 0.6,
                 "age_seconds": 10.0,
-                "timestamp": datetime.utcnow(),
+                "timestamp": datetime.now(timezone.utc),
             },
             "orderbook_imbalance": {
                 "score": 0.5,
                 "age_seconds": 5.0,
-                "timestamp": datetime.utcnow(),
+                "timestamp": datetime.now(timezone.utc),
             },
         })
         
@@ -205,7 +205,7 @@ class TestSignalFusionEngine:
             "strategy_signals": {
                 "score": 0.6,
                 "age_seconds": 10.0,
-                "timestamp": datetime.utcnow(),
+                "timestamp": datetime.now(timezone.utc),
             },
         })
 
@@ -238,7 +238,7 @@ class TestSignalFusionEngine:
             "whale_net_flow": {
                 "score": 0.7,
                 "age_seconds": 10.0,
-                "timestamp": datetime.utcnow(),
+                "timestamp": datetime.now(timezone.utc),
             },
         })
 
@@ -268,12 +268,12 @@ class TestSignalFusionEngine:
             "whale_net_flow": {
                 "score": 0.6,
                 "age_seconds": 400.0,  # Stale (> 300s)
-                "timestamp": datetime.utcnow() - timedelta(seconds=400),
+                "timestamp": datetime.now(timezone.utc) - timedelta(seconds=400),
             },
             "orderbook_imbalance": {
                 "score": 0.5,
                 "age_seconds": 5.0,
-                "timestamp": datetime.utcnow(),
+                "timestamp": datetime.now(timezone.utc),
             },
         })
         
@@ -307,7 +307,7 @@ class TestSignalFusionEngine:
                 "score": 0.7,
                 "confidence": 0.8,
                 "age_seconds": 0.0,
-                "timestamp": datetime.utcnow(),
+                "timestamp": datetime.now(timezone.utc),
             },
         })
 
@@ -345,13 +345,13 @@ class TestSignalFusionEngine:
                 "score": 0.8,  # Strong positive
                 "confidence": 0.8,
                 "age_seconds": 7 * 86400,  # 7 days old
-                "timestamp": datetime.utcnow() - timedelta(days=7),
+                "timestamp": datetime.now(timezone.utc) - timedelta(days=7),
             },
             "orderbook_imbalance": {
                 "score": 0.2,  # Weak positive
                 "confidence": 0.6,
                 "age_seconds": 0.0,  # Fresh
-                "timestamp": datetime.utcnow(),
+                "timestamp": datetime.now(timezone.utc),
             },
         })
 

@@ -15,7 +15,7 @@ factor-based scoring.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -72,9 +72,9 @@ class ScreeningConfig:
 
     # Date range for screening analysis
     start_date: datetime = field(
-        default_factory=lambda: datetime.utcnow() - timedelta(days=90)
+        default_factory=lambda: datetime.now(timezone.utc) - timedelta(days=90)
     )
-    end_date: datetime = field(default_factory=datetime.utcnow)
+    end_date: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     # Tier thresholds
     tier_1_min_bars: int = 30  # At least 30 daily bars
@@ -113,7 +113,7 @@ class UniverseScreeningReport:
     )
 
     screening_duration_seconds: float = 0.0
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     @property
     def tier_1_markets(self) -> list[MarketScreeningResult]:
@@ -337,7 +337,7 @@ class UniverseScreener:
                     .all()
                 )
 
-                now = datetime.utcnow()
+                now = datetime.now(timezone.utc)
                 for row in ohlcv_agg:
                     market_id = row.market_id
                     if market_id not in results:
@@ -411,7 +411,7 @@ class UniverseScreener:
                         .all()
                     )
 
-                    now = datetime.utcnow()
+                    now = datetime.now(timezone.utc)
                     for row in hourly_agg:
                         market_id = row.market_id
                         if market_id not in results:
@@ -467,7 +467,7 @@ class UniverseScreener:
         end_date = metrics.get("end_date")
         days_to_resolution = None
         if end_date and isinstance(end_date, datetime):
-            delta = (end_date - datetime.utcnow()).total_seconds() / 86400.0
+            delta = (end_date - datetime.now(timezone.utc)).total_seconds() / 86400.0
             days_to_resolution = max(0.0, delta)
 
         # Activity score: composite of volume, volatility, recency

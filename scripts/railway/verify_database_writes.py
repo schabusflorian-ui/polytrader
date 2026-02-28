@@ -3,7 +3,7 @@
 
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 # Set up environment
 os.environ.setdefault("ENV", "production")
@@ -21,7 +21,7 @@ def main():
 
     print("=" * 80)
     print("DATABASE WRITE VERIFICATION")
-    print(f"Timestamp: {datetime.utcnow().isoformat()}Z")
+    print(f"Timestamp: {datetime.now(timezone.utc).isoformat()}Z")
     print("=" * 80)
 
     engine = create_engine(db_url)

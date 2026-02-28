@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check historical data collection status."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from polytrader.data.storage import get_database
 from polytrader.data.storage.models import MarketModel, OHLCVBarModel
 
@@ -56,7 +56,7 @@ def check_data_collection():
                     print()
                 
                 # Check recent collection activity
-                one_hour_ago = datetime.utcnow() - timedelta(hours=1)
+                one_hour_ago = datetime.now(timezone.utc) - timedelta(hours=1)
                 recent_bars = session.query(OHLCVBarModel).filter(
                     OHLCVBarModel.timestamp >= one_hour_ago
                 ).count()
@@ -85,7 +85,7 @@ def check_data_collection():
                     print(f"   Latest: {recent_snapshot.timestamp}")
                     
                     # Check if recent
-                    if datetime.utcnow() - recent_snapshot.timestamp < timedelta(minutes=5):
+                    if datetime.now(timezone.utc) - recent_snapshot.timestamp < timedelta(minutes=5):
                         print("   ✅ Orderbook collection is ACTIVE")
                     else:
                         print("   ⚠️  No recent snapshots")

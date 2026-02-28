@@ -8,7 +8,7 @@ correlation estimates fresh for Kelly bet sizing.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from polytrader.core.logging import get_logger
@@ -117,7 +117,7 @@ class CorrelationMonitorService:
 
     async def _update_correlations(self) -> None:
         """Update correlation matrix from current active markets."""
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         
         try:
             # Get active markets
@@ -147,9 +147,9 @@ class CorrelationMonitorService:
             
             # Update cache
             self._correlation_cache = correlation_matrix
-            self._last_update = datetime.utcnow()
+            self._last_update = datetime.now(timezone.utc)
             
-            duration = (datetime.utcnow() - start_time).total_seconds()
+            duration = (datetime.now(timezone.utc) - start_time).total_seconds()
             
             # Calculate statistics
             if correlation_matrix.matrix.size > 0:
@@ -332,7 +332,7 @@ class CorrelationMonitorService:
         if max_age_seconds is None:
             max_age_seconds = self.config.correlation_cache_ttl_seconds * 2
         
-        age = (datetime.utcnow() - self._last_update).total_seconds()
+        age = (datetime.now(timezone.utc) - self._last_update).total_seconds()
         return age > max_age_seconds
 
     async def force_refresh(self) -> None:

@@ -259,7 +259,7 @@ class TestRebalancingIntegration:
     def test_bankroll_growth_triggers_rebalance(self, rebalancer):
         """Significant bankroll growth triggers rebalancing."""
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=5)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=5)
 
         # 10% growth
         should_rebalance, trigger = rebalancer.should_rebalance(
@@ -272,7 +272,7 @@ class TestRebalancingIntegration:
     def test_high_edge_signal_triggers_rebalance(self, rebalancer):
         """High-edge signal triggers immediate rebalancing."""
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=5)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=5)
 
         # 3% edge (3x minimum of 1%)
         should_rebalance, trigger = rebalancer.should_rebalance(
@@ -431,7 +431,7 @@ class TestRealisticScenarios:
     ):
         """Simulate building a portfolio throughout the day."""
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=10)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=10)
 
         # Morning: First position
         bet1 = create_bet("bet1", "market1", 0.40, 0.55, category="crypto")

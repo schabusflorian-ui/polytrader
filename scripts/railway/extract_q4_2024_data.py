@@ -280,7 +280,7 @@ def main():
 
     # Write metadata
     metadata = {
-        "extraction_date": datetime.utcnow().isoformat(),
+        "extraction_date": datetime.now(timezone.utc).isoformat(),
         "date_range": {
             "start": START_DATE.isoformat(),
             "end": END_DATE.isoformat(),

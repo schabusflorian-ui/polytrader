@@ -9,7 +9,7 @@ Tests the CLV-based edge validation system which provides:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from polytrader.risk.polymarket.clv_service import (
@@ -37,7 +37,7 @@ class TestCLVRecord:
             clv_dollars=Decimal("10"),
             side="buy",
             bet_size=Decimal("100"),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         assert record.is_positive is True
     
@@ -54,7 +54,7 @@ class TestCLVRecord:
             clv_dollars=Decimal("-9.1"),
             side="buy",
             bet_size=Decimal("100"),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         assert record.is_positive is False
 
@@ -264,7 +264,7 @@ class TestCLVService:
         service = CLVService()
         
         # Add old records (40 days ago)
-        old_time = datetime.utcnow() - timedelta(days=40)
+        old_time = datetime.now(timezone.utc) - timedelta(days=40)
         for i in range(20):
             service.record_clv(
                 bet_id=f"old-{i}",
@@ -279,7 +279,7 @@ class TestCLVService:
             )
         
         # Add recent records (5 days ago)
-        recent_time = datetime.utcnow() - timedelta(days=5)
+        recent_time = datetime.now(timezone.utc) - timedelta(days=5)
         for i in range(20):
             service.record_clv(
                 bet_id=f"recent-{i}",
@@ -372,8 +372,8 @@ class TestCLVStatisticsToDict:
             strategy_name="test_strategy",
             period="30d",
             sample_size=50,
-            first_bet=datetime.utcnow() - timedelta(days=30),
-            last_bet=datetime.utcnow(),
+            first_bet=datetime.now(timezone.utc) - timedelta(days=30),
+            last_bet=datetime.now(timezone.utc),
             mean_clv=0.05,
             median_clv=0.04,
             std_clv=0.02,

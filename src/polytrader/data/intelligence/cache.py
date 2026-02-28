@@ -5,7 +5,7 @@ Intelligence cache for fast access to market intelligence data.
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from polytrader.core.logging import get_logger
@@ -81,7 +81,7 @@ class IntelligenceCache:
             ):
                 self._evict_oldest(self._intelligence)
 
-            self._intelligence[market_id] = (intelligence, datetime.utcnow())
+            self._intelligence[market_id] = (intelligence, datetime.now(timezone.utc))
 
     def get_quality_score(self, market_id: str) -> Optional[MarketQualityScore]:
         """Get market quality score from cache.
@@ -119,7 +119,7 @@ class IntelligenceCache:
             ):
                 self._evict_oldest(self._quality_scores)
 
-            self._quality_scores[market_id] = (quality_score, datetime.utcnow())
+            self._quality_scores[market_id] = (quality_score, datetime.now(timezone.utc))
 
     def get_opportunities(self, market_id: str) -> Optional[list[TradingOpportunity]]:
         """Get trading opportunities for a market from cache.
@@ -157,7 +157,7 @@ class IntelligenceCache:
             ):
                 self._evict_oldest(self._opportunities)
 
-            self._opportunities[market_id] = (opportunities, datetime.utcnow())
+            self._opportunities[market_id] = (opportunities, datetime.now(timezone.utc))
 
     def get_market_ranking(self, criteria: str) -> Optional[list[str]]:
         """Get ranked market IDs by criteria from cache.
@@ -187,7 +187,7 @@ class IntelligenceCache:
             market_ids: Ranked list of market IDs.
         """
         with self._lock:
-            self._market_rankings[criteria] = (market_ids, datetime.utcnow())
+            self._market_rankings[criteria] = (market_ids, datetime.now(timezone.utc))
 
     def invalidate_market(self, market_id: str) -> None:
         """Invalidate all cache entries for a market.
@@ -236,7 +236,7 @@ class IntelligenceCache:
         Returns:
             True if expired, False otherwise.
         """
-        return datetime.utcnow() - cached_at > timedelta(seconds=self.ttl_seconds)
+        return datetime.now(timezone.utc) - cached_at > timedelta(seconds=self.ttl_seconds)
 
     def _evict_oldest(self, cache_dict: dict[str, tuple[Any, datetime]]) -> None:
         """Evict oldest entry from cache.

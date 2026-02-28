@@ -8,7 +8,7 @@ with the OHLCV proxy against historical data.
 
 import sys
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List
@@ -540,7 +540,7 @@ def main():
     database = Database(database_url=settings.database_url)
     
     # Configure backtest period
-    end_date = datetime.utcnow()
+    end_date = datetime.now(timezone.utc)
     start_date = end_date - timedelta(days=3)  # Last 3 days
     
     # Run backtest

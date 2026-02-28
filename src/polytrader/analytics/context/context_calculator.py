@@ -12,7 +12,7 @@ Into a unified MarketContext.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from polytrader.core.logging import get_logger
@@ -86,7 +86,7 @@ class ContextCalculator:
             Complete MarketContext
         """
         market_id = market.id
-        calculated_at = datetime.utcnow()
+        calculated_at = datetime.now(timezone.utc)
         
         data_quality_flags = {}
         

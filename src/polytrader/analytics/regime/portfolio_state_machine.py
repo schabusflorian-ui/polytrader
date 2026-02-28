@@ -25,7 +25,7 @@ to the overfitting trap."
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Callable, Dict, List, Optional, Set
@@ -150,7 +150,7 @@ class PositionContext:
     @property
     def time_in_state_hours(self) -> float:
         """Hours in current state."""
-        return (datetime.utcnow() - self.state_entered_at).total_seconds() / 3600
+        return (datetime.now(timezone.utc) - self.state_entered_at).total_seconds() / 3600
     
     @property
     def fill_percentage(self) -> float:
@@ -330,7 +330,7 @@ class PortfolioStateMachine:
         Returns:
             Created PositionContext.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         context = PositionContext(
             market_id=market_id,
@@ -421,7 +421,7 @@ class PortfolioStateMachine:
             return None
         
         # Record transition
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         transition = StateTransition(
             from_state=current_state,
             to_state=target_state,

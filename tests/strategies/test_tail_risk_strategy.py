@@ -6,7 +6,7 @@ Tests tail detection, optionality threshold, ex-ante filters, and risk controls.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -26,7 +26,7 @@ def _market(
     volume_24h: Decimal = Decimal("2000"),
 ) -> Market:
     if end_date is None:
-        end_date = datetime.utcnow() + timedelta(days=7)
+        end_date = datetime.now(timezone.utc) + timedelta(days=7)
     return Market(
         id=market_id,
         slug="test",
@@ -56,7 +56,7 @@ def _market_data(market: Market, outcomes: list[Outcome], ohlcv=None) -> MarketD
         market=market,
         all_outcomes=outcomes,
         ohlcv=ohlcv,
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
     )
 
 
@@ -171,7 +171,7 @@ class TestTailRiskRiskControls:
             outcome_id="o1",
             direction=SignalDirection.LONG,
             strength=0.5,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source=strategy.name,
         )
         controls = strategy.get_risk_controls_for_signal(
@@ -191,13 +191,13 @@ class TestTailRiskRiskControls:
     def test_time_exit_resolution_aware_when_metadata_has_end_date(self):
         """Time-based exit is min(60d, resolution - 1d) when signal has market_end_date_iso."""
         strategy = TailRiskOptionalityStrategy()
-        resolution = datetime.utcnow() + timedelta(days=5)
+        resolution = datetime.now(timezone.utc) + timedelta(days=5)
         signal = Signal(
             market_id="m1",
             outcome_id="o1",
             direction=SignalDirection.LONG,
             strength=0.5,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source=strategy.name,
             metadata={"market_end_date_iso": resolution.isoformat()},
         )
@@ -212,7 +212,7 @@ class TestTailRiskRiskControls:
     def test_signal_includes_market_end_date_iso_for_resolution_aware_exit(self):
         """Generated signal includes market_end_date_iso so risk controls can set resolution-aware exit."""
         strategy = TailRiskOptionalityStrategy()
-        end_date = datetime.utcnow() + timedelta(days=7)
+        end_date = datetime.now(timezone.utc) + timedelta(days=7)
         market = _market(end_date=end_date)
         market_data = _market_data(market, outcomes=[
             _outcome("o1", 0.05),

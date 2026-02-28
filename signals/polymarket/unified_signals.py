@@ -9,7 +9,7 @@ into a single, richly annotated signal with composition tracking and human-reada
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 from uuid import uuid4
 
@@ -121,7 +121,7 @@ class UnifiedSignal:
         """
         if self.expires_at is None:
             return False
-        return datetime.utcnow() >= self.expires_at
+        return datetime.now(timezone.utc) >= self.expires_at
     
     def is_actionable(self) -> bool:
         """Check if this signal is actionable.
@@ -260,7 +260,7 @@ class UnifiedSignal:
             signal_id=str(uuid4()),
             market_id=market_id,
             outcome_id=outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             direction=direction,
             strength=strength,
             confidence=confidence,
@@ -276,7 +276,7 @@ class UnifiedSignal:
             contrary_signals=contrary_signals or [],
             signal_quality=signal_quality,
             recommended_position_size=recommended_position_size,
-            expires_at=datetime.utcnow() + timedelta(minutes=ttl_minutes),
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes),
         )
 
 

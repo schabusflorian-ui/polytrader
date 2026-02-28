@@ -4,7 +4,7 @@ Repository for alert operations.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import and_, desc
@@ -145,7 +145,7 @@ class AlertRepository:
         alert = self.get_by_id(alert_id)
         if alert:
             alert.acknowledged = True
-            alert.acknowledged_at = datetime.utcnow()
+            alert.acknowledged_at = datetime.now(timezone.utc)
         return alert
 
     def resolve(self, alert_id: int) -> Optional[AlertModel]:
@@ -160,7 +160,7 @@ class AlertRepository:
         alert = self.get_by_id(alert_id)
         if alert:
             alert.resolved = True
-            alert.resolved_at = datetime.utcnow()
+            alert.resolved_at = datetime.now(timezone.utc)
         return alert
 
     def get_recent(

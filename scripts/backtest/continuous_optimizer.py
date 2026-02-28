@@ -32,7 +32,7 @@ import json
 import os
 import sqlite3
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -231,7 +231,7 @@ def update_leaderboard():
             strategy_name,
             row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7],
             consistency,
-            datetime.utcnow().isoformat(),
+            datetime.now(timezone.utc).isoformat(),
             elo,
         ))
     
@@ -433,7 +433,7 @@ def generate_evolution_report(output_path: str = "reports/evolution_report.json"
         })
     
     report = {
-        "report_date": datetime.utcnow().isoformat(),
+        "report_date": datetime.now(timezone.utc).isoformat(),
         "total_strategies_tracked": len(leaderboard),
         "top_10_strategies": top_strategies,
         "full_leaderboard": leaderboard,

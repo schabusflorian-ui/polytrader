@@ -6,7 +6,7 @@ Based on migration 016: Add Factor Analysis Tables
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import (
     CheckConstraint,
@@ -84,8 +84,8 @@ class MarketFactorScoreModel(Base):
     # Metadata
     universe_size = Column(Integer, nullable=True)
     calculation_version = Column(String(50), default="1.0")
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     
     # Constraints
     __table_args__ = (
@@ -125,7 +125,7 @@ class DailyFactorReturnModel(Base):
     # Metadata
     universe_size = Column(Integer, nullable=True)
     calculation_method = Column(String(100), default="long_short_terciles")
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     
     # Constraints
     __table_args__ = (
@@ -175,8 +175,8 @@ class PortfolioFactorExposureModel(Base):
     r_squared = Column(Float, nullable=True)
     
     # Metadata
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     
     # Constraints
     __table_args__ = (
@@ -221,7 +221,7 @@ class MarketFactorExposureModel(Base):
     observations = Column(Integer, nullable=True)
     
     # Metadata
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     
     # Constraints
     __table_args__ = (

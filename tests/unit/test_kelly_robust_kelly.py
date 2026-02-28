@@ -10,7 +10,7 @@ from polytrader.risk.polymarket.kelly.config import KellyConfig
 from polytrader.risk.polymarket.kelly.models import ActiveBet
 from polytrader.risk.polymarket.kelly.probability_calibrator import CalibratedProbability
 from polytrader.risk.polymarket.kelly.robust_kelly import RobustKellyCalculator
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 class TestRobustKellyCalculator:
@@ -38,7 +38,7 @@ class TestRobustKellyCalculator:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
 
     @pytest.fixture

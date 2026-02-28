@@ -11,7 +11,7 @@ Minimizes slippage and market impact through:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -194,7 +194,7 @@ class AdaptiveArbitrageExecutor:
         )
         
         plan = ExecutionPlan(
-            plan_id=f"exec_{market_id}_{datetime.utcnow().timestamp()}",
+            plan_id=f"exec_{market_id}_{datetime.now(timezone.utc).timestamp()}",
             market_id=market_id,
             outcome_id=outcome_id,
             total_size=size,
@@ -204,7 +204,7 @@ class AdaptiveArbitrageExecutor:
             orders=orders,
             estimated_duration=estimated_duration,
             estimated_slippage_pct=estimated_slippage,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
         
         logger.info(
@@ -293,7 +293,7 @@ class AdaptiveArbitrageExecutor:
                 order_type="MARKET",
                 limit_price=None,
                 display_size=None,
-                scheduled_time=datetime.utcnow(),
+                scheduled_time=datetime.now(timezone.utc),
                 urgency=config.urgency,
             )
             orders.append(order)
@@ -312,7 +312,7 @@ class AdaptiveArbitrageExecutor:
             
             for i in range(num_slices):
                 # Calculate scheduled time
-                scheduled_time = datetime.utcnow() + timedelta(
+                scheduled_time = datetime.now(timezone.utc) + timedelta(
                     seconds=time_interval * (i + 1)
                 )
                 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -146,7 +146,7 @@ class StrategyFeedbackManager:
                 signal_id=signal.id if hasattr(signal, 'id') else "unknown",
                 market_id=signal.market_id,
                 category=getattr(signal, 'category', 'unknown'),
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 signal_confidence=signal.confidence if hasattr(signal, 'confidence') else 0.0,
                 was_allocated=False,
                 constraint_reason=constraint_reason,
@@ -164,7 +164,7 @@ class StrategyFeedbackManager:
                 signal_id=signal.id if hasattr(signal, 'id') else "unknown",
                 market_id=signal.market_id,
                 category=getattr(allocation, 'category', 'unknown'),
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 signal_confidence=signal.confidence if hasattr(signal, 'confidence') else 0.0,
                 kelly_fraction=getattr(allocation, 'kelly_fraction', 0.0),
                 kelly_size=getattr(allocation, 'kelly_size', Decimal(0)),
@@ -183,7 +183,7 @@ class StrategyFeedbackManager:
     
     def _cleanup_old_feedback(self, strategy_name: str):
         """Remove feedback older than window."""
-        cutoff = datetime.utcnow() - timedelta(days=self.feedback_window_days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=self.feedback_window_days)
         self.feedback_history[strategy_name] = [
             f for f in self.feedback_history[strategy_name]
             if f.timestamp > cutoff

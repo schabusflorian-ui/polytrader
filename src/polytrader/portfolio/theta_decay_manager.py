@@ -22,7 +22,7 @@ Key Principle (Universa/Taleb):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from polytrader.analytics.options_analogs.greeks_calculator import GreeksCalculator
@@ -46,7 +46,7 @@ class Position:
     
     @property
     def days_held(self) -> int:
-        return (datetime.utcnow() - self.entry_date).days
+        return (datetime.now(timezone.utc) - self.entry_date).days
     
     @property
     def unrealized_pnl(self) -> float:
@@ -293,7 +293,7 @@ class ThetaDecayManager:
         """
         if not positions:
             return PortfolioThetaMetrics(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 total_daily_theta=0,
                 total_weekly_theta=0,
                 theta_to_capital_ratio=0,
@@ -335,7 +335,7 @@ class ThetaDecayManager:
             alert_message = f"CRITICAL: Daily bleed ({theta_to_capital:.2%}) exceeds max ({self.max_daily_bleed_pct:.2%})"
         
         return PortfolioThetaMetrics(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             total_daily_theta=total_daily_theta,
             total_weekly_theta=total_weekly_theta,
             theta_to_capital_ratio=theta_to_capital,
@@ -396,7 +396,7 @@ class ThetaDecayManager:
             "market_id": position.market_id,
             "current_days_held": position.days_held,
             "optimal_holding_days": optimal_exit_days,
-            "recommended_exit_date": datetime.utcnow() + timedelta(days=optimal_exit_days),
+            "recommended_exit_date": datetime.now(timezone.utc) + timedelta(days=optimal_exit_days),
             "current_expected_value": current_ev,
             "ev_at_optimal_exit": ev_at_optimal,
             "cumulative_theta_to_optimal": cumulative_theta,

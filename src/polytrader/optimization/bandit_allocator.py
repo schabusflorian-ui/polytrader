@@ -8,7 +8,7 @@ trying new strategies while exploiting known good ones.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional
 
@@ -168,7 +168,7 @@ class MultiArmedBandit:
             strategy_name=strategy_name,
             selection_score=score,
             was_selected=True,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         self.selection_history.append(record)
         
@@ -256,7 +256,7 @@ class MultiArmedBandit:
         else:
             state.beta += 1
         
-        state.last_updated = datetime.utcnow()
+        state.last_updated = datetime.now(timezone.utc)
         
         # Update last selection record
         if self.selection_history and self.selection_history[-1].strategy_name == strategy_name:

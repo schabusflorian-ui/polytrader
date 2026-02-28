@@ -17,7 +17,7 @@ Usage:
 import argparse
 import asyncio
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -219,7 +219,7 @@ def generate_report(
     """Generate a markdown validation report."""
     lines = [
         "# Whale Tracker Validation Report",
-        f"\nGenerated: {datetime.utcnow().isoformat()}Z",
+        f"\nGenerated: {datetime.now(timezone.utc).isoformat()}Z",
         "\n---\n",
         "## 1. Coverage Summary",
         f"\n- **Curated Whales:** {coverage['curated_count']}",

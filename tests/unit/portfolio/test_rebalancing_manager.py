@@ -2,7 +2,7 @@
 Unit tests for rebalancing manager.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -38,7 +38,7 @@ class TestRebalancingManager:
     def test_should_rebalance_after_time_interval(self):
         """Test time-based rebalancing trigger."""
         # Record a rebalance 8 days ago
-        self.manager._last_rebalance = datetime.utcnow() - timedelta(days=8)
+        self.manager._last_rebalance = datetime.now(timezone.utc) - timedelta(days=8)
         
         should_rebalance, reason = self.manager.should_rebalance(
             current_positions=[],
@@ -52,7 +52,7 @@ class TestRebalancingManager:
     def test_should_not_rebalance_within_interval(self):
         """Test no rebalancing within time interval."""
         # Record a rebalance 3 days ago
-        self.manager._last_rebalance = datetime.utcnow() - timedelta(days=3)
+        self.manager._last_rebalance = datetime.now(timezone.utc) - timedelta(days=3)
         
         should_rebalance, reason = self.manager.should_rebalance(
             current_positions=[],
@@ -65,7 +65,7 @@ class TestRebalancingManager:
     
     def test_should_rebalance_on_variance_increase(self):
         """Test variance-based rebalancing trigger."""
-        self.manager._last_rebalance = datetime.utcnow()
+        self.manager._last_rebalance = datetime.now(timezone.utc)
         self.manager._last_portfolio_variance = 0.10
         
         # Current variance is 30% higher
@@ -82,7 +82,7 @@ class TestRebalancingManager:
     
     def test_should_not_rebalance_on_small_variance_change(self):
         """Test no rebalancing for small variance changes."""
-        self.manager._last_rebalance = datetime.utcnow()
+        self.manager._last_rebalance = datetime.now(timezone.utc)
         self.manager._last_portfolio_variance = 0.10
         
         # Current variance is only 10% higher (below 20% threshold)
@@ -99,7 +99,7 @@ class TestRebalancingManager:
     
     def test_should_rebalance_on_weight_drift(self):
         """Test drift-based rebalancing trigger."""
-        self.manager._last_rebalance = datetime.utcnow()
+        self.manager._last_rebalance = datetime.now(timezone.utc)
         
         # Create current positions
         current_positions = [
@@ -172,7 +172,7 @@ class TestRebalancingManager:
     
     def test_reset(self):
         """Test resetting rebalancing state."""
-        self.manager._last_rebalance = datetime.utcnow()
+        self.manager._last_rebalance = datetime.now(timezone.utc)
         self.manager._last_portfolio_variance = 0.10
         
         self.manager.reset()

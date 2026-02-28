@@ -15,7 +15,7 @@ from pathlib import Path
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from polytrader.data.storage import get_database
 from polytrader.data.storage.models import MarketModel, OutcomeModel
@@ -309,7 +309,7 @@ def test_single_strategy_execution():
             current_positions={},
             max_position_size=Decimal("1000"),
             max_portfolio_exposure=Decimal("0.25"),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         # Get market data
@@ -444,7 +444,7 @@ def test_batch_signal_generation():
             current_positions={},
             max_position_size=Decimal("1000"),
             max_portfolio_exposure=Decimal("0.25"),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         # Run batch generation

@@ -7,7 +7,7 @@ and cross-platform data collection.
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, text
 
@@ -30,7 +30,7 @@ class AlternativeDataMonitor:
         """Get news collection metrics."""
         try:
             with self.database.session() as session:
-                cutoff = datetime.utcnow() - timedelta(hours=hours)
+                cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
                 
                 query = text("""
                     SELECT 
@@ -69,7 +69,7 @@ class AlternativeDataMonitor:
         """Get sentiment collection metrics."""
         try:
             with self.database.session() as session:
-                cutoff = datetime.utcnow() - timedelta(hours=hours)
+                cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
                 
                 query = text("""
                     SELECT 
@@ -106,7 +106,7 @@ class AlternativeDataMonitor:
         """Get cross-platform metrics."""
         try:
             with self.database.session() as session:
-                cutoff = datetime.utcnow() - timedelta(hours=24)
+                cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
                 
                 query = text("""
                     SELECT 
@@ -143,7 +143,7 @@ class AlternativeDataMonitor:
         """Get trending markets by mention count."""
         try:
             with self.database.session() as session:
-                cutoff = datetime.utcnow() - timedelta(hours=24)
+                cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
                 
                 query = text("""
                     SELECT 
@@ -179,7 +179,7 @@ class AlternativeDataMonitor:
         """Display monitoring dashboard."""
         print("\n" + "="*70)
         print("ALTERNATIVE DATA MONITORING DASHBOARD")
-        print(f"Timestamp: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}")
+        print(f"Timestamp: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}")
         print("="*70)
         
         # Configuration status
@@ -197,7 +197,7 @@ class AlternativeDataMonitor:
         print(f"  Avg Impact Score: {news_metrics['avg_impact']:.2f}")
         print(f"  Sources: {news_metrics['source_count']}")
         if news_metrics['latest_collection']:
-            age = (datetime.utcnow() - news_metrics['latest_collection']).total_seconds() / 60
+            age = (datetime.now(timezone.utc) - news_metrics['latest_collection']).total_seconds() / 60
             print(f"  Latest Collection: {age:.0f} minutes ago")
         else:
             print(f"  Latest Collection: Never")
@@ -214,7 +214,7 @@ class AlternativeDataMonitor:
                 print(f"    Avg Engagement: {metrics['avg_engagement']:.2f}")
                 print(f"    Influential: {metrics['influential_count']}")
                 if metrics['latest_collection']:
-                    age = (datetime.utcnow() - metrics['latest_collection']).total_seconds() / 60
+                    age = (datetime.now(timezone.utc) - metrics['latest_collection']).total_seconds() / 60
                     print(f"    Latest: {age:.0f} minutes ago")
         else:
             print("  No data collected")
@@ -230,7 +230,7 @@ class AlternativeDataMonitor:
                 print(f"    Avg Price Diff: {metrics['avg_price_diff']:.2%}")
                 print(f"    Arbitrage Opportunities: {metrics['arbitrage_opportunities']}")
                 if metrics['latest_update']:
-                    age = (datetime.utcnow() - metrics['latest_update']).total_seconds() / 60
+                    age = (datetime.now(timezone.utc) - metrics['latest_update']).total_seconds() / 60
                     print(f"    Latest: {age:.0f} minutes ago")
         else:
             print("  No data collected")

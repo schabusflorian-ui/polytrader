@@ -7,7 +7,7 @@ Automated risk auditing to verify compliance with risk policies across the syste
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -182,7 +182,7 @@ class RiskAuditor:
 
         # Create report
         report = RiskAuditReport(
-            audit_time=datetime.utcnow(),
+            audit_time=datetime.now(timezone.utc),
             findings=findings,
             total_positions_checked=total_positions,
             total_violations=len(findings),

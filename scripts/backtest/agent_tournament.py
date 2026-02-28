@@ -34,7 +34,7 @@ import os
 import sys
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -466,7 +466,7 @@ def run_agent_tournament(
         AgentTournamentResult with leaderboard.
     """
     # Generate tournament ID
-    tournament_id = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    tournament_id = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
 
     # Determine mode
     if test_mode:
@@ -584,7 +584,7 @@ def run_agent_tournament(
     # Build result
     result = AgentTournamentResult(
         tournament_id=tournament_id,
-        run_date=datetime.utcnow().isoformat(),
+        run_date=datetime.now(timezone.utc).isoformat(),
         start_date=start_date.isoformat(),
         end_date=end_date.isoformat(),
         initial_capital=initial_capital,

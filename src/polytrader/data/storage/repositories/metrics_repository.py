@@ -4,7 +4,7 @@ Repository for market metrics operations.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import and_, desc
@@ -170,7 +170,7 @@ class MarketMetricsRepository:
             return []
         
         # Filter for recent metrics (last hour) with good liquidity
-        recent_time = datetime.utcnow().replace(minute=0, second=0, microsecond=0)
+        recent_time = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
         
         query = self.session.query(MarketMetricsModel).filter(
             and_(
@@ -201,7 +201,7 @@ class MarketMetricsRepository:
         Returns:
             List of undervalued market metrics.
         """
-        recent_time = datetime.utcnow().replace(minute=0, second=0, microsecond=0)
+        recent_time = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
         
         query = self.session.query(MarketMetricsModel).filter(
             and_(

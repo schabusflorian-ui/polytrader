@@ -5,7 +5,7 @@ Tests the detection of rapid price movements indicating sharp money action.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from polytrader.analytics.factors.steam_move_detector import (
@@ -22,7 +22,7 @@ class TestPricePoint:
     
     def test_create_price_point(self):
         """Test creating a basic price point."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         point = PricePoint(
             timestamp=now,
             price=0.65,
@@ -37,7 +37,7 @@ class TestPricePoint:
     
     def test_price_point_defaults(self):
         """Test default values."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         point = PricePoint(timestamp=now, price=0.50)
         
         assert point.volume == 0.0
@@ -49,7 +49,7 @@ class TestSteamMove:
     
     def test_create_steam_move(self):
         """Test creating a steam move."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         move = SteamMove(
             market_id="market123",
             outcome_id="outcome456",
@@ -103,7 +103,7 @@ class TestSteamMoveDetector:
     
     def test_calculate_velocity(self, detector):
         """Test velocity calculation."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         prices = [0.50, 0.52, 0.55]
         timestamps = [
             now,
@@ -121,12 +121,12 @@ class TestSteamMoveDetector:
         velocity = detector._calculate_velocity([], [])
         assert velocity == 0.0
         
-        velocity = detector._calculate_velocity([0.50], [datetime.utcnow()])
+        velocity = detector._calculate_velocity([0.50], [datetime.now(timezone.utc)])
         assert velocity == 0.0
     
     def test_calculate_acceleration(self, detector):
         """Test acceleration calculation."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Create points with increasing velocity
         points = [
@@ -208,7 +208,7 @@ class TestSteamMoveDetector:
     
     def test_detect_moves_in_window(self, detector):
         """Test detecting moves within a time window."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Create price history with a steam move
         price_history = [
@@ -237,7 +237,7 @@ class TestSteamMoveDetector:
     
     def test_detect_moves_no_steam(self, detector):
         """Test with price history that doesn't qualify as steam."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Create slow price movement
         price_history = [
@@ -258,7 +258,7 @@ class TestSteamMoveDetector:
     
     def test_deduplicate_moves(self, detector):
         """Test deduplication of overlapping moves."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         moves = [
             SteamMove(
@@ -331,7 +331,7 @@ class TestSteamMoveMetrics:
     
     def test_create_metrics(self):
         """Test creating steam move metrics."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         metrics = SteamMoveMetrics(
             market_id="market123",
             outcome_id="outcome456",
@@ -351,7 +351,7 @@ class TestSteamMoveMetrics:
     
     def test_metrics_defaults(self):
         """Test default values for metrics."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         metrics = SteamMoveMetrics(
             market_id="market123",
             outcome_id="outcome456",
@@ -386,7 +386,7 @@ class TestIntegration:
     @pytest.mark.asyncio
     async def test_detect_steam_moves_with_mock_data(self, mock_session):
         """Test detecting steam moves with mocked database."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Mock the database query results
         mock_rows = [

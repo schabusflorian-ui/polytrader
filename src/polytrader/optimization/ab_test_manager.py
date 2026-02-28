@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Optional
@@ -123,7 +123,7 @@ class ABTest:
     decision: Optional[ABTestDecision] = None
     """Final decision from test."""
     
-    started_at: datetime = field(default_factory=datetime.utcnow)
+    started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     """When test started."""
     
     ended_at: Optional[datetime] = None
@@ -482,7 +482,7 @@ class ABTestManager:
         
         # Complete the test
         test.status = ABTestStatus.COMPLETED
-        test.ended_at = datetime.utcnow()
+        test.ended_at = datetime.now(timezone.utc)
         
         # Move to completed
         self.completed_tests[test_id] = test
@@ -509,7 +509,7 @@ class ABTestManager:
             return False
         
         test.status = ABTestStatus.CANCELLED
-        test.ended_at = datetime.utcnow()
+        test.ended_at = datetime.now(timezone.utc)
         
         # Move to completed
         self.completed_tests[test_id] = test

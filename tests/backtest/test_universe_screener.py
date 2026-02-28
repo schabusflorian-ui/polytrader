@@ -5,7 +5,7 @@ Tests the fast pre-filtering of markets into tiers and
 strategy assignment logic without requiring a live database.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -102,7 +102,7 @@ class TestUniverseScreenerClassification:
             "volatility_daily": 0.02,
             "last_bar_age_hours": 6.0,
             "outcome_count": 2,
-            "end_date": datetime.utcnow() + timedelta(days=30),
+            "end_date": datetime.now(timezone.utc) + timedelta(days=30),
         }
         result = self.screener._classify_market("m1", metrics)
         assert result.tier == ScreeningTier.TIER_1
@@ -177,7 +177,7 @@ class TestUniverseScreenerClassification:
 
     def test_days_to_resolution_calculation(self):
         """Days to resolution computed from end_date."""
-        future = datetime.utcnow() + timedelta(days=45)
+        future = datetime.now(timezone.utc) + timedelta(days=45)
         metrics = {
             "category": "politics",
             "status": "open",

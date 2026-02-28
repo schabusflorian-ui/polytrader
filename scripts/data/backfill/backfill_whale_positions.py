@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -104,14 +104,14 @@ class WhalePositionBackfiller:
                 quality_score=EXCLUDED.quality_score, last_trade_date=EXCLUDED.last_trade_date, updated_at=EXCLUDED.updated_at"""),
             {"trader_id": address, "total_trades": num_positions, "total_volume": float(total_volume),
              "win_rate": win_rate, "total_pnl": float(total_pnl), "tier": tier, "quality_score": quality_score,
-             "last_trade": datetime.utcnow(), "updated_at": datetime.utcnow()}
+             "last_trade": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}
         )
     
     async def backfill(self, whale_limit: int = 500, min_pnl: Decimal = Decimal("5000"),
                       min_positions: int = 10, dry_run: bool = False) -> dict:
         logger.info("starting_whale_backfill", whale_limit=whale_limit, dry_run=dry_run)
         addresses = await self.discover_whales(min_pnl, min_positions, whale_limit)
-        snapshot_time = datetime.utcnow()
+        snapshot_time = datetime.now(timezone.utc)
         
         with self.database.session() as session:
             for i, address in enumerate(addresses, 1):

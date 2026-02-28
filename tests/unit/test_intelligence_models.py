@@ -3,7 +3,7 @@ Unit tests for intelligence data models.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from polytrader.data.intelligence.models import (
     MarketIntelligence,
     MarketQualityScore,
@@ -30,7 +30,7 @@ class TestMarketIntelligence:
             volume_24h=50000.0,
             liquidity=100000.0,
             price_trend=PriceTrend.BULLISH,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
 
         assert intel.market_id == "test_market"
@@ -63,7 +63,7 @@ class TestMarketIntelligence:
             volume_24h=50000.0,
             liquidity=100000.0,
             price_trend=PriceTrend.BULLISH,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
             opportunities=[opp],
         )
 
@@ -84,7 +84,7 @@ class TestMarketQualityScore:
             volatility_score=0.70,
             spread_score=0.90,
             volume_score=0.80,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
         assert score.market_id == "test_market"
@@ -110,7 +110,7 @@ class TestMarketQualityScore:
             volatility_score=0.70,
             spread_score=0.90,
             volume_score=0.80,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             components=components,
         )
 
@@ -153,7 +153,7 @@ class TestTradingOpportunity:
             current_price=0.55,
             fair_value=0.50,
             reasons=["Price deviation", "High volume"],
-            expires_at=datetime.utcnow() + timedelta(hours=1),
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
             metadata={"source": "analyzer"},
         )
 

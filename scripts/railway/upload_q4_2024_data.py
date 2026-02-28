@@ -29,7 +29,7 @@ import json
 import argparse
 import gzip
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
@@ -64,7 +64,7 @@ def save_progress(table: str, rows_uploaded: int):
     progress = load_progress()
     progress[table] = {
         "rows_uploaded": rows_uploaded,
-        "last_updated": datetime.utcnow().isoformat(),
+        "last_updated": datetime.now(timezone.utc).isoformat(),
     }
     PROGRESS_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(PROGRESS_FILE, "w") as f:
@@ -126,8 +126,8 @@ def upload_markets(db: Database, file_path: Path, resume_from: int = 0) -> dict:
                 market.pop("bar_count", None)
 
                 # Set timestamps
-                market["created_at"] = datetime.utcnow()
-                market["updated_at"] = datetime.utcnow()
+                market["created_at"] = datetime.now(timezone.utc)
+                market["updated_at"] = datetime.now(timezone.utc)
 
                 batch.append(market)
 
@@ -255,8 +255,8 @@ def upload_outcomes(db: Database, file_path: Path, resume_from: int = 0) -> dict
                     outcome["resolved_price"] = Decimal(outcome["resolved_price"])
 
                 # Set timestamps
-                outcome["created_at"] = datetime.utcnow()
-                outcome["updated_at"] = datetime.utcnow()
+                outcome["created_at"] = datetime.now(timezone.utc)
+                outcome["updated_at"] = datetime.now(timezone.utc)
 
                 batch.append(outcome)
 
@@ -351,7 +351,7 @@ def upload_ohlcv_bars(db: Database, file_path: Path, resume_from: int = 0) -> di
                     bar[field] = Decimal(bar[field])
 
                 # Set created_at
-                bar["created_at"] = datetime.utcnow()
+                bar["created_at"] = datetime.now(timezone.utc)
 
                 batch.append(bar)
 

@@ -47,9 +47,9 @@ def mock_autonomous_agent():
     agent.metrics.current_drawdown_pct = Decimal("0.05")
     agent.metrics.consecutive_losses = 2
     # Mock datetime for stage_entry_time
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
 
-    agent.stage_entry_time = datetime.utcnow() - timedelta(days=10)
+    agent.stage_entry_time = datetime.now(timezone.utc) - timedelta(days=10)
     return agent
 
 

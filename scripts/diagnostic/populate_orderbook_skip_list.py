@@ -28,10 +28,10 @@ logger = get_logger(__name__)
 
 def get_markets_to_track(limit: int = 200):
     """Same logic as start_orderbook_collection._get_markets_to_track."""
-    from datetime import datetime
+    from datetime import datetime, timezone
 
     database = get_database()
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     current_markets = []
     with database.session() as session:
         market_repo = MarketRepository(session)

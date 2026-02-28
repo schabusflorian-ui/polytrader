@@ -6,7 +6,7 @@ Tests should_enter_now (ENTER/WAIT/SKIP), calculate_position_horizon, recommend_
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock
 
@@ -32,7 +32,7 @@ def _market(
         category=category,
         status=MarketStatus.OPEN,
         market_type=MarketType.BINARY,
-        end_date=end_date or (datetime.utcnow() + timedelta(hours=24)),
+        end_date=end_date or (datetime.now(timezone.utc) + timedelta(hours=24)),
         liquidity=Decimal("20000"),
         volume_total=Decimal("50000"),
     )
@@ -56,7 +56,7 @@ class TestEntryTimingOptimizerShouldEnterNow:
     def test_enter_when_strong_signal_in_optimal_window(self):
         """Strong signal + time to close in optimal window (e.g. 2h for sports) -> ENTER."""
         optimizer = EntryTimingOptimizer()
-        market = _market(end_date=datetime.utcnow() + timedelta(hours=2))
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=2))
         signal = _aggregated_signal(strength=0.8, confidence=0.8)
         decision = optimizer.should_enter_now(
             signal=signal,
@@ -70,7 +70,7 @@ class TestEntryTimingOptimizerShouldEnterNow:
     def test_skip_weak_signal_near_expiry(self):
         """Weak signal + little time left -> SKIP."""
         optimizer = EntryTimingOptimizer()
-        market = _market(end_date=datetime.utcnow() + timedelta(minutes=30))
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(minutes=30))
         signal = _aggregated_signal(strength=0.3, confidence=0.3)
         decision = optimizer.should_enter_now(
             signal=signal,
@@ -85,7 +85,7 @@ class TestEntryTimingOptimizerShouldEnterNow:
         """Before optimal entry window (e.g. 12h for sports) -> WAIT with recommended_time."""
         optimizer = EntryTimingOptimizer()
         # Sports: earliest 4h, latest 1h. So 12h to close = before window
-        market = _market(end_date=datetime.utcnow() + timedelta(hours=12))
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=12))
         signal = _aggregated_signal(strength=0.6, confidence=0.6)
         decision = optimizer.should_enter_now(
             signal=signal,
@@ -100,7 +100,7 @@ class TestEntryTimingOptimizerShouldEnterNow:
         """Very strong signal (>=0.65) before optimal window -> ENTER (own-money enhancement)."""
         optimizer = EntryTimingOptimizer()
         # Sports: 12h to close = before optimal window (4h–1h)
-        market = _market(end_date=datetime.utcnow() + timedelta(hours=12))
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=12))
         signal = _aggregated_signal(strength=0.9, confidence=0.9)
         decision = optimizer.should_enter_now(
             signal=signal,
@@ -114,7 +114,7 @@ class TestEntryTimingOptimizerShouldEnterNow:
     def test_strong_signal_early_entry_custom_threshold(self):
         """Custom strong_signal_early_enter_threshold is respected."""
         optimizer = EntryTimingOptimizer(strong_signal_early_enter_threshold=0.95)
-        market = _market(end_date=datetime.utcnow() + timedelta(hours=12))
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=12))
         signal = _aggregated_signal(strength=0.9, confidence=0.9)  # 0.9 < 0.95
         decision = optimizer.should_enter_now(
             signal=signal,
@@ -139,7 +139,7 @@ class TestEntryTimingOptimizerShouldEnterNow:
             weak_signal_threshold=0.6,
             near_expiry_hours=1.0,
         )
-        market = _market(end_date=datetime.utcnow() + timedelta(minutes=30))
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(minutes=30))
         signal = _aggregated_signal(strength=0.55, confidence=0.55)
         decision = optimizer.should_enter_now(
             signal=signal,
@@ -154,7 +154,7 @@ class TestEntryTimingOptimizerShouldEnterNow:
         """Custom in_window_min_signal raises bar for ENTER in optimal window."""
         optimizer = EntryTimingOptimizer(in_window_min_signal=0.7)
         # Sports: optimal window 4h–1h before expiry; acceleration < 2h. Use 3h so in window but not acceleration.
-        market = _market(end_date=datetime.utcnow() + timedelta(hours=3))
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=3))
         signal = _aggregated_signal(strength=0.6, confidence=0.6)
         decision = optimizer.should_enter_now(
             signal=signal,
@@ -169,7 +169,7 @@ class TestEntryTimingOptimizerShouldEnterNow:
         """When market_data has high recent volatility and time short, ENTER bar is raised."""
         optimizer = EntryTimingOptimizer()
         # Sports: in window but not acceleration. 2.5h to close: in (1h,4h) and > 2h acceleration.
-        market = _market(end_date=datetime.utcnow() + timedelta(hours=2, minutes=30))
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=2, minutes=30))
         signal = _aggregated_signal(strength=0.55, confidence=0.55)
         high_vol_bars = [
             Mock(close=Decimal("0.3")),
@@ -220,7 +220,7 @@ class TestEntryTimingOptimizerPositionHorizon:
     def test_horizon_with_end_date(self):
         """Horizon is positive when market has end_date."""
         optimizer = EntryTimingOptimizer()
-        market = _market(end_date=datetime.utcnow() + timedelta(hours=6))
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=6))
         horizon = optimizer.calculate_position_horizon(market)
         assert horizon >= timedelta(0)
         assert isinstance(horizon, timedelta)
@@ -239,7 +239,7 @@ class TestEntryTimingOptimizerRecommendExitTime:
     def test_recommend_exit_time_with_end_date(self):
         """Returns exit time before acceleration when market has end_date."""
         optimizer = EntryTimingOptimizer()
-        market = _market(end_date=datetime.utcnow() + timedelta(hours=5))
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=5))
         position = Position(
             market_id=market.id,
             outcome_id="o1",
@@ -281,7 +281,7 @@ class TestEntryTimingOptimizerEdgeCases:
     def test_signal_like_protocol_accepts_any_strength_confidence(self):
         """Should work with any object that has .strength and .confidence."""
         optimizer = EntryTimingOptimizer()
-        market = _market(end_date=datetime.utcnow() + timedelta(hours=2))
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=2))
         class FakeSignal:
             strength = 0.8
             confidence = 0.8
@@ -306,7 +306,7 @@ class TestEntryTimingOptimizerEdgeCases:
             category="crypto",
             status=MarketStatus.OPEN,
             market_type=MarketType.BINARY,
-            end_date=datetime.utcnow() + timedelta(hours=1),
+            end_date=datetime.now(timezone.utc) + timedelta(hours=1),
             liquidity=Decimal("50000"),
             volume_total=Decimal("100000"),
         )
@@ -330,7 +330,7 @@ class TestEntryTimingOptimizerEdgeCases:
             category="politics",
             status=MarketStatus.OPEN,
             market_type=MarketType.BINARY,
-            end_date=datetime.utcnow() + timedelta(days=10),
+            end_date=datetime.now(timezone.utc) + timedelta(days=10),
             liquidity=Decimal("20000"),
             volume_total=Decimal("50000"),
         )
@@ -347,7 +347,7 @@ class TestEntryTimingOptimizerEdgeCases:
     def test_boundary_signal_strength_0_5_in_window(self):
         """Exactly 0.5 signal in window -> ENTER."""
         optimizer = EntryTimingOptimizer()
-        market = _market(end_date=datetime.utcnow() + timedelta(hours=2))
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=2))
         signal = _aggregated_signal(strength=0.5, confidence=0.5)
         decision = optimizer.should_enter_now(
             signal=signal,
@@ -360,8 +360,8 @@ class TestEntryTimingOptimizerEdgeCases:
     def test_horizon_decreases_as_expiry_approaches(self):
         """Position horizon should be shorter when end_date is closer."""
         optimizer = EntryTimingOptimizer()
-        market_far = _market(end_date=datetime.utcnow() + timedelta(hours=48))
-        market_near = _market(end_date=datetime.utcnow() + timedelta(hours=2))
+        market_far = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=48))
+        market_near = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=2))
         horizon_far = optimizer.calculate_position_horizon(market_far)
         horizon_near = optimizer.calculate_position_horizon(market_near)
         assert horizon_near < horizon_far

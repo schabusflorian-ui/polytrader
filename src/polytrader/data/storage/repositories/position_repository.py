@@ -4,7 +4,7 @@ Repository for position operations.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import and_
@@ -127,7 +127,7 @@ class PositionRepository:
             # Update strategy_id if provided
             if position.strategy_id:
                 db_position.strategy_id = position.strategy_id
-            db_position.updated_at = datetime.utcnow()
+            db_position.updated_at = datetime.now(timezone.utc)
             return db_position
         else:
             db_position = PositionModel(

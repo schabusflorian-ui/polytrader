@@ -5,7 +5,7 @@ Validates that position closures trigger learning feedback.
 """
 
 from unittest.mock import Mock, patch, MagicMock
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -100,7 +100,7 @@ class TestPhase1TradeOutcomeCapture:
             strategy_name="orderflow_strategy",
             agent_name="agent_06",
             original_signal=signal,
-            entry_timestamp=datetime.utcnow(),
+            entry_timestamp=datetime.now(timezone.utc),
             entry_price=Decimal("0.55"),
             position_size=Decimal("100"),
             market_id="market_123",
@@ -110,7 +110,7 @@ class TestPhase1TradeOutcomeCapture:
 
         closure = PositionClosure(
             metadata=metadata,
-            exit_timestamp=datetime.utcnow(),
+            exit_timestamp=datetime.now(timezone.utc),
             exit_price=Decimal("0.65"),
             realized_pnl=Decimal("10.0"),
             was_profitable=True,
@@ -149,7 +149,7 @@ class TestPhase1TradeOutcomeCapture:
             strategy_name="orderflow_strategy",
             agent_name="agent_06",
             original_signal=signal,
-            entry_timestamp=datetime.utcnow(),
+            entry_timestamp=datetime.now(timezone.utc),
             entry_price=Decimal("0.55"),
             position_size=Decimal("100"),
             market_id="market_123",
@@ -159,7 +159,7 @@ class TestPhase1TradeOutcomeCapture:
         # Close with loss
         closure = PositionClosure(
             metadata=metadata,
-            exit_timestamp=datetime.utcnow(),
+            exit_timestamp=datetime.now(timezone.utc),
             exit_price=Decimal("0.45"),
             realized_pnl=Decimal("-10.0"),
             was_profitable=False,
@@ -231,7 +231,7 @@ class TestPhase1TradeOutcomeCapture:
             strategy_name="orderflow_strategy",
             agent_name="agent_06",
             original_signal=signal,
-            entry_timestamp=datetime.utcnow(),
+            entry_timestamp=datetime.now(timezone.utc),
             entry_price=Decimal("0.55"),
             position_size=Decimal("100"),
             market_id="market_123",
@@ -240,7 +240,7 @@ class TestPhase1TradeOutcomeCapture:
 
         closure = PositionClosure(
             metadata=metadata,
-            exit_timestamp=datetime.utcnow(),
+            exit_timestamp=datetime.now(timezone.utc),
             exit_price=Decimal("0.65"),
             realized_pnl=Decimal("10.0"),
             was_profitable=True,

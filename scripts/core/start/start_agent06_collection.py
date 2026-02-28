@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import signal
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -127,7 +127,7 @@ class Agent06OrderbookCollector:
         print("Collection Status")
         print("=" * 80)
         print()
-        print(f"Started at: {datetime.utcnow().isoformat()}")
+        print(f"Started at: {datetime.now(timezone.utc).isoformat()}")
         print(f"Markets: {len(set(m[0] for m in market_outcomes))}")
         print(f"Outcomes: {len(market_outcomes)}")
         print(f"Min Liquidity: ${self.min_liquidity:,.0f}")

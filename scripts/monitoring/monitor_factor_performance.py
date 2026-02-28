@@ -11,7 +11,7 @@ Tracks:
 
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict
 
@@ -37,7 +37,7 @@ def monitor_live_performance(days_back: int = 7):
     
     with db.session() as session:
         # Get recently resolved markets
-        cutoff_date = datetime.utcnow() - timedelta(days=days_back)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days_back)
         
         recent_resolved = session.query(MarketModel).filter(
             MarketModel.resolved_outcome_id.isnot(None),

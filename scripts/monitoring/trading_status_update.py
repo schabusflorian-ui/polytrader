@@ -9,7 +9,7 @@ signal generation, recent orders/positions, and performance metrics.
 import sys
 import argparse
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from collections import defaultdict
 from typing import Optional
@@ -392,12 +392,12 @@ def print_status_update(hours: int = 24):
         hours: Number of hours to look back.
     """
     database = get_database()
-    since = datetime.utcnow() - timedelta(hours=hours)
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
     
     print("=" * 80)
     print("POLYTRADER TRADING STATUS UPDATE")
     print("=" * 80)
-    print(f"Last Updated: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC")
+    print(f"Last Updated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC")
     print(f"Monitoring Period: Last {hours} hours")
     print()
     

@@ -6,7 +6,7 @@ Tests orderbook signal calculations, informed trading detection, and edge cases.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -28,7 +28,7 @@ def sample_snapshot():
     return OrderbookSnapshot(
         market_id="market-123",
         outcome_id="outcome-456",
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         best_bid_price=Decimal("0.60"),
         best_bid_size=Decimal("100"),
         best_ask_price=Decimal("0.61"),
@@ -58,7 +58,7 @@ def imbalanced_snapshot():
     return OrderbookSnapshot(
         market_id="market-123",
         outcome_id="outcome-456",
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         best_bid_price=Decimal("0.60"),
         best_bid_size=Decimal("500"),
         best_ask_price=Decimal("0.61"),
@@ -98,7 +98,7 @@ class TestOrderbookAnalyzer:
         snapshot = OrderbookSnapshot(
             market_id="market-123",
             outcome_id="outcome-456",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             best_bid_price=None,
             best_ask_price=None,
             midpoint=None,
@@ -121,7 +121,7 @@ class TestOrderbookAnalyzer:
         snapshot = OrderbookSnapshot(
             market_id="market-123",
             outcome_id="outcome-456",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             bids=[],
             asks=[],
         )
@@ -146,7 +146,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="BUY",
                 price=Decimal("0.60"),
                 size=Decimal("100"),
@@ -154,7 +154,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="BUY",
                 price=Decimal("0.61"),
                 size=Decimal("150"),
@@ -162,7 +162,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="SELL",
                 price=Decimal("0.60"),
                 size=Decimal("50"),
@@ -184,7 +184,7 @@ class TestOrderbookAnalyzer:
         snapshot = OrderbookSnapshot(
             market_id="market-123",
             outcome_id="outcome-456",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             bids=[
                 {"price": Decimal("0.60"), "size": Decimal("2000")},  # 1200 value (large)
                 {"price": Decimal("0.59"), "size": Decimal("100")},  # 59 value (small)
@@ -208,7 +208,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="BUY",
                 price=Decimal("0.60"),
                 size=Decimal("2000"),  # $1200 (large)
@@ -216,7 +216,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="BUY",
                 price=Decimal("0.61"),
                 size=Decimal("2000"),  # $1220 (large)
@@ -224,7 +224,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="BUY",
                 price=Decimal("0.60"),
                 size=Decimal("2000"),  # $1200 (large)
@@ -233,7 +233,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="SELL",
                 price=Decimal("0.60"),
                 size=Decimal("100"),
@@ -252,7 +252,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="SELL",
                 price=Decimal("0.60"),
                 size=Decimal("2000"),  # $1200 (large)
@@ -260,7 +260,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="SELL",
                 price=Decimal("0.61"),
                 size=Decimal("2000"),  # $1220 (large)
@@ -268,7 +268,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="SELL",
                 price=Decimal("0.60"),
                 size=Decimal("2000"),  # $1200 (large)
@@ -287,7 +287,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="BUY",
                 price=Decimal("0.60"),
                 size=Decimal("100"),
@@ -375,7 +375,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="BUY",
                 price=Decimal("0.60"),
                 size=Decimal("1000"),  # Large BUY
@@ -391,7 +391,7 @@ class TestOrderbookAnalyzer:
         key = ("market-123", "outcome-456")
 
         # Add consistent buy trades over time
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         analyzer.recent_trades[key] = []
 
         for i in range(15):
@@ -421,7 +421,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side="BUY",
                 price=Decimal("0.60"),
                 size=Decimal("100"),
@@ -446,7 +446,7 @@ class TestOrderbookAnalyzer:
             TradeExecution(
                 market_id="market-123",
                 outcome_id="outcome-456",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 side=side,
                 price=Decimal("0.60"),
                 size=Decimal("100"),

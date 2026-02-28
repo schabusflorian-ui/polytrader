@@ -10,7 +10,7 @@ Provides CRUD operations for:
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from datetime import timedelta
@@ -83,7 +83,7 @@ class CLVTrackingRepository:
             List of CLV records.
         """
         query = self.session.query(BetCLVTrackingModel).filter(
-            BetCLVTrackingModel.timestamp >= datetime.utcnow() - timedelta(days=days)
+            BetCLVTrackingModel.timestamp >= datetime.now(timezone.utc) - timedelta(days=days)
         )
         
         if strategy_name:
@@ -115,7 +115,7 @@ class CLVTrackingRepository:
             ).label('positive_count'),
             func.sum(BetCLVTrackingModel.clv_dollars).label('total_clv_dollars')
         ).filter(
-            BetCLVTrackingModel.timestamp >= datetime.utcnow() - timedelta(days=days)
+            BetCLVTrackingModel.timestamp >= datetime.now(timezone.utc) - timedelta(days=days)
         )
         
         if strategy_name:
@@ -259,7 +259,7 @@ class CalibrationRepository:
         """Get strategies that need calibration update."""
         from datetime import timedelta
         
-        cutoff = datetime.utcnow() - timedelta(days=days_old)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days_old)
         
         # Get all strategies with predictions
         strategies_with_predictions = self.session.query(
@@ -366,7 +366,7 @@ class PortfolioCorrelationRepository:
         """Get recent correlation calculations."""
         from datetime import timedelta
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         return self.session.query(PortfolioCorrelationModel).filter(
             PortfolioCorrelationModel.calculation_timestamp >= cutoff
@@ -376,7 +376,7 @@ class PortfolioCorrelationRepository:
         """Get correlation matrix for given positions."""
         from datetime import timedelta
         
-        cutoff = datetime.utcnow() - timedelta(hours=24)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
         
         correlations = self.session.query(PortfolioCorrelationModel).filter(
             and_(
@@ -440,7 +440,7 @@ class ActivePositionsRepository:
         for key, value in updates.items():
             setattr(position, key, value)
         
-        position.last_updated = datetime.utcnow()
+        position.last_updated = datetime.now(timezone.utc)
         self.session.flush()
         
         return position

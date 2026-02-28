@@ -15,7 +15,7 @@ detectors directly.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, TYPE_CHECKING
 
 import pandas as pd
@@ -281,7 +281,7 @@ class RegimeService:
             confidence=detection.confidence,
             volatility=detection.metrics.volatility,
             trend_strength=detection.metrics.trend_strength,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
 
         # Apply stability filter for global regime
@@ -337,7 +337,7 @@ class RegimeService:
             confidence=risk_metrics.confidence,
             volatility=risk_metrics.volatility,
             trend_strength=0.0,  # Not available from returns
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
 
         stable_state = self._apply_stability_filter(raw_state)
@@ -431,7 +431,7 @@ class RegimeService:
         Returns:
             Stable regime state.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         new_regime = raw_state.market_regime
 
         # If no current state, accept the new one

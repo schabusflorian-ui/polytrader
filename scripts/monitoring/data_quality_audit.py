@@ -12,7 +12,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -50,7 +50,7 @@ class DataQualityAuditor:
 
         with self.database.session() as session:
             # Basic counts
-            self.results["audit_timestamp"] = datetime.utcnow().isoformat()
+            self.results["audit_timestamp"] = datetime.now(timezone.utc).isoformat()
             self.results["summary"] = self._audit_summary(session)
             self.results["market_counts"] = self._audit_market_counts(session)
             self.results["end_date_analysis"] = self._audit_end_date(session)

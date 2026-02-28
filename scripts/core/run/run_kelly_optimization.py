@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -75,7 +75,7 @@ def main():
     args = parser.parse_args()
     
     # Parse dates
-    end_date = datetime.utcnow()
+    end_date = datetime.now(timezone.utc)
     if args.end_date:
         end_date = datetime.fromisoformat(args.end_date)
     
@@ -296,7 +296,7 @@ def main():
     logger.info("generating_report")
     try:
         report_path = report_generator.generate_report(
-            report_date=datetime.utcnow(),
+            report_date=datetime.now(timezone.utc),
             data_range=data_range,
             task_1_base_fraction=task_1_result,
             task_2_calibration_alpha=task_2_result,

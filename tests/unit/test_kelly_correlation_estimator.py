@@ -2,7 +2,7 @@
 Unit tests for correlation estimator.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import numpy as np
@@ -44,7 +44,7 @@ class TestCorrelationEstimator:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         market = Market(
@@ -75,7 +75,7 @@ class TestCorrelationEstimator:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         bet2 = ActiveBet(
@@ -87,7 +87,7 @@ class TestCorrelationEstimator:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         market = Market(id="m1", question="Test?", status=MarketStatus.OPEN)
@@ -111,7 +111,7 @@ class TestCorrelationEstimator:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
             category="politics",
         )
         
@@ -124,7 +124,7 @@ class TestCorrelationEstimator:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
             category="politics",
         )
         
@@ -162,7 +162,7 @@ class TestCorrelationEstimator:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         variance = estimator.estimate_variance(bet)
@@ -185,7 +185,7 @@ class TestCorrelationEstimator:
                 uncertainty=0.1,
                 expected_payoff=0.5,
                 current_fraction=0.0,
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
             )
             for i in range(3)
         ]
@@ -211,7 +211,7 @@ class TestCorrelationEstimator:
         corr_matrix = CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=matrix,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         # Apply 1 hour decay
@@ -226,7 +226,7 @@ class TestCorrelationEstimator:
         estimator = CorrelationEstimator(config)
         
         # Add something to cache
-        estimator._correlation_cache[("bet1", "bet2")] = (0.5, datetime.utcnow())
+        estimator._correlation_cache[("bet1", "bet2")] = (0.5, datetime.now(timezone.utc))
         
         estimator.clear_cache()
         

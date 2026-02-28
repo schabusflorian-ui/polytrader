@@ -9,7 +9,7 @@ Tests the complete end-to-end flow of fresh wallet detection including:
 - Error handling and edge cases
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -68,7 +68,7 @@ class TestFreshWalletDetectionEndToEnd:
         """Test brand new wallet making large first trade generates high-confidence alert."""
         # Setup: New wallet profile in database
         wallet_row = MagicMock()
-        wallet_row.first_seen_timestamp = datetime.utcnow()
+        wallet_row.first_seen_timestamp = datetime.now(timezone.utc)
         wallet_row.wallet_age_hours = 0
         wallet_row.is_fresh_wallet = True
         wallet_row.total_trades = 0
@@ -86,7 +86,7 @@ class TestFreshWalletDetectionEndToEnd:
         market_row.category = "Crypto"
         market_row.volume_24h = 45000  # Niche market
         market_row.liquidity = 60000
-        market_row.end_date = datetime.utcnow() + timedelta(days=30)
+        market_row.end_date = datetime.now(timezone.utc) + timedelta(days=30)
         market_row.status = "active"
         market_row.recent_volume = 45000
 
@@ -111,7 +111,7 @@ class TestFreshWalletDetectionEndToEnd:
             outcome_id="outcome_yes",
             trade_size_usd=Decimal("20000"),  # Large trade
             trade_price=Decimal("0.55"),
-            trade_timestamp=datetime.utcnow(),
+            trade_timestamp=datetime.now(timezone.utc),
             side="buy"
         )
 
@@ -133,7 +133,7 @@ class TestFreshWalletDetectionEndToEnd:
         """Test fresh wallet with small trade does NOT generate alert."""
         # Setup: Fresh wallet
         wallet_row = MagicMock()
-        wallet_row.first_seen_timestamp = datetime.utcnow() - timedelta(hours=48)
+        wallet_row.first_seen_timestamp = datetime.now(timezone.utc) - timedelta(hours=48)
         wallet_row.wallet_age_hours = 48
         wallet_row.is_fresh_wallet = True
         wallet_row.total_trades = 1
@@ -159,7 +159,7 @@ class TestFreshWalletDetectionEndToEnd:
             outcome_id="outcome_yes",
             trade_size_usd=Decimal("3000"),  # Below threshold
             trade_price=Decimal("0.60"),
-            trade_timestamp=datetime.utcnow(),
+            trade_timestamp=datetime.now(timezone.utc),
             side="buy"
         )
 
@@ -171,7 +171,7 @@ class TestFreshWalletDetectionEndToEnd:
         """Test old wallet making large trade does NOT generate alert."""
         # Setup: Old wallet (not fresh)
         wallet_row = MagicMock()
-        wallet_row.first_seen_timestamp = datetime.utcnow() - timedelta(days=180)
+        wallet_row.first_seen_timestamp = datetime.now(timezone.utc) - timedelta(days=180)
         wallet_row.wallet_age_hours = 4320  # 180 days
         wallet_row.is_fresh_wallet = False  # NOT FRESH
         wallet_row.total_trades = 100
@@ -197,7 +197,7 @@ class TestFreshWalletDetectionEndToEnd:
             outcome_id="outcome_yes",
             trade_size_usd=Decimal("30000"),  # Very large
             trade_price=Decimal("0.45"),
-            trade_timestamp=datetime.utcnow(),
+            trade_timestamp=datetime.now(timezone.utc),
             side="buy"
         )
 
@@ -209,7 +209,7 @@ class TestFreshWalletDetectionEndToEnd:
         """Test niche market entry generates appropriate alert type."""
         # Setup: Fresh wallet
         wallet_row = MagicMock()
-        wallet_row.first_seen_timestamp = datetime.utcnow() - timedelta(hours=12)
+        wallet_row.first_seen_timestamp = datetime.now(timezone.utc) - timedelta(hours=12)
         wallet_row.wallet_age_hours = 12
         wallet_row.is_fresh_wallet = True
         wallet_row.total_trades = 0
@@ -227,7 +227,7 @@ class TestFreshWalletDetectionEndToEnd:
         market_row.category = "Politics"
         market_row.volume_24h = 15000  # Very niche
         market_row.liquidity = 8000  # Low liquidity
-        market_row.end_date = datetime.utcnow() + timedelta(days=7)
+        market_row.end_date = datetime.now(timezone.utc) + timedelta(days=7)
         market_row.status = "active"
         market_row.recent_volume = 15000
 
@@ -251,7 +251,7 @@ class TestFreshWalletDetectionEndToEnd:
             outcome_id="outcome_yes",
             trade_size_usd=Decimal("5000"),  # 62.5% of liquidity
             trade_price=Decimal("0.70"),
-            trade_timestamp=datetime.utcnow(),
+            trade_timestamp=datetime.now(timezone.utc),
             side="buy"
         )
 
@@ -270,7 +270,7 @@ class TestAlertTypeScenarios:
     async def test_high_conviction_alert(self, detector, mock_session):
         """Test high conviction trade (very large, first trade)."""
         wallet_row = MagicMock()
-        wallet_row.first_seen_timestamp = datetime.utcnow()
+        wallet_row.first_seen_timestamp = datetime.now(timezone.utc)
         wallet_row.wallet_age_hours = 0
         wallet_row.is_fresh_wallet = True
         wallet_row.total_trades = 0
@@ -287,7 +287,7 @@ class TestAlertTypeScenarios:
         market_row.category = "Politics"
         market_row.volume_24h = 200000  # Normal market
         market_row.liquidity = 150000
-        market_row.end_date = datetime.utcnow() + timedelta(days=30)
+        market_row.end_date = datetime.now(timezone.utc) + timedelta(days=30)
         market_row.status = "active"
         market_row.recent_volume = 200000
 
@@ -311,7 +311,7 @@ class TestAlertTypeScenarios:
             outcome_id="outcome_yes",
             trade_size_usd=Decimal("30000"),  # Very large
             trade_price=Decimal("0.50"),
-            trade_timestamp=datetime.utcnow(),
+            trade_timestamp=datetime.now(timezone.utc),
             side="buy"
         )
 
@@ -342,7 +342,7 @@ class TestErrorHandling:
             outcome_id="outcome_yes",
             trade_size_usd=Decimal("10000"),
             trade_price=Decimal("0.50"),
-            trade_timestamp=datetime.utcnow(),
+            trade_timestamp=datetime.now(timezone.utc),
             side="buy"
         )
 
@@ -357,7 +357,7 @@ class TestErrorHandling:
         """Test handling of missing market data."""
         # Setup: Fresh wallet exists, but market data missing
         wallet_row = MagicMock()
-        wallet_row.first_seen_timestamp = datetime.utcnow()
+        wallet_row.first_seen_timestamp = datetime.now(timezone.utc)
         wallet_row.wallet_age_hours = 0
         wallet_row.is_fresh_wallet = True
         wallet_row.total_trades = 0
@@ -386,7 +386,7 @@ class TestErrorHandling:
             outcome_id="outcome_yes",
             trade_size_usd=Decimal("10000"),
             trade_price=Decimal("0.50"),
-            trade_timestamp=datetime.utcnow(),
+            trade_timestamp=datetime.now(timezone.utc),
             side="buy"
         )
 
@@ -415,7 +415,7 @@ class TestTradeRecording:
         market_row.category = "Politics"
         market_row.volume_24h = 100000
         market_row.liquidity = 50000
-        market_row.end_date = datetime.utcnow() + timedelta(days=30)
+        market_row.end_date = datetime.now(timezone.utc) + timedelta(days=30)
         market_row.status = "active"
         market_row.recent_volume = 100000
 
@@ -440,7 +440,7 @@ class TestTradeRecording:
             size_usd=Decimal("10000"),  # Large trade
             quantity=Decimal("10000"),
             price=Decimal("0.50"),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source="websocket"
         )
 
@@ -462,7 +462,7 @@ class TestTradeRecording:
         market_row.category = "Politics"
         market_row.volume_24h = 100000
         market_row.liquidity = 50000
-        market_row.end_date = datetime.utcnow() + timedelta(days=30)
+        market_row.end_date = datetime.now(timezone.utc) + timedelta(days=30)
         market_row.status = "active"
         market_row.recent_volume = 100000
 
@@ -487,7 +487,7 @@ class TestTradeRecording:
             size_usd=Decimal("2000"),  # Small trade (< $5k)
             quantity=Decimal("2000"),
             price=Decimal("0.50"),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             source="websocket"
         )
 
@@ -509,17 +509,17 @@ class TestScanRecentTrades:
         trade1.outcome_id = "outcome_yes"
         trade1.size_usd = 12000
         trade1.price = 0.55
-        trade1.timestamp = datetime.utcnow() - timedelta(minutes=30)
+        trade1.timestamp = datetime.now(timezone.utc) - timedelta(minutes=30)
         trade1.side = "buy"
         trade1.wallet_age_hours = 6
-        trade1.first_seen_timestamp = datetime.utcnow() - timedelta(hours=6)
+        trade1.first_seen_timestamp = datetime.now(timezone.utc) - timedelta(hours=6)
 
         trades_result = MagicMock()
         trades_result.fetchall.return_value = [trade1]
 
         # Mock wallet and market data for each trade
         wallet_row = MagicMock()
-        wallet_row.first_seen_timestamp = datetime.utcnow() - timedelta(hours=6)
+        wallet_row.first_seen_timestamp = datetime.now(timezone.utc) - timedelta(hours=6)
         wallet_row.wallet_age_hours = 6
         wallet_row.is_fresh_wallet = True
         wallet_row.total_trades = 1
@@ -536,7 +536,7 @@ class TestScanRecentTrades:
         market_row.category = "Crypto"
         market_row.volume_24h = 80000
         market_row.liquidity = 50000
-        market_row.end_date = datetime.utcnow() + timedelta(days=30)
+        market_row.end_date = datetime.now(timezone.utc) + timedelta(days=30)
         market_row.status = "active"
         market_row.recent_volume = 80000
 

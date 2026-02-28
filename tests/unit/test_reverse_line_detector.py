@@ -6,7 +6,7 @@ indicating sharp/smart money action.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from polytrader.analytics.factors.flow_tracker import (
@@ -21,7 +21,7 @@ class TestReverseLineMovement:
     
     def test_create_reverse_line_movement(self):
         """Test creating a basic reverse line movement."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         rlm = ReverseLineMovement(
             market_id="market_1",
             outcome_id="outcome_1",
@@ -52,7 +52,7 @@ class TestReverseLineMovement:
     
     def test_non_reverse_movement(self):
         """Test creating a non-reverse movement (aligned price and flow)."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         rlm = ReverseLineMovement(
             market_id="market_1",
             outcome_id="outcome_1",
@@ -77,7 +77,7 @@ class TestReverseLineMetrics:
     
     def test_create_metrics(self):
         """Test creating metrics with all fields."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         metrics = ReverseLineMetrics(
             market_id="market_1",
             outcome_id="outcome_1",
@@ -98,7 +98,7 @@ class TestReverseLineMetrics:
     
     def test_metrics_defaults(self):
         """Test default values."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         metrics = ReverseLineMetrics(
             market_id="market_1",
             outcome_id="outcome_1",
@@ -381,7 +381,7 @@ class TestReverseLineMovementDetector:
     @pytest.mark.asyncio
     async def test_calculate_reverse_line_factor_with_activity(self, detector, mock_session):
         """Test factor calculation with reverse line activity."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Create a mock reverse line movement with high confidence
         mock_rlm = ReverseLineMovement(
@@ -410,7 +410,7 @@ class TestReverseLineMovementDetector:
     @pytest.mark.asyncio
     async def test_get_reverse_line_metrics(self, detector, mock_session):
         """Test getting comprehensive reverse line metrics."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Create mock RLM for testing
         mock_rlm_15 = ReverseLineMovement(
@@ -535,7 +535,7 @@ class TestIntegrationWithFactorCalculator:
         """Test that factor output is in valid range [0, 1]."""
         detector = ReverseLineMovementDetector(session=mock_session)
         
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         mock_rlm = ReverseLineMovement(
             market_id="market_1",
             outcome_id="outcome_1",

@@ -5,7 +5,7 @@ NOTE: Database operations use asyncio.to_thread() to prevent blocking the event 
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -218,7 +218,7 @@ async def list_strategy_results(
     since: Optional[datetime] = Query(None, description="Get results since this time"),
 ):
     """List strategy results with optional filters."""
-    since_time = since or (datetime.utcnow() - timedelta(days=1))
+    since_time = since or (datetime.now(timezone.utc) - timedelta(days=1))
     return await asyncio.to_thread(
         _list_strategy_results_sync, strategy_name, market_id, limit, since_time
     )

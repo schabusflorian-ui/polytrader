@@ -1,6 +1,6 @@
 """Repository for factor weight history persistence."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from decimal import Decimal
 from uuid import UUID
@@ -54,7 +54,7 @@ class WeightHistoryRepository:
             optimization_run_id=optimization_run_id,
             reason=reason,
             extra_metadata=metadata,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         self.session.add(model)
@@ -85,7 +85,7 @@ class WeightHistoryRepository:
                 optimization_run_id=record.get("optimization_run_id"),
                 reason=record.get("reason"),
                 extra_metadata=record.get("metadata"),
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
             for record in weight_records
         ]

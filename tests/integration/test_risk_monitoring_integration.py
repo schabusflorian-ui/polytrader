@@ -6,7 +6,7 @@ Tests the complete flow: create position → attach risk control → monitoring 
 
 import asyncio
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -74,7 +74,7 @@ class TestRiskMonitoringIntegration:
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-0.10,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
             risk_repo.create(control)
             session.commit()
@@ -113,7 +113,7 @@ class TestRiskMonitoringIntegration:
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-0.10,
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
             db_control = risk_repo.create(control)
             session.commit()
@@ -194,7 +194,7 @@ class TestRiskMonitoringIntegration:
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-0.10,  # Trigger at -10%
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
             db_control = risk_repo.create(control)
             session.commit()
@@ -250,7 +250,7 @@ class TestRiskMonitoringIntegration:
                 control_type=RiskControlType.TAKE_PROFIT,
                 trigger_pnl_pct=0.20,  # Trigger at +20%
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
             db_control = risk_repo.create(control)
             session.commit()
@@ -306,7 +306,7 @@ class TestRiskMonitoringIntegration:
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-0.10,  # Trigger at -10%
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
             db_control = risk_repo.create(control)
             session.commit()

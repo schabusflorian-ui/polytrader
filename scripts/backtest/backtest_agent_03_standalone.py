@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from collections import defaultdict
 from dataclasses import dataclass
@@ -134,7 +134,7 @@ class MinimalBacktestEngine:
                         account_balance=self.capital,
                         current_positions=self.positions,
                         risk_limits={},
-                        timestamp=datetime.utcnow(),
+                        timestamp=datetime.now(timezone.utc),
                     )
                     
                     # Analyze
@@ -148,7 +148,7 @@ class MinimalBacktestEngine:
                                 signal,
                                 market,
                                 outcomes,
-                                datetime.utcnow()
+                                datetime.now(timezone.utc)
                             )
                 
                 except Exception as e:

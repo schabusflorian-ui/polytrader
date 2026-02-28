@@ -21,7 +21,7 @@ from polytrader.data.storage.models import PositionModel, SignalModel
 from polytrader.data.storage.repositories.signal_repository import SignalRepository
 from polytrader.orchestration.outcome_tracker import get_outcome_tracker
 from polytrader.risk.polymarket.clv_service import get_clv_service, CLVService
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 # PHASE 1: Agent self-learning integration
 from polytrader.execution.trade_lifecycle import (
@@ -145,7 +145,7 @@ class ResolutionMonitor:
                     since = position_entry_time - timedelta(seconds=tolerance_seconds)
                 else:
                     # Fall back to last 24 hours
-                    since = datetime.utcnow() - timedelta(hours=24)
+                    since = datetime.now(timezone.utc) - timedelta(hours=24)
                 
                 # Get recent signals for this market/outcome
                 signal_models = signal_repo.get_recent(
@@ -562,7 +562,7 @@ class ResolutionMonitor:
                             exit_price=position_resolved_price,
                             quantity=position.outcome_token_quantity,
                             pnl=realized_pnl,
-                            exit_timestamp=datetime.utcnow(),
+                            exit_timestamp=datetime.now(timezone.utc),
                             strategy_name=getattr(position, 'strategy_name', 'unknown'),
                         )
                         
@@ -609,7 +609,7 @@ class ResolutionMonitor:
                     strategy_name = getattr(position, 'strategy_name', None) or getattr(position, 'strategy_id', None) or "unknown"
 
                     # Get entry timestamp
-                    entry_timestamp = getattr(position, 'entry_timestamp', None) or getattr(position, 'created_at', datetime.utcnow())
+                    entry_timestamp = getattr(position, 'entry_timestamp', None) or getattr(position, 'created_at', datetime.now(timezone.utc))
 
                     # Get regime (if available)
                     regime = getattr(position, 'regime', None)
@@ -636,7 +636,7 @@ class ResolutionMonitor:
                     # Create PositionClosure
                     closure = PositionClosure(
                         metadata=metadata,
-                        exit_timestamp=datetime.utcnow(),
+                        exit_timestamp=datetime.now(timezone.utc),
                         exit_price=position_resolved_price,
                         realized_pnl=realized_pnl,
                         was_profitable=realized_pnl > 0,
@@ -758,7 +758,7 @@ class ResolutionMonitor:
             from sqlalchemy import and_, or_
 
             # Cutoff date - only check markets that closed recently
-            cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
 
             # Get markets that are closed but not yet resolved, and closed recently
             markets = (

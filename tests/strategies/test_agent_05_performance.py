@@ -10,7 +10,7 @@ Tests cover:
 
 import pytest
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock
 import tracemalloc
@@ -33,14 +33,14 @@ class TestExecutionSpeed:
             id="bench-market",
             question="Benchmark market?",
             status=MarketStatus.OPEN,
-            end_date=datetime.utcnow() + timedelta(days=3),
+            end_date=datetime.now(timezone.utc) + timedelta(days=3),
             volume_24h=Decimal("50000"),
             liquidity=Decimal("100000"),
         )
         
         # Create OHLCV bars
         bars = []
-        base_time = datetime.utcnow() - timedelta(minutes=bar_count * 5)
+        base_time = datetime.now(timezone.utc) - timedelta(minutes=bar_count * 5)
         base_price = Decimal("0.55")
         
         for i in range(bar_count):
@@ -178,7 +178,7 @@ class TestMemoryUsage:
                 id="mem-test",
                 question="Test?",
                 status=MarketStatus.OPEN,
-                end_date=datetime.utcnow() + timedelta(days=3),
+                end_date=datetime.now(timezone.utc) + timedelta(days=3),
             )
             market_data = MarketData(market=market, ohlcv_bars=[], all_outcomes=[])
             context = StrategyContext(
@@ -215,7 +215,7 @@ class TestScalability:
                 id="scale-test",
                 question="Test?",
                 status=MarketStatus.OPEN,
-                end_date=datetime.utcnow() + timedelta(days=3),
+                end_date=datetime.now(timezone.utc) + timedelta(days=3),
             )
             
             bars = []
@@ -224,7 +224,7 @@ class TestScalability:
                     market_id="scale-test",
                     outcome_id="out-1",
                     timeframe="5m",
-                    timestamp=datetime.utcnow() - timedelta(minutes=i*5),
+                    timestamp=datetime.now(timezone.utc) - timedelta(minutes=i*5),
                     open=Decimal("0.50"),
                     high=Decimal("0.51"),
                     low=Decimal("0.49"),
@@ -277,7 +277,7 @@ class TestOptimizationOpportunities:
             id="opt-test",
             question="Test?",
             status=MarketStatus.OPEN,
-            end_date=datetime.utcnow() + timedelta(days=3),
+            end_date=datetime.now(timezone.utc) + timedelta(days=3),
         )
         
         bars = []
@@ -286,7 +286,7 @@ class TestOptimizationOpportunities:
                 market_id="opt-test",
                 outcome_id="out-1",
                 timeframe="5m",
-                timestamp=datetime.utcnow() - timedelta(minutes=i*5),
+                timestamp=datetime.now(timezone.utc) - timedelta(minutes=i*5),
                 open=Decimal("0.50"),
                 high=Decimal("0.51"),
                 low=Decimal("0.49"),
@@ -344,7 +344,7 @@ class TestSignalGenerationEfficiency:
             id="test-2",
             question="Test?",
             status=MarketStatus.OPEN,
-            end_date=datetime.utcnow() + timedelta(days=3),
+            end_date=datetime.now(timezone.utc) + timedelta(days=3),
         )
         
         start = time.time()

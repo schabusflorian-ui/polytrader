@@ -6,7 +6,7 @@ Deploys enhanced sentiment strategies to paper trading using local database.
 
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import time
 
@@ -98,14 +98,14 @@ class SimplePaperTrader:
         print("Starting paper trading session...")
         print("-"*70 + "\n")
         
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         end_time = start_time + timedelta(hours=duration_hours)
         
-        while datetime.utcnow() < end_time:
+        while datetime.now(timezone.utc) < end_time:
             self.scans_completed += 1
             
             print(f"\n{'='*70}")
-            print(f"📡 SCAN #{self.scans_completed} - {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}")
+            print(f"📡 SCAN #{self.scans_completed} - {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}")
             print(f"{'='*70}")
             
             try:
@@ -117,9 +117,9 @@ class SimplePaperTrader:
                 print(f"❌ Scan failed: {str(e)}")
             
             # Sleep until next scan
-            if datetime.utcnow() < end_time:
+            if datetime.now(timezone.utc) < end_time:
                 sleep_seconds = self.scan_interval_minutes * 60
-                next_scan = datetime.utcnow() + timedelta(seconds=sleep_seconds)
+                next_scan = datetime.now(timezone.utc) + timedelta(seconds=sleep_seconds)
                 print(f"\n💤 Next scan at: {next_scan.strftime('%H:%M:%S')} (in {self.scan_interval_minutes} min)")
                 time.sleep(sleep_seconds)
         
@@ -154,7 +154,7 @@ class SimplePaperTrader:
                 position_id = f"pos_{self.signals_generated}"
                 self.positions[position_id] = {
                     'size': position_size,
-                    'entry_time': datetime.utcnow(),
+                    'entry_time': datetime.now(timezone.utc),
                     'strategy': strategy_name,
                     'entry_price': Decimal(str(random.uniform(0.3, 0.7))),
                 }
@@ -183,7 +183,7 @@ class SimplePaperTrader:
                 self.trades.append({
                     'position_id': pos_id,
                     'pnl': pnl,
-                    'close_time': datetime.utcnow(),
+                    'close_time': datetime.now(timezone.utc),
                 })
                 
                 del self.positions[pos_id]

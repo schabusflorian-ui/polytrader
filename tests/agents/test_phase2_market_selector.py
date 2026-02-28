@@ -5,7 +5,7 @@ Validates that agents can filter markets and learn optimal criteria.
 """
 
 from unittest.mock import Mock, MagicMock, patch
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -263,7 +263,7 @@ class TestDynamicLearning:
             trade_id="trade_1",
             agent_name="agent_06",
             strategy_name="orderflow_strategy",
-            entry_timestamp=datetime.utcnow(),
+            entry_timestamp=datetime.now(timezone.utc),
             entry_price=Decimal("0.55"),
             position_size=Decimal("100"),
             original_signal=Signal(
@@ -273,7 +273,7 @@ class TestDynamicLearning:
                 strength=0.8,
                 source="orderflow_strategy",
             ),
-            exit_timestamp=datetime.utcnow(),
+            exit_timestamp=datetime.now(timezone.utc),
             exit_price=Decimal("0.65"),
             realized_pnl=Decimal("10.0"),
             return_pct=Decimal("18.18"),
@@ -309,11 +309,11 @@ class TestDynamicLearning:
                 trade_id=f"trade_{i}",
                 agent_name="agent_06",
                 strategy_name="orderflow",
-                entry_timestamp=datetime.utcnow(),
+                entry_timestamp=datetime.now(timezone.utc),
                 entry_price=Decimal("0.5"),
                 position_size=Decimal("100"),
                 original_signal=None,
-                exit_timestamp=datetime.utcnow(),
+                exit_timestamp=datetime.now(timezone.utc),
                 exit_price=Decimal("0.6"),
                 realized_pnl=Decimal("10"),
                 return_pct=Decimal("20"),
@@ -374,7 +374,7 @@ class TestPersistence:
             max_spread_bps=50.0,
             confidence=0.75,
             sample_size=100,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
 
         selector._persist_criteria("agent_06", criteria)

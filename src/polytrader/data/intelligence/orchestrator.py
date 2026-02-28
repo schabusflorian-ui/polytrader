@@ -5,7 +5,7 @@ Intelligence Orchestrator - Coordinates intelligence gathering and analysis.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -157,7 +157,7 @@ class IntelligenceOrchestrator:
             "intelligence_discovery_timeout_seconds",
             300,
         )
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         try:
             logger.info("intelligence_discovery_started")
 
@@ -167,7 +167,7 @@ class IntelligenceOrchestrator:
                 timeout=float(timeout_seconds),
             )
 
-            duration = (datetime.utcnow() - start_time).total_seconds()
+            duration = (datetime.now(timezone.utc) - start_time).total_seconds()
             logger.info(
                 "intelligence_discovery_completed",
                 markets_discovered=count,
@@ -175,7 +175,7 @@ class IntelligenceOrchestrator:
             )
 
         except asyncio.TimeoutError:
-            duration = (datetime.utcnow() - start_time).total_seconds()
+            duration = (datetime.now(timezone.utc) - start_time).total_seconds()
             logger.warning(
                 "intelligence_discovery_timeout",
                 timeout_seconds=timeout_seconds,
@@ -193,12 +193,12 @@ class IntelligenceOrchestrator:
 
         try:
             logger.info("intelligence_collection_started")
-            start_time = datetime.utcnow()
+            start_time = datetime.now(timezone.utc)
 
             # Collect data for all markets
             stats = await self.collector.collect_all()
 
-            duration = (datetime.utcnow() - start_time).total_seconds()
+            duration = (datetime.now(timezone.utc) - start_time).total_seconds()
             logger.info(
                 "intelligence_collection_completed",
                 markets_collected=stats.get("markets_collected", 0),
@@ -217,12 +217,12 @@ class IntelligenceOrchestrator:
 
         try:
             logger.info("intelligence_analysis_started")
-            start_time = datetime.utcnow()
+            start_time = datetime.now(timezone.utc)
 
             # Analyze all markets
             stats = await self.analyzer.analyze_all_markets()
 
-            duration = (datetime.utcnow() - start_time).total_seconds()
+            duration = (datetime.now(timezone.utc) - start_time).total_seconds()
             logger.info(
                 "intelligence_analysis_completed",
                 markets_analyzed=stats.get("markets_analyzed", 0),

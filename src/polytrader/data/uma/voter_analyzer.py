@@ -3,7 +3,7 @@
 Analyzes UMA voter behavior, identifies whales, and detects coordination.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Set
 
@@ -58,7 +58,7 @@ class UMAVoterAnalyzer:
         voter.is_delegate = self._is_likely_delegate(voter)
         voter.likely_polymarket_affiliated = self._check_polymarket_affiliation(voter)
 
-        voter.last_updated = datetime.utcnow()
+        voter.last_updated = datetime.now(timezone.utc)
 
         # Update in registry
         self.dispute_monitor.register_voter(voter)
@@ -233,7 +233,7 @@ class UMAVoterAnalyzer:
 
             signal = CoordinationSignal(
                 dispute_id=dispute_id,
-                detected_at=datetime.utcnow(),
+                detected_at=datetime.now(timezone.utc),
                 coordinated_voters=largest_group,
                 coordination_type="simultaneous_votes",
                 confidence=confidence,
@@ -340,7 +340,7 @@ class UMAVoterAnalyzer:
             For now, returns recent votes as a simple heuristic.
         """
         # Simple version: return recent votes
-        recent_cutoff = datetime.utcnow() - timedelta(days=90)
+        recent_cutoff = datetime.now(timezone.utc) - timedelta(days=90)
         return [v for v in voter.vote_history if v.voted_at >= recent_cutoff]
 
 
@@ -382,7 +382,7 @@ class VoterInfluenceTracker:
 
             self.influence_history[whale.voter_address].append(
                 {
-                    "timestamp": datetime.utcnow(),
+                    "timestamp": datetime.now(timezone.utc),
                     "influence_score": score,
                     "voting_power": whale.voting_power,
                 }

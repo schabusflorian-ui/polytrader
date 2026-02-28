@@ -9,7 +9,7 @@ dominates (e.g. >40% in one category or horizon).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -71,7 +71,7 @@ def compute_tail_concentration(
     Returns:
         TailConcentrationMetrics with aggregates and optional warnings.
     """
-    as_of = as_of or datetime.utcnow()
+    as_of = as_of or datetime.now(timezone.utc)
     total = sum(p.notional for p in positions)
     count = len(positions)
 

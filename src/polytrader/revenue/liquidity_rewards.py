@@ -7,7 +7,7 @@ This system tracks eligibility, calculates expected rewards, and optimizes marke
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -55,7 +55,7 @@ class LiquidityRewardTracker:
         self.total_rewards_earned = Decimal("0")
         self.rewards_by_market: dict[str, Decimal] = {}
         self.liquidity_provision_time: dict[str, timedelta] = {}
-        self.last_updated = datetime.utcnow()
+        self.last_updated = datetime.now(timezone.utc)
 
     def register_reward_program(
         self,
@@ -79,7 +79,7 @@ class LiquidityRewardTracker:
             "start_date": start_date,
             "end_date": end_date,
             "min_liquidity_share": min_liquidity_share or self.min_liquidity_share,
-            "registered_at": datetime.utcnow(),
+            "registered_at": datetime.now(timezone.utc),
         }
 
         logger.info(
@@ -102,7 +102,7 @@ class LiquidityRewardTracker:
             return False
 
         program = self.active_programs[market_id]
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
 
         return program["start_date"] <= now <= program["end_date"]
 
@@ -288,7 +288,7 @@ class LiquidityRewardTracker:
             self.liquidity_provision_time[market_id] = timedelta(0)
         self.liquidity_provision_time[market_id] += timedelta(hours=period_hours)
 
-        self.last_updated = datetime.utcnow()
+        self.last_updated = datetime.now(timezone.utc)
 
         logger.info(
             "reward_earned",

@@ -5,7 +5,7 @@ API endpoints for risk control management (stop-loss, take-profit, trailing stop
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -119,7 +119,7 @@ def create_risk_control(
         # Calculate time-based exit if specified
         time_based_exit_at = None
         if request.time_based_exit_hours:
-            time_based_exit_at = datetime.utcnow() + \
+            time_based_exit_at = datetime.now(timezone.utc) + \
                 timedelta(hours=request.time_based_exit_hours)
 
         # Create domain model
@@ -134,7 +134,7 @@ def create_risk_control(
             trailing_distance=request.trailing_distance,
             time_based_exit_at=time_based_exit_at,
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         # Save to database

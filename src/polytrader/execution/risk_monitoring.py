@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
 
@@ -112,7 +112,7 @@ class PositionMonitoringService:
                 await self._check_positions()
 
                 # Update statistics
-                self.last_check_time = datetime.utcnow()
+                self.last_check_time = datetime.now(timezone.utc)
                 self.checks_performed += 1
 
                 # Log status periodically
@@ -214,7 +214,7 @@ class PositionMonitoringService:
                         trigger_reason = f"{control.control_type} triggered at P&L {current_pnl_pct:.2%}"
 
                     # Time-based trigger
-                    elif control.should_trigger_time(datetime.utcnow()):
+                    elif control.should_trigger_time(datetime.now(timezone.utc)):
                         triggered = True
                         trigger_reason = f"Time-based exit triggered"
 
@@ -341,7 +341,7 @@ class PositionMonitoringService:
                 quantity=Decimal(str(order_quantity)),
                 price=order_price,
                 status=OrderStatus.PENDING,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
                 metadata={
                     "risk_control_id": control.control_id,
                     "control_type": control.control_type.value,

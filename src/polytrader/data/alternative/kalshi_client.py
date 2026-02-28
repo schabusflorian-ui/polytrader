@@ -8,7 +8,7 @@ WebSocket support, and rate limiting.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Callable, Optional
 from collections import deque
@@ -93,7 +93,7 @@ class KalshiClient:
         """Get cached value if not expired."""
         if key in self._cache:
             data, timestamp = self._cache[key]
-            if datetime.utcnow() - timestamp < self._cache_ttl:
+            if datetime.now(timezone.utc) - timestamp < self._cache_ttl:
                 logger.debug("cache_hit", key=key)
                 return data
             else:
@@ -102,7 +102,7 @@ class KalshiClient:
     
     def _set_cache(self, key: str, value: Any):
         """Set cached value."""
-        self._cache[key] = (value, datetime.utcnow())
+        self._cache[key] = (value, datetime.now(timezone.utc))
     
     async def _request_with_retry(
         self,

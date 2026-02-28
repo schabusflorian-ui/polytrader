@@ -24,7 +24,7 @@ import argparse
 import asyncio
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -73,7 +73,7 @@ class MultiSourceDataCollector:
             "clob_trades_success": 0,
             "no_data_available": 0,
             "bars_collected": 0,
-            "start_time": datetime.utcnow(),
+            "start_time": datetime.now(timezone.utc),
         }
     
     def collect_for_market(
@@ -368,7 +368,7 @@ class MultiSourceDataCollector:
             Final statistics dictionary.
         """
         # Calculate date range
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=self.days)
         
         # Calculate end time if runtime limit specified
@@ -394,7 +394,7 @@ class MultiSourceDataCollector:
             cycle += 1
             
             # Check if we've exceeded runtime
-            if end_time and datetime.utcnow() >= end_time:
+            if end_time and datetime.now(timezone.utc) >= end_time:
                 logger.info("max_runtime_reached", cycles=cycle, **self.stats)
                 break
             
@@ -423,7 +423,7 @@ class MultiSourceDataCollector:
             
             for batch_num in range(total_batches):
                 # Check runtime limit before each batch
-                if end_time and datetime.utcnow() >= end_time:
+                if end_time and datetime.now(timezone.utc) >= end_time:
                     logger.info("max_runtime_reached_during_batch", cycle=cycle, batch=batch_num, **self.stats)
                     break
                 
@@ -467,7 +467,7 @@ class MultiSourceDataCollector:
                 )
             
             # Log cycle completion
-            elapsed = (datetime.utcnow() - self.stats["start_time"]).total_seconds()
+            elapsed = (datetime.now(timezone.utc) - self.stats["start_time"]).total_seconds()
             logger.info(
                 "cycle_completed",
                 cycle=cycle,
@@ -480,7 +480,7 @@ class MultiSourceDataCollector:
                 await asyncio.sleep(60)  # Brief pause between cycles
         
         # Final statistics
-        elapsed = (datetime.utcnow() - self.stats["start_time"]).total_seconds()
+        elapsed = (datetime.now(timezone.utc) - self.stats["start_time"]).total_seconds()
         self.stats["elapsed_seconds"] = elapsed
         self.stats["cycles"] = cycle
         

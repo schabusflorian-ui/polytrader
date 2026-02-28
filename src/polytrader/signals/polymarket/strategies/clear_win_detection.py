@@ -383,12 +383,9 @@ class ClearWinDetection(BaseStrategy):
         time_to_close_hours = None
         if market.end_date:
             current_time = market_data.timestamp if market_data.timestamp else datetime.now(timezone.utc)
-            if hasattr(current_time, 'replace'):
-                current_time = current_time.replace(tzinfo=None)
-            if hasattr(market.end_date, 'replace'):
-                end_date = market.end_date.replace(tzinfo=None)
-            else:
-                end_date = market.end_date
+            if hasattr(current_time, 'tzinfo') and current_time.tzinfo is None:
+                current_time = current_time.replace(tzinfo=timezone.utc)
+            end_date = market.end_date.replace(tzinfo=timezone.utc) if market.end_date.tzinfo is None else market.end_date
             time_to_close_hours = (end_date - current_time).total_seconds() / 3600
         
         # Use calibrator if available and enabled

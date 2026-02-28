@@ -15,7 +15,7 @@ import argparse
 import json
 import sys
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -423,7 +423,7 @@ def run_factor_discovery(
     recommended = [r for r in results if "STRONG" in r.recommendation or "PROMISING" in r.recommendation]
     
     report = FactorDiscoveryReport(
-        report_date=datetime.utcnow().isoformat(),
+        report_date=datetime.now(timezone.utc).isoformat(),
         factors_tested=len(results),
         factors_recommended=len(recommended),
         results=[asdict(r) for r in results],

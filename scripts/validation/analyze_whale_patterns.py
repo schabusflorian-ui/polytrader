@@ -17,7 +17,7 @@ Usage:
 import argparse
 import asyncio
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -305,7 +305,7 @@ def generate_report(
 
     lines = [
         "# Whale Pattern Analysis Report",
-        f"\nGenerated: {datetime.utcnow().isoformat()}Z",
+        f"\nGenerated: {datetime.now(timezone.utc).isoformat()}Z",
         "\n---\n",
         "## Executive Summary",
         "",

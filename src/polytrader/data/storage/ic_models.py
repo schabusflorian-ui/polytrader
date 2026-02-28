@@ -6,7 +6,7 @@ Based on migration 025: Add IC Metrics Table
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean,
@@ -59,7 +59,7 @@ class StrategyICMetricModel(Base):
     status = Column(String(50), nullable=False)  # STRONG | WEAK | NEGATIVE | INSUFFICIENT_DATA | NOT_SIGNIFICANT
     
     # Metadata
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     
     # Constraints
     __table_args__ = (
@@ -99,7 +99,7 @@ class StrategyICDecayModel(Base):
     is_decaying = Column(Boolean, nullable=True)  # Whether IC is declining
     
     # Metadata
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     
     # Constraints
     __table_args__ = (

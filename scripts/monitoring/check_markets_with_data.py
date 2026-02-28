@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from polytrader.core.logging import setup_logging, get_logger
 from polytrader.data.polymarket import CLOBClient
@@ -75,8 +75,8 @@ def check_markets_with_data(
 
         try:
             # Try to fetch historical data
-            end_ts = int(datetime.utcnow().timestamp())
-            start_ts = int((datetime.utcnow() - timedelta(days=days)).timestamp())
+            end_ts = int(datetime.now(timezone.utc).timestamp())
+            start_ts = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp())
 
             history = clob_client.get_price_history(
                 token_id=clob_token_id,

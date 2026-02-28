@@ -6,7 +6,7 @@ Based on migration 017: Add Trader Profiling and Quality Analysis Tables
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean,
@@ -71,8 +71,8 @@ class TraderProfileModel(Base):
     # Timestamps
     first_trade_date = Column(DateTime(timezone=True), nullable=True)
     last_trade_date = Column(DateTime(timezone=True), nullable=True)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     
     # Constraints
     __table_args__ = (
@@ -110,7 +110,7 @@ class TraderMarketActivityModel(Base):
     is_active = Column(Boolean, default=True)
     
     # Timestamps
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     
     # Relationships
     market = relationship("MarketModel", foreign_keys=[market_id])
@@ -169,8 +169,8 @@ class MarketSuccessMetricsModel(Base):
     win_rate_all_traders = Column(Numeric(5, 4), nullable=True)
     
     # Metadata
-    calculation_date = Column(DateTime(timezone=True), default=datetime.utcnow)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    calculation_date = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     
     # Relationships
     market = relationship("MarketModel", foreign_keys=[market_id])
@@ -231,7 +231,7 @@ class MarketFlowMetricsModel(Base):
     
     # Metadata
     interval_minutes = Column(Integer, default=5)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     
     # Relationships
     market = relationship("MarketModel", foreign_keys=[market_id])
@@ -283,8 +283,8 @@ class CrossMarketCorrelationModel(Base):
     relationship_strength = Column(String(20), nullable=True)  # 'strong', 'moderate', 'weak'
     
     # Metadata
-    calculation_date = Column(DateTime(timezone=True), default=datetime.utcnow)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    calculation_date = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     
     # Relationships
     market_1 = relationship("MarketModel", foreign_keys=[market_id_1])
@@ -324,7 +324,7 @@ class WhaleAlertModel(Base):
     trader_tier = Column(String(20), nullable=True)  # 'mega_whale', 'whale', 'large_trader'
     
     # Timestamps
-    timestamp = Column(DateTime(timezone=True), default=datetime.utcnow)
+    timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     
     # Notification Status
     notified = Column(Boolean, default=False)

@@ -4,7 +4,7 @@ Predicts how UMA disputes will resolve based on voting patterns,
 evidence quality, and voter behavior.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -122,7 +122,7 @@ class DisputeOutcomePredictor:
 
         prediction = DisputeOutcomePrediction(
             dispute_id=dispute.dispute_id,
-            predicted_at=datetime.utcnow(),
+            predicted_at=datetime.now(timezone.utc),
             outcome_probabilities=outcome_probabilities,
             confidence=confidence,
             revealed_vote_ratio=revealed_ratio,

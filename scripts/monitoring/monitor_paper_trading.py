@@ -6,7 +6,7 @@ Real-time monitoring dashboard for paper trading status.
 """
 
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from polytrader.core.account_service import AccountService
@@ -34,7 +34,7 @@ def format_percent(value: Decimal) -> str:
 def get_system_status(db):
     """Get current system status."""
     status = {
-        "timestamp": datetime.utcnow(),
+        "timestamp": datetime.now(timezone.utc),
         "account": None,
         "positions": [],
         "risk_controls": [],

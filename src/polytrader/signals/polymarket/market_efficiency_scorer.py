@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import statistics
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -132,7 +132,7 @@ class MarketEfficiencyScorer:
         Returns:
             Efficiency score with breakdown and recommendations.
         """
-        timestamp = datetime.utcnow()
+        timestamp = datetime.now(timezone.utc)
         efficiency_reasons = []
         bot_indicators = []
         recommendations = []

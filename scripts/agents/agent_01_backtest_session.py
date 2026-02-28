@@ -10,7 +10,7 @@ Main entry point for Agent 01 backtesting sessions following the workflow:
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Optional
@@ -94,7 +94,7 @@ def define_session_objectives(
     
     # Default objectives
     return {
-        "date": datetime.utcnow().strftime("%Y-%m-%d"),
+        "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
         "goals": [
             "Validate baseline performance on latest resolved markets",
             "Test strategies with default parameters",
@@ -304,7 +304,7 @@ def update_changelog(
     """
     logger.info("updating_changelog")
     
-    session_date = objectives.get("date", datetime.utcnow().strftime("%Y-%m-%d"))
+    session_date = objectives.get("date", datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     
     # Extract backtests run
     backtests_run = []
@@ -388,7 +388,7 @@ def generate_summary_report(
     """
     logger.info("generating_summary_report")
     
-    report_date = datetime.utcnow().strftime("%Y-%m-%d")
+    report_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     
     baseline_results = results.get("baseline")
     
@@ -453,7 +453,7 @@ def main():
     if args.end_date:
         end_date = datetime.fromisoformat(args.end_date)
     else:
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
     
     if args.start_date:
         start_date = datetime.fromisoformat(args.start_date)

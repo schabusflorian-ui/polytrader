@@ -8,7 +8,7 @@ for a bundle of strategies (e.g., agent_01: Value Hunter).
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -282,7 +282,7 @@ Output JSON:
 
         # Calculate days in current stage
         days_in_stage = (
-            datetime.utcnow() - self.autonomous_agent.stage_entry_time
+            datetime.now(timezone.utc) - self.autonomous_agent.stage_entry_time
         ).days
 
         # Build context

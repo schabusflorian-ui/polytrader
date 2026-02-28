@@ -1646,6 +1646,7 @@ async def trade_planning_debug():
                 result["recent_orders"] = {"status": "ERROR", "error": str(e)}
 
             # 4. Signal-to-unified-signal conversion
+            raw_signals_count = 0
             try:
                 # Raw signals
                 row = conn.execute(text("""
@@ -1689,14 +1690,45 @@ async def trade_planning_debug():
             except Exception as e:
                 result["signal_conversion"] = {"status": "ERROR", "error": str(e)}
 
-            # 5. Check for trade planner timings and skip counters (stored in-memory)
-            # This will be populated once we add logging to trade_planner.py
-            result["trade_planner_diagnostics"] = {
-                "status": "NOT_INSTRUMENTED",
-                "note": "Add skip_counters logging to trade_planner.py to populate this section"
-            }
+            # 5. Trade planner pipeline funnel, skip counters, and timings
+            try:
+                from polytrader.signals.polymarket.trade_planner import get_last_cycle_diagnostics
+                result["trade_planner_diagnostics"] = get_last_cycle_diagnostics()
+            except Exception as e:
+                result["trade_planner_diagnostics"] = {"status": "ERROR", "error": str(e)}
 
-            # 6. Summary of blockers
+            # 6. Factor freshness — are factor scores stale?
+            try:
+                max_age = getattr(settings, "max_factor_age_minutes", 30.0)
+                row = conn.execute(text("""
+                    SELECT
+                        COUNT(*) as total,
+                        COUNT(*) FILTER (WHERE score_date > NOW() - make_interval(mins => :max_age)) as fresh,
+                        COUNT(*) FILTER (WHERE score_date <= NOW() - make_interval(mins => :max_age)) as stale,
+                        MAX(score_date) as newest,
+                        MIN(score_date) as oldest
+                    FROM market_factor_scores
+                """), {"max_age": max_age}).fetchone()
+
+                if row:
+                    total = row[0] or 0
+                    fresh = row[1] or 0
+                    result["factor_freshness"] = {
+                        "total_markets_with_factors": total,
+                        "fresh_count": fresh,
+                        "stale_count": row[2] or 0,
+                        "fresh_pct": f"{fresh / total * 100:.1f}%" if total > 0 else "0%",
+                        "newest": row[3].isoformat() if row[3] else None,
+                        "oldest": row[4].isoformat() if row[4] else None,
+                        "staleness_threshold_minutes": max_age,
+                        "status": "OK" if total > 0 and fresh / total > 0.5 else "STALE",
+                    }
+                else:
+                    result["factor_freshness"] = {"status": "NO_DATA"}
+            except Exception as e:
+                result["factor_freshness"] = {"status": "ERROR", "error": str(e)}
+
+            # 7. Summary of blockers
             blockers = []
             if result.get("kill_switch", {}).get("is_active"):
                 blockers.append("KILL_SWITCH_ACTIVE")

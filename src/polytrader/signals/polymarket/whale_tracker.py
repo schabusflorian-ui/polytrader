@@ -16,7 +16,7 @@ Key metrics per whale:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 from collections import defaultdict
@@ -218,7 +218,7 @@ class WhaleTracker:
         if size < self.whale_threshold:
             return ""
         
-        timestamp = timestamp or datetime.utcnow()
+        timestamp = timestamp or datetime.now(timezone.utc)
         trade_id = f"{whale_address}_{market_id}_{outcome_id}_{timestamp.timestamp()}"
         
         trade = WhaleTrade(
@@ -248,7 +248,7 @@ class WhaleTracker:
         profile.total_volume += size
         profile.last_trade = timestamp
         profile.active_positions += 1
-        profile.last_updated = datetime.utcnow()
+        profile.last_updated = datetime.now(timezone.utc)
         
         # Invalidate market activity cache
         cache_key = f"{market_id}_{outcome_id}"
@@ -302,7 +302,7 @@ class WhaleTracker:
         trade.return_pct = return_pct
         trade.realized_pnl = realized_pnl
         trade.was_profitable = was_profitable
-        trade.exit_timestamp = exit_timestamp or datetime.utcnow()
+        trade.exit_timestamp = exit_timestamp or datetime.now(timezone.utc)
         
         # Update profile
         profile = self._profiles.get(trade.whale_address)
@@ -310,7 +310,7 @@ class WhaleTracker:
             profile.resolved_trades += 1
             profile.total_pnl += realized_pnl
             profile.active_positions = max(0, profile.active_positions - 1)
-            profile.last_updated = datetime.utcnow()
+            profile.last_updated = datetime.now(timezone.utc)
             
             # Recalculate metrics
             self._recalculate_profile_metrics(trade.whale_address)
@@ -330,7 +330,7 @@ class WhaleTracker:
         trades = [self._trades[tid] for tid in trade_ids if tid in self._trades]
         
         # Filter to lookback period
-        cutoff = datetime.utcnow() - timedelta(days=self.lookback_days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=self.lookback_days)
         recent_trades = [t for t in trades if t.timestamp >= cutoff]
         resolved = [t for t in recent_trades if t.return_pct is not None]
         
@@ -442,14 +442,14 @@ class WhaleTracker:
         # Check cache
         if cache_key in self._market_activity_cache:
             cached_time, cached_activity = self._market_activity_cache[cache_key]
-            if datetime.utcnow() - cached_time < self._cache_ttl:
+            if datetime.now(timezone.utc) - cached_time < self._cache_ttl:
                 return cached_activity
         
         # Calculate activity
         activity = WhaleActivity(market_id=market_id, outcome_id=outcome_id)
         
         trade_ids = self._market_trades.get(cache_key, [])
-        cutoff = datetime.utcnow() - timedelta(hours=lookback_hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
         
         seen_whales = set()
         
@@ -502,7 +502,7 @@ class WhaleTracker:
             activity.flow_imbalance = float(activity.total_whale_flow / total_flow)
         
         # Cache result
-        self._market_activity_cache[cache_key] = (datetime.utcnow(), activity)
+        self._market_activity_cache[cache_key] = (datetime.now(timezone.utc), activity)
         
         return activity
     
@@ -553,7 +553,7 @@ class WhaleTracker:
         lines = [
             "=" * 70,
             "WHALE TRACKER REPORT",
-            f"Generated: {datetime.utcnow().isoformat()}",
+            f"Generated: {datetime.now(timezone.utc).isoformat()}",
             "=" * 70,
             "",
             f"Total Whales Tracked: {len(self._profiles)}",

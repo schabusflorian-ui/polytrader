@@ -4,7 +4,7 @@ Unit tests for intelligence cache.
 
 import pytest
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from polytrader.data.intelligence.cache import IntelligenceCache
 from polytrader.data.intelligence.models import (
     MarketIntelligence,
@@ -36,7 +36,7 @@ class TestIntelligenceCache:
             volume_24h=50000.0,
             liquidity=100000.0,
             price_trend=PriceTrend.BULLISH,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
 
     @pytest.fixture
@@ -50,7 +50,7 @@ class TestIntelligenceCache:
             volatility_score=0.70,
             spread_score=0.90,
             volume_score=0.80,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
     def test_cache_initialization(self, cache):
@@ -172,7 +172,7 @@ class TestIntelligenceCache:
                 volume_24h=50000.0,
                 liquidity=100000.0,
                 price_trend=PriceTrend.BULLISH,
-                last_updated=datetime.utcnow(),
+                last_updated=datetime.now(timezone.utc),
             )
             cache.set_intelligence(f"market_{i}", intel)
             time.sleep(0.01)  # Ensure different timestamps

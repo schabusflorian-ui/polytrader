@@ -5,7 +5,7 @@ Tests the feedback loop: edge decay detection, market filtering,
 parameter versioning, and rate limiting.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import pytest
@@ -230,7 +230,7 @@ class TestParameterVersioning:
         )
 
         # Reset cooldown for testing
-        learner._last_change_time = datetime.utcnow() - timedelta(hours=24)
+        learner._last_change_time = datetime.now(timezone.utc) - timedelta(hours=24)
         learner._changes_today = 0
 
         # Try to apply marginally better version
@@ -260,7 +260,7 @@ class TestParameterVersioning:
         )
 
         # Reset cooldown
-        learner._last_change_time = datetime.utcnow() - timedelta(hours=24)
+        learner._last_change_time = datetime.now(timezone.utc) - timedelta(hours=24)
         learner._changes_today = 0
 
         # Apply v2 with significant improvement
@@ -302,7 +302,7 @@ class TestRateLimiting:
         assert action1 is not None
 
         # Second change: OK
-        learner._last_change_time = datetime.utcnow() - timedelta(hours=1)
+        learner._last_change_time = datetime.now(timezone.utc) - timedelta(hours=1)
         action2 = learner.apply_parameter_update(
             strategy_name="s2",
             new_parameters={"b": 2},
@@ -314,7 +314,7 @@ class TestRateLimiting:
         assert action2 is not None
 
         # Third change: blocked by daily limit
-        learner._last_change_time = datetime.utcnow() - timedelta(hours=1)
+        learner._last_change_time = datetime.now(timezone.utc) - timedelta(hours=1)
         action3 = learner.apply_parameter_update(
             strategy_name="s3",
             new_parameters={"c": 3},

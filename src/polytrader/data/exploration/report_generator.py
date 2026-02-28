@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import csv
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -127,7 +127,7 @@ class ReportGenerator:
         Returns:
             HTML content string.
         """
-        timestamp = data.get("timestamp", datetime.utcnow().isoformat())
+        timestamp = data.get("timestamp", datetime.now(timezone.utc).isoformat())
 
         html = f"""<!DOCTYPE html>
 <html>
@@ -190,7 +190,7 @@ class ReportGenerator:
         Returns:
             Markdown content string.
         """
-        timestamp = data.get("timestamp", datetime.utcnow().isoformat())
+        timestamp = data.get("timestamp", datetime.now(timezone.utc).isoformat())
 
         md = f"""# Data Exploration Report
 

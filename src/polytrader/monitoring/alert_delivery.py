@@ -20,7 +20,7 @@ import hashlib
 import json
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Optional
 from urllib.parse import urljoin
 
@@ -283,7 +283,7 @@ class AlertDeliveryService:
             alert_repo = AlertRepository(session)
 
             # Get unacknowledged alerts from last 24 hours
-            cutoff_time = datetime.utcnow() - timedelta(hours=24)
+            cutoff_time = datetime.now(timezone.utc) - timedelta(hours=24)
             alerts = alert_repo.get_unacknowledged_since(
                 since=cutoff_time,
                 limit=100  # Process max 100 alerts per batch
@@ -298,7 +298,7 @@ class AlertDeliveryService:
         Returns:
             True if within rate limit.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         minute_ago = now - timedelta(minutes=1)
 
         # Remove old timestamps
@@ -332,7 +332,7 @@ class AlertDeliveryService:
         ]
         key = hashlib.md5("|".join(key_parts).encode()).hexdigest()
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
 
         # Clean old entries
         expired_keys = [

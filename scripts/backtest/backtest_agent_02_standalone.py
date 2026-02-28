@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from collections import defaultdict
 from dataclasses import dataclass
@@ -281,7 +281,7 @@ class MinimalBacktestEngine:
                             outcome_id=outcome.id,
                             direction=signal.direction,
                             entry_price=entry_price,
-                            entry_time=datetime.utcnow(),
+                            entry_time=datetime.now(timezone.utc),
                             size=position_size,
                             strategy=strategy.name,
                             stop_loss=stop_loss,
@@ -490,7 +490,7 @@ def main():
     
     # Configuration
     initial_capital = Decimal("10000")
-    end_date = datetime.utcnow()
+    end_date = datetime.now(timezone.utc)
     start_date = end_date - timedelta(days=60)  # 2 months for focused backtest
     max_markets = 50  # More markets for better results
     

@@ -3,7 +3,7 @@ Unit tests for risk control functionality.
 """
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -25,7 +25,7 @@ class TestRiskControlModel:
             control_type=RiskControlType.STOP_LOSS,
             trigger_price=Decimal("0.40"),
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         assert control.control_type == RiskControlType.STOP_LOSS
@@ -42,7 +42,7 @@ class TestRiskControlModel:
             control_type=RiskControlType.TAKE_PROFIT,
             trigger_pnl_pct=0.20,  # 20% profit
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         assert control.control_type == RiskControlType.TAKE_PROFIT
@@ -60,7 +60,7 @@ class TestRiskControlModel:
             trigger_price=Decimal("0.45"),
             trailing_distance=Decimal("0.05"),
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         assert control.control_type == RiskControlType.TRAILING_STOP
@@ -77,7 +77,7 @@ class TestRiskControlModel:
             control_type=RiskControlType.STOP_LOSS,
             trigger_price=Decimal("0.40"),
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         entry_price = Decimal("0.50")
@@ -101,7 +101,7 @@ class TestRiskControlModel:
             control_type=RiskControlType.TAKE_PROFIT,
             trigger_price=Decimal("0.70"),
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         entry_price = Decimal("0.50")
@@ -125,7 +125,7 @@ class TestRiskControlModel:
             control_type=RiskControlType.STOP_LOSS,
             trigger_pnl_pct=-0.10,  # -10% loss
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         # Small loss -> don't trigger
@@ -150,7 +150,7 @@ class TestRiskControlModel:
             control_type=RiskControlType.TAKE_PROFIT,
             trigger_pnl_pct=0.20,  # 20% profit
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         # Small profit -> don't trigger
@@ -176,7 +176,7 @@ class TestRiskControlModel:
             trigger_price=Decimal("0.45"),
             trailing_distance=Decimal("0.05"),
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         entry_price = Decimal("0.50")
@@ -203,7 +203,7 @@ class TestRiskControlModel:
             trailing_distance=Decimal("0.05"),
             trailing_high_water_mark=Decimal("0.60"),
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         entry_price = Decimal("0.50")
@@ -222,7 +222,7 @@ class TestRiskControlModel:
 
     def test_time_based_exit_trigger(self):
         """Test time-based exit triggers after specified time."""
-        exit_time = datetime.utcnow() + timedelta(hours=1)
+        exit_time = datetime.now(timezone.utc) + timedelta(hours=1)
 
         control = RiskControl(
             control_id=str(uuid.uuid4()),
@@ -232,11 +232,11 @@ class TestRiskControlModel:
             control_type=RiskControlType.TIME_BASED_EXIT,
             time_based_exit_at=exit_time,
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         # Before exit time -> don't trigger
-        current_time = datetime.utcnow()
+        current_time = datetime.now(timezone.utc)
         assert not control.should_trigger_time(current_time)
 
         # At exit time -> trigger
@@ -256,7 +256,7 @@ class TestRiskControlModel:
             control_type=RiskControlType.STOP_LOSS,
             trigger_price=Decimal("0.40"),
             status=RiskControlStatus.CANCELLED,  # Inactive
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
 
         entry_price = Decimal("0.50")
@@ -277,7 +277,7 @@ class TestRiskControlModel:
             control_type=RiskControlType.STOP_LOSS,
             trigger_pnl_pct=-0.10,
             status=RiskControlStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
         assert control.trigger_pnl_pct == -0.10
 
@@ -291,7 +291,7 @@ class TestRiskControlModel:
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_pnl_pct=-2.0,  # -200%, too extreme
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
 
 
@@ -315,7 +315,7 @@ class TestRiskControlIntegration:
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_price=Decimal("0.40"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
 
             db_control = repo.create(control)
@@ -348,7 +348,7 @@ class TestRiskControlIntegration:
                     control_type=control_type,
                     trigger_price=Decimal("0.40") + Decimal(str(i * 0.1)),
                     status=RiskControlStatus.ACTIVE,
-                    created_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
                 )
                 repo.create(control)
 
@@ -379,7 +379,7 @@ class TestRiskControlIntegration:
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_price=Decimal("0.40"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
 
             repo.create(control)
@@ -410,7 +410,7 @@ class TestRiskControlIntegration:
                 control_type=RiskControlType.STOP_LOSS,
                 trigger_price=Decimal("0.40"),
                 status=RiskControlStatus.ACTIVE,
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
 
             repo.create(control)

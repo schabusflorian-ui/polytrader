@@ -12,7 +12,7 @@ import asyncio
 import pytest
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List
 from uuid import uuid4
@@ -128,7 +128,7 @@ class TestOrderThroughput:
                 source="stress_test_strategy",
                 direction=SignalDirection.LONG if i % 2 == 0 else SignalDirection.SHORT,
                 strength=0.75,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
             signals.append(signal)
 

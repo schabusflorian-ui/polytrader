@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
 
@@ -212,7 +212,7 @@ class RiskDashboard:
             risk_utilization = 0.0
 
         return DashboardMetrics(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             portfolio_exposure=portfolio_exposure,
             portfolio_pnl=portfolio_perf.total_pnl,
             current_drawdown=portfolio_perf.max_drawdown,

@@ -11,7 +11,7 @@ Tests the new features added for improved backtesting performance:
 
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 # Add project root to path
@@ -105,7 +105,7 @@ def test_batch_prefetching():
     print(f"\nTesting with {len(market_ids)} markets...")
     
     # Test prefetch
-    end_date = datetime.utcnow()
+    end_date = datetime.now(timezone.utc)
     start_date = end_date - timedelta(days=30)
     
     start = time.time()
@@ -158,7 +158,7 @@ def test_gap_detection():
     provider = DataProvider()
     
     # Create test bars with a gap
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     test_bars = [
         OHLCVBar(
             market_id="test",
@@ -224,7 +224,7 @@ def test_indicator_calculator():
     
     # Create test OHLCV data
     np.random.seed(42)
-    dates = pd.date_range(end=datetime.utcnow(), periods=100, freq='1h')
+    dates = pd.date_range(end=datetime.now(timezone.utc), periods=100, freq='1h')
     
     # Simulate price data
     close = 0.5 + np.cumsum(np.random.randn(100) * 0.01)
@@ -301,7 +301,7 @@ def test_data_coverage():
     print(f"  Total bars: {bar_count}")
     
     # Get coverage
-    end_date = datetime.utcnow()
+    end_date = datetime.now(timezone.utc)
     start_date = end_date - timedelta(days=7)
     
     coverage = provider.get_data_coverage(
@@ -326,7 +326,7 @@ def main():
     print("\n" + "="*70)
     print("ML ENGINEERING CHANGES VALIDATION")
     print("="*70)
-    print(f"Started: {datetime.utcnow().isoformat()}")
+    print(f"Started: {datetime.now(timezone.utc).isoformat()}")
     
     results = {}
     

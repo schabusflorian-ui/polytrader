@@ -4,7 +4,7 @@ Unit tests for portfolio variance calculator.
 Tests portfolio variance calculation, threshold enforcement, and scaling.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -32,14 +32,14 @@ class TestPortfolioVariance:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.1,  # 10% of bankroll  # $100 position
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         # Identity correlation matrix (1 position)
         corr_matrix = CorrelationMatrix(
             bet_ids=["bet1"],
             matrix=np.array([[1.0]]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         # Variance = 0.3 (30% volatility)
@@ -72,7 +72,7 @@ class TestPortfolioVariance:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.1,  # 10% of bankroll
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         bet2 = ActiveBet(
@@ -84,7 +84,7 @@ class TestPortfolioVariance:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.1,  # 10% of bankroll
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         # Uncorrelated (correlation = 0)
@@ -94,7 +94,7 @@ class TestPortfolioVariance:
                 [1.0, 0.0],
                 [0.0, 1.0],
             ]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         # Equal variances
@@ -125,7 +125,7 @@ class TestPortfolioVariance:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.1,  # 10% of bankroll
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         bet2 = ActiveBet(
@@ -137,7 +137,7 @@ class TestPortfolioVariance:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.1,  # 10% of bankroll
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         # Perfectly correlated
@@ -147,7 +147,7 @@ class TestPortfolioVariance:
                 [1.0, 1.0],
                 [1.0, 1.0],
             ]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         variances = np.array([0.3, 0.3])
@@ -247,7 +247,7 @@ class TestHighCorrelationDetection:
                 uncertainty=0.1,
                 expected_payoff=0.0,
                 current_fraction=0.1,  # 10% of bankroll
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
             )
             for i in range(4)
         ]
@@ -263,7 +263,7 @@ class TestHighCorrelationDetection:
                 [0.2, 0.2, 1.0, 0.75],
                 [0.2, 0.2, 0.75, 1.0],
             ]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         result = calculator.count_highly_correlated_positions(
@@ -292,7 +292,7 @@ class TestHighCorrelationDetection:
                 uncertainty=0.1,
                 expected_payoff=0.0,
                 current_fraction=0.1,  # 10% of bankroll
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
             )
             for i in range(3)
         ]
@@ -305,7 +305,7 @@ class TestHighCorrelationDetection:
                 [0.3, 1.0, 0.4],
                 [0.2, 0.4, 1.0],
             ]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         result = calculator.count_highly_correlated_positions(
@@ -336,7 +336,7 @@ class TestMarginalVarianceImpact:
                 uncertainty=0.1,
                 expected_payoff=0.0,
                 current_fraction=0.1,  # 10% of bankroll
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
             )
         ]
         
@@ -350,7 +350,7 @@ class TestMarginalVarianceImpact:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.1,  # 10% of bankroll
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         # Uncorrelated
@@ -360,7 +360,7 @@ class TestMarginalVarianceImpact:
                 [1.0, 0.0],
                 [0.0, 1.0],
             ]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         variances = np.array([0.3, 0.3])
@@ -393,7 +393,7 @@ class TestMarginalVarianceImpact:
                 uncertainty=0.1,
                 expected_payoff=0.0,
                 current_fraction=0.1,  # 10% of bankroll
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
             )
         ]
         
@@ -406,7 +406,7 @@ class TestMarginalVarianceImpact:
             uncertainty=0.1,
             expected_payoff=0.0,
             current_fraction=0.1,  # 10% of bankroll
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         # Highly correlated (0.8)
@@ -416,7 +416,7 @@ class TestMarginalVarianceImpact:
                 [1.0, 0.8],
                 [0.8, 1.0],
             ]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         # Uncorrelated (0.0)
@@ -426,7 +426,7 @@ class TestMarginalVarianceImpact:
                 [1.0, 0.0],
                 [0.0, 1.0],
             ]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         variances = np.array([0.3, 0.3])

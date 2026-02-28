@@ -22,14 +22,14 @@ sys.path.insert(0, 'src')
 
 from polytrader.data.storage import get_database
 from sqlalchemy import text
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 db = get_database()
 
 print("=" * 80)
 print("END-TO-END VALIDATION: CORRELATION PENALTY FIX")
 print("=" * 80)
-print(f"Timestamp: {datetime.utcnow().isoformat()}Z")
+print(f"Timestamp: {datetime.now(timezone.utc).isoformat()}Z")
 print()
 
 # Track validation results

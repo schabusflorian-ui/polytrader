@@ -11,7 +11,7 @@ Tests the complete strategy framework including:
 from __future__ import annotations
 
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pandas as pd
@@ -95,8 +95,8 @@ def test_market():
         category="Weather",
         status=MarketStatus.OPEN,
         market_type=MarketType.BINARY,
-        start_date=datetime.utcnow(),
-        end_date=datetime.utcnow() + timedelta(days=7),
+        start_date=datetime.now(timezone.utc),
+        end_date=datetime.now(timezone.utc) + timedelta(days=7),
         volume_total=Decimal("10000"),
         volume_24h=Decimal("1000"),
         liquidity=Decimal("5000"),
@@ -168,7 +168,7 @@ class MockStrategy(BaseStrategy):
             confidence=self._confidence,
             market_conditions={"test": True},
             metadata={},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
 
@@ -219,7 +219,7 @@ def test_market_condition_analyzer(test_market):
     analyzer = MarketConditionAnalyzer()
 
     # Create sample OHLCV data
-    dates = pd.date_range(start=datetime.utcnow() - timedelta(days=30), periods=30, freq="D")
+    dates = pd.date_range(start=datetime.now(timezone.utc) - timedelta(days=30), periods=30, freq="D")
     ohlcv_data = pd.DataFrame(
         {
             "timestamp": dates,
@@ -334,7 +334,7 @@ def test_signal_aggregator():
             confidence=0.6 + i * 0.1,
             market_conditions={},
             metadata={},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         results.append(result)
 
@@ -464,7 +464,7 @@ def test_legacy_adapter(test_database, test_market, test_outcome, test_strategy_
             bar = OHLCVBar(
                 market_id="test_market_1",
                 outcome_id="test_outcome_1",
-                timestamp=datetime.utcnow() - timedelta(minutes=20 - i),
+                timestamp=datetime.now(timezone.utc) - timedelta(minutes=20 - i),
                 timeframe=Timeframe.MINUTE_1,
                 open=Decimal("0.5") + Decimal(str(i * 0.001)),
                 high=Decimal("0.5") + Decimal(str(i * 0.001 + 0.01)),
@@ -582,7 +582,7 @@ def test_performance_benchmark(test_database, test_market, test_strategy_context
             question=f"Test market {i}?",
             status=MarketStatus.OPEN,
             market_type=MarketType.BINARY,
-            end_date=datetime.utcnow() + timedelta(days=7),
+            end_date=datetime.now(timezone.utc) + timedelta(days=7),
             volume_24h=Decimal("1000"),
             liquidity=Decimal("5000"),
         )

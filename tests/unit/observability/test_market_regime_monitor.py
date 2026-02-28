@@ -65,14 +65,14 @@ class TestMarketRegimeMonitor:
 
     def test_log_market_regimes_with_precomputed_scores(self):
         """log_market_regimes with efficiency_scores logs distribution without error."""
-        from datetime import datetime
+        from datetime import datetime, timezone
 
         monitor = MarketRegimeMonitor()
         markets = [_make_market(f"m{i}") for i in range(3)]
         scores = {
             "m0": EfficiencyScore(
                 market_id="m0",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 efficiency_score=0.3,
                 bot_activity_score=0.2,
                 spread_efficiency=0.3,
@@ -87,7 +87,7 @@ class TestMarketRegimeMonitor:
             ),
             "m1": EfficiencyScore(
                 market_id="m1",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 efficiency_score=0.8,
                 bot_activity_score=0.3,
                 spread_efficiency=0.8,
@@ -102,7 +102,7 @@ class TestMarketRegimeMonitor:
             ),
             "m2": EfficiencyScore(
                 market_id="m2",
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 efficiency_score=0.5,
                 bot_activity_score=0.5,
                 spread_efficiency=0.5,

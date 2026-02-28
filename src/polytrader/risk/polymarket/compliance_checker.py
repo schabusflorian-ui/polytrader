@@ -7,7 +7,7 @@ Checks compliance with risk policies in real-time.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -38,7 +38,7 @@ class ComplianceStatus:
         if self.violations is None:
             self.violations = []
         if self.timestamp is None:
-            self.timestamp = datetime.utcnow()
+            self.timestamp = datetime.now(timezone.utc)
 
 
 class ComplianceChecker:

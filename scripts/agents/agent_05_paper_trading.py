@@ -18,7 +18,7 @@ Features:
 import sys
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -94,7 +94,7 @@ class Agent5PaperTrading:
         self.signals_by_strategy: Dict[str, int] = defaultdict(int)
         
         # Performance tracking
-        self.start_time = datetime.utcnow()
+        self.start_time = datetime.now(timezone.utc)
         self.last_update = self.start_time
         
         # Risk limits
@@ -120,7 +120,7 @@ class Agent5PaperTrading:
         
         # Filter for timing-appropriate markets
         eligible = []
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         for market in markets:
             # Skip if no end date
@@ -212,7 +212,7 @@ class Agent5PaperTrading:
                                 "signal": signal,
                                 "confidence": result.confidence,
                                 "metadata": result.metadata,
-                                "timestamp": datetime.utcnow(),
+                                "timestamp": datetime.now(timezone.utc),
                             })
                             self.signals_by_strategy[strategy_name] += 1
                             
@@ -261,7 +261,7 @@ class Agent5PaperTrading:
                 "strategy": sig_dict["strategy"],
                 "entry_price": signal.metadata.get("current_price", "0.50"),
                 "position_size": position_size,
-                "entry_time": datetime.utcnow(),
+                "entry_time": datetime.now(timezone.utc),
                 "confidence": sig_dict["confidence"],
                 "metadata": sig_dict["metadata"],
             }
@@ -292,7 +292,7 @@ class Agent5PaperTrading:
                 continue
             
             # Check time-based exit (if held > 5 days)
-            hold_duration = datetime.utcnow() - entry_time
+            hold_duration = datetime.now(timezone.utc) - entry_time
             if hold_duration > timedelta(days=5):
                 positions_to_close.append(market_id)
         
@@ -323,7 +323,7 @@ class Agent5PaperTrading:
             "market_id": market_id,
             "strategy": position["strategy"],
             "entry_time": position["entry_time"],
-            "exit_time": datetime.utcnow(),
+            "exit_time": datetime.now(timezone.utc),
             "position_size": position["position_size"],
             "pnl": pnl,
             "reason": reason,
@@ -342,11 +342,11 @@ class Agent5PaperTrading:
     
     def print_status(self):
         """Print current trading status."""
-        runtime = datetime.utcnow() - self.start_time
+        runtime = datetime.now(timezone.utc) - self.start_time
         total_signals = sum(self.signals_by_strategy.values())
         
         print("\n" + "=" * 70)
-        print(f"AGENT 5 PAPER TRADING STATUS - {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')}")
+        print(f"AGENT 5 PAPER TRADING STATUS - {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}")
         print("=" * 70)
         print()
         print(f"Runtime: {runtime}")
@@ -365,7 +365,7 @@ class Agent5PaperTrading:
         if self.active_positions:
             print("Active Positions:")
             for market_id, pos in list(self.active_positions.items())[:5]:
-                hold_time = datetime.utcnow() - pos["entry_time"]
+                hold_time = datetime.now(timezone.utc) - pos["entry_time"]
                 print(f"  • {market_id[:8]} | {pos['strategy']} | ${pos['position_size']:.2f} | {hold_time}")
         print("=" * 70)
     
@@ -398,11 +398,11 @@ class Agent5PaperTrading:
         print("Starting paper trading...")
         print()
         
-        end_time = datetime.utcnow() + timedelta(hours=duration_hours)
+        end_time = datetime.now(timezone.utc) + timedelta(hours=duration_hours)
         iteration = 0
         
         try:
-            while datetime.utcnow() < end_time:
+            while datetime.now(timezone.utc) < end_time:
                 iteration += 1
                 
                 # Get eligible markets
@@ -434,7 +434,7 @@ class Agent5PaperTrading:
     
     def print_final_report(self):
         """Print final trading report."""
-        runtime = datetime.utcnow() - self.start_time
+        runtime = datetime.now(timezone.utc) - self.start_time
         total_pnl = self.current_capital - self.initial_capital
         return_pct = (total_pnl / self.initial_capital) * 100
         

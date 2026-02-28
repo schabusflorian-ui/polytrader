@@ -12,7 +12,7 @@ Uses walk-forward validation to find optimal parameters:
 
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Any, Tuple
 import json
@@ -371,7 +371,7 @@ def main():
     """Run parameter optimization for all Agent 01 strategies."""
     
     # Define optimization period (last 6 months)
-    end_date = datetime.utcnow()
+    end_date = datetime.now(timezone.utc)
     start_date = end_date - timedelta(days=180)
     
     strategies = [

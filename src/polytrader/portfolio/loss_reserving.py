@@ -25,7 +25,7 @@ Applications:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from polytrader.core.logging import get_logger
@@ -179,7 +179,7 @@ class LossReserving:
         return ReserveAnalysis(
             market_id=position.market_id,
             outcome_id=position.outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             market_value=market_value,
             model_value=model_value,
             reserve_value=reserve_value,

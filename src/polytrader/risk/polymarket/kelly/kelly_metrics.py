@@ -8,7 +8,7 @@ and calibration accuracy tracking.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -23,7 +23,7 @@ logger = get_logger(__name__)
 class KellyMetrics:
     """Comprehensive metrics for Kelly engine."""
     
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     """Timestamp of metrics snapshot."""
     
     # Position sizing metrics

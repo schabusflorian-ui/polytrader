@@ -8,7 +8,7 @@ Implements hard stop-loss at maximum drawdown threshold.
 from __future__ import annotations
 
 import concurrent.futures
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
 
@@ -431,7 +431,7 @@ class MaximumDrawdownProtector:
                 repo = SystemStateRepository(session)
                 halt_metadata = metadata or {}
                 halt_metadata["reason"] = reason
-                halt_metadata["timestamp"] = str(datetime.utcnow())
+                halt_metadata["timestamp"] = str(datetime.now(timezone.utc))
                 repo.set_bool("emergency_halt", active, updated_by="max_drawdown_protector", metadata=halt_metadata)
                 logger.critical(
                     "emergency_halt_state_changed",

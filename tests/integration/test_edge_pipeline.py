@@ -13,7 +13,7 @@ This tests the integration between all edge-related components.
 
 import pytest
 from decimal import Decimal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 from polytrader.risk.polymarket.edge_calculator import EdgeCalculator
@@ -37,7 +37,7 @@ def create_mock_market(
     """Create a mock market."""
     mock = Mock()
     mock.id = market_id
-    mock.end_date = datetime.utcnow() + timedelta(hours=hours_to_close)
+    mock.end_date = datetime.now(timezone.utc) + timedelta(hours=hours_to_close)
     mock.liquidity = liquidity
     mock.category = "politics"
     return mock

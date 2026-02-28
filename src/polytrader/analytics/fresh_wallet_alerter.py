@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, List, Dict, Any, TYPE_CHECKING
 
@@ -158,7 +158,7 @@ class FreshWalletAlerter:
             FreshWalletAlert if suspicious, None otherwise
         """
         self.stats["traders_evaluated"] += 1
-        trade_timestamp = trade_timestamp or datetime.utcnow()
+        trade_timestamp = trade_timestamp or datetime.now(timezone.utc)
 
         # Skip if trade is too small
         if first_trade_size < self.LARGE_TRADE_USD:
@@ -278,7 +278,7 @@ class FreshWalletAlerter:
             confidence=confidence,
             contributing_factors=factors,
             trade_timestamp=trade_timestamp,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
         
         # Save to database

@@ -41,7 +41,7 @@ import argparse
 import json
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from polytrader.core.logging import setup_logging, get_logger
@@ -444,7 +444,7 @@ def main() -> None:
     # If using discovery cache, use its logic
     if args.use_discovery_cache:
         # Parse dates
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         if args.end_date:
             end_date = datetime.strptime(args.end_date, "%Y-%m-%d")
 
@@ -484,7 +484,7 @@ def main() -> None:
     timeframe = timeframe_map.get(args.timeframe, Timeframe.HOUR_1)
 
     # Parse dates
-    end_date = datetime.utcnow()
+    end_date = datetime.now(timezone.utc)
     if args.end_date:
         end_date = datetime.strptime(args.end_date, "%Y-%m-%d")
 

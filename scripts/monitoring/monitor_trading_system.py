@@ -36,7 +36,7 @@ def check_process():
 def get_recent_activity(hours=1):
     """Get recent trading activity."""
     db = get_database()
-    cutoff = datetime.utcnow() - timedelta(hours=hours)
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     
     with db.session() as session:
         signals = session.query(func.count(SignalModel.id)).filter(
@@ -123,7 +123,7 @@ def monitor_loop(interval_seconds=60):
             # Latest activity
             if activity['latest_signal']:
                 signal = activity['latest_signal']
-                age = datetime.utcnow() - signal.timestamp.replace(tzinfo=None)
+                age = datetime.now(timezone.utc) - (signal.timestamp.replace(tzinfo=timezone.utc) if signal.timestamp.tzinfo is None else signal.timestamp)
                 print(f"\n📶 Latest Signal:")
                 print(f"  Time: {signal.timestamp} ({age.total_seconds():.0f}s ago)")
                 print(f"  Source: {signal.source}")
@@ -132,7 +132,7 @@ def monitor_loop(interval_seconds=60):
             
             if activity['latest_order']:
                 order = activity['latest_order']
-                age = datetime.utcnow() - order.created_at.replace(tzinfo=None)
+                age = datetime.now(timezone.utc) - (order.created_at.replace(tzinfo=timezone.utc) if order.created_at.tzinfo is None else order.created_at)
                 print(f"\n📝 Latest Order:")
                 print(f"  Time: {order.created_at} ({age.total_seconds():.0f}s ago)")
                 print(f"  Status: {order.status}")

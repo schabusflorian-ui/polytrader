@@ -8,7 +8,7 @@ and async interfaces for integration into the trading loop.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -81,18 +81,18 @@ class FactorService:
             MarketFactors or None if calculation fails.
         """
         if reference_date is None:
-            reference_date = datetime.utcnow()
+            reference_date = datetime.now(timezone.utc)
         
         # Check cache
         if self.enable_caching:
             cache_key = f"{market.id}:{outcome_id}"
             if cache_key in self._cache:
                 cached_factors, cached_time = self._cache[cache_key]
-                if datetime.utcnow() - cached_time < self.cache_ttl:
+                if datetime.now(timezone.utc) - cached_time < self.cache_ttl:
                     logger.debug(
                         "factor_cache_hit",
                         market_id=market.id,
-                        age_seconds=(datetime.utcnow() - cached_time).seconds,
+                        age_seconds=(datetime.now(timezone.utc) - cached_time).seconds,
                     )
                     return cached_factors
         
@@ -111,7 +111,7 @@ class FactorService:
                 # Update cache
                 if self.enable_caching:
                     cache_key = f"{market.id}:{outcome_id}"
-                    self._cache[cache_key] = (factors, datetime.utcnow())
+                    self._cache[cache_key] = (factors, datetime.now(timezone.utc))
                     # Cleanup cache if too large
                     self._maybe_cleanup_cache()
                 
@@ -233,7 +233,7 @@ class FactorService:
         if len(self._cache) <= self._cache_max_size:
             return
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
 
         # First, remove expired entries
         expired_keys = [
@@ -264,7 +264,7 @@ class FactorService:
         Returns:
             Dictionary with cache stats.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         valid = sum(
             1 for _, (_, cached_time) in self._cache.items()
             if now - cached_time < self.cache_ttl

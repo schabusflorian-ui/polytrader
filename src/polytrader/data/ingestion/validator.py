@@ -6,7 +6,7 @@ Validates data integrity, structure, and quality for markets, outcomes, and pric
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -247,7 +247,7 @@ class DataValidator:
         """
         logger.info("validating_data_freshness", max_age_hours=max_age_hours)
 
-        cutoff_time = datetime.utcnow() - timedelta(hours=max_age_hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
 
         with self.database.session() as session:
             market_repo = MarketRepository(session)

@@ -3,7 +3,7 @@ Basic integration tests for cross-platform arbitrage (minimal dependencies).
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import pytest
 
@@ -71,7 +71,7 @@ class TestArbitrageDetectorBasic:
             polymarket_market_id="poly_market_123",
             platform_market_id="KALSHI-TICKER",
             platform="kalshi",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             polymarket_bid=Decimal("0.40"),
             polymarket_ask=Decimal("0.42"),
             polymarket_mid=Decimal("0.41"),
@@ -124,7 +124,7 @@ class TestSignalGeneratorBasic:
         # Create a good opportunity
         opportunity = ArbitrageOpportunity(
             opportunity_id="test_opp_123",
-            detected_at=datetime.utcnow(),
+            detected_at=datetime.now(timezone.utc),
             market_match_id="match_123",
             polymarket_market_id="poly_market_123",
             platform="kalshi",
@@ -151,7 +151,7 @@ class TestSignalGeneratorBasic:
             capital_lock_days=30,
             liquidity_score=0.7,
             confidence=0.8,
-            expires_at=datetime.utcnow() + timedelta(minutes=15),
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
             status="active",
         )
         
@@ -199,7 +199,7 @@ class TestEndToEnd:
             polymarket_market_id="poly_market_e2e",
             platform_market_id="KALSHI-E2E",
             platform="kalshi",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             polymarket_bid=Decimal("0.35"),
             polymarket_ask=Decimal("0.37"),
             polymarket_mid=Decimal("0.36"),

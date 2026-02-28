@@ -16,7 +16,7 @@ Features:
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, TYPE_CHECKING
 
 from polytrader.core.logging import get_logger
@@ -322,7 +322,7 @@ class MarketContextService:
                 cache_key = self._make_cache_key(ctx.market_id)
                 self._cache.set(cache_key, ctx, ttl=self.cache_ttl_seconds)
 
-        self._last_tier1_calculation = datetime.utcnow()
+        self._last_tier1_calculation = datetime.now(timezone.utc)
 
         self.logger.info(
             "tier1_context_calculated",
@@ -375,7 +375,7 @@ class MarketContextService:
             timeout_seconds=timeout,
         )
 
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         total_processed = 0
         total_saved = 0
 
@@ -385,7 +385,7 @@ class MarketContextService:
             chunk_num = i // chunk_sz + 1
 
             # Check time budget before processing chunk
-            elapsed = (datetime.utcnow() - start_time).total_seconds()
+            elapsed = (datetime.now(timezone.utc) - start_time).total_seconds()
             if elapsed > timeout:
                 self.logger.warning(
                     "tier2_soft_timeout",
@@ -425,11 +425,11 @@ class MarketContextService:
                     markets_in_chunk=len(contexts),
                     total_processed=total_processed,
                     total_markets=len(markets),
-                    elapsed_seconds=(datetime.utcnow() - start_time).total_seconds(),
+                    elapsed_seconds=(datetime.now(timezone.utc) - start_time).total_seconds(),
                 )
 
-        self._last_tier2_calculation = datetime.utcnow()
-        duration = (datetime.utcnow() - start_time).total_seconds()
+        self._last_tier2_calculation = datetime.now(timezone.utc)
+        duration = (datetime.now(timezone.utc) - start_time).total_seconds()
 
         self.logger.info(
             "tier2_context_calculated",

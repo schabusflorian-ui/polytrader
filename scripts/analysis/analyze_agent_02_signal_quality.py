@@ -17,7 +17,7 @@ import sys
 import argparse
 from pathlib import Path
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Any
 from collections import defaultdict
 
@@ -51,7 +51,7 @@ def analyze_signal_quality(
     print(f"SIGNAL QUALITY ANALYSIS: {strategy_name}")
     print("=" * 80)
     print(f"Mode: {'PERMISSIVE' if permissive_mode else 'STANDARD'}")
-    print(f"Time: {datetime.utcnow().isoformat()}Z\n")
+    print(f"Time: {datetime.now(timezone.utc).isoformat()}Z\n")
     
     # Get strategy
     registry = get_default_registry()

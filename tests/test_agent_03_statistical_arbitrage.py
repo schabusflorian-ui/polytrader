@@ -9,7 +9,7 @@ Tests the complete statistical arbitrage strategy including:
 """
 
 from decimal import Decimal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import pytest
 
 from polytrader.core.models_polymarket import Market, Outcome, MarketType, MarketStatus
@@ -59,8 +59,8 @@ class TestBinaryMarketSignals:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("5000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         outcomes = [
@@ -70,8 +70,8 @@ class TestBinaryMarketSignals:
                 name="Yes",
                 price=Decimal("0.60"),
                 clob_token_id="token1",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -99,8 +99,8 @@ class TestBinaryMarketSignals:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("10000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         # Price sum = 0.68 + 0.35 = 1.03 (overpriced by 3%)
@@ -111,8 +111,8 @@ class TestBinaryMarketSignals:
                 name="Yes",
                 price=Decimal("0.68"),
                 clob_token_id="token2",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -143,8 +143,8 @@ class TestBinaryMarketSignals:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("8000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         # Price sum = 0.42 + 0.55 = 0.97 (underpriced by 3%)
@@ -155,8 +155,8 @@ class TestBinaryMarketSignals:
                 name="Yes",
                 price=Decimal("0.42"),
                 clob_token_id="token3",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -187,8 +187,8 @@ class TestBinaryMarketSignals:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("10000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         # Test with 2% deviation
@@ -199,8 +199,8 @@ class TestBinaryMarketSignals:
                 name="Yes",
                 price=Decimal("0.66"),  # Sum = 1.02
                 clob_token_id="token4a",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -222,8 +222,8 @@ class TestBinaryMarketSignals:
                 name="Yes",
                 price=Decimal("0.72"),  # Sum = 1.05
                 clob_token_id="token4b",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -256,8 +256,8 @@ class TestCategoricalMarketSignals:
             market_type=MarketType.CATEGORICAL,
             status=MarketStatus.OPEN,
             liquidity=Decimal("15000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         # Sum = 0.40 + 0.35 + 0.25 = 1.00 (fair)
@@ -268,8 +268,8 @@ class TestCategoricalMarketSignals:
                 name="Option 1",
                 price=Decimal("0.40"),
                 clob_token_id="token5a",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             Outcome(
                 id="market5-opt2",
@@ -277,8 +277,8 @@ class TestCategoricalMarketSignals:
                 name="Option 2",
                 price=Decimal("0.35"),
                 clob_token_id="token5b",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             Outcome(
                 id="market5-opt3",
@@ -286,8 +286,8 @@ class TestCategoricalMarketSignals:
                 name="Option 3",
                 price=Decimal("0.25"),
                 clob_token_id="token5c",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -313,8 +313,8 @@ class TestCategoricalMarketSignals:
             market_type=MarketType.CATEGORICAL,
             status=MarketStatus.OPEN,
             liquidity=Decimal("20000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         # Sum = 0.42 + 0.38 + 0.28 = 1.08 (overpriced by 8%)
@@ -325,8 +325,8 @@ class TestCategoricalMarketSignals:
                 name="Option 1",
                 price=Decimal("0.42"),
                 clob_token_id="token6a",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             Outcome(
                 id="market6-opt2",
@@ -334,8 +334,8 @@ class TestCategoricalMarketSignals:
                 name="Option 2",
                 price=Decimal("0.38"),
                 clob_token_id="token6b",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
             Outcome(
                 id="market6-opt3",
@@ -343,8 +343,8 @@ class TestCategoricalMarketSignals:
                 name="Option 3",
                 price=Decimal("0.28"),
                 clob_token_id="token6c",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -380,8 +380,8 @@ class TestLiquidityFiltering:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("500"),  # Only $500 liquidity
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         # Has 5% deviation (should signal if not for liquidity)
@@ -392,8 +392,8 @@ class TestLiquidityFiltering:
                 name="Yes",
                 price=Decimal("0.72"),  # Sum = 1.05
                 clob_token_id="token7",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -424,8 +424,8 @@ class TestEdgeCases:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("5000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         market_data = MarketData(
@@ -451,8 +451,8 @@ class TestEdgeCases:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("5000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         # Extreme overpricing: Yes=0.95, implied No=0.20
@@ -463,8 +463,8 @@ class TestEdgeCases:
                 name="Yes",
                 price=Decimal("0.95"),  # Sum = 1.15
                 clob_token_id="token9",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -503,8 +503,8 @@ class TestPerformanceCharacteristics:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("10000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         outcomes = [
@@ -514,8 +514,8 @@ class TestPerformanceCharacteristics:
                 name="Yes",
                 price=Decimal("0.68"),
                 clob_token_id="token10",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -548,8 +548,8 @@ class TestPerformanceCharacteristics:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("10000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         outcomes = [
@@ -559,8 +559,8 @@ class TestPerformanceCharacteristics:
                 name="Yes",
                 price=Decimal("0.42"),  # Underpriced
                 clob_token_id="token11",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -580,7 +580,7 @@ class TestPerformanceCharacteristics:
         # Check time constraints
         assert hasattr(signal, 'expires_at')
         if signal.expires_at:
-            assert signal.expires_at > datetime.utcnow()
+            assert signal.expires_at > datetime.now(timezone.utc)
 
 
 if __name__ == "__main__":

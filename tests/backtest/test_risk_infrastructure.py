@@ -7,7 +7,7 @@ Tests:
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, List
 
@@ -41,7 +41,7 @@ class MockTradeRecord:
     size: float = 0.0
     entry_price: float = 0.50
     exit_price: float = 0.55
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @pytest.fixture

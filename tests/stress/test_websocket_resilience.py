@@ -11,7 +11,7 @@ Tests system behavior when WebSocket connections fail:
 import asyncio
 import pytest
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
 
@@ -35,13 +35,13 @@ class MockWebSocketConnection:
     def disconnect(self):
         """Simulate WebSocket disconnect."""
         self.connected = False
-        self.disconnect_time = datetime.utcnow()
+        self.disconnect_time = datetime.now(timezone.utc)
         self.subscriptions = []
 
     def reconnect(self):
         """Simulate WebSocket reconnect."""
         self.connected = True
-        self.reconnect_time = datetime.utcnow()
+        self.reconnect_time = datetime.now(timezone.utc)
 
     def subscribe(self, channel: str):
         """Subscribe to a channel."""
@@ -80,7 +80,7 @@ class TestWebSocketResilience:
         assert len(ws.subscriptions) == 2
 
         # Simulate disconnect
-        disconnect_time = datetime.utcnow()
+        disconnect_time = datetime.now(timezone.utc)
         ws.disconnect()
 
         # Verify disconnect detected
@@ -272,7 +272,7 @@ class TestWebSocketResilience:
                 "order_id": f"order_{i}",
                 "fill_price": Decimal("0.50") + Decimal(i) * Decimal("0.01"),
                 "fill_quantity": Decimal("10"),
-                "timestamp": datetime.utcnow() - timedelta(minutes=i),
+                "timestamp": datetime.now(timezone.utc) - timedelta(minutes=i),
             }
             for i in range(5)
         ]
@@ -320,7 +320,7 @@ class TestWebSocketResilience:
                 {
                     "attempt": attempt + 1,
                     "backoff_seconds": backoff,
-                    "timestamp": datetime.utcnow(),
+                    "timestamp": datetime.now(timezone.utc),
                 }
             )
 

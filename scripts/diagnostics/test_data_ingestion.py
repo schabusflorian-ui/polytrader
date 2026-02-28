@@ -15,7 +15,7 @@ from pathlib import Path
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import text, func
 from polytrader.data.storage import get_database
 from polytrader.data.storage.models import MarketModel, OutcomeModel
@@ -58,7 +58,7 @@ def test_ohlcv_data():
             
             # Calculate age of latest data
             if latest_bar:
-                age = datetime.utcnow() - latest_bar
+                age = datetime.now(timezone.utc) - latest_bar
                 age_hours = age.total_seconds() / 3600
                 print(f"Data age: {age_hours:.1f} hours")
                 
@@ -72,7 +72,7 @@ def test_ohlcv_data():
             # Check bars in different time windows
             print("\nOHLCV bars by time window:")
             for hours, label in [(1, "Last 1 hour"), (24, "Last 24 hours"), (168, "Last 7 days")]:
-                since = datetime.utcnow() - timedelta(hours=hours)
+                since = datetime.now(timezone.utc) - timedelta(hours=hours)
                 count = session.execute(text("""
                     SELECT COUNT(*) FROM ohlcv_bars WHERE timestamp >= :since
                 """), {"since": since}).scalar()
@@ -133,7 +133,7 @@ def test_orderbook_data():
             
             # Calculate age of latest data
             if latest_snapshot:
-                age = datetime.utcnow() - latest_snapshot
+                age = datetime.now(timezone.utc) - latest_snapshot
                 age_hours = age.total_seconds() / 3600
                 print(f"Data age: {age_hours:.1f} hours")
                 
@@ -145,7 +145,7 @@ def test_orderbook_data():
             # Check snapshots in different time windows
             print("\nOrderbook snapshots by time window:")
             for hours, label in [(1, "Last 1 hour"), (24, "Last 24 hours"), (168, "Last 7 days")]:
-                since = datetime.utcnow() - timedelta(hours=hours)
+                since = datetime.now(timezone.utc) - timedelta(hours=hours)
                 count = session.execute(text("""
                     SELECT COUNT(*) FROM orderbook_snapshots WHERE timestamp >= :since
                 """), {"since": since}).scalar()
@@ -177,7 +177,7 @@ def test_data_coverage():
             print(f"Total open markets: {open_markets_count:,}")
             
             # Count open markets with OHLCV data (last 7 days)
-            since = datetime.utcnow() - timedelta(days=7)
+            since = datetime.now(timezone.utc) - timedelta(days=7)
             markets_with_ohlcv = session.execute(text("""
                 SELECT COUNT(DISTINCT market_id) 
                 FROM ohlcv_bars 
@@ -254,7 +254,7 @@ def test_sample_market_data():
             print(f"  Volume 24h: ${sample_market.volume_24h:,.2f}" if sample_market.volume_24h else "  Volume 24h: N/A")
             
             # Check OHLCV bars for this market
-            since = datetime.utcnow() - timedelta(days=7)
+            since = datetime.now(timezone.utc) - timedelta(days=7)
             ohlcv_count = session.execute(text("""
                 SELECT COUNT(*) FROM ohlcv_bars 
                 WHERE market_id = :market_id AND timestamp >= :since
@@ -387,7 +387,7 @@ def main():
     print("\n" + "=" * 60)
     if all_critical_passed:
         print("DATA INGESTION: OHLCV DATA EXISTS")
-        if not ohlcv_stats.get("latest") or (datetime.utcnow() - ohlcv_stats.get("latest", datetime.utcnow())).total_seconds() > 3600:
+        if not ohlcv_stats.get("latest") or (datetime.now(timezone.utc) - ohlcv_stats.get("latest", datetime.now(timezone.utc))).total_seconds() > 3600:
             print("\n⚠ BUT: Data may be stale - check collection scripts")
     else:
         print("DATA INGESTION: CRITICAL ISSUES FOUND")

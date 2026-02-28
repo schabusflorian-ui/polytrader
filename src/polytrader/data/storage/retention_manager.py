@@ -767,6 +767,13 @@ class RetentionManager:
 
         total_deleted = sum(r["deleted"] for r in results.values())
 
+        # VACUUM ANALYZE tables that had large deletions (>100k rows)
+        # to reclaim space and update planner statistics.
+        VACUUM_THRESHOLD = 100_000
+        for table_name, result in results.items():
+            if result["deleted"] >= VACUUM_THRESHOLD:
+                await self.vacuum_table(table_name)
+
         logger.warning(
             "retention_cleanup_all_completed",
             total_deleted=total_deleted,
@@ -887,3 +894,51 @@ class RetentionManager:
             }
 
             return stats
+
+    async def vacuum_table(self, table_name: str, analyze: bool = True) -> None:
+        """Run VACUUM on a table to reclaim space after large deletions.
+
+        VACUUM cannot run inside a transaction, so this uses AUTOCOMMIT
+        isolation. Regular VACUUM does not lock the table (reads/writes
+        continue), but it only marks space for reuse — it does NOT shrink
+        the table on disk. Use VACUUM FULL for that (takes exclusive lock).
+
+        PostgreSQL's autovacuum handles routine maintenance, so this should
+        only be called after large bulk deletions (millions of rows).
+
+        Args:
+            table_name: Table to vacuum (must be a known retention table).
+            analyze: Also update table statistics (default: True).
+        """
+        allowed_tables = {
+            "market_flow_metrics",
+            "strategy_results",
+            "market_factor_scores",
+            "orderbook_snapshots",
+            "ohlcv_bars",
+            "trades",
+        }
+        if table_name not in allowed_tables:
+            raise ValueError(
+                f"Unknown table '{table_name}'. Allowed: {sorted(allowed_tables)}"
+            )
+
+        verb = "VACUUM ANALYZE" if analyze else "VACUUM"
+        logger.info("vacuum_starting", table=table_name, analyze=analyze)
+
+        try:
+            # VACUUM must run outside a transaction (AUTOCOMMIT mode)
+            engine = self.database.async_engine
+            async with engine.connect() as conn:
+                await conn.execution_options(isolation_level="AUTOCOMMIT")
+                await conn.execute(text(f"{verb} {table_name}"))
+
+            logger.warning("vacuum_completed", table=table_name, analyze=analyze)
+
+        except Exception as e:
+            logger.error(
+                "vacuum_failed",
+                table=table_name,
+                error=str(e),
+                exc_info=True,
+            )

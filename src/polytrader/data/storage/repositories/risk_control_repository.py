@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -197,7 +197,7 @@ class RiskControlRepository:
             )
 
         db_control.status = "triggered"
-        db_control.triggered_at = datetime.utcnow()
+        db_control.triggered_at = datetime.now(timezone.utc)
         db_control.trigger_reason = trigger_reason
         db_control.exit_order_id = exit_order_id
         self.session.flush()

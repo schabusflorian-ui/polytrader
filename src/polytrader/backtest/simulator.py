@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import TYPE_CHECKING, Dict, Optional, List
 
@@ -351,7 +351,7 @@ class Simulator:
             FillResult with trade details.
         """
         if timestamp is None:
-            timestamp = datetime.utcnow()
+            timestamp = datetime.now(timezone.utc)
         
         if order.order_type == OrderType.MARKET:
             return self._simulate_market_fill(order, orderbook_snapshot, current_price, timestamp)
@@ -503,7 +503,7 @@ class Simulator:
         Limit orders only fill if limit price is better than market price.
         """
         if timestamp is None:
-            timestamp = datetime.utcnow()
+            timestamp = datetime.now(timezone.utc)
         if order.price is None:
             logger.warning("limit_order_without_price", order_id=order.id)
             return FillResult()
@@ -912,12 +912,12 @@ class Simulator:
         if not self.enable_twap:
             # Fallback to regular fill
             if orderbook_snapshots:
-                return [self.simulate_fill(order, orderbook_snapshots[0], timestamp=datetime.utcnow())]
+                return [self.simulate_fill(order, orderbook_snapshots[0], timestamp=datetime.now(timezone.utc))]
             return []
 
         slice_size = order.quantity / Decimal(str(slices))
         fill_results = []
-        base_time = datetime.utcnow()
+        base_time = datetime.now(timezone.utc)
 
         for i in range(slices):
             # Create slice order with incremental timestamp

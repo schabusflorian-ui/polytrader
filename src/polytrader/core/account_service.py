@@ -7,7 +7,7 @@ equity calculations, and account initialization.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -104,7 +104,7 @@ class AccountService:
             db_account = account_repo.get_or_create(account_id, initial_cash)
 
             # Check if account already existed (updated_at will be different from initial creation)
-            existing = db_account.updated_at != datetime.utcnow().replace(microsecond=0)
+            existing = db_account.updated_at != datetime.now(timezone.utc).replace(microsecond=0)
 
             logger.info(
                 "account_initialized",
@@ -478,7 +478,7 @@ class AccountService:
                     entry_price=p.entry_price,
                     current_price=p.current_price,
                     strategy_id=p.strategy_id if hasattr(p, "strategy_id") else None,
-                    updated_at=p.updated_at or datetime.utcnow(),
+                    updated_at=p.updated_at or datetime.now(timezone.utc),
                 )
                 for p in db_positions
             ]
@@ -508,7 +508,7 @@ class AccountService:
                     entry_price=p.entry_price,
                     current_price=p.current_price,
                     strategy_id=p.strategy_id if hasattr(p, "strategy_id") else None,
-                    updated_at=p.updated_at or datetime.utcnow(),
+                    updated_at=p.updated_at or datetime.now(timezone.utc),
                 )
                 for p in db_positions
                 if hasattr(p, "strategy_id") and p.strategy_id == strategy_id

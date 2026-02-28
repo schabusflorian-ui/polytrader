@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -69,7 +69,7 @@ class StrategyLifecycleModel(Base):
     strategy_name = Column(String(255), nullable=False, index=True)
     strategy_version = Column(String(50), nullable=True)
     event_type = Column(String(50), nullable=False, index=True)
-    timestamp = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    timestamp = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc), index=True)
     success = Column(Boolean, nullable=False, default=True)
     
     # Error details (for failures)
@@ -95,7 +95,7 @@ class LifecycleEvent:
     
     strategy_name: str
     event_type: LifecycleEventType
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     success: bool = True
     strategy_version: Optional[str] = None
     
@@ -690,7 +690,7 @@ class StrategyLifecycleTracker:
         lines = [
             "=" * 60,
             "STRATEGY SURVIVORSHIP REPORT",
-            f"Generated: {datetime.utcnow().isoformat()}",
+            f"Generated: {datetime.now(timezone.utc).isoformat()}",
             "=" * 60,
             "",
             "SUMMARY",

@@ -1,0 +1,550 @@
+{
+  "timestamp": "2026-02-28T07:20:54.331197+00:00",
+  "data_stats": {
+    "total_resolved_markets": 192868,
+    "earliest_resolution": "2020-11-05T17:12:41",
+    "latest_resolution": "2026-01-26T20:19:27.997558",
+    "total_ohlcv_bars": 7817395
+  },
+  "markets_analyzed": 500,
+  "tests": {
+    "lead_time_ic": {
+      "test_name": "lead_time_ic",
+      "description": "IC at T-N days before resolution. Sharp drop from T-7 to T-30 = look-ahead bias.",
+      "lead_times": {
+        "7d": {
+          "markets_computed": 500,
+          "factors": {
+            "liquidity_factor": {
+              "factor": "liquidity_factor",
+              "ic": -0.0139,
+              "ic_std": 0.0508,
+              "t_stat": -0.274,
+              "p_value": 0.783919,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 394,
+              "ci_lower": -0.1108,
+              "ci_upper": 0.0861
+            },
+            "volume_factor": {
+              "factor": "volume_factor",
+              "ic": -0.0262,
+              "ic_std": 0.0539,
+              "t_stat": -0.516,
+              "p_value": 0.6061,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 391,
+              "ci_lower": -0.1344,
+              "ci_upper": 0.0705
+            },
+            "time_to_close_factor": {
+              "factor": "time_to_close_factor",
+              "ic": -0.1776,
+              "ic_std": 0.0742,
+              "t_stat": -4.028,
+              "p_value": 6.5e-05,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.3345,
+              "ci_upper": -0.0486
+            },
+            "market_age_factor": {
+              "factor": "market_age_factor",
+              "ic": 0.0787,
+              "ic_std": 0.0619,
+              "t_stat": 1.762,
+              "p_value": 0.078729,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.0518,
+              "ci_upper": 0.1791
+            },
+            "is_politics": {
+              "factor": "is_politics",
+              "ic": 0.0667,
+              "ic_std": 0.0436,
+              "t_stat": 1.491,
+              "p_value": 0.136625,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.0315,
+              "ci_upper": 0.1431
+            },
+            "is_crypto": {
+              "factor": "is_crypto",
+              "ic": -0.0264,
+              "ic_std": 0.0543,
+              "t_stat": -0.59,
+              "p_value": 0.55543,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.1322,
+              "ci_upper": 0.0742
+            },
+            "is_sports": {
+              "factor": "is_sports",
+              "ic": 0.1543,
+              "ic_std": 0.0532,
+              "t_stat": 3.485,
+              "p_value": 0.000536,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": 0.047,
+              "ci_upper": 0.2525
+            }
+          }
+        },
+        "14d": {
+          "markets_computed": 500,
+          "factors": {
+            "liquidity_factor": {
+              "factor": "liquidity_factor",
+              "ic": -0.0139,
+              "ic_std": 0.0496,
+              "t_stat": -0.274,
+              "p_value": 0.783919,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 394,
+              "ci_lower": -0.1202,
+              "ci_upper": 0.0895
+            },
+            "volume_factor": {
+              "factor": "volume_factor",
+              "ic": -0.0262,
+              "ic_std": 0.0549,
+              "t_stat": -0.516,
+              "p_value": 0.6061,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 391,
+              "ci_lower": -0.1396,
+              "ci_upper": 0.0858
+            },
+            "time_to_close_factor": {
+              "factor": "time_to_close_factor",
+              "ic": -0.1776,
+              "ic_std": 0.0691,
+              "t_stat": -4.028,
+              "p_value": 6.5e-05,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.3443,
+              "ci_upper": -0.0704
+            },
+            "market_age_factor": {
+              "factor": "market_age_factor",
+              "ic": 0.077,
+              "ic_std": 0.0634,
+              "t_stat": 1.724,
+              "p_value": 0.085338,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.0531,
+              "ci_upper": 0.1855
+            },
+            "is_politics": {
+              "factor": "is_politics",
+              "ic": 0.0667,
+              "ic_std": 0.04,
+              "t_stat": 1.491,
+              "p_value": 0.136625,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.0122,
+              "ci_upper": 0.1441
+            },
+            "is_crypto": {
+              "factor": "is_crypto",
+              "ic": -0.0264,
+              "ic_std": 0.0524,
+              "t_stat": -0.59,
+              "p_value": 0.55543,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.1323,
+              "ci_upper": 0.0804
+            },
+            "is_sports": {
+              "factor": "is_sports",
+              "ic": 0.1543,
+              "ic_std": 0.0546,
+              "t_stat": 3.485,
+              "p_value": 0.000536,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": 0.0451,
+              "ci_upper": 0.2549
+            }
+          }
+        },
+        "30d": {
+          "markets_computed": 500,
+          "factors": {
+            "liquidity_factor": {
+              "factor": "liquidity_factor",
+              "ic": -0.0139,
+              "ic_std": 0.0507,
+              "t_stat": -0.274,
+              "p_value": 0.783919,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 394,
+              "ci_lower": -0.1027,
+              "ci_upper": 0.0916
+            },
+            "volume_factor": {
+              "factor": "volume_factor",
+              "ic": -0.0262,
+              "ic_std": 0.0577,
+              "t_stat": -0.516,
+              "p_value": 0.6061,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 391,
+              "ci_lower": -0.1481,
+              "ci_upper": 0.078
+            },
+            "time_to_close_factor": {
+              "factor": "time_to_close_factor",
+              "ic": -0.2032,
+              "ic_std": 0.068,
+              "t_stat": -4.632,
+              "p_value": 5e-06,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.3496,
+              "ci_upper": -0.0727
+            },
+            "market_age_factor": {
+              "factor": "market_age_factor",
+              "ic": 0.0789,
+              "ic_std": 0.0614,
+              "t_stat": 1.765,
+              "p_value": 0.078105,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.049,
+              "ci_upper": 0.1885
+            },
+            "is_politics": {
+              "factor": "is_politics",
+              "ic": 0.0667,
+              "ic_std": 0.042,
+              "t_stat": 1.491,
+              "p_value": 0.136625,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.0267,
+              "ci_upper": 0.1397
+            },
+            "is_crypto": {
+              "factor": "is_crypto",
+              "ic": -0.0264,
+              "ic_std": 0.0549,
+              "t_stat": -0.59,
+              "p_value": 0.55543,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.1308,
+              "ci_upper": 0.0749
+            },
+            "is_sports": {
+              "factor": "is_sports",
+              "ic": 0.1543,
+              "ic_std": 0.055,
+              "t_stat": 3.485,
+              "p_value": 0.000536,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": 0.0376,
+              "ci_upper": 0.2515
+            }
+          }
+        },
+        "60d": {
+          "markets_computed": 500,
+          "factors": {
+            "liquidity_factor": {
+              "factor": "liquidity_factor",
+              "ic": -0.0139,
+              "ic_std": 0.0502,
+              "t_stat": -0.274,
+              "p_value": 0.783919,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 394,
+              "ci_lower": -0.1059,
+              "ci_upper": 0.0923
+            },
+            "volume_factor": {
+              "factor": "volume_factor",
+              "ic": -0.0262,
+              "ic_std": 0.0571,
+              "t_stat": -0.516,
+              "p_value": 0.6061,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 391,
+              "ci_lower": -0.143,
+              "ci_upper": 0.0767
+            },
+            "time_to_close_factor": {
+              "factor": "time_to_close_factor",
+              "ic": -0.2003,
+              "ic_std": 0.0652,
+              "t_stat": -4.563,
+              "p_value": 6e-06,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.3452,
+              "ci_upper": -0.0884
+            },
+            "market_age_factor": {
+              "factor": "market_age_factor",
+              "ic": 0.1023,
+              "ic_std": 0.0659,
+              "t_stat": 2.295,
+              "p_value": 0.022158,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.0325,
+              "ci_upper": 0.2248
+            },
+            "is_politics": {
+              "factor": "is_politics",
+              "ic": 0.0667,
+              "ic_std": 0.0416,
+              "t_stat": 1.491,
+              "p_value": 0.136625,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.0285,
+              "ci_upper": 0.1352
+            },
+            "is_crypto": {
+              "factor": "is_crypto",
+              "ic": -0.0264,
+              "ic_std": 0.0528,
+              "t_stat": -0.59,
+              "p_value": 0.55543,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.1247,
+              "ci_upper": 0.0708
+            },
+            "is_sports": {
+              "factor": "is_sports",
+              "ic": 0.1543,
+              "ic_std": 0.0518,
+              "t_stat": 3.485,
+              "p_value": 0.000536,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": 0.0348,
+              "ci_upper": 0.2459
+            }
+          }
+        },
+        "90d": {
+          "markets_computed": 500,
+          "factors": {
+            "liquidity_factor": {
+              "factor": "liquidity_factor",
+              "ic": -0.0139,
+              "ic_std": 0.0495,
+              "t_stat": -0.274,
+              "p_value": 0.783919,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 394,
+              "ci_lower": -0.107,
+              "ci_upper": 0.085
+            },
+            "volume_factor": {
+              "factor": "volume_factor",
+              "ic": -0.0262,
+              "ic_std": 0.0536,
+              "t_stat": -0.516,
+              "p_value": 0.6061,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 391,
+              "ci_lower": -0.1425,
+              "ci_upper": 0.0626
+            },
+            "time_to_close_factor": {
+              "factor": "time_to_close_factor",
+              "ic": -0.2003,
+              "ic_std": 0.0698,
+              "t_stat": -4.563,
+              "p_value": 6e-06,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.3647,
+              "ci_upper": -0.0867
+            },
+            "market_age_factor": {
+              "factor": "market_age_factor",
+              "ic": 0.1084,
+              "ic_std": 0.0674,
+              "t_stat": 2.433,
+              "p_value": 0.015307,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.0365,
+              "ci_upper": 0.2317
+            },
+            "is_politics": {
+              "factor": "is_politics",
+              "ic": 0.0667,
+              "ic_std": 0.0422,
+              "t_stat": 1.491,
+              "p_value": 0.136625,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.0262,
+              "ci_upper": 0.1429
+            },
+            "is_crypto": {
+              "factor": "is_crypto",
+              "ic": -0.0264,
+              "ic_std": 0.0582,
+              "t_stat": -0.59,
+              "p_value": 0.55543,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": -0.1366,
+              "ci_upper": 0.0796
+            },
+            "is_sports": {
+              "factor": "is_sports",
+              "ic": 0.1543,
+              "ic_std": 0.0535,
+              "t_stat": 3.485,
+              "p_value": 0.000536,
+              "p_value_fdr": 1.0,
+              "significant": false,
+              "sample_size": 500,
+              "ci_lower": 0.0535,
+              "ci_upper": 0.2581
+            }
+          }
+        }
+      },
+      "convergence_analysis": {
+        "liquidity_factor": {
+          "ic_by_lead": {
+            "7": -0.0139,
+            "14": -0.0139,
+            "30": -0.0139,
+            "60": -0.0139,
+            "90": -0.0139
+          },
+          "bias_ratio": 1.0,
+          "is_likely_biased": false,
+          "clean_ic_estimate": -0.0139
+        },
+        "volume_factor": {
+          "ic_by_lead": {
+            "7": -0.0262,
+            "14": -0.0262,
+            "30": -0.0262,
+            "60": -0.0262,
+            "90": -0.0262
+          },
+          "bias_ratio": 1.0,
+          "is_likely_biased": false,
+          "clean_ic_estimate": -0.0262
+        },
+        "time_to_close_factor": {
+          "ic_by_lead": {
+            "7": -0.1776,
+            "14": -0.1776,
+            "30": -0.2032,
+            "60": -0.2003,
+            "90": -0.2003
+          },
+          "bias_ratio": 0.87,
+          "is_likely_biased": false,
+          "clean_ic_estimate": -0.2017
+        },
+        "market_age_factor": {
+          "ic_by_lead": {
+            "7": 0.0787,
+            "14": 0.077,
+            "30": 0.0789,
+            "60": 0.1023,
+            "90": 0.1084
+          },
+          "bias_ratio": 1.0,
+          "is_likely_biased": false,
+          "clean_ic_estimate": 0.0906
+        },
+        "is_politics": {
+          "ic_by_lead": {
+            "7": 0.0667,
+            "14": 0.0667,
+            "30": 0.0667,
+            "60": 0.0667,
+            "90": 0.0667
+          },
+          "bias_ratio": 1.0,
+          "is_likely_biased": false,
+          "clean_ic_estimate": 0.0667
+        },
+        "is_crypto": {
+          "ic_by_lead": {
+            "7": -0.0264,
+            "14": -0.0264,
+            "30": -0.0264,
+            "60": -0.0264,
+            "90": -0.0264
+          },
+          "bias_ratio": 1.0,
+          "is_likely_biased": false,
+          "clean_ic_estimate": -0.0264
+        },
+        "is_sports": {
+          "ic_by_lead": {
+            "7": 0.1543,
+            "14": 0.1543,
+            "30": 0.1543,
+            "60": 0.1543,
+            "90": 0.1543
+          },
+          "bias_ratio": 1.0,
+          "is_likely_biased": false,
+          "clean_ic_estimate": 0.1543
+        }
+      },
+      "verdict": "CLEAN"
+    }
+  }
+}

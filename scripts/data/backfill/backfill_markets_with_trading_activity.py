@@ -31,7 +31,7 @@ import asyncio
 import json
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -93,7 +93,7 @@ class TradingActivityBackfill:
             "markets_failed": 0,
             "markets_skipped": 0,
             "bars_backfilled": 0,
-            "start_time": datetime.utcnow(),
+            "start_time": datetime.now(timezone.utc),
             "errors": [],
         }
     
@@ -170,7 +170,7 @@ class TradingActivityBackfill:
         if not self.incremental:
             return False
         
-        cutoff_date = datetime.utcnow() - timedelta(days=days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
         
         with self.database.session() as session:
             query = text("""
@@ -270,7 +270,7 @@ class TradingActivityBackfill:
             self.stats["errors"].append({
                 "market_id": str(market_id),
                 "error": str(e),
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             })
             
             logger.error(
@@ -328,7 +328,7 @@ class TradingActivityBackfill:
             Final statistics
         """
         # Calculate date range
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=self.days)
         
         logger.info(
@@ -391,7 +391,7 @@ class TradingActivityBackfill:
             )
         
         # Final statistics
-        elapsed = (datetime.utcnow() - self.stats["start_time"]).total_seconds()
+        elapsed = (datetime.now(timezone.utc) - self.stats["start_time"]).total_seconds()
         self.stats["elapsed_seconds"] = elapsed
         
         logger.info(

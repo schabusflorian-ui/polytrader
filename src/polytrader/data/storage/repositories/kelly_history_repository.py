@@ -1,6 +1,6 @@
 """Repository for Kelly bet sizing history persistence."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from decimal import Decimal
 
@@ -69,7 +69,7 @@ class KellyBetSizingHistoryRepository:
             bet_id=bet_id,
             market_id=market_id,
             outcome_id=outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             raw_probability=raw_probability,
             calibrated_probability=calibrated_probability,
             uncertainty=uncertainty,

@@ -11,7 +11,7 @@ Analyzes structural characteristics of the market ecosystem:
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -228,7 +228,7 @@ class MarketStructureAnalyzer:
         Returns:
             Lifecycle analysis results.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Markets with end dates
         markets_with_end = [m for m in markets if m.end_date is not None]

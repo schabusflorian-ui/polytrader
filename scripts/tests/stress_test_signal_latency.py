@@ -12,7 +12,7 @@ Target: <500ms average per market
 import asyncio
 import statistics
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from polytrader.core.logging import get_logger
@@ -71,8 +71,8 @@ async def check_precomputed_factor_coverage(database: Database) -> dict:
             "total": row.total,
             "fresh": row.fresh,
             "coverage_pct": row.fresh / row.total if row.total > 0 else 0.0,
-            "oldest_age_hours": (datetime.utcnow() - row.oldest).total_seconds() / 3600 if row.oldest else None,
-            "newest_age_hours": (datetime.utcnow() - row.newest).total_seconds() / 3600 if row.newest else None,
+            "oldest_age_hours": (datetime.now(timezone.utc) - row.oldest).total_seconds() / 3600 if row.oldest else None,
+            "newest_age_hours": (datetime.now(timezone.utc) - row.newest).total_seconds() / 3600 if row.newest else None,
         }
 
 
@@ -155,7 +155,7 @@ async def main():
     print("\n" + "="*60)
     print("SIGNAL COLLECTOR LATENCY STRESS TEST")
     print("="*60)
-    print(f"Started: {datetime.utcnow().isoformat()}")
+    print(f"Started: {datetime.now(timezone.utc).isoformat()}")
     print(f"Target latency: <500ms per market")
     print(f"Max factor age: {MAX_FACTOR_AGE_SECONDS}s ({PRECOMPUTED_FACTOR_MAX_AGE_HOURS}h)")
 
@@ -240,7 +240,7 @@ async def main():
         print(f"   (Run FactorCalculationService to improve coverage)")
 
     print("\n" + "="*60)
-    print(f"Completed: {datetime.utcnow().isoformat()}")
+    print(f"Completed: {datetime.now(timezone.utc).isoformat()}")
     print("="*60 + "\n")
 
     return results

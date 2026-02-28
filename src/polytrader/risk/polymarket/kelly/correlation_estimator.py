@@ -14,7 +14,7 @@ Provides comprehensive correlation analysis for portfolio optimization and risk 
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 import math
@@ -90,7 +90,7 @@ class CorrelationEstimator:
             return CorrelationMatrix(
                 bet_ids=[],
                 matrix=np.array([]).reshape(0, 0),
-                last_updated=datetime.utcnow(),
+                last_updated=datetime.now(timezone.utc),
                 decay_factor=self.config.correlation_decay_rate,
             )
 
@@ -149,7 +149,7 @@ class CorrelationEstimator:
                         return CorrelationMatrix(
                             bet_ids=bet_ids,
                             matrix=corr_matrix,
-                            last_updated=datetime.utcnow(),
+                            last_updated=datetime.now(timezone.utc),
                             decay_factor=self.config.correlation_decay_rate,
                         )
             except Exception as e:
@@ -187,7 +187,7 @@ class CorrelationEstimator:
                     corr_repo = PortfolioCorrelationRepository(session)
 
                     # Build list of all correlations for bulk insert
-                    calc_timestamp = datetime.utcnow()
+                    calc_timestamp = datetime.now(timezone.utc)
                     lookback_hours = getattr(self.config, 'correlation_lookback_hours', 168)
 
                     correlations_to_store = []
@@ -213,7 +213,7 @@ class CorrelationEstimator:
         return CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=corr_matrix,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
             decay_factor=self.config.correlation_decay_rate,
         )
     
@@ -255,7 +255,7 @@ class CorrelationEstimator:
             return CorrelationMatrix(
                 bet_ids=[],
                 matrix=np.array([]),
-                last_updated=datetime.utcnow(),
+                last_updated=datetime.now(timezone.utc),
                 decay_factor=self.config.correlation_decay_rate,
             )
         
@@ -305,7 +305,7 @@ class CorrelationEstimator:
         return CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=corr_matrix,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
             decay_factor=self.config.correlation_decay_rate,
         )
     
@@ -583,7 +583,7 @@ class CorrelationEstimator:
         cache_key = tuple(sorted([bet1.bet_id, bet2.bet_id]))
         if cache_key in self._correlation_cache:
             cached_corr, cached_time = self._correlation_cache[cache_key]
-            age_hours = (datetime.utcnow() - cached_time).total_seconds() / 3600
+            age_hours = (datetime.now(timezone.utc) - cached_time).total_seconds() / 3600
             
             if age_hours < (self.config.correlation_cache_ttl_seconds / 3600):
                 # Apply time decay to cached value
@@ -610,7 +610,7 @@ class CorrelationEstimator:
             
             if price_corr is not None:
                 # Cache and return price-based correlation
-                self._correlation_cache[cache_key] = (price_corr, datetime.utcnow())
+                self._correlation_cache[cache_key] = (price_corr, datetime.now(timezone.utc))
                 return price_corr
         
         # Fallback to category/keyword defaults (Agent 11)
@@ -620,7 +620,7 @@ class CorrelationEstimator:
             )
             
             # Cache and return
-            self._correlation_cache[cache_key] = (category_corr, datetime.utcnow())
+            self._correlation_cache[cache_key] = (category_corr, datetime.now(timezone.utc))
             return category_corr
         
         # Legacy fallbacks
@@ -634,7 +634,7 @@ class CorrelationEstimator:
         correlation = max(category_corr, overlap_corr)
         
         # Cache the result
-        self._correlation_cache[cache_key] = (correlation, datetime.utcnow())
+        self._correlation_cache[cache_key] = (correlation, datetime.now(timezone.utc))
         
         return correlation
 
@@ -1087,7 +1087,7 @@ class CorrelationEstimator:
         return min(1.0, max(-1.0, stress_corr))
         
         # Also decay cache
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         decayed_cache = {}
         for key, (corr, timestamp) in self._correlation_cache.items():
             age_hours = (now - timestamp).total_seconds() / 3600

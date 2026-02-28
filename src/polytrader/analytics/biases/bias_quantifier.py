@@ -29,7 +29,7 @@ Based on research from:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional
 
 from cachetools import TTLCache
@@ -48,7 +48,7 @@ class BiasMetrics:
     # Identification
     market_id: Optional[str] = None
     category: Optional[str] = None
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     
     # Core biases
     favorite_longshot_bias: float = 0.0  # >0 = favorites overpriced
@@ -84,7 +84,7 @@ class BiasOpportunity:
     current_price: float
     fair_price: float  # Estimated fair price
     category: str = ""
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass
@@ -198,7 +198,7 @@ class BiasQuantifier:
         Returns:
             FLB score: >0 = favorites overpriced, <0 = longshots overpriced
         """
-        cutoff_date = datetime.utcnow() - timedelta(days=self.historical_window_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=self.historical_window_days)
         
         # Build query
         params = {"cutoff_date": cutoff_date}
@@ -306,7 +306,7 @@ class BiasQuantifier:
             Recency bias score (0-1, higher = more bias)
         """
         # Time-based cutoff for performance - recency bias is about recent behavior
-        cutoff_time = datetime.utcnow() - timedelta(days=self.RECENCY_LOOKBACK_DAYS)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(days=self.RECENCY_LOOKBACK_DAYS)
 
         # Get price history within lookback window
         query = text("""
@@ -384,7 +384,7 @@ class BiasQuantifier:
             Anchoring bias score (0-1, higher = more clustering)
         """
         # Time-based cutoff - 60 days provides robust sample for anchoring analysis
-        cutoff_time = datetime.utcnow() - timedelta(days=self.ANCHORING_LOOKBACK_DAYS)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(days=self.ANCHORING_LOOKBACK_DAYS)
 
         query = text("""
             SELECT price
@@ -450,7 +450,7 @@ class BiasQuantifier:
         Returns:
             Herding intensity score (0-1)
         """
-        cutoff_time = datetime.utcnow() - timedelta(minutes=window_minutes)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
         
         query = text("""
             SELECT 
@@ -515,7 +515,7 @@ class BiasQuantifier:
             Overreaction score (0-1)
         """
         # Time-based cutoff - overreaction is about recent price reversals
-        cutoff_time = datetime.utcnow() - timedelta(days=self.OVERREACTION_LOOKBACK_DAYS)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(days=self.OVERREACTION_LOOKBACK_DAYS)
 
         query = text("""
             SELECT
@@ -610,7 +610,7 @@ class BiasQuantifier:
         metrics = BiasMetrics(
             market_id=market_id,
             category=category,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             favorite_longshot_bias=flb,
             recency_bias=recency,
             anchoring_bias=anchoring,

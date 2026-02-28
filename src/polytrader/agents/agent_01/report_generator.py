@@ -6,7 +6,7 @@ Generates comprehensive backtest reports in YAML format matching the prompt spec
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -329,7 +329,7 @@ class ReportGenerator:
             Path to saved report file.
         """
         if filename is None:
-            report_date = report.get("report_date", datetime.utcnow().strftime("%Y-%m-%d"))
+            report_date = report.get("report_date", datetime.now(timezone.utc).strftime("%Y-%m-%d"))
             filename = f"{report_date}_backtest_report.yaml"
         
         filepath = self.base_path / filename

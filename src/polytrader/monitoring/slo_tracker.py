@@ -18,7 +18,7 @@ Features:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
 
@@ -174,8 +174,8 @@ class SLOTracker:
         Returns:
             SLOStatus.
         """
-        window_start = datetime.utcnow() - timedelta(hours=slo.measurement_window_hours)
-        window_end = datetime.utcnow()
+        window_start = datetime.now(timezone.utc) - timedelta(hours=slo.measurement_window_hours)
+        window_end = datetime.now(timezone.utc)
 
         # Query strategy_executions table for success/failure counts
         with self.database.session() as session:
@@ -216,8 +216,8 @@ class SLOTracker:
         Returns:
             SLOStatus.
         """
-        window_start = datetime.utcnow() - timedelta(hours=slo.measurement_window_hours)
-        window_end = datetime.utcnow()
+        window_start = datetime.now(timezone.utc) - timedelta(hours=slo.measurement_window_hours)
+        window_end = datetime.now(timezone.utc)
 
         # Query orders table for success/failure counts
         with self.database.session() as session:
@@ -261,8 +261,8 @@ class SLOTracker:
         Returns:
             SLOStatus.
         """
-        window_start = datetime.utcnow() - timedelta(hours=slo.measurement_window_hours)
-        window_end = datetime.utcnow()
+        window_start = datetime.now(timezone.utc) - timedelta(hours=slo.measurement_window_hours)
+        window_end = datetime.now(timezone.utc)
 
         try:
             with self.database.session() as session:
@@ -318,8 +318,8 @@ class SLOTracker:
         Returns:
             SLOStatus.
         """
-        window_start = datetime.utcnow() - timedelta(hours=slo.measurement_window_hours)
-        window_end = datetime.utcnow()
+        window_start = datetime.now(timezone.utc) - timedelta(hours=slo.measurement_window_hours)
+        window_end = datetime.now(timezone.utc)
         latency_threshold_ms = 1000  # 1 second
 
         try:
@@ -389,7 +389,7 @@ class SLOTracker:
         statuses = self.get_all_slo_statuses()
 
         report = {
-            "generated_at": datetime.utcnow().isoformat(),
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "slos": [],
             "summary": {
                 "total_slos": len(statuses),

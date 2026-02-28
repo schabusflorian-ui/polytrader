@@ -8,7 +8,7 @@ Policies specify limits, thresholds, and rules that govern risk-taking behavior.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -99,10 +99,10 @@ class RiskPolicy:
     version: int = 1
     """Policy version number."""
 
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     """Policy creation timestamp."""
 
-    updated_at: datetime = field(default_factory=datetime.utcnow)
+    updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     """Policy last update timestamp."""
 
     enabled: bool = True
@@ -176,7 +176,7 @@ class RiskPolicy:
         """
         updated = RiskPolicy(**{**self.__dict__, **kwargs})
         updated.version = self.version + 1
-        updated.updated_at = datetime.utcnow()
+        updated.updated_at = datetime.now(timezone.utc)
         return updated
 
 

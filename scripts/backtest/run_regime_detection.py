@@ -16,7 +16,7 @@ import json
 import sys
 from collections import defaultdict
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -188,7 +188,7 @@ def run_regime_analysis(
     
     # Prepare output
     output = {
-        "analysis_date": datetime.utcnow().isoformat(),
+        "analysis_date": datetime.now(timezone.utc).isoformat(),
         "markets_analyzed": total,
         "regime_distribution": dict(regime_counts),
         "strategy_recommendations": dict(strategy_recommendations),

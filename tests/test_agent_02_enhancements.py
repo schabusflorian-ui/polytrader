@@ -12,7 +12,7 @@ Tests all new components:
 
 import pytest
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock, AsyncMock, MagicMock
 
@@ -52,7 +52,7 @@ class TestSentimentVelocityTracker:
         market_id = "test_market_1"
         
         snapshot = SentimentSnapshot(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             score=0.5,
             confidence=0.7,
             volume=100,
@@ -70,7 +70,7 @@ class TestSentimentVelocityTracker:
         
         # Add only one snapshot
         snapshot = SentimentSnapshot(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             score=0.5,
             confidence=0.7,
             volume=100,
@@ -78,7 +78,7 @@ class TestSentimentVelocityTracker:
         )
         tracker.add_snapshot(market_id, snapshot)
         
-        velocity = tracker.calculate_velocity(market_id, datetime.utcnow())
+        velocity = tracker.calculate_velocity(market_id, datetime.now(timezone.utc))
         assert velocity is None
     
     def test_velocity_calculation_with_data(self):
@@ -87,7 +87,7 @@ class TestSentimentVelocityTracker:
         market_id = "test_market_1"
         
         # Add snapshots over time
-        base_time = datetime.utcnow() - timedelta(hours=12)
+        base_time = datetime.now(timezone.utc) - timedelta(hours=12)
         for i in range(10):
             snapshot = SentimentSnapshot(
                 timestamp=base_time + timedelta(hours=i),
@@ -98,7 +98,7 @@ class TestSentimentVelocityTracker:
             )
             tracker.add_snapshot(market_id, snapshot)
         
-        velocity = tracker.calculate_velocity(market_id, datetime.utcnow())
+        velocity = tracker.calculate_velocity(market_id, datetime.now(timezone.utc))
         
         assert velocity is not None
         assert velocity.velocity_1h >= 0  # Should be positive (increasing)
@@ -179,7 +179,7 @@ class TestMultiTimeframeSentimentAnalyzer:
             divergence=0.3,
             sources={"test": 0.6},
             volume=1,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
             source_agreement=0.8,
             data_freshness=1.0,
             signal_strength=0.7,
@@ -204,9 +204,9 @@ class TestSentimentFeatureExtractor:
         
         # Create whale positions with varying sizes
         positions = [
-            WhalePosition("whale1", Decimal("1000"), datetime.utcnow(), Decimal("0.5"), datetime.utcnow()),
-            WhalePosition("whale2", Decimal("500"), datetime.utcnow(), Decimal("0.5"), datetime.utcnow()),
-            WhalePosition("whale3", Decimal("100"), datetime.utcnow(), Decimal("0.5"), datetime.utcnow()),
+            WhalePosition("whale1", Decimal("1000"), datetime.now(timezone.utc), Decimal("0.5"), datetime.now(timezone.utc)),
+            WhalePosition("whale2", Decimal("500"), datetime.now(timezone.utc), Decimal("0.5"), datetime.now(timezone.utc)),
+            WhalePosition("whale3", Decimal("100"), datetime.now(timezone.utc), Decimal("0.5"), datetime.now(timezone.utc)),
         ]
         
         concentration = extractor._calculate_whale_concentration(positions)
@@ -219,7 +219,7 @@ class TestSentimentFeatureExtractor:
         extractor = SentimentFeatureExtractor()
         
         # Create positions with varying hold times
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         positions = [
             WhalePosition("whale1", Decimal("1000"), now - timedelta(hours=24), Decimal("0.5"), now),
             WhalePosition("whale2", Decimal("500"), now - timedelta(hours=12), Decimal("0.5"), now),
@@ -384,7 +384,7 @@ class TestAdaptiveKellyEngine:
         
         # Add some winning trades
         for i in range(10):
-            engine._recent_trades.append((datetime.utcnow(), 0.05))  # 5% wins
+            engine._recent_trades.append((datetime.now(timezone.utc), 0.05))  # 5% wins
         
         scalar = engine._calculate_performance_scalar()
         

@@ -6,7 +6,7 @@ Tests position concentration risk detection.
 
 import pytest
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 from polytrader.analytics.factors.crowding_detector import (
@@ -38,7 +38,7 @@ async def test_calculate_crowding_high_concentration(detector, mock_session):
             trader_id=f"whale{i}",
             total_volume=Decimal("10000") if i == 0 else Decimal("2000"),  # One dominant whale
             avg_position_value=Decimal("5000"),
-            last_activity=datetime.utcnow(),
+            last_activity=datetime.now(timezone.utc),
             direction="LONG"
         )
         for i in range(5)
@@ -65,7 +65,7 @@ async def test_calculate_crowding_well_distributed(detector, mock_session):
             trader_id=f"whale{i}",
             total_volume=Decimal("3000"),  # Equal sizes
             avg_position_value=Decimal("1500"),
-            last_activity=datetime.utcnow(),
+            last_activity=datetime.now(timezone.utc),
             direction="LONG" if i % 2 == 0 else "SHORT"  # Mixed directions
         )
         for i in range(10)
@@ -91,14 +91,14 @@ async def test_calculate_crowding_insufficient_whales(detector, mock_session):
             trader_id="whale1",
             total_volume=Decimal("5000"),
             avg_position_value=Decimal("2500"),
-            last_activity=datetime.utcnow(),
+            last_activity=datetime.now(timezone.utc),
             direction="LONG"
         ),
         MagicMock(
             trader_id="whale2",
             total_volume=Decimal("3000"),
             avg_position_value=Decimal("1500"),
-            last_activity=datetime.utcnow(),
+            last_activity=datetime.now(timezone.utc),
             direction="LONG"
         )
     ]
@@ -123,7 +123,7 @@ async def test_get_crowding_factor(detector, mock_session):
             trader_id=f"whale{i}",
             total_volume=Decimal("5000"),
             avg_position_value=Decimal("2500"),
-            last_activity=datetime.utcnow(),
+            last_activity=datetime.now(timezone.utc),
             direction="LONG"
         )
         for i in range(5)
@@ -148,7 +148,7 @@ async def test_should_reduce_position_high_crowding(detector, mock_session):
             trader_id=f"whale{i}",
             total_volume=Decimal("10000") if i == 0 else Decimal("1000"),
             avg_position_value=Decimal("5000"),
-            last_activity=datetime.utcnow(),
+            last_activity=datetime.now(timezone.utc),
             direction="LONG"
         )
         for i in range(5)
@@ -202,7 +202,7 @@ def test_whale_position_dataclass():
         volume=Decimal("10000"),
         position_size=Decimal("5000"),
         direction="LONG",
-        entry_time=datetime.utcnow()
+        entry_time=datetime.now(timezone.utc)
     )
     
     assert position.trader_id == "whale1"

@@ -26,7 +26,7 @@ Per expert panel recommendation: This is WHERE Markov chains add value.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Dict, List, Optional, Tuple
@@ -102,7 +102,7 @@ class ResolutionPathState:
     expected_time_to_resolution_hours: float
     resolution_probability_yes: float
     confidence: float
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     
     def to_dict(self) -> Dict:
         """Convert to dictionary for serialization."""
@@ -138,7 +138,7 @@ class CategoryTransitionMatrix:
     transitions: Dict[ResolutionState, Dict[ResolutionState, float]]
     avg_time_in_state: Dict[ResolutionState, float]  # Hours
     observation_count: int
-    last_updated: datetime = field(default_factory=datetime.utcnow)
+    last_updated: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class ResolutionPathModel:
@@ -541,7 +541,7 @@ class ResolutionPathModel:
         current_state = self.get_current_state(current_price)
         
         # Track state changes
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         if market_id in self._market_states:
             prev_state, prev_time = self._market_states[market_id]
             if prev_state != current_state:

@@ -3,7 +3,7 @@
 Generates trading signals based on UMA dispute intelligence and resolution risk.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Optional
 
@@ -72,7 +72,7 @@ class UMASignalGenerator:
                     direction=SignalDirection.SHORT,
                     strength=risk_assessment.dispute_probability,
                     source="uma_pre_dispute_risk",
-                    timestamp=datetime.utcnow(),                    metadata={
+                    timestamp=datetime.now(timezone.utc),                    metadata={
                         "dispute_probability": str(risk_assessment.dispute_probability),
                         "ambiguity_score": str(risk_assessment.ambiguity_score),
                         "controversy_level": str(risk_assessment.controversy_level),
@@ -178,7 +178,7 @@ class UMASignalGenerator:
                 direction=direction,
                 strength=min(abs(edge), 1.0),
                 source="uma_dispute_arbitrage",
-                timestamp=datetime.utcnow(),                metadata={
+                timestamp=datetime.now(timezone.utc),                metadata={
                     "dispute_id": dispute.dispute_id,
                     "predicted_probability": str(predicted_prob),
                     "current_price": str(float(current_price)),
@@ -330,7 +330,7 @@ class UMASignalService:
         Returns:
             Number of signals cleared.
         """
-        cutoff = datetime.utcnow().timestamp() - (older_than_hours * 3600)
+        cutoff = datetime.now(timezone.utc).timestamp() - (older_than_hours * 3600)
         original_count = len(self.generated_signals)
 
         self.generated_signals = [

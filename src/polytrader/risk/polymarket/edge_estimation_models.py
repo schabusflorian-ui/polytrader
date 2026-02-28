@@ -8,7 +8,7 @@ cost modeling, and regime-dependent adjustments.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
 
@@ -67,7 +67,7 @@ class EdgeEstimate:
     warnings: list[str] = field(default_factory=list)
     """Warnings about edge reliability."""
     
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     """When estimate was calculated."""
     
     def is_reliable(self, min_confidence: float = 0.5) -> bool:
@@ -115,7 +115,7 @@ class CostBreakdown:
     cost_as_pct_of_edge: Optional[float] = None
     """Costs as percentage of raw edge (warning if >50%)."""
     
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     """When costs were estimated."""
     
     def is_viable(self, raw_edge: float, max_cost_ratio: float = 0.5) -> bool:
@@ -208,7 +208,7 @@ class EdgeContext:
             return self.time_to_close_hours
         
         if self.market.end_date:
-            seconds = (self.market.end_date - datetime.utcnow()).total_seconds()
+            seconds = (self.market.end_date - datetime.now(timezone.utc)).total_seconds()
             return max(0.0, seconds / 3600)
         
         return 24.0  # Default assumption

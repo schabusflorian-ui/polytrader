@@ -8,7 +8,7 @@ This is the industry-standard metric for quantitative strategy validation.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import numpy as np
@@ -119,7 +119,7 @@ class ICAnalysis:
     def __post_init__(self):
         """Set timestamp if not provided."""
         if self.timestamp is None:
-            self.timestamp = datetime.utcnow()
+            self.timestamp = datetime.now(timezone.utc)
     
     def is_significant(self) -> bool:
         """Check if IC is statistically significant.
@@ -201,7 +201,7 @@ class ICCalculator:
             ICAnalysis with IC, p-value, and classification.
         """
         # 1. Filter to time period
-        cutoff = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         recent_signals = [s for s in signals if s.timestamp >= cutoff]
         
         if len(recent_signals) < self.min_samples:
@@ -540,7 +540,7 @@ class ICCalculator:
             ICAnalysis with decay-weighted IC.
         """
         # 1. Filter to time period
-        cutoff = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         recent_signals = [s for s in signals if s.timestamp >= cutoff]
         
         if len(recent_signals) < self.min_samples:
@@ -575,7 +575,7 @@ class ICCalculator:
             )
         
         # 3. Calculate decay weights
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         weights = []
         for pair in signal_outcome_pairs:
             days_ago = (now - pair.signal.timestamp).days
@@ -694,7 +694,7 @@ class ICCalculator:
         """
         # Check cache first
         cache_key = f"{strategy_name}:{lookback_days}"
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         if cache_key in self._ic_cache:
             cached_data, cached_time = self._ic_cache[cache_key]

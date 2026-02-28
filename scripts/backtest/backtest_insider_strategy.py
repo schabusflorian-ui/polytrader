@@ -24,7 +24,7 @@ Usage:
 
 import argparse
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional, Any
@@ -170,7 +170,7 @@ class InsiderStrategyBacktester:
         """
         # Default date range
         if end_date is None:
-            end_date = datetime.utcnow()
+            end_date = datetime.now(timezone.utc)
         if start_date is None:
             start_date = end_date - timedelta(days=90)
         
@@ -669,7 +669,7 @@ def main():
     args = parser.parse_args()
     
     # Parse dates
-    end_date = datetime.strptime(args.end, "%Y-%m-%d") if args.end else datetime.utcnow()
+    end_date = datetime.strptime(args.end, "%Y-%m-%d") if args.end else datetime.now(timezone.utc)
     start_date = datetime.strptime(args.start, "%Y-%m-%d") if args.start else end_date - timedelta(days=180)
     
     print("\n" + "=" * 60)

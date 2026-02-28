@@ -7,7 +7,7 @@ and querying backtest results.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
@@ -132,7 +132,7 @@ class DatabaseRecorder:
         with self.database.session() as session:
             repo = BacktestResultRepository(session)
             
-            since = datetime.utcnow() - timedelta(days=days)
+            since = datetime.now(timezone.utc) - timedelta(days=days)
             
             if strategy_name:
                 return repo.get_by_strategy(strategy_name, agent_name="agent_01_value", limit=limit)

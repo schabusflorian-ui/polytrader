@@ -20,7 +20,7 @@ import asyncio
 import sys
 import os
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 import argparse
 from typing import List
@@ -155,7 +155,7 @@ class ArbitrageMonitor:
             if close_time_str:
                 try:
                     close_time = datetime.fromisoformat(close_time_str.replace('Z', '+00:00'))
-                    time_to_close = int((close_time - datetime.utcnow()).total_seconds())
+                    time_to_close = int((close_time - datetime.now(timezone.utc)).total_seconds())
                 except:
                     time_to_close = None
             else:
@@ -338,7 +338,7 @@ Examples:
             
             try:
                 while True:
-                    print(f"\n⏰ {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC")
+                    print(f"\n⏰ {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC")
                     
                     signals = await monitor.scan_opportunities()
                     

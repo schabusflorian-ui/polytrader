@@ -624,12 +624,14 @@ class TradingOrchestrator:
             logger.error("shutdown_cancel_orders_error", error=str(e), exc_info=True)
 
     async def _run_final_reconciliation(self) -> None:
-        """Run final order and position reconciliation during shutdown."""
+        """Run final order and position reconciliation during shutdown.
+
+        Uses ReconciliationTasks (Phase 3.4 refactor moved reconciliation there).
+        """
         try:
-            # Only run if we have the necessary services
-            if not self.settings.paper_trading and self.order_reconciliation:
+            if not self.settings.paper_trading and hasattr(self, "reconciliation_tasks"):
                 logger.info("shutdown_running_final_reconciliation")
-                await asyncio.to_thread(self.order_reconciliation.reconcile_orders)
+                await self.reconciliation_tasks.reconciliation_task()
                 logger.info("shutdown_final_reconciliation_completed")
             else:
                 logger.info("shutdown_skipping_reconciliation", paper_trading=self.settings.paper_trading)
@@ -1137,19 +1139,12 @@ class TradingOrchestrator:
     # Phase 3.4: Removed _should_* time-check methods
     # Scheduler handles all timing - no manual interval checks needed
 
-    async def _generate_signals_and_execute(self) -> None:
-        """Generate signals and execute trades (delegates to SignalPipeline).
-
-        DEPRECATED: Use self.signal_pipeline.generate_signals_and_execute() directly.
-        """
+    async def _generate_signals_task(self) -> None:
+        """Scheduled task for signal generation."""
         if self.signal_pipeline:
             await self.signal_pipeline.generate_signals_and_execute()
         else:
             logger.warning("signal_pipeline_not_initialized")
-
-    async def _generate_signals_task(self) -> None:
-        """Scheduled task for signal generation."""
-        await self._generate_signals_and_execute()
 
     async def stop(self) -> None:
         """Stop the orchestrator."""

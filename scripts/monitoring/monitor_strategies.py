@@ -13,7 +13,7 @@ Usage:
 """
 
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from collections import defaultdict
 import time
@@ -45,7 +45,7 @@ class StrategyHealthMonitor:
         # Tracking
         self.last_signal_times = {}
         self.exception_counts = defaultdict(int)
-        self.last_heartbeat = datetime.utcnow()
+        self.last_heartbeat = datetime.now(timezone.utc)
         
         # Thresholds
         self.ALERT_NO_SIGNALS_MINUTES = 60  # Alert if no signals for 1 hour
@@ -66,15 +66,15 @@ class StrategyHealthMonitor:
         print(f"⏱️  Duration: {duration_hours} hours")
         print(f"🚨 Alert Threshold: {self.ALERT_NO_SIGNALS_MINUTES} min without signals\n")
         
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         end_time = start_time + timedelta(hours=duration_hours)
         iteration = 0
         
-        while datetime.utcnow() < end_time:
+        while datetime.now(timezone.utc) < end_time:
             iteration += 1
             
             print(f"\n{'='*70}")
-            print(f"📡 CHECK #{iteration} - {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}")
+            print(f"📡 CHECK #{iteration} - {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}")
             print(f"{'='*70}")
             
             try:
@@ -88,9 +88,9 @@ class StrategyHealthMonitor:
                 print(f"❌ Monitor check failed: {str(e)}")
             
             # Sleep until next check
-            if datetime.utcnow() < end_time:
+            if datetime.now(timezone.utc) < end_time:
                 sleep_seconds = self.check_interval * 60
-                next_check = datetime.utcnow() + timedelta(seconds=sleep_seconds)
+                next_check = datetime.now(timezone.utc) + timedelta(seconds=sleep_seconds)
                 print(f"\n💤 Next check at: {next_check.strftime('%H:%M:%S')} (in {self.check_interval} min)")
                 time.sleep(sleep_seconds)
         
@@ -128,7 +128,7 @@ class StrategyHealthMonitor:
                 last_signal_time = result.scalar()
                 
                 if last_signal_time:
-                    minutes_since = (datetime.utcnow() - last_signal_time).total_seconds() / 60
+                    minutes_since = (datetime.now(timezone.utc) - last_signal_time).total_seconds() / 60
                     
                     if minutes_since > self.ALERT_NO_SIGNALS_MINUTES:
                         print(f"   🚨 ALERT: {strategy_name} - No signals for {minutes_since:.0f} min")
@@ -143,7 +143,7 @@ class StrategyHealthMonitor:
                     print(f"   ⚠️  {strategy_name} - No signals ever generated")
                     logger.warning("strategy_never_generated_signals", strategy=strategy_name)
                 
-                self.last_signal_times[strategy_name] = last_signal_time or datetime.utcnow()
+                self.last_signal_times[strategy_name] = last_signal_time or datetime.now(timezone.utc)
     
     def _check_data_availability(self):
         """Check if required data sources are available."""
@@ -160,7 +160,7 @@ class StrategyHealthMonitor:
             last_ohlcv = result.scalar()
             
             if last_ohlcv:
-                minutes_ago = (datetime.utcnow() - last_ohlcv).total_seconds() / 60
+                minutes_ago = (datetime.now(timezone.utc) - last_ohlcv).total_seconds() / 60
                 if minutes_ago > 60:
                     print(f"   ⚠️  OHLCV data stale (last update {minutes_ago:.0f} min ago)")
                     logger.warning("ohlcv_data_stale", minutes_ago=int(minutes_ago))
@@ -193,7 +193,7 @@ class StrategyHealthMonitor:
     def _print_heartbeat(self):
         """Print heartbeat to show monitor is alive."""
         
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         uptime = (now - self.last_heartbeat).total_seconds() / 60
         
         print(f"\n💓 Heartbeat - Monitor alive for {uptime:.1f} minutes")

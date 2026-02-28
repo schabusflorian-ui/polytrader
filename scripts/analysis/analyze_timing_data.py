@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 import pandas as pd
 
@@ -69,7 +69,7 @@ def analyze_market_timing_data():
             print("\n2. TIME-TO-EXPIRY DISTRIBUTION")
             print("-" * 80)
             
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             time_buckets = {
                 "< 1 hour": 0,
                 "1-6 hours": 0,

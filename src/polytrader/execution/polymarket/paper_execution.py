@@ -347,7 +347,7 @@ class PaperExecutionService:
                                     control_type=RiskControlType.TIME_BASED_EXIT,
                                     time_based_exit_at=exit_at,
                                     status=RiskControlStatus.ACTIVE,
-                                    created_at=datetime.utcnow(),
+                                    created_at=datetime.now(timezone.utc),
                                     metadata={"source": "recommend_exit_time", "reason": order.metadata.get("recommend_exit_reason", "exit_before_acceleration")},
                                 )
                                 risk_repo.create(control)

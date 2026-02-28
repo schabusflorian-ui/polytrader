@@ -5,7 +5,7 @@ Data models for intelligence service.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Optional
@@ -49,7 +49,7 @@ class MarketQualityScore:
     def __post_init__(self) -> None:
         """Ensure timestamp is set."""
         if not self.timestamp:
-            self.timestamp = datetime.utcnow()
+            self.timestamp = datetime.now(timezone.utc)
 
 
 @dataclass
@@ -66,7 +66,7 @@ class TradingOpportunity:
     current_price: float
     fair_value: Optional[float] = None
     reasons: list[str] = field(default_factory=list)
-    detected_at: datetime = field(default_factory=datetime.utcnow)
+    detected_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     expires_at: Optional[datetime] = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
@@ -97,7 +97,7 @@ class MarketIntelligence:
     def __post_init__(self) -> None:
         """Ensure timestamp is set."""
         if not self.last_updated:
-            self.last_updated = datetime.utcnow()
+            self.last_updated = datetime.now(timezone.utc)
 
 
 @dataclass
@@ -109,7 +109,7 @@ class WhaleActivity:
     net_whale_flow_24h: Decimal  # Net whale buys - sells (24h)
     whale_direction: Optional[str]  # "BUY", "SELL", "MIXED", None
     top_whale_conviction: Optional[float] = None  # 0-1, largest position as % of whale's portfolio
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass
@@ -121,7 +121,7 @@ class InsiderRisk:
     recent_prenews_positioning: bool  # Large positions in last 48h before resolution
     confidence: float  # 0-1
     details: dict[str, Any] = field(default_factory=dict)
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass
@@ -131,7 +131,7 @@ class MarketLifecycleState:
     market_id: str
     current_state: str  # "new", "active", "closing", "resolved"
     previous_state: Optional[str] = None
-    state_changed_at: datetime = field(default_factory=datetime.utcnow)
+    state_changed_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     days_until_close: Optional[float] = None
     last_activity_at: Optional[datetime] = None
     activity_level: str = "unknown"  # "high", "medium", "low", "dormant"

@@ -8,7 +8,7 @@ Demonstrates Phase 1 enhancements in action.
 import sys
 import time
 import random
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -154,7 +154,7 @@ class Agent05Phase1Demo:
             **signal,
             "entry_price": 0.50,
             "size": position_size,
-            "entry_time": datetime.utcnow(),
+            "entry_time": datetime.now(timezone.utc),
         }
         
         self.positions[signal["market_id"]] = position
@@ -193,7 +193,7 @@ class Agent05Phase1Demo:
         
         self.trade_history.append({
             **position,
-            "exit_time": datetime.utcnow(),
+            "exit_time": datetime.now(timezone.utc),
             "pnl": pnl,
             "won": won,
         })

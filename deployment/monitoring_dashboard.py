@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict, deque
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Deque, Optional
 
@@ -80,7 +80,7 @@ class MonitoringDashboard:
         # Real-time counters
         self.trades_today = 0
         self.rebalances_today = 0
-        self.last_reset = datetime.utcnow().date()
+        self.last_reset = datetime.now(timezone.utc).date()
         
         # Alerts
         self.alerts: list[dict] = []
@@ -99,7 +99,7 @@ class MonitoringDashboard:
             allocation: Current portfolio allocation.
         """
         # Reset daily counters if new day
-        current_date = datetime.utcnow().date()
+        current_date = datetime.now(timezone.utc).date()
         if current_date > self.last_reset:
             self.trades_today = 0
             self.rebalances_today = 0
@@ -107,7 +107,7 @@ class MonitoringDashboard:
         
         # Build snapshot
         snapshot = MetricSnapshot(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             total_equity=equity,
             n_positions=len(positions) if positions else 0,
             n_trades_today=self.trades_today,
@@ -259,7 +259,7 @@ class MonitoringDashboard:
         Returns:
             Dictionary of time series data.
         """
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         recent = [s for s in self.snapshots if s.timestamp > cutoff]
         
         if not recent:
@@ -301,7 +301,7 @@ class MonitoringDashboard:
         if hours is None:
             return self.alerts
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         return [
             alert for alert in self.alerts
             if datetime.fromisoformat(alert['timestamp']) > cutoff

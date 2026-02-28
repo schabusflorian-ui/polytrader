@@ -40,7 +40,7 @@ from polytrader.execution.polymarket.adaptive_execution import (
 import hashlib
 import json
 import uuid
-from datetime import datetime as dt
+from datetime import datetime as dt, timezone
 
 logger = get_logger(__name__)
 
@@ -825,7 +825,7 @@ class PolymarketExecutionService:
                             control_type=RiskControlType.TIME_BASED_EXIT,
                             time_based_exit_at=exit_at,
                             status=RiskControlStatus.ACTIVE,
-                            created_at=dt.utcnow(),
+                            created_at=dt.now(timezone.utc),
                             metadata={"source": "recommend_exit_time", "reason": order.metadata.get("recommend_exit_reason", "exit_before_acceleration")},
                         )
                         risk_repo.create(control)

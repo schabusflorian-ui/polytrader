@@ -4,7 +4,7 @@ Data structures for UMA oracle dispute resolution intelligence.
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
@@ -49,7 +49,7 @@ class UMAVoter:
     total_votes_revealed: int = 0
     total_votes_won: int = 0
 
-    last_updated: datetime = field(default_factory=datetime.utcnow)
+    last_updated: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass
@@ -169,7 +169,7 @@ class DisputeOutcomePrediction(BaseModel):
     """Prediction for dispute resolution outcome."""
 
     dispute_id: str = Field(..., description="Dispute ID")
-    predicted_at: datetime = Field(default_factory=datetime.utcnow)
+    predicted_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     # Outcome probabilities
     outcome_probabilities: Dict[str, float] = Field(

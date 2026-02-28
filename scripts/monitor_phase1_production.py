@@ -18,7 +18,7 @@ import asyncio
 import os
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, Any
 
@@ -185,7 +185,7 @@ class Phase1Monitor:
         logger.info("phase1_monitoring_started")
 
         results = {
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "checks": {
                 "account_locking": self.check_account_locking(),
                 "kill_switch": self.check_kill_switch(),

@@ -7,7 +7,7 @@ for reliability and validation.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from polytrader.core.logging import get_logger
@@ -121,7 +121,7 @@ class HybridDataFeed:
             if source == "rtds":
                 # Check if recent (< 1 second old)
                 snapshot = self.latest_orderbook[key]
-                age_ms = (datetime.utcnow() - snapshot.timestamp).total_seconds() * 1000
+                age_ms = (datetime.now(timezone.utc) - snapshot.timestamp).total_seconds() * 1000
 
                 if age_ms < 1000:  # Fresh data
                     self.rtds_success_count += 1

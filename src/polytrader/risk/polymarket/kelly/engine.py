@@ -8,7 +8,7 @@ with portfolio optimization.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -1251,7 +1251,7 @@ class KellyBetSizingEngine(BetSizingEngine):
         """
         # Check cache validity
         cache_ttl = timedelta(seconds=self.config.correlation_cache_ttl_seconds)
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         if (
             self._correlation_cache is not None

@@ -8,7 +8,7 @@ calculating profitability after all costs.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 from uuid import uuid4
@@ -212,7 +212,7 @@ class ArbitrageDetector:
             if market_metadata and 'end_date' in market_metadata:
                 end_date = market_metadata['end_date']
                 if isinstance(end_date, datetime):
-                    days_to_resolution = max(1, (end_date - datetime.utcnow()).days)
+                    days_to_resolution = max(1, (end_date - datetime.now(timezone.utc)).days)
             
             if days_to_resolution > self.max_capital_lock:
                 logger.debug("capital_lock_too_long",
@@ -269,7 +269,7 @@ class ArbitrageDetector:
             # Create opportunity
             opportunity = ArbitrageOpportunity(
                 opportunity_id=str(uuid4()),
-                detected_at=datetime.utcnow(),
+                detected_at=datetime.now(timezone.utc),
                 market_match_id=price.market_match_id,
                 polymarket_market_id=price.polymarket_market_id,
                 platform=price.platform,
@@ -295,7 +295,7 @@ class ArbitrageDetector:
                 capital_lock_days=days_to_resolution,
                 liquidity_score=liquidity_score,
                 confidence=confidence,
-                expires_at=datetime.utcnow() + timedelta(minutes=15),  # Opportunities expire fast
+                expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),  # Opportunities expire fast
                 status="active",
             )
             

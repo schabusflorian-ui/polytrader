@@ -5,7 +5,7 @@ Validates that learning checks run automatically and trigger optimizations corre
 """
 
 from unittest.mock import Mock, MagicMock, patch
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -58,7 +58,7 @@ class TestCheckAllAgents:
                 return {
                     "agent_name": "agent_01",
                     "active_strategy_names": ["value_strategy"],
-                    "last_optimization_date": datetime.utcnow().isoformat(),
+                    "last_optimization_date": datetime.now(timezone.utc).isoformat(),
                     "backtest_sharpe_ratio": 1.2,
                 }
             else:
@@ -66,7 +66,7 @@ class TestCheckAllAgents:
                     "agent_name": "agent_06",
                     "active_strategy_names": ["orderflow_strategy"],
                     "last_optimization_date": (
-                        datetime.utcnow() - timedelta(days=100)
+                        datetime.now(timezone.utc) - timedelta(days=100)
                     ).isoformat(),  # 100 days ago
                     "backtest_sharpe_ratio": 1.5,
                 }
@@ -128,7 +128,7 @@ class TestLearningTriggers:
             "agent_name": "agent_06",
             "active_strategy_names": ["orderflow_strategy"],
             "last_optimization_date": (
-                datetime.utcnow() - timedelta(days=60)
+                datetime.now(timezone.utc) - timedelta(days=60)
             ).isoformat(),
         }
         mock_get_state_mgr.return_value = mock_state_mgr
@@ -156,7 +156,7 @@ class TestLearningTriggers:
             "agent_name": "agent_06",
             "active_strategy_names": ["orderflow_strategy"],
             "last_optimization_date": (
-                datetime.utcnow() - timedelta(days=60)
+                datetime.now(timezone.utc) - timedelta(days=60)
             ).isoformat(),
         }
         mock_get_state_mgr.return_value = mock_state_mgr
@@ -183,7 +183,7 @@ class TestLearningTriggers:
             "agent_name": "agent_06",
             "active_strategy_names": ["orderflow_strategy"],
             "last_optimization_date": (
-                datetime.utcnow() - timedelta(days=10)
+                datetime.now(timezone.utc) - timedelta(days=10)
             ).isoformat(),  # Only 10 days ago
         }
         mock_get_state_mgr.return_value = mock_state_mgr

@@ -4,7 +4,7 @@ Intelligence Analyzer - Analyzes market data and generates intelligence.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from polytrader.core.config import get_settings
@@ -159,7 +159,7 @@ class IntelligenceAnalyzer:
             self._stats["markets_analyzed"] += stats["markets_analyzed"]
             self._stats["opportunities_detected"] += stats["opportunities_detected"]
             self._stats["alerts_generated"] += stats["alerts_generated"]
-            self._stats["last_analysis"] = datetime.utcnow()
+            self._stats["last_analysis"] = datetime.now(timezone.utc)
 
             logger.info(
                 "analysis_completed",
@@ -196,7 +196,7 @@ class IntelligenceAnalyzer:
                     outcome_id = market.outcomes[0].id
 
                 # Get recent OHLCV data (last 7 days)
-                since_date = datetime.utcnow() - timedelta(days=7)
+                since_date = datetime.now(timezone.utc) - timedelta(days=7)
                 bars = []
                 if outcome_id:
                     bars = ohlcv_repo.get_recent(
@@ -295,11 +295,11 @@ class IntelligenceAnalyzer:
                     volume_24h=volume_24h,
                     liquidity=liquidity,
                     price_trend=price_trend,
-                    last_updated=datetime.utcnow(),
+                    last_updated=datetime.now(timezone.utc),
                     structural_features={
                         "category": market.category,
                         "status": market.status,
-                        "days_to_close": (market.end_date - datetime.utcnow()).days
+                        "days_to_close": (market.end_date - datetime.now(timezone.utc)).days
                         if market.end_date
                         else None,
                     },
@@ -340,7 +340,7 @@ class IntelligenceAnalyzer:
             volatility_score=max(1.0 - intelligence.volatility * 10, 0.0),
             spread_score=max(1.0 - intelligence.spread / 0.05, 0.0),
             volume_score=min(intelligence.volume_24h / 50000.0, 1.0),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             components={
                 "liquidity": intelligence.liquidity_score,
                 "efficiency": intelligence.efficiency_score,
@@ -368,7 +368,7 @@ class IntelligenceAnalyzer:
         if intelligence.liquidity > 50000:
             opportunities.append(
                 TradingOpportunity(
-                    opportunity_id=f"{market_id}_liquidity_{int(datetime.utcnow().timestamp())}",
+                    opportunity_id=f"{market_id}_liquidity_{int(datetime.now(timezone.utc).timestamp())}",
                     type=OpportunityType.LIQUIDITY,
                     market_id=market_id,
                     outcome_id="",  # Would need actual outcome ID
@@ -377,7 +377,7 @@ class IntelligenceAnalyzer:
                     recommended_side="buy" if intelligence.price_trend == PriceTrend.BULLISH else "sell",
                     current_price=0.5,  # Placeholder
                     reasons=["High liquidity market", f"Liquidity: ${intelligence.liquidity:,.0f}"],
-                    detected_at=datetime.utcnow(),
+                    detected_at=datetime.now(timezone.utc),
                 )
             )
 
@@ -385,7 +385,7 @@ class IntelligenceAnalyzer:
         if intelligence.price_trend != PriceTrend.NEUTRAL and intelligence.quality_score > 0.5:
             opportunities.append(
                 TradingOpportunity(
-                    opportunity_id=f"{market_id}_momentum_{int(datetime.utcnow().timestamp())}",
+                    opportunity_id=f"{market_id}_momentum_{int(datetime.now(timezone.utc).timestamp())}",
                     type=OpportunityType.MOMENTUM,
                     market_id=market_id,
                     outcome_id="",
@@ -397,7 +397,7 @@ class IntelligenceAnalyzer:
                         f"Price trend: {intelligence.price_trend.value}",
                         f"Quality score: {intelligence.quality_score:.2f}",
                     ],
-                    detected_at=datetime.utcnow(),
+                    detected_at=datetime.now(timezone.utc),
                 )
             )
 
@@ -472,7 +472,7 @@ class IntelligenceAnalyzer:
                         "market_id": market_id,
                         "threshold": self.settings.insider_score_threshold,
                     },
-                    timestamp=datetime.utcnow()
+                    timestamp=datetime.now(timezone.utc)
                 )
                 
         except Exception as e:
@@ -526,7 +526,7 @@ class IntelligenceAnalyzer:
 
                 for row in rows:
                     opportunities.append(TradingOpportunity(
-                        opportunity_id=f"{market_id}_whale_{int(datetime.utcnow().timestamp())}",
+                        opportunity_id=f"{market_id}_whale_{int(datetime.now(timezone.utc).timestamp())}",
                         type=OpportunityType.WHALE_FOLLOWING,
                         market_id=market_id,
                         outcome_id=row.outcome_id,
@@ -539,7 +539,7 @@ class IntelligenceAnalyzer:
                             f"{row.direction}ing position",
                             f"Confidence: {row.confidence:.1%}",
                         ],
-                        detected_at=datetime.utcnow(),
+                        detected_at=datetime.now(timezone.utc),
                         metadata={
                             "whale_address": row.source_trader_id[:10],
                             "whale_score": float(row.source_trader_score),

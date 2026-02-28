@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -260,7 +260,7 @@ class AgentVsWhaleBenchmark:
         Returns:
             Dict mapping whale address to their positions.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Check cache
         if (
@@ -521,9 +521,9 @@ class AgentVsWhaleBenchmark:
             AgentBenchmarkResult with comparison metrics.
         """
         if start_date is None:
-            start_date = datetime.utcnow() - timedelta(days=30)
+            start_date = datetime.now(timezone.utc) - timedelta(days=30)
         if end_date is None:
-            end_date = datetime.utcnow()
+            end_date = datetime.now(timezone.utc)
         
         logger.info(
             "benchmarking_agent",
@@ -611,9 +611,9 @@ class AgentVsWhaleBenchmark:
             PortfolioBenchmarkResult with portfolio-level comparison.
         """
         if start_date is None:
-            start_date = datetime.utcnow() - timedelta(days=30)
+            start_date = datetime.now(timezone.utc) - timedelta(days=30)
         if end_date is None:
-            end_date = datetime.utcnow()
+            end_date = datetime.now(timezone.utc)
         
         logger.info("benchmarking_portfolio", start=start_date.isoformat())
         

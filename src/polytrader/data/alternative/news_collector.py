@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import quote
 
@@ -288,7 +288,7 @@ class NewsCollector:
         
         # Fetch articles from all sources
         all_articles = []
-        from_date = datetime.utcnow() - timedelta(hours=hours)
+        from_date = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         for query in queries:
             # Try NewsAPI first
@@ -366,7 +366,7 @@ class NewsCollector:
             "finance market",
         ]
         
-        from_date = datetime.utcnow() - timedelta(hours=hours)
+        from_date = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         for query in general_queries:
             # NewsAPI
@@ -456,9 +456,9 @@ class NewsCollector:
                     published_at = datetime.fromisoformat(published_at.replace('Z', '+00:00'))
                 except ValueError as e:
                     logger.debug("article_date_parse_failed", date_str=published_at, error=str(e))
-                    published_at = datetime.utcnow()
+                    published_at = datetime.now(timezone.utc)
             elif not published_at:
-                published_at = datetime.utcnow()
+                published_at = datetime.now(timezone.utc)
             
             return NewsArticle(
                 url=url,
@@ -487,7 +487,7 @@ class NewsCollector:
                 return True
         
         # Check if very recent (< 1 hour old)
-        age_hours = (datetime.utcnow() - article.published_at).total_seconds() / 3600
+        age_hours = (datetime.now(timezone.utc) - article.published_at).total_seconds() / 3600
         if age_hours < 1:
             return True
         
@@ -522,7 +522,7 @@ class NewsCollector:
             score += 0.1
         
         # Recency (0-0.2)
-        age_hours = (datetime.utcnow() - article.published_at).total_seconds() / 3600
+        age_hours = (datetime.now(timezone.utc) - article.published_at).total_seconds() / 3600
         if age_hours < 1:
             score += 0.2
         elif age_hours < 6:

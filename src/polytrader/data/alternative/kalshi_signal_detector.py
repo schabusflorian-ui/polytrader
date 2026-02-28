@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
-from datetime import datetime
+from datetime import datetime, timezone
 
 from polytrader.core.logging import get_logger
 
@@ -545,7 +545,7 @@ class KalshiSignalDetector:
             kalshi_allocation_pct=kalshi_allocation,
             estimated_cost_usd=estimated_cost_usd,
             estimated_cost_pct=estimated_cost_pct,
-            detected_at=datetime.utcnow(),
+            detected_at=datetime.now(timezone.utc),
             market_volume_24h=volume_24h,
             liquidity_score=liquidity_score,
             risk_level=risk_level,

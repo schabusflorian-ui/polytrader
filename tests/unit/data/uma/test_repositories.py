@@ -4,7 +4,7 @@ NOTE: These tests require PostgreSQL-specific features (ARRAY type).
 They are skipped when using SQLite (which doesn't support ARRAY).
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -52,7 +52,7 @@ def sample_dispute():
     return UMADispute(
         dispute_id="test_dispute_001",
         market_id="test_market_001",
-        disputed_at=datetime.utcnow(),
+        disputed_at=datetime.now(timezone.utc),
         disputer_address="0x1234",
         original_outcome="YES",
         disputed_outcome="NO",
@@ -86,7 +86,7 @@ def sample_risk_assessment():
     """Create a sample risk assessment."""
     return ResolutionRiskAssessment(
         market_id="test_market_001",
-        assessed_at=datetime.utcnow(),
+        assessed_at=datetime.now(timezone.utc),
         dispute_probability=0.7,
         ambiguity_score=0.6,
         controversy_level="high",
@@ -210,7 +210,7 @@ def test_get_latest_for_market(session, sample_risk_assessment):
     session.commit()
     
     # Wait a bit and create another
-    sample_risk_assessment.assessed_at = datetime.utcnow()
+    sample_risk_assessment.assessed_at = datetime.now(timezone.utc)
     sample_risk_assessment.dispute_probability = 0.8
     repo.create(sample_risk_assessment)
     session.commit()

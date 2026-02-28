@@ -15,7 +15,7 @@ Usage:
 import argparse
 import asyncio
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -161,7 +161,7 @@ class PaperTradingEngine:
             "entry_price": 0.50,  # Demo price
             "size": position_size,
             "confidence": signal.strength,
-            "entry_time": datetime.utcnow(),
+            "entry_time": datetime.now(timezone.utc),
             "signal_metadata": signal.metadata,
         }
         
@@ -227,7 +227,7 @@ class PaperTradingEngine:
         # Record trade
         trade = {
             **position,
-            "exit_time": datetime.utcnow(),
+            "exit_time": datetime.now(timezone.utc),
             "pnl": pnl,
             "won": won,
         }
@@ -268,7 +268,7 @@ class PaperTradingEngine:
         print("\n" + "="*80)
         print("📊 AGENT 5 PHASE 1 - PAPER TRADING STATUS")
         print("="*80)
-        print(f"Time: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}")
+        print(f"Time: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}")
         print(f"\nCapital:")
         print(f"  Initial:        ${float(self.initial_capital):>12,.0f}")
         print(f"  Available:      ${float(self.current_capital):>12,.0f}")
@@ -301,16 +301,16 @@ class PaperTradingEngine:
         print("  ✅ Confidence Calibration")
         print("="*80 + "\n")
         
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         end_time = start_time + timedelta(hours=duration_hours)
         iteration = 0
         
         try:
-            while datetime.utcnow() < end_time:
+            while datetime.now(timezone.utc) < end_time:
                 iteration += 1
                 
                 print(f"\n{'─'*80}")
-                print(f"🔄 Iteration {iteration} - {datetime.utcnow().strftime('%H:%M:%S')}")
+                print(f"🔄 Iteration {iteration} - {datetime.now(timezone.utc).strftime('%H:%M:%S')}")
                 print(f"{'─'*80}")
                 
                 # Get active markets
@@ -336,7 +336,7 @@ class PaperTradingEngine:
                 self.print_status()
                 
                 # Wait for next iteration
-                remaining = (end_time - datetime.utcnow()).total_seconds()
+                remaining = (end_time - datetime.now(timezone.utc)).total_seconds()
                 if remaining <= 0:
                     break
                 

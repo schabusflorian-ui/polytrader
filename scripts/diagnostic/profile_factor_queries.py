@@ -23,7 +23,7 @@ Output:
 import argparse
 import asyncio
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -143,8 +143,8 @@ async def profile_query_1_market_metrics(profiler: QueryProfiler, market_id: str
 
 async def profile_query_2_price_history(profiler: QueryProfiler, market_id: str, outcome_id: str):
     """Profile Query 2: Price history (OHLCV bars)."""
-    cutoff_date = datetime.utcnow() - timedelta(days=30)
-    reference_date = datetime.utcnow()
+    cutoff_date = datetime.now(timezone.utc) - timedelta(days=30)
+    reference_date = datetime.now(timezone.utc)
 
     query = """
         SELECT timestamp, close

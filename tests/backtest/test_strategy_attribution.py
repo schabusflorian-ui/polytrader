@@ -1,6 +1,6 @@
 """Test strategy attribution in backtest engine."""
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 from polytrader.backtest.results import TradeRecord
 from polytrader.core.models import Order
 from polytrader.core.types import OrderSide, OrderType
@@ -23,7 +23,7 @@ def test_trade_record_strategy_name_populated():
         trade_id="test_trade_1",
         market_id=order.market_id,
         outcome_id=order.outcome_id,
-        entry_time=datetime.utcnow(),
+        entry_time=datetime.now(timezone.utc),
         exit_time=None,
         entry_price=order.price,
         exit_price=None,
@@ -55,7 +55,7 @@ def test_trade_record_strategy_name_handles_none():
         trade_id="test_trade_2",
         market_id=order.market_id,
         outcome_id=order.outcome_id,
-        entry_time=datetime.utcnow(),
+        entry_time=datetime.now(timezone.utc),
         exit_time=None,
         entry_price=order.price,
         exit_price=None,

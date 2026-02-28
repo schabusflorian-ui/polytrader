@@ -9,7 +9,7 @@ Executes:
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import argparse
 import json
@@ -39,7 +39,7 @@ async def run_full_validation(
     os.makedirs(output_dir, exist_ok=True)
     
     results = {
-        'validation_date': datetime.utcnow().isoformat(),
+        'validation_date': datetime.now(timezone.utc).isoformat(),
         'backtest_period': {
             'start_date': start_date,
             'end_date': end_date,

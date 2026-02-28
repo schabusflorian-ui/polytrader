@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 import json
 import argparse
 import gzip
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
@@ -62,7 +62,7 @@ def save_progress(table: str, rows_uploaded: int):
     progress = load_progress()
     progress[table] = {
         "rows_uploaded": rows_uploaded,
-        "last_updated": datetime.utcnow().isoformat(),
+        "last_updated": datetime.now(timezone.utc).isoformat(),
     }
     PROGRESS_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(PROGRESS_FILE, "w") as f:
@@ -111,8 +111,8 @@ def upload_markets(db: Database, file_path: Path, resume_from: int = 0) -> dict:
                         market[decimal_field] = Decimal(market[decimal_field])
 
                 market.pop("bar_count", None)
-                market["created_at"] = datetime.utcnow()
-                market["updated_at"] = datetime.utcnow()
+                market["created_at"] = datetime.now(timezone.utc)
+                market["updated_at"] = datetime.now(timezone.utc)
 
                 batch.append(market)
 
@@ -198,8 +198,8 @@ def upload_outcomes(db: Database, file_path: Path, resume_from: int = 0) -> dict
                 if outcome.get("resolved_price"):
                     outcome["resolved_price"] = Decimal(outcome["resolved_price"])
 
-                outcome["created_at"] = datetime.utcnow()
-                outcome["updated_at"] = datetime.utcnow()
+                outcome["created_at"] = datetime.now(timezone.utc)
+                outcome["updated_at"] = datetime.now(timezone.utc)
 
                 batch.append(outcome)
 
@@ -283,7 +283,7 @@ def upload_ohlcv_bars(db: Database, file_path: Path, resume_from: int = 0) -> di
                 for field in ["open", "high", "low", "close", "volume"]:
                     bar[field] = Decimal(bar[field])
 
-                bar["created_at"] = datetime.utcnow()
+                bar["created_at"] = datetime.now(timezone.utc)
 
                 batch.append(bar)
 

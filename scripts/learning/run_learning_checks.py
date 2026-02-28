@@ -17,7 +17,7 @@ Cron Configuration:
 
 import argparse
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Add project root to path
@@ -43,7 +43,7 @@ def run_learning_checks(dry_run: bool = False, verbose: bool = False) -> dict:
     logger.info(
         "learning_check_started",
         dry_run=dry_run,
-        timestamp=datetime.utcnow().isoformat(),
+        timestamp=datetime.now(timezone.utc).isoformat(),
     )
 
     try:
@@ -135,7 +135,7 @@ def run_learning_checks(dry_run: bool = False, verbose: bool = False) -> dict:
         logger.info(
             "learning_check_completed",
             summary=summary,
-            duration_seconds=(datetime.utcnow() - datetime.utcnow()).total_seconds(),
+            duration_seconds=(datetime.now(timezone.utc) - datetime.now(timezone.utc)).total_seconds(),
         )
 
         return summary

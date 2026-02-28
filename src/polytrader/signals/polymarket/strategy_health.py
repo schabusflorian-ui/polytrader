@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Optional
 
@@ -117,14 +117,14 @@ class StrategyHealthMonitor:
 
         if success:
             metrics.success_count += 1
-            metrics.last_success_time = datetime.utcnow()
+            metrics.last_success_time = datetime.now(timezone.utc)
         else:
             metrics.error_count += 1
-            metrics.last_error_time = datetime.utcnow()
+            metrics.last_error_time = datetime.now(timezone.utc)
             if error:
                 metrics.recent_errors.append(
                     {
-                        "time": datetime.utcnow(),
+                        "time": datetime.now(timezone.utc),
                         "error": str(error),
                         "type": type(error).__name__,
                     }
@@ -264,7 +264,7 @@ class StrategyHealthMonitor:
         if metrics.status == HealthStatus.CIRCUIT_OPEN:
             if metrics.circuit_breaker_opened_at:
                 elapsed = (
-                    datetime.utcnow() - metrics.circuit_breaker_opened_at
+                    datetime.now(timezone.utc) - metrics.circuit_breaker_opened_at
                 ).total_seconds()
                 if elapsed >= self.circuit_breaker_timeout_seconds:
                     # Timeout expired - try again
@@ -283,7 +283,7 @@ class StrategyHealthMonitor:
             recent_errors = self._count_recent_errors(metrics)
             if recent_errors >= self.error_threshold:
                 metrics.status = HealthStatus.CIRCUIT_OPEN
-                metrics.circuit_breaker_opened_at = datetime.utcnow()
+                metrics.circuit_breaker_opened_at = datetime.now(timezone.utc)
                 logger.warning(
                     "circuit_breaker_opened",
                     strategy_name=metrics.strategy_name,
@@ -335,7 +335,7 @@ class StrategyHealthMonitor:
         if not metrics.recent_errors:
             return 0
         
-        cutoff_time = datetime.utcnow() - timedelta(seconds=self.error_window_seconds)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(seconds=self.error_window_seconds)
         recent_count = sum(
             1
             for error_record in metrics.recent_errors

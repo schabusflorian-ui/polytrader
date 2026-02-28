@@ -23,7 +23,7 @@ import asyncio
 import argparse
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from decimal import Decimal
 from typing import Optional
@@ -369,7 +369,7 @@ class PaperTradingOrchestrator:
                                 self.volume_24h = Decimal(str(data.get('volume_24h', data.get('volume', 0))))
                                 
                                 # Date fields - convert strings to timezone-naive datetime (UTC)
-                                # Strategies use datetime.utcnow() which is timezone-naive
+                                # Strategies use datetime.now(timezone.utc) which is timezone-naive
                                 end_date_str = data.get('endDate', data.get('end_date'))
                                 start_date_str = data.get('startDate', data.get('start_date'))
                                 
@@ -507,7 +507,7 @@ class PaperTradingOrchestrator:
                             else:
                                 # Fallback: minimal OHLCV from current outcome price so strategies see "some" data.
                                 latest = float(getattr(market_data, "latest_price", 0.5) or 0.5)
-                                ts = datetime.utcnow()
+                                ts = datetime.now(timezone.utc)
                                 bar = type("Bar", (), {"timestamp": ts, "open": latest, "high": latest, "low": latest, "close": latest, "volume": 0.0})()
                                 market_data.ohlcv = pd.DataFrame([{"timestamp": ts, "open": latest, "high": latest, "low": latest, "close": latest, "volume": 0.0}])
                                 market_data.ohlcv_bars = [bar]

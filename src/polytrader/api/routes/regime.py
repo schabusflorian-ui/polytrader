@@ -4,7 +4,7 @@ Market Regime Detection API endpoints.
 Provides real-time and historical market regime classification for adaptive strategy selection.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Any
 
 from fastapi import APIRouter, HTTPException, Query
@@ -73,7 +73,7 @@ async def get_current_regime():
             "average_correlation": correlation_data.get("average_correlation", 0.0),
             "description": _get_regime_description(regime_metrics.regime),
             "recommendations": _get_regime_recommendations(regime_metrics.regime),
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
         
     except Exception as e:
@@ -108,7 +108,7 @@ async def get_regime_history(
         
         # Sample at daily intervals
         for day_offset in range(days_back):
-            analysis_date = datetime.utcnow() - timedelta(days=day_offset)
+            analysis_date = datetime.now(timezone.utc) - timedelta(days=day_offset)
             
             # Get volatility for this period
             try:

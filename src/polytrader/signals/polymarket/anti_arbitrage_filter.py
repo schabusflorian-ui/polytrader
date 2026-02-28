@@ -7,7 +7,7 @@ saving compute resources and avoiding unprofitable trading opportunities.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, List, Optional, Union
@@ -294,7 +294,7 @@ class AntiArbitrageFilter:
                 for s in snapshots:
                     bid = getattr(s, "best_bid", None) or getattr(s, "best_bid_price", None)
                     ask = getattr(s, "best_ask", None) or getattr(s, "best_ask_price", None)
-                    ts = getattr(s, "timestamp", None) or datetime.utcnow()
+                    ts = getattr(s, "timestamp", None) or datetime.now(timezone.utc)
                     if bid is not None and ask is not None:
                         history.append(
                             SimpleNamespace(

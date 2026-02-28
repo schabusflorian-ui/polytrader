@@ -13,7 +13,7 @@ Checks:
 
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 os.environ.setdefault("ENV", "production")
@@ -49,7 +49,7 @@ def main():
 
     print("=" * 100)
     print("TRADING DATA QUALITY ANALYSIS")
-    print(f"Generated: {datetime.utcnow().isoformat()}Z")
+    print(f"Generated: {datetime.now(timezone.utc).isoformat()}Z")
     print("=" * 100)
 
     with engine.connect() as conn:

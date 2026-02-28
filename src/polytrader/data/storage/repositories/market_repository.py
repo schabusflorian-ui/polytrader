@@ -5,7 +5,7 @@ Repository for market, outcome, and orderbook snapshot operations.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, Generator
 
@@ -280,7 +280,7 @@ class MarketRepository:
                 db_market.volume_total = market.volume_total
                 db_market.volume_24h = market.volume_24h
                 db_market.liquidity = market.liquidity
-                db_market.updated_at = datetime.utcnow()
+                db_market.updated_at = datetime.now(timezone.utc)
                 self._add_alias(db_market.id, market.id, "gamma_id")
                 if market.condition_id and market.condition_id != db_market.id:
                     self._add_alias(db_market.id, market.condition_id, "condition_id")
@@ -407,7 +407,7 @@ class MarketRepository:
         # Only update condition_id if we have a new value
         if market.condition_id:
             db_market.condition_id = market.condition_id
-        db_market.updated_at = datetime.utcnow()
+        db_market.updated_at = datetime.now(timezone.utc)
         return db_market
 
     _TABLES_WITH_MARKET_ID_FK: list[tuple[str, str]] = [
@@ -481,7 +481,7 @@ class MarketRepository:
                 new_id=new_id,
             )
             return self.get(new_id)
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         start_date = market.start_date
         end_date = market.end_date
         if start_date is not None and end_date is not None and start_date > end_date:
@@ -707,7 +707,7 @@ class MarketRepository:
                     # Hex market found with same slug, numeric ID available
                     if self._is_hex_market_id(db_market.id) and not self._is_hex_market_id(market.id):
                         # Create numeric market row first (will have _canon_ slug temporarily)
-                        now = datetime.utcnow()
+                        now = datetime.now(timezone.utc)
                         start_date = market.start_date
                         end_date = market.end_date
                         if start_date is not None and end_date is not None and start_date > end_date:
@@ -812,7 +812,7 @@ class MarketRepository:
         Returns:
             List of open market models.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         query = self.session.query(MarketModel).filter(
             and_(
                 MarketModel.status == "open",
@@ -846,7 +846,7 @@ class MarketRepository:
         Returns:
             List of active market models, ordered by volume.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         query = self.session.query(MarketModel).filter(
             and_(
                 MarketModel.status == "open",
@@ -952,7 +952,7 @@ class MarketRepository:
         db_market.volume_total = market.volume_total
         db_market.volume_24h = market.volume_24h
         db_market.liquidity = market.liquidity
-        db_market.updated_at = datetime.utcnow()
+        db_market.updated_at = datetime.now(timezone.utc)
 
         return db_market
 
@@ -1081,7 +1081,7 @@ class OutcomeRepository:
             # Optionally refresh price
             if db_outcome.price != outcome.price:
                 db_outcome.price = outcome.price
-                db_outcome.updated_at = datetime.utcnow()
+                db_outcome.updated_at = datetime.now(timezone.utc)
             return db_outcome
         try:
             return self.create(outcome)
@@ -1091,7 +1091,7 @@ class OutcomeRepository:
             if db_outcome:
                 if db_outcome.price != outcome.price:
                     db_outcome.price = outcome.price
-                    db_outcome.updated_at = datetime.utcnow()
+                    db_outcome.updated_at = datetime.now(timezone.utc)
                 return db_outcome
             raise
 
@@ -1128,7 +1128,7 @@ class OutcomeRepository:
             RETURNING id
         """)
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         params = {
             "id": outcome.id,
             "market_id": outcome.market_id,
@@ -1165,7 +1165,7 @@ class OutcomeRepository:
             raise DataNotFoundError(f"Outcome not found: {outcome_id}")
 
         db_outcome.price = price
-        db_outcome.updated_at = datetime.utcnow()
+        db_outcome.updated_at = datetime.now(timezone.utc)
         return db_outcome
 
     def bulk_update_prices(self, updates: list[tuple[str, Decimal]]) -> int:

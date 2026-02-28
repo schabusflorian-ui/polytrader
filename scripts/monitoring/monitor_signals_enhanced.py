@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from polytrader.core.logging import setup_logging, get_logger
@@ -159,7 +159,7 @@ class EnhancedSignalMonitor:
                                     import json
                                     with open(self.signals_file, "a") as f:
                                         f.write(json.dumps({
-                                            "timestamp": datetime.utcnow().isoformat(),
+                                            "timestamp": datetime.now(timezone.utc).isoformat(),
                                             "strategy": strategy_name,
                                             "market_id": market.id,
                                             "outcome_id": signal.outcome_id,
@@ -209,7 +209,7 @@ class EnhancedSignalMonitor:
         while True:
             try:
                 scan_count += 1
-                print(f"\n[{datetime.utcnow().isoformat()}] Scan #{scan_count}")
+                print(f"\n[{datetime.now(timezone.utc).isoformat()}] Scan #{scan_count}")
                 
                 signals_found = self.scan_markets()
                 

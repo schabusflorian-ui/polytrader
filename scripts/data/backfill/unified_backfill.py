@@ -33,7 +33,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional, Set
@@ -397,7 +397,7 @@ class UnifiedBackfillPipeline:
                 win_rate=win_rate,
                 total_pnl=Decimal(str(total_pnl)),
                 trader_tier=tier,
-                last_trade_date=datetime.utcnow()
+                last_trade_date=datetime.now(timezone.utc)
             )
             
             session.commit()
@@ -900,7 +900,7 @@ Examples:
     if args.end_date:
         end_date = datetime.strptime(args.end_date, "%Y-%m-%d")
     else:
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
     
     if args.start_date:
         start_date = datetime.strptime(args.start_date, "%Y-%m-%d")

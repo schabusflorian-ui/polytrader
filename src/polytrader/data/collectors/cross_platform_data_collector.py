@@ -11,7 +11,7 @@ Continuously collects price differentials and market data for:
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 import json
@@ -96,7 +96,7 @@ class CrossPlatformDataCollector:
     
     async def _collect_cycle(self):
         """Run one collection cycle."""
-        cycle_start = datetime.utcnow()
+        cycle_start = datetime.now(timezone.utc)
         
         try:
             # Get verified matches to monitor
@@ -152,7 +152,7 @@ class CrossPlatformDataCollector:
             self.opportunities_detected += opportunities
             
             # Log cycle summary
-            cycle_duration = (datetime.utcnow() - cycle_start).total_seconds()
+            cycle_duration = (datetime.now(timezone.utc) - cycle_start).total_seconds()
             
             logger.info(
                 "collection_cycle_complete",

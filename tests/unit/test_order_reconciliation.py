@@ -5,7 +5,7 @@ Unit tests for OrderReconciliationService.
 from __future__ import annotations
 
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -47,7 +47,7 @@ def sample_pending_order():
         quantity=Decimal("10.0"),
         price=Decimal("0.50"),
         status=OrderStatus.PENDING.value,
-        created_at=datetime.utcnow(),
+        created_at=datetime.now(timezone.utc),
         filled_quantity=Decimal("0.0"),
         broker_order_id="broker_order_123",
     )
@@ -66,7 +66,7 @@ def sample_partially_filled_order():
         quantity=Decimal("10.0"),
         price=Decimal("0.50"),
         status=OrderStatus.PARTIALLY_FILLED.value,
-        created_at=datetime.utcnow(),
+        created_at=datetime.now(timezone.utc),
         filled_quantity=Decimal("5.0"),
         broker_order_id="broker_order_456",
     )
@@ -230,7 +230,7 @@ class TestOrderReconciliationService:
             quantity=Decimal("10.0"),
             price=Decimal("0.50"),
             status=OrderStatus.PENDING.value,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
             filled_quantity=Decimal("0.0"),
             broker_order_id=None,  # No broker ID
         )
@@ -314,7 +314,7 @@ class TestOrderReconciliationService:
             quantity=Decimal("10.0"),
             price=Decimal("0.50"),
             status=OrderStatus.PENDING.value,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
             filled_quantity=Decimal("0.0"),
             broker_order_id="broker_order_123",
         )

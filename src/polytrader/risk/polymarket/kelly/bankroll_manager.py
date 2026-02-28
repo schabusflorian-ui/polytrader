@@ -8,7 +8,7 @@ bankroll stage.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -76,7 +76,7 @@ class BankrollManager:
         Args:
             equity: Current account equity.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         self._equity_history.append((now, equity))
         
         # Keep only recent history (last 1000 updates)
@@ -114,7 +114,7 @@ class BankrollManager:
         kelly_number = total_kelly_fraction
         
         # Track history
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         self._kelly_number_history.append((now, kelly_number))
         if len(self._kelly_number_history) > 1000:
             self._kelly_number_history = self._kelly_number_history[-1000:]
@@ -144,7 +144,7 @@ class BankrollManager:
         # Calculate growth rates
         if self._initial_equity and self._initial_equity > 0:
             if len(self._equity_history) > 1:
-                time_elapsed = (datetime.utcnow() - self._equity_history[0][0]).total_seconds() / 86400  # days
+                time_elapsed = (datetime.now(timezone.utc) - self._equity_history[0][0]).total_seconds() / 86400  # days
                 if time_elapsed > 0.001:  # At least 1.44 minutes to avoid division issues
                     # Convert to float for power operation
                     equity_ratio = float(current_equity / self._initial_equity)

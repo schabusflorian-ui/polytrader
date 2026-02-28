@@ -24,7 +24,7 @@ Success Criteria (24-Hour Deployment Validation):
 - ✅ No critical incidents
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 import sys
 
@@ -33,7 +33,7 @@ class ProductionMonitoringDashboard:
 
     def __init__(self):
         """Initialize monitoring dashboard."""
-        self.deployment_time = datetime.utcnow()
+        self.deployment_time = datetime.now(timezone.utc)
         self.startup_checklist = {
             "strategies_initialized": {"required": True, "timeout_seconds": 60, "seen": False},
             "alert_delivery_task_started": {"required": True, "timeout_seconds": 60, "seen": False},
@@ -76,7 +76,7 @@ class ProductionMonitoringDashboard:
         print("\n✅ PHASE 1: STARTUP CONFIRMATION (Target: 0-60 seconds)")
         print("-" * 100)
 
-        elapsed = (datetime.utcnow() - self.deployment_time).total_seconds()
+        elapsed = (datetime.now(timezone.utc) - self.deployment_time).total_seconds()
 
         for message, config in self.startup_checklist.items():
             status = "✅ SEEN" if config["seen"] else "⏳ WAITING"
@@ -107,7 +107,7 @@ class ProductionMonitoringDashboard:
                 status = "⏳ WAITING"
                 age = "n/a"
             else:
-                age_seconds = (datetime.utcnow() - last_seen).total_seconds()
+                age_seconds = (datetime.now(timezone.utc) - last_seen).total_seconds()
                 age = f"{age_seconds:.1f}s ago"
 
                 # Check if overdue

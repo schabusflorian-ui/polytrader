@@ -38,7 +38,7 @@ import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -316,7 +316,7 @@ def run_tournament(
     from polytrader.signals.polymarket.strategies.auto_register import get_default_registry
     
     # Generate tournament ID
-    tournament_id = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    tournament_id = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     
     # Determine mode
     if test_mode:
@@ -408,7 +408,7 @@ def run_tournament(
     # Build result
     result = TournamentResult(
         tournament_id=tournament_id,
-        run_date=datetime.utcnow().isoformat(),
+        run_date=datetime.now(timezone.utc).isoformat(),
         start_date=start_date.isoformat(),
         end_date=end_date.isoformat(),
         initial_capital=initial_capital,
@@ -497,7 +497,7 @@ def run_tournament(
         os.makedirs(os.path.dirname(report_path), exist_ok=True)
         with open(report_path, 'w') as f:
             f.write(f"# Backtest Shakedown Report\n\n")
-            f.write(f"**Date:** {datetime.utcnow().isoformat()}\n")
+            f.write(f"**Date:** {datetime.now(timezone.utc).isoformat()}\n")
             f.write(f"**Period:** {start_date.date()} to {end_date.date()}\n\n")
             
             f.write(f"## Summary\n\n")

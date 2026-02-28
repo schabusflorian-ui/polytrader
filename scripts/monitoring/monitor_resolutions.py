@@ -42,7 +42,7 @@ class ResolutionMonitor:
         self.prior_calculator = CategoryPriorCalculator(self.database)
         self.gamma_api = GammaAPI()
         
-        self.last_check_time = datetime.utcnow()
+        self.last_check_time = datetime.now(timezone.utc)
         self.total_resolutions_tracked = 0
     
     def check_for_new_resolutions(self) -> int:
@@ -100,7 +100,7 @@ class ResolutionMonitor:
                         if resolution_date:
                             resolution_date = datetime.fromisoformat(resolution_date.replace("Z", "+00:00"))
                         else:
-                            resolution_date = datetime.utcnow()
+                            resolution_date = datetime.now(timezone.utc)
                         
                         success = self.resolution_repo.track_resolution(
                             market_id=market_id,
@@ -119,7 +119,7 @@ class ResolutionMonitor:
                                 category=market.category,
                             )
             
-            self.last_check_time = datetime.utcnow()
+            self.last_check_time = datetime.now(timezone.utc)
             
             logger.info(
                 "resolution_check_complete",

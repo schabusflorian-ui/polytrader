@@ -10,7 +10,7 @@ This simulates a realistic trading session with multiple markets.
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 import random
@@ -227,7 +227,7 @@ class PaperTradingSimulator:
                     "market": market,
                     "size": size,
                     "entry_price": entry_price,
-                    "entry_time": datetime.utcnow(),
+                    "entry_time": datetime.now(timezone.utc),
                 }
                 self.market_prices[market['id']] = market['yes_price']
                 self.balance -= size * entry_price
@@ -244,7 +244,7 @@ class PaperTradingSimulator:
                     "position_id": position_id,
                     "size": float(size),
                     "price": float(entry_price),
-                    "time": datetime.utcnow().isoformat(),
+                    "time": datetime.now(timezone.utc).isoformat(),
                 })
             else:
                 print(f"      ❌ Entry blocked by resolution analysis")
@@ -349,7 +349,7 @@ class PaperTradingSimulator:
             "entry_price": float(pos_data['entry_price']),
             "exit_price": float(resolution_price),
             "pnl": float(realized_pnl),
-            "time": datetime.utcnow().isoformat(),
+            "time": datetime.now(timezone.utc).isoformat(),
         })
         
         # Remove from active positions

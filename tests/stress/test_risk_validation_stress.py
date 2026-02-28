@@ -11,7 +11,7 @@ Tests risk validation system performance under heavy concurrent load:
 import asyncio
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List
 
@@ -62,7 +62,7 @@ class TestRiskValidationStress:
             category="test",
             liquidity=Decimal("10000"),
             volume_24h=Decimal("5000"),
-            end_date=datetime.utcnow() + timedelta(days=7),
+            end_date=datetime.now(timezone.utc) + timedelta(days=7),
         )
 
         # Create test orders
@@ -199,7 +199,7 @@ class TestRiskValidationStress:
                 uncertainty=0.05,
                 expected_payoff=1.0,
                 current_fraction=0.0,
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
                 strategy_confidence=0.7,
                 category="test",
             )
@@ -265,7 +265,7 @@ class TestRiskValidationStress:
             uncertainty=0.10,  # Higher uncertainty for bootstrap
             expected_payoff=1.0,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
             strategy_confidence=0.7,
             category="test",
         )
@@ -319,7 +319,7 @@ class TestRiskValidationStress:
             category="test",
             liquidity=Decimal("10000"),
             volume_24h=Decimal("5000"),
-            end_date=datetime.utcnow() + timedelta(days=7),
+            end_date=datetime.now(timezone.utc) + timedelta(days=7),
         )
 
         # Simple concurrent validation check (no DB setup)

@@ -753,20 +753,20 @@ class FactorCalculator:
         Returns:
             log(days) factor or None if indeterminate
         """
-        # Remove timezone for consistent comparison
-        ref_date = reference_date.replace(tzinfo=None) if reference_date.tzinfo else reference_date
-        
+        # Ensure timezone-aware for consistent comparison
+        ref_date = reference_date.replace(tzinfo=timezone.utc) if not reference_date.tzinfo else reference_date
+
         target_date = None
-        
+
         # Priority 1: Use end_date
         if market.end_date is not None:
             target_date = market.end_date
-            target_date = target_date.replace(tzinfo=None) if target_date.tzinfo else target_date
-        
+            target_date = target_date.replace(tzinfo=timezone.utc) if not target_date.tzinfo else target_date
+
         # Priority 2: Use resolution_date (for already resolved markets)
         elif hasattr(market, 'resolution_date') and market.resolution_date is not None:
             target_date = market.resolution_date
-            target_date = target_date.replace(tzinfo=None) if target_date.tzinfo else target_date
+            target_date = target_date.replace(tzinfo=timezone.utc) if not target_date.tzinfo else target_date
         
         # Priority 3: Try to extract date from market question/description
         if target_date is None:
@@ -907,8 +907,8 @@ class FactorCalculator:
             return None
 
         # Normalise timezone awareness for comparison
-        ref = reference_date.replace(tzinfo=None) if reference_date.tzinfo else reference_date
-        birth = market_birth.replace(tzinfo=None) if market_birth.tzinfo else market_birth
+        ref = reference_date.replace(tzinfo=timezone.utc) if not reference_date.tzinfo else reference_date
+        birth = market_birth.replace(tzinfo=timezone.utc) if not market_birth.tzinfo else market_birth
 
         hours_old = max((ref - birth).total_seconds() / 3600, 0)
 
@@ -1286,7 +1286,7 @@ class FactorCalculator:
             ("time_to_close", time_to_close_percentiles, 0.050),
             ("smart_money", smart_money_percentiles, 0.025),
             ("whale_activity", whale_activity_percentiles, 0.025),
-            ("market_age", market_age_percentiles, 0.0),
+            ("market_age", market_age_percentiles, 0.030),
         ]
 
         # Update factors with percentiles and compute weighted composite
@@ -2636,31 +2636,58 @@ class FactorCalculator:
         
         return weights
     
-    def _normalize_factor(self, value: Optional[float], inverse: bool = False) -> float:
+    # Per-factor expected ranges for normalization.
+    # Each factor has a different natural scale; the universal [-3, 3] clamp
+    # was broken because momentum values (raw %) can be 5000+ and liquidity/
+    # volume are log-transformed (0-20 range). These ranges map each factor
+    # to [0, 1] using its actual value domain.
+    FACTOR_RANGES: Dict[str, tuple] = {
+        'momentum_factor': (-100.0, 100.0),    # 7-day percentage change
+        'volatility_factor': (0.0, 200.0),     # annualized %
+        'liquidity_factor': (0.0, 20.0),       # log(liquidity + 1)
+        'volume_factor': (0.0, 20.0),          # log(volume_24h + 1)
+        'time_to_close_factor': (0.0, 8.0),    # log(days_until_close)
+        'market_age_factor': (0.0, 12.0),      # log(hours_since_creation + 1)
+        'smart_money_factor': (0.0, 1.0),      # already bounded
+        'whale_activity_factor': (0.0, 1.0),   # already bounded
+    }
+
+    def _normalize_factor(
+        self,
+        value: Optional[float],
+        factor_name: Optional[str] = None,
+        inverse: bool = False,
+    ) -> float:
         """
-        Normalize factor value to 0-1 scale.
-        
+        Normalize factor value to 0-1 scale using per-factor ranges.
+
         Args:
             value: Raw factor value
+            factor_name: Factor name for range lookup (uses universal fallback if None)
             inverse: If True, invert the normalization (for contrarian factors)
-        
+
         Returns:
             Normalized value (0-1)
         """
         if value is None:
             return 0.5  # Neutral value for missing data
-        
-        # Clamp to reasonable range (-3 to +3 std devs)
-        clamped = max(-3.0, min(3.0, float(value)))
-        
-        # Map to 0-1 scale (assume std normal distribution)
-        normalized = (clamped + 3.0) / 6.0
-        
+
+        v = float(value)
+
+        if factor_name and factor_name in self.FACTOR_RANGES:
+            lo, hi = self.FACTOR_RANGES[factor_name]
+            clamped = max(lo, min(hi, v))
+            normalized = (clamped - lo) / (hi - lo) if hi > lo else 0.5
+        else:
+            # Legacy fallback for unknown factors
+            clamped = max(-3.0, min(3.0, v))
+            normalized = (clamped + 3.0) / 6.0
+
         if inverse:
             normalized = 1.0 - normalized
-        
+
         return normalized
-    
+
     def calculate_composite_score(
         self,
         factors: MarketFactors,
@@ -2669,43 +2696,62 @@ class FactorCalculator:
     ) -> float:
         """
         Calculate composite factor score using configured weights.
-        
+
+        Uses all 7 configured factors (momentum, liquidity, volume,
+        time_to_close, smart_money, whale_activity, market_age) with
+        per-factor normalization ranges.
+
+        Note: The production batch path uses ``_calculate_percentile_rankings``
+        which applies cross-sectional percentile normalization instead. This
+        method is for single-market ad-hoc scoring in offline scripts.
+
         Args:
             factors: Individual market factors
             category: Market category (for category-specific weights)
             weights: Optional weight override (uses config if None)
-        
+
         Returns:
             Composite score (0-100, higher = more attractive)
         """
-        # Load weights from config
         if weights is None:
             weights = self._load_factor_weights(category)
-        
-        # Normalize factors to 0-1 scale
-        normalized_momentum = self._normalize_factor(factors.momentum_factor)
-        normalized_liquidity = self._normalize_factor(factors.liquidity_factor, inverse=True)  # Contrarian!
-        normalized_volume = self._normalize_factor(factors.volume_factor)
-        
-        # Weighted combination
-        score = (
-            weights.get('momentum', 0.635) * normalized_momentum +
-            weights.get('liquidity', 0.220) * normalized_liquidity +  # Already inverted
-            weights.get('volume', 0.145) * normalized_volume
-        )
-        
-        # Scale to 0-100
+
+        # Normalize all 7 factors with per-factor ranges
+        # (config_key, factor_value, factor_name_for_range, inverse, default_weight)
+        factor_specs = [
+            ('momentum', factors.momentum_factor, 'momentum_factor', False, 0.565),
+            ('liquidity', factors.liquidity_factor, 'liquidity_factor', True, 0.190),
+            ('volume', factors.volume_factor, 'volume_factor', False, 0.115),
+            ('time_to_close', factors.time_to_close_factor, 'time_to_close_factor', False, 0.080),
+            ('smart_money', factors.smart_money_factor, 'smart_money_factor', False, 0.000),
+            ('whale_activity', factors.whale_activity_factor, 'whale_activity_factor', False, 0.000),
+            ('market_age', factors.market_age_factor, 'market_age_factor', True, 0.050),
+        ]
+
+        weighted_sum = 0.0
+        total_weight = 0.0
+        normalized_values = {}
+
+        for config_key, raw_value, range_key, inverse, default_w in factor_specs:
+            w = weights.get(config_key, default_w)
+            if w <= 0:
+                continue
+            norm = self._normalize_factor(raw_value, factor_name=range_key, inverse=inverse)
+            weighted_sum += w * norm
+            total_weight += w
+            normalized_values[config_key] = norm
+
+        # Normalize by total weight (handles cases where some weights are 0)
+        score = (weighted_sum / total_weight) if total_weight > 0 else 0.5
         composite = score * 100.0
-        
+
         self.logger.debug(
             "composite_score_calculated",
             market_id=factors.market_id,
             category=category,
-            momentum=normalized_momentum,
-            liquidity=normalized_liquidity,
-            volume=normalized_volume,
-            weights=weights,
+            normalized=normalized_values,
+            weights={k: weights.get(k, 0) for k, _, _, _, _ in factor_specs},
             composite=composite
         )
-        
+
         return composite

@@ -78,7 +78,7 @@ def quick_start_example():
         quick_start_example()
     """
     from decimal import Decimal
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
     from polytrader.core.models_polymarket import Market, MarketStatus
     
     print("=" * 60)
@@ -95,7 +95,7 @@ def quick_start_example():
         question="Will BTC hit $100k by EOY?",
         category="crypto",
         status=MarketStatus.OPEN,
-        end_date=datetime.utcnow() + timedelta(days=30),
+        end_date=datetime.now(timezone.utc) + timedelta(days=30),
         volume_24h=Decimal("50000"),
         liquidity=Decimal("100000"),
     )

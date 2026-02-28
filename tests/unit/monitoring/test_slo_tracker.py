@@ -10,7 +10,7 @@ Tests:
 - Violation detection
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -69,8 +69,8 @@ def test_slo_status_compliant():
         current_value=0.997,  # Above target
         total_operations=1000,
         successful_operations=997,
-        measurement_period_start=datetime.utcnow() - timedelta(days=30),
-        measurement_period_end=datetime.utcnow(),
+        measurement_period_start=datetime.now(timezone.utc) - timedelta(days=30),
+        measurement_period_end=datetime.now(timezone.utc),
     )
 
     assert status.is_compliant is True
@@ -91,8 +91,8 @@ def test_slo_status_non_compliant():
         current_value=0.990,  # Below target
         total_operations=1000,
         successful_operations=990,
-        measurement_period_start=datetime.utcnow() - timedelta(days=30),
-        measurement_period_end=datetime.utcnow(),
+        measurement_period_start=datetime.now(timezone.utc) - timedelta(days=30),
+        measurement_period_end=datetime.now(timezone.utc),
     )
 
     assert status.is_compliant is False
@@ -114,8 +114,8 @@ def test_slo_status_error_budget():
         current_value=0.995,
         total_operations=1000,
         successful_operations=995,
-        measurement_period_start=datetime.utcnow() - timedelta(days=30),
-        measurement_period_end=datetime.utcnow(),
+        measurement_period_start=datetime.now(timezone.utc) - timedelta(days=30),
+        measurement_period_end=datetime.now(timezone.utc),
     )
 
     assert 40 < status.error_budget_consumed_pct < 60  # ~50% consumed
@@ -167,8 +167,8 @@ def test_tracker_generate_slo_report(slo_tracker):
             current_value=0.997,
             total_operations=1000,
             successful_operations=997,
-            measurement_period_start=datetime.utcnow() - timedelta(days=30),
-            measurement_period_end=datetime.utcnow(),
+            measurement_period_start=datetime.now(timezone.utc) - timedelta(days=30),
+            measurement_period_end=datetime.now(timezone.utc),
         )
         mock_get_statuses.return_value = {"test_slo": status}
 
@@ -192,8 +192,8 @@ def test_tracker_check_slo_violations(slo_tracker):
             current_value=0.990,  # Below target
             total_operations=1000,
             successful_operations=990,
-            measurement_period_start=datetime.utcnow() - timedelta(days=30),
-            measurement_period_end=datetime.utcnow(),
+            measurement_period_start=datetime.now(timezone.utc) - timedelta(days=30),
+            measurement_period_end=datetime.now(timezone.utc),
         )
 
         # Mock compliant SLO
@@ -202,8 +202,8 @@ def test_tracker_check_slo_violations(slo_tracker):
             current_value=0.997,
             total_operations=1000,
             successful_operations=997,
-            measurement_period_start=datetime.utcnow() - timedelta(days=30),
-            measurement_period_end=datetime.utcnow(),
+            measurement_period_start=datetime.now(timezone.utc) - timedelta(days=30),
+            measurement_period_end=datetime.now(timezone.utc),
         )
 
         mock_get_statuses.return_value = {

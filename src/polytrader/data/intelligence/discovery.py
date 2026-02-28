@@ -5,7 +5,7 @@ Intelligence Discovery - Enhanced market discovery for continuous operation.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from polytrader.core.config import get_settings
@@ -59,7 +59,7 @@ class IntelligenceDiscovery:
 
             self._stats["new_markets"] += count
             self._stats["total_discovered"] += count
-            self._stats["last_discovery"] = datetime.utcnow()
+            self._stats["last_discovery"] = datetime.now(timezone.utc)
 
             logger.info("markets_discovered", count=count)
             return count
@@ -93,7 +93,7 @@ class IntelligenceDiscovery:
 
             if market.status == "open":
                 if market.end_date:
-                    days_until_close = (market.end_date - datetime.utcnow()).days
+                    days_until_close = (market.end_date - datetime.now(timezone.utc)).days
 
                     if days_until_close <= 1:
                         current_state = "closing"

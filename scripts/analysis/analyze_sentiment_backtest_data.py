@@ -17,7 +17,7 @@ from __future__ import annotations
 import sys
 import json
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 from typing import Dict, List, Optional, Any
 
@@ -45,7 +45,7 @@ class SentimentBacktestDataAnalyzer:
     def __init__(self):
         self.database = get_database()
         self.results = {
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "ohlcv": {},
             "markets": {},
             "resolved_markets": {},

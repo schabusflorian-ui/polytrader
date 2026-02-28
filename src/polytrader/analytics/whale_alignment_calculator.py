@@ -8,7 +8,7 @@ by calculating the information coefficient between strategy signals and whale po
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import numpy as np
@@ -58,7 +58,7 @@ class WhaleAlignmentIC:
     def __post_init__(self):
         """Set timestamp if not provided."""
         if self.timestamp is None:
-            self.timestamp = datetime.utcnow()
+            self.timestamp = datetime.now(timezone.utc)
     
     def is_significant(self) -> bool:
         """Check if alignment is statistically significant."""
@@ -127,7 +127,7 @@ class WhaleAlignmentCalculator:
             WhaleAlignmentIC with alignment metrics and classification.
         """
         # Filter signals to time period
-        cutoff = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         recent_signals = [s for s in signals if s.timestamp >= cutoff]
         
         if len(recent_signals) < self.min_samples:

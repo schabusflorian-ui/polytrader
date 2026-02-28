@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
@@ -53,7 +53,7 @@ def market_with_expiry():
         category="sports",
         status="open",
         market_type="binary",
-        end_date=datetime.utcnow() + timedelta(hours=12),
+        end_date=datetime.now(timezone.utc) + timedelta(hours=12),
         liquidity=Decimal("10000"),
         volume_total=Decimal("50000"),
     )
@@ -168,7 +168,7 @@ class TestShouldEnterNow:
             category="sports",
             status="open",
             market_type="binary",
-            end_date=datetime.utcnow() + timedelta(minutes=30),  # 0.5h
+            end_date=datetime.now(timezone.utc) + timedelta(minutes=30),  # 0.5h
             liquidity=Decimal("10000"),
         )
         market_data = MarketData(
@@ -189,7 +189,7 @@ class TestShouldEnterNow:
             category="sports",
             status="open",
             market_type="binary",
-            end_date=datetime.utcnow() + timedelta(hours=800),
+            end_date=datetime.now(timezone.utc) + timedelta(hours=800),
             liquidity=Decimal("10000"),
         )
         market_data = MarketData(
@@ -403,7 +403,7 @@ class TestConfigurationVariants:
             category="sports",
             status="open",
             market_type="binary",
-            end_date=datetime.utcnow() + timedelta(hours=2),
+            end_date=datetime.now(timezone.utc) + timedelta(hours=2),
             liquidity=Decimal("10000"),
         )
         market_data = MarketData(market=market, all_outcomes=[Mock(id="o1")])
@@ -431,7 +431,7 @@ class TestConfigurationVariants:
             category="sports",
             status="open",
             market_type="binary",
-            end_date=datetime.utcnow() + timedelta(minutes=45),  # 0.75h
+            end_date=datetime.now(timezone.utc) + timedelta(minutes=45),  # 0.75h
             liquidity=Decimal("10000"),
         )
         market_data = MarketData(market=market, all_outcomes=[Mock(id="o1")])

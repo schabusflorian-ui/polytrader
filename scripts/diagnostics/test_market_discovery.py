@@ -15,7 +15,7 @@ from pathlib import Path
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from polytrader.data.storage import get_database
 from polytrader.data.storage.models import MarketModel, OutcomeModel
 from polytrader.core.logging import get_logger
@@ -197,7 +197,7 @@ def test_market_freshness():
             ).scalar()
             
             if latest_update:
-                age = datetime.utcnow() - latest_update
+                age = datetime.now(timezone.utc) - latest_update
                 print(f"Latest market update: {latest_update}")
                 print(f"Age: {age}")
                 
@@ -210,7 +210,7 @@ def test_market_freshness():
                 print("✗ No updated_at timestamps found")
             
             # Check recently discovered markets
-            recent_threshold = datetime.utcnow() - timedelta(hours=24)
+            recent_threshold = datetime.now(timezone.utc) - timedelta(hours=24)
             recent_markets = session.query(MarketModel).filter(
                 MarketModel.created_at >= recent_threshold
             ).count()

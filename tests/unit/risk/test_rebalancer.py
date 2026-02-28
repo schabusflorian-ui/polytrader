@@ -152,7 +152,7 @@ class TestBankrollChangeTriggers:
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
 
         # Set last rebalance to 2 minutes ago (beyond hysteresis)
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=2)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=2)
 
         # Increase by 10%
         should_rebalance, trigger = rebalancer.should_rebalance(
@@ -168,7 +168,7 @@ class TestBankrollChangeTriggers:
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
 
         # Set last rebalance to 2 minutes ago
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=2)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=2)
 
         # Decrease by 10%
         should_rebalance, trigger = rebalancer.should_rebalance(
@@ -183,7 +183,7 @@ class TestBankrollChangeTriggers:
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
 
         # Set last rebalance to 2 minutes ago
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=2)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=2)
 
         # Change by 3%
         should_rebalance, trigger = rebalancer.should_rebalance(
@@ -216,7 +216,7 @@ class TestTimeBasedTriggers:
     def test_time_interval_triggers_rebalance(self, rebalancer):
         """Should trigger after rebalance interval passes."""
         # Record rebalance 6 minutes ago
-        past_time = datetime.utcnow() - timedelta(minutes=6)
+        past_time = datetime.now(timezone.utc) - timedelta(minutes=6)
         rebalancer._last_rebalance = past_time
 
         should_rebalance, trigger = rebalancer.should_rebalance()
@@ -228,7 +228,7 @@ class TestTimeBasedTriggers:
     def test_before_interval_no_trigger(self, rebalancer):
         """Should not trigger before interval passes."""
         # Record rebalance 2 minutes ago (interval is 5 minutes)
-        past_time = datetime.utcnow() - timedelta(minutes=2)
+        past_time = datetime.now(timezone.utc) - timedelta(minutes=2)
         rebalancer._last_rebalance = past_time
 
         should_rebalance, trigger = rebalancer.should_rebalance()
@@ -272,7 +272,7 @@ class TestHysteresis:
     def test_hysteresis_expires_after_minimum_interval(self, rebalancer):
         """Should allow rebalance after minimum interval."""
         # Record rebalance 2 minutes ago (minimum is 1 minute)
-        past_time = datetime.utcnow() - timedelta(minutes=2)
+        past_time = datetime.now(timezone.utc) - timedelta(minutes=2)
         rebalancer._last_rebalance = past_time
 
         # Should now allow rebalancing
@@ -313,7 +313,7 @@ class TestRecordRebalance:
         trigger = RebalanceTrigger(
             trigger_type="signal",
             reason="High-edge signal",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
 
         # Should not crash
@@ -358,7 +358,7 @@ class TestTimeUntilNextRebalance:
     def test_time_until_next_rebalance(self, rebalancer):
         """Should return correct time until next rebalance."""
         # Record rebalance 2 minutes ago (interval is 5 minutes)
-        past_time = datetime.utcnow() - timedelta(minutes=2)
+        past_time = datetime.now(timezone.utc) - timedelta(minutes=2)
         rebalancer._last_rebalance = past_time
 
         time_until = rebalancer.get_time_until_next_rebalance()
@@ -370,7 +370,7 @@ class TestTimeUntilNextRebalance:
     def test_overdue_rebalance_returns_zero(self, rebalancer):
         """Should return zero timedelta if rebalance is overdue."""
         # Record rebalance 10 minutes ago (interval is 5 minutes)
-        past_time = datetime.utcnow() - timedelta(minutes=10)
+        past_time = datetime.now(timezone.utc) - timedelta(minutes=10)
         rebalancer._last_rebalance = past_time
 
         time_until = rebalancer.get_time_until_next_rebalance()
@@ -393,7 +393,7 @@ class TestTriggerPriority:
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
 
         # Set last rebalance to 2 minutes ago (bypass hysteresis)
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=2)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=2)
 
         should_rebalance, trigger = rebalancer.should_rebalance(
             settled_bet_ids=["bet1"],  # Settlement (highest priority)
@@ -410,7 +410,7 @@ class TestTriggerPriority:
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
 
         # Set last rebalance to 2 minutes ago
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=2)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=2)
 
         should_rebalance, trigger = rebalancer.should_rebalance(
             new_signal_edge=0.10,  # High-edge signal
@@ -432,7 +432,7 @@ class TestRebalanceTriggerDataclass:
 
     def test_rebalance_trigger_creation(self):
         """RebalanceTrigger should be created with all fields."""
-        timestamp = datetime.utcnow()
+        timestamp = datetime.now(timezone.utc)
 
         trigger = RebalanceTrigger(
             trigger_type="signal",
@@ -458,7 +458,7 @@ class TestEdgeCases:
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
 
         # Set last rebalance to 2 minutes ago
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=2)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=2)
 
         # Should not crash with zero bankroll
         should_rebalance, trigger = rebalancer.should_rebalance(
@@ -483,7 +483,7 @@ class TestEdgeCases:
         rebalancer.record_rebalance(bankroll=Decimal("1000"))
 
         # Set last rebalance to 2 minutes ago
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=2)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=2)
 
         # 10x increase
         should_rebalance, trigger = rebalancer.should_rebalance(
@@ -508,7 +508,7 @@ class TestIntegrationScenarios:
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
 
         # Set last rebalance to 2 minutes ago
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=2)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=2)
 
         # High-edge signal arrives
         should_rebalance_1, trigger_1 = rebalancer.should_rebalance(
@@ -521,7 +521,7 @@ class TestIntegrationScenarios:
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
 
         # Set last rebalance to 2 minutes ago
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=2)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=2)
 
         # Small bankroll change - no trigger
         should_rebalance_2, trigger_2 = rebalancer.should_rebalance(
@@ -532,7 +532,7 @@ class TestIntegrationScenarios:
             assert trigger_2.trigger_type != "bankroll"
 
         # Bet settles (set last rebalance to allow trigger)
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=2)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=2)
         should_rebalance_3, trigger_3 = rebalancer.should_rebalance(
             settled_bet_ids=["bet1"]
         )
@@ -545,7 +545,7 @@ class TestIntegrationScenarios:
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
 
         # Set last rebalance to 2 minutes ago
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=2)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=2)
 
         # Lose 10% (drawdown)
         should_rebalance, trigger = rebalancer.should_rebalance(
@@ -562,7 +562,7 @@ class TestIntegrationScenarios:
         rebalancer.record_rebalance(bankroll=Decimal("10000"))
 
         # Set last rebalance to 2 minutes ago
-        rebalancer._last_rebalance = datetime.utcnow() - timedelta(minutes=2)
+        rebalancer._last_rebalance = datetime.now(timezone.utc) - timedelta(minutes=2)
 
         # Gain 20% quickly
         should_rebalance, trigger = rebalancer.should_rebalance(

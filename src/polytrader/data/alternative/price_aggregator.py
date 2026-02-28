@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Callable, Optional
 
@@ -158,7 +158,7 @@ class PriceAggregator:
                 polymarket_market_id=pm_market_id,
                 platform_market_id=platform_market_id,
                 platform=platform,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 
                 polymarket_bid=poly_orderbook['bid'],
                 polymarket_ask=poly_orderbook['ask'],

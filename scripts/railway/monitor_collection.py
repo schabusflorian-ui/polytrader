@@ -21,7 +21,7 @@ Usage:
 import argparse
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 try:
@@ -152,7 +152,7 @@ def main():
         iteration += 1
         if args.iterations > 1:
             print(f"\n{'='*60}")
-            print(f"Check {iteration}/{args.iterations} at {datetime.utcnow().isoformat()}Z")
+            print(f"Check {iteration}/{args.iterations} at {datetime.now(timezone.utc).isoformat()}Z")
             print("="*60)
 
         api_result = check_api(api_url_data, timeout=args.timeout)

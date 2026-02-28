@@ -10,7 +10,7 @@ Provides control mechanisms for strategies including:
 """
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Any
 
 from fastapi import APIRouter, HTTPException, Body
@@ -95,7 +95,7 @@ def _enable_strategy_sync(name: str, reason: Optional[str]) -> ControlActionResp
         # Enable strategy
         health.status = "healthy"
         health.circuit_breaker_opened_at = None
-        health.updated_at = datetime.utcnow()
+        health.updated_at = datetime.now(timezone.utc)
 
         session.commit()
 
@@ -108,7 +108,7 @@ def _enable_strategy_sync(name: str, reason: Optional[str]) -> ControlActionResp
             success=True,
             strategy_name=name,
             action="enable",
-            timestamp=datetime.utcnow().isoformat(),
+            timestamp=datetime.now(timezone.utc).isoformat(),
             message=f"Strategy '{name}' enabled successfully. {reason or ''}",
             previous_state=previous_state,
             new_state=new_state,
@@ -129,8 +129,8 @@ def _disable_strategy_sync(name: str, reason: str) -> ControlActionResponse:
 
         # Disable strategy
         health.status = "circuit_open"
-        health.circuit_breaker_opened_at = datetime.utcnow()
-        health.updated_at = datetime.utcnow()
+        health.circuit_breaker_opened_at = datetime.now(timezone.utc)
+        health.updated_at = datetime.now(timezone.utc)
 
         session.commit()
 
@@ -144,7 +144,7 @@ def _disable_strategy_sync(name: str, reason: str) -> ControlActionResponse:
             success=True,
             strategy_name=name,
             action="disable",
-            timestamp=datetime.utcnow().isoformat(),
+            timestamp=datetime.now(timezone.utc).isoformat(),
             message=f"Strategy '{name}' disabled. Reason: {reason}",
             previous_state=previous_state,
             new_state=new_state,
@@ -169,7 +169,7 @@ def _reset_circuit_breaker_sync(name: str) -> ControlActionResponse:
                 success=True,
                 strategy_name=name,
                 action="reset_circuit_breaker",
-                timestamp=datetime.utcnow().isoformat(),
+                timestamp=datetime.now(timezone.utc).isoformat(),
                 message=f"Circuit breaker was not active for strategy '{name}'",
             )
 
@@ -181,7 +181,7 @@ def _reset_circuit_breaker_sync(name: str) -> ControlActionResponse:
         # Reset circuit breaker
         health.circuit_breaker_opened_at = None
         health.status = "healthy"
-        health.updated_at = datetime.utcnow()
+        health.updated_at = datetime.now(timezone.utc)
 
         session.commit()
 
@@ -189,7 +189,7 @@ def _reset_circuit_breaker_sync(name: str) -> ControlActionResponse:
             success=True,
             strategy_name=name,
             action="reset_circuit_breaker",
-            timestamp=datetime.utcnow().isoformat(),
+            timestamp=datetime.now(timezone.utc).isoformat(),
             message=f"Circuit breaker reset for strategy '{name}'",
             previous_state=previous_state,
             new_state={"status": "healthy", "circuit_breaker_active": False},
@@ -310,7 +310,7 @@ async def update_parameters(
         success=True,
         strategy_name=name,
         action="update_parameters",
-        timestamp=datetime.utcnow().isoformat(),
+        timestamp=datetime.now(timezone.utc).isoformat(),
         message=f"Parameters updated for strategy '{name}'",
         previous_state=metadata.default_config,
         new_state=request.parameters,

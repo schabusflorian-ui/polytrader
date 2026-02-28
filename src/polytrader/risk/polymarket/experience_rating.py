@@ -21,7 +21,7 @@ Applications:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from sqlalchemy import text
@@ -173,7 +173,7 @@ class ExperienceRatingEngine:
         Returns:
             Experience modifier (typically 0.5 to 2.0)
         """
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         # Get historical trade results for category
         query = text("""
@@ -310,7 +310,7 @@ class ExperienceRatingEngine:
         
         result = ExperienceRating(
             category=category,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             base_edge_estimate=base_edge,
             experience_edge=experience_edge,
             adjusted_edge=adjusted_edge,
@@ -340,7 +340,7 @@ class ExperienceRatingEngine:
         lookback_days: int = 365
     ) -> int:
         """Get number of trades in category."""
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         query = text("""
             SELECT COUNT(*) as count
@@ -364,7 +364,7 @@ class ExperienceRatingEngine:
         lookback_days: int = 180
     ) -> Optional[float]:
         """Calculate variance of experience returns."""
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         query = text("""
             SELECT VARIANCE(actual_pnl) as variance

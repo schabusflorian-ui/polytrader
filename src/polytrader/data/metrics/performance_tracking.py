@@ -10,7 +10,7 @@ to real profits.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -65,7 +65,7 @@ class PerformanceTracker:
             'outcome': outcome,
             'profit_loss': profit_loss,
             'category': category,
-            'timestamp': timestamp or datetime.utcnow(),
+            'timestamp': timestamp or datetime.now(timezone.utc),
             'won': outcome,
             'lost': not outcome
         }

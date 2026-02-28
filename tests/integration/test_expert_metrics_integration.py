@@ -9,7 +9,7 @@ Tests the full flow:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from polytrader.core.models import Order, Signal
@@ -52,8 +52,8 @@ def test_market():
         outcomes=["Yes", "No"],
         outcome_prices=[0.65, 0.35],
         clob_token_ids=["token_yes", "token_no"],
-        start_date=datetime.utcnow() - timedelta(days=30),
-        end_date=datetime.utcnow() + timedelta(days=30),
+        start_date=datetime.now(timezone.utc) - timedelta(days=30),
+        end_date=datetime.now(timezone.utc) + timedelta(days=30),
         status="open",
     )
 
@@ -72,7 +72,7 @@ def test_order():
         filled_quantity=Decimal("100"),
         average_fill_price=Decimal("0.65"),
         status=OrderStatus.FILLED,
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         metadata={"strategy_name": "trend_follower"},
     )
 
@@ -269,7 +269,7 @@ def test_performance_tracking_integration(database, test_market, test_order):
             bet_id=test_order.id,
             outcome=1,  # Win
             final_price=1.0,
-            resolution_timestamp=datetime.utcnow(),
+            resolution_timestamp=datetime.now(timezone.utc),
         )
         
         session.commit()

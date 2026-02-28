@@ -9,7 +9,7 @@ Demonstrates how to use the cross-platform arbitrage system to:
 """
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from polytrader.core.logging import get_logger
@@ -83,7 +83,7 @@ async def demo_opportunity_detection():
             polymarket_market_id="demo",
             platform_market_id="DEMO",
             platform="kalshi",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             polymarket_bid=poly_price - Decimal("0.01"),
             polymarket_ask=poly_price + Decimal("0.01"),
             polymarket_mid=poly_price,
@@ -127,7 +127,7 @@ async def demo_signal_generation():
         polymarket_market_id="poly_trump_2024",
         platform_market_id="PRES-2024-TRUMP",
         platform="kalshi",
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         polymarket_bid=Decimal("0.42"),
         polymarket_ask=Decimal("0.44"),
         polymarket_mid=Decimal("0.43"),
@@ -209,7 +209,7 @@ async def demo_full_pipeline():
             polymarket_market_id=f"poly_market_{i}",
             platform_market_id=f"KALSHI-{i}",
             platform="kalshi",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             polymarket_bid=Decimal("0.40") + Decimal(i) * Decimal("0.05"),
             polymarket_ask=Decimal("0.42") + Decimal(i) * Decimal("0.05"),
             polymarket_mid=Decimal("0.41") + Decimal(i) * Decimal("0.05"),

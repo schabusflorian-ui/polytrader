@@ -10,7 +10,7 @@ Impact: +0.6 Sharpe by better sizing and avoiding overconfident trades.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import numpy as np
@@ -182,7 +182,7 @@ class ConfidenceCalibrator:
         if (
             self._calibration_cache is not None
             and self._cache_updated is not None
-            and datetime.utcnow() - self._cache_updated < timedelta(hours=1)
+            and datetime.now(timezone.utc) - self._cache_updated < timedelta(hours=1)
         ):
             cache_key = f"{strategy_name}_{bucket}"
             if cache_key in self._calibration_cache:
@@ -197,7 +197,7 @@ class ConfidenceCalibrator:
         
         cache_key = f"{strategy_name}_{bucket}"
         self._calibration_cache[cache_key] = stats
-        self._cache_updated = datetime.utcnow()
+        self._cache_updated = datetime.now(timezone.utc)
         
         return stats
     
@@ -211,7 +211,7 @@ class ConfidenceCalibrator:
         bucket_min, bucket_max = map(float, bucket.split("-"))
         
         # Query historical trades
-        cutoff_date = datetime.utcnow() - timedelta(days=self.lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=self.lookback_days)
         
         query = text("""
             WITH signal_outcomes AS (
@@ -347,7 +347,7 @@ class ConfidenceCalibrator:
         Returns:
             Brier score (0 = perfect, 1 = worst)
         """
-        cutoff_date = datetime.utcnow() - timedelta(days=self.lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=self.lookback_days)
         
         query = text("""
             SELECT 

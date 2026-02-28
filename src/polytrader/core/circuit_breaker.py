@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from functools import wraps
 from typing import Awaitable, Callable, Optional, TypeVar, Union
@@ -308,7 +308,7 @@ class CircuitBreaker:
             return False
 
         timeout = timedelta(seconds=self.config.timeout_seconds)
-        return datetime.utcnow() - self._state.opened_at >= timeout
+        return datetime.now(timezone.utc) - self._state.opened_at >= timeout
 
     def _transition_to_half_open(self) -> None:
         """Transition circuit to half-open state."""
@@ -331,7 +331,7 @@ class CircuitBreaker:
     def _on_failure(self) -> None:
         """Handle failed call."""
         self._state.failure_count += 1
-        self._state.last_failure_time = datetime.utcnow()
+        self._state.last_failure_time = datetime.now(timezone.utc)
 
         if self._state.state == CircuitState.HALF_OPEN:
             # Failure in half-open state - open circuit again
@@ -344,7 +344,7 @@ class CircuitBreaker:
     def _transition_to_open(self) -> None:
         """Transition circuit to open state."""
         self._state.state = CircuitState.OPEN
-        self._state.opened_at = datetime.utcnow()
+        self._state.opened_at = datetime.now(timezone.utc)
         _init_circuit_breaker_metrics()
         _circuit_breaker_opens_counter.inc(labels={"service": self.name})
         _circuit_breaker_state_gauge.set(1, labels={"service": self.name})

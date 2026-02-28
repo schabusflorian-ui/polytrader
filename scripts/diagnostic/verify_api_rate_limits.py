@@ -29,7 +29,7 @@ import asyncio
 import sys
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -71,7 +71,7 @@ class APIRateLimitTester:
                 latency_ms = (time.monotonic() - start_time) * 1000
 
                 self.request_times.append({
-                    "timestamp": datetime.utcnow(),
+                    "timestamp": datetime.now(timezone.utc),
                     "latency_ms": latency_ms,
                     "status": status,
                 })
@@ -142,7 +142,7 @@ class APIRateLimitTester:
         sorted_times = sorted(self.request_times, key=lambda x: x["timestamp"])
 
         # Calculate rate over sliding window
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         recent = [
             r for r in sorted_times
             if (now - r["timestamp"]).total_seconds() <= window_seconds

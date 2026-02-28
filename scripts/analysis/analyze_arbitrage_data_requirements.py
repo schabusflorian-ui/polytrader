@@ -15,7 +15,7 @@ Before running backtests, this script identifies what data exists and what's mis
 
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from collections import defaultdict
 from typing import Optional
@@ -45,7 +45,7 @@ def analyze_arbitrage_data_requirements() -> dict:
     """
     database = get_database()
     results = {
-        "analysis_date": datetime.utcnow().isoformat(),
+        "analysis_date": datetime.now(timezone.utc).isoformat(),
         "ohlcv_analysis": {},
         "outcome_analysis": {},
         "orderbook_analysis": {},
@@ -300,7 +300,7 @@ def analyze_arbitrage_data_requirements() -> dict:
         print(f"Markets with valid outcome prices: {markets_with_prices:,}")
         
         # Outcome price freshness
-        stale_threshold = datetime.utcnow() - timedelta(days=7)
+        stale_threshold = datetime.now(timezone.utc) - timedelta(days=7)
         stale_outcomes = session.execute(text("""
             SELECT COUNT(*)
             FROM outcomes
@@ -540,7 +540,7 @@ def analyze_arbitrage_data_requirements() -> dict:
             print("No outcome prices to validate")
         
         # Check for stale data (prices not updated recently)
-        recent_threshold = datetime.utcnow() - timedelta(hours=24)
+        recent_threshold = datetime.now(timezone.utc) - timedelta(hours=24)
         stale_prices = session.execute(text("""
             SELECT COUNT(*)
             FROM outcomes

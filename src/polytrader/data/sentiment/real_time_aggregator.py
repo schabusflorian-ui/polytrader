@@ -11,7 +11,7 @@ Professional-grade sentiment aggregation with:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, Dict, List
 import statistics
@@ -247,7 +247,7 @@ class RealtimeSentimentAggregator:
         Returns:
             AggregatedSentiment with comprehensive metrics
         """
-        current_time = datetime.utcnow()
+        current_time = datetime.now(timezone.utc)
         sources = {}
         
         # Source 1: Orderbook sentiment (bid/ask imbalance)

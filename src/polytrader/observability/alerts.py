@@ -5,7 +5,7 @@ Alert management system for in-app notifications.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
@@ -220,7 +220,7 @@ class AlertManager:
                 return None
 
             alert.acknowledged = True
-            alert.acknowledged_at = datetime.utcnow()
+            alert.acknowledged_at = datetime.now(timezone.utc)
             session.commit()
             session.refresh(alert)
 
@@ -245,7 +245,7 @@ class AlertManager:
                 return None
 
             alert.resolved = True
-            alert.resolved_at = datetime.utcnow()
+            alert.resolved_at = datetime.now(timezone.utc)
             session.commit()
             session.refresh(alert)
 

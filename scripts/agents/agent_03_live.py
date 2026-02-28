@@ -9,7 +9,7 @@ import time
 import signal
 import sys
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List
 
 from polytrader.core.models_polymarket import Market
@@ -116,7 +116,7 @@ def print_header():
     print("\n" + "=" * 80)
     print("🤖 AGENT 03: LIVE TRADING MODE")
     print("=" * 80)
-    print(f"Started: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}")
+    print(f"Started: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}")
     print()
     print("Strategy: Statistical Arbitrage")
     print("Parameters:")
@@ -142,7 +142,7 @@ def print_cycle_result(
     duration: float,
 ):
     """Print results of an analysis cycle."""
-    timestamp = datetime.utcnow().strftime('%H:%M:%S')
+    timestamp = datetime.now(timezone.utc).strftime('%H:%M:%S')
     
     print(f"[{timestamp}] Cycle #{cycle}")
     print(f"  📊 Markets Analyzed: {markets_analyzed}")

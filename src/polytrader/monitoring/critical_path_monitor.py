@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
@@ -94,7 +94,7 @@ class HealthMetrics:
         """Seconds since last successful operation."""
         if self.last_success is None:
             return None
-        return (datetime.utcnow() - self.last_success).total_seconds()
+        return (datetime.now(timezone.utc) - self.last_success).total_seconds()
 
 
 @dataclass
@@ -430,10 +430,10 @@ class CriticalPathMonitor:
 
         if success:
             metrics.success_count += 1
-            metrics.last_success = datetime.utcnow()
+            metrics.last_success = datetime.now(timezone.utc)
         else:
             metrics.failure_count += 1
-            metrics.last_failure = datetime.utcnow()
+            metrics.last_failure = datetime.now(timezone.utc)
             if error_message:
                 metrics.error_messages.append(error_message)
 
@@ -458,10 +458,10 @@ class CriticalPathMonitor:
 
         if success:
             metrics.success_count += 1
-            metrics.last_success = datetime.utcnow()
+            metrics.last_success = datetime.now(timezone.utc)
         else:
             metrics.failure_count += 1
-            metrics.last_failure = datetime.utcnow()
+            metrics.last_failure = datetime.now(timezone.utc)
             if error_message:
                 metrics.error_messages.append(error_message)
 
@@ -486,10 +486,10 @@ class CriticalPathMonitor:
 
         if success:
             metrics.success_count += 1
-            metrics.last_success = datetime.utcnow()
+            metrics.last_success = datetime.now(timezone.utc)
         else:
             metrics.failure_count += 1
-            metrics.last_failure = datetime.utcnow()
+            metrics.last_failure = datetime.now(timezone.utc)
             if error_message:
                 metrics.error_messages.append(error_message)
 
@@ -522,10 +522,10 @@ class CriticalPathMonitor:
 
         if success:
             metrics.success_count += 1
-            metrics.last_success = datetime.utcnow()
+            metrics.last_success = datetime.now(timezone.utc)
         else:
             metrics.failure_count += 1
-            metrics.last_failure = datetime.utcnow()
+            metrics.last_failure = datetime.now(timezone.utc)
             if error_message:
                 metrics.error_messages.append(error_message)
 

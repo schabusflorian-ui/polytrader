@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import MagicMock, patch
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 
 from polytrader.api.main import app
 
@@ -63,7 +63,7 @@ class TestListAccounts:
         mock_account.margin_available = Decimal("10000")
         mock_account.unrealized_pnl = Decimal("0")
         mock_account.realized_pnl = Decimal("0")
-        mock_account.updated_at = datetime.utcnow()
+        mock_account.updated_at = datetime.now(timezone.utc)
 
         mock_session.query.return_value.limit.return_value.all.return_value = [mock_account]
 
@@ -113,7 +113,7 @@ class TestGetAccount:
         mock_account.margin_available = Decimal("10000")
         mock_account.unrealized_pnl = Decimal("0")
         mock_account.realized_pnl = Decimal("0")
-        mock_account.updated_at = datetime.utcnow()
+        mock_account.updated_at = datetime.now(timezone.utc)
 
         mock_repo = MagicMock()
         mock_repo.get.return_value = mock_account
@@ -143,7 +143,7 @@ class TestCreateAccount:
         mock_account.margin_available = Decimal("5000")
         mock_account.unrealized_pnl = Decimal("0")
         mock_account.realized_pnl = Decimal("0")
-        mock_account.updated_at = datetime.utcnow()
+        mock_account.updated_at = datetime.now(timezone.utc)
 
         mock_repo = MagicMock()
         mock_repo.get_or_create.return_value = mock_account
@@ -208,7 +208,7 @@ class TestUpdateAccount:
         mock_updated.margin_available = Decimal("15000")
         mock_updated.unrealized_pnl = Decimal("0")
         mock_updated.realized_pnl = Decimal("0")
-        mock_updated.updated_at = datetime.utcnow()
+        mock_updated.updated_at = datetime.now(timezone.utc)
 
         mock_repo = MagicMock()
         mock_repo.get.return_value = mock_existing
@@ -241,7 +241,7 @@ class TestUpdateCash:
         mock_updated.margin_available = Decimal("11000")
         mock_updated.unrealized_pnl = Decimal("0")
         mock_updated.realized_pnl = Decimal("0")
-        mock_updated.updated_at = datetime.utcnow()
+        mock_updated.updated_at = datetime.now(timezone.utc)
 
         mock_repo = MagicMock()
         mock_repo.update_cash.return_value = mock_updated
@@ -273,7 +273,7 @@ class TestUpdateEquity:
         mock_updated.margin_available = Decimal("12000")
         mock_updated.unrealized_pnl = Decimal("2000")
         mock_updated.realized_pnl = Decimal("0")
-        mock_updated.updated_at = datetime.utcnow()
+        mock_updated.updated_at = datetime.now(timezone.utc)
 
         mock_repo = MagicMock()
         mock_repo.update_equity.return_value = mock_updated

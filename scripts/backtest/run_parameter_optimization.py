@@ -22,7 +22,7 @@ import argparse
 import json
 import sys
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Optional
@@ -444,7 +444,7 @@ def run_optimization_campaign(
     }
     
     report = OptimizationReport(
-        report_date=datetime.utcnow().isoformat(),
+        report_date=datetime.now(timezone.utc).isoformat(),
         strategies_optimized=len(strategies),
         results=results,
         summary=summary,

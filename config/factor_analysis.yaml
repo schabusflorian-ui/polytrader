@@ -22,44 +22,61 @@ factor_calculation:
   momentum_days: 7  # Lookback period for momentum calculation
   volatility_days: 7  # Lookback period for volatility calculation
 
-# OPTIMIZED FACTOR WEIGHTS (Based on 910 resolved markets, IC analysis Jan 2026)
-# Global weights validated with IC = 0.49 for momentum (exceptionally strong!)
+# FACTOR WEIGHTS
+#
+# IMPORTANT: Previous IC values (momentum IC=0.491, etc.) were computed with
+# look-ahead bias (factors computed at T=NOW for historically resolved markets).
+# See reports/FACTOR_SYSTEM_AUDIT.md for details.
+#
+# Bias-free validation (500 markets, T-30d before resolution, Feb 2026):
+#   time_to_close: IC = -0.203 (p < 0.001) — SIGNIFICANT
+#   is_sports:     IC = +0.154 (p = 0.0005) — SIGNIFICANT
+#   market_age:    IC = +0.079 (p = 0.078)  — marginal
+#   momentum:      IC = UNKNOWN (no OHLCV data near resolution dates)
+#   liquidity:     IC = -0.014 (p = 0.784)  — not significant
+#   volume:        IC = -0.026 (p = 0.606)  — not significant
+#
+# Weights below preserve momentum/liquidity/volume at current levels pending
+# proper validation. Whale factors disabled due to <0.1% data coverage.
+# Freed weight redistributed to time_to_close and market_age (validated signal).
 factor_weights:
   global:
-    momentum: 0.565      # IC = +0.491 (DOMINANT FACTOR) - reduced to make room for market_age
-    liquidity: 0.190     # IC = -0.170 (strong contrarian indicator)
-    volume: 0.115        # IC = +0.113 (weak but positive)
-    time_to_close: 0.050 # Structural edge in prediction markets (time decay) - IC pending validation
-    smart_money: 0.025   # Re-enabled conservatively - IC pending validation, auto-retirement if IC < 0.05 for 3 weeks
-    whale_activity: 0.025 # Re-enabled conservatively - IC pending validation, auto-retirement if IC < 0.05 for 3 weeks
-    market_age: 0.030    # Structural: new markets (<48h) have wider spreads and more mispricing - IC pending validation
+    momentum: 0.565      # IC unvalidated — needs stored snapshots + OHLCV backfill
+    liquidity: 0.190     # IC = -0.014 (not significant) — keep as structural proxy
+    volume: 0.115        # IC = -0.026 (not significant) — keep as structural proxy
+    time_to_close: 0.080 # IC = -0.203 (p < 0.001) — strongest validated signal
+    smart_money: 0.000   # DISABLED: whale_position_snapshots has 0.03% coverage
+    whale_activity: 0.000 # DISABLED: whale_position_snapshots has 0.03% coverage
+    market_age: 0.050    # IC = +0.079 (p = 0.078) — structural edge, newer = more mispricing
 
-  # Category-specific overrides (optional but recommended for 20-25% improvement)
+  # Category-specific overrides
+  # NOTE: Category ICs below are from biased analysis (Jan 2026) and have NOT
+  # been independently validated. Treat as directional hypotheses only.
   category_overrides:
     crypto:
-      momentum: 0.600    # IC = 0.67 (STRONGEST CATEGORY!)
-      liquidity: 0.300   # IC = -0.30 (strong contrarian)
-      volume: 0.100      # IC = 0.21 (positive signal)
-    
+      momentum: 0.600    # IC unvalidated (was 0.67, likely biased)
+      liquidity: 0.300   # IC unvalidated (was -0.30)
+      volume: 0.100      # IC unvalidated (was 0.21)
+
     sports:
-      momentum: 0.700    # IC = 0.53 (very strong)
-      liquidity: 0.150   # IC = -0.12 (weak contrarian)
-      volume: 0.150      # IC = 0.13 (weak positive)
-    
+      momentum: 0.700    # IC unvalidated (was 0.53)
+      liquidity: 0.150   # IC unvalidated (was -0.12)
+      volume: 0.150      # IC unvalidated (was 0.13)
+
     nba:
-      momentum: 0.600    # IC = 0.65 (exceptional!)
-      volume: 0.300      # IC = 0.44 (strong volume signal)
-      liquidity: 0.100   # IC = 0.16 (weak)
-    
+      momentum: 0.600    # IC unvalidated (was 0.65)
+      volume: 0.300      # IC unvalidated (was 0.44)
+      liquidity: 0.100   # IC unvalidated (was 0.16)
+
     us-current-affairs:
-      momentum: 0.500    # IC = 0.33 (strong)
-      liquidity: 0.300   # IC = -0.09 (weak contrarian)
-      volume: 0.200      # IC = -0.01 (negligible)
-    
+      momentum: 0.500    # IC unvalidated (was 0.33)
+      liquidity: 0.300   # IC unvalidated (was -0.09)
+      volume: 0.200      # IC unvalidated (was -0.01)
+
     pop-culture:
-      momentum: 0.550    # IC = 0.48 (strong)
-      liquidity: 0.250   # IC = -0.18 (strong contrarian)
-      volume: 0.200      # IC = 0.11 (weak)
+      momentum: 0.550    # IC unvalidated (was 0.48)
+      liquidity: 0.250   # IC unvalidated (was -0.18)
+      volume: 0.200      # IC unvalidated (was 0.11)
   
 # Monitoring Settings
 monitoring:

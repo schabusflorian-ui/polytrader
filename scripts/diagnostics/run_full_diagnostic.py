@@ -11,7 +11,7 @@ a summary with recommended actions.
 
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 # Add project root to path
@@ -39,7 +39,7 @@ def run_full_diagnostic():
     print("\n" + "=" * 70)
     print("   POLYTRADER FULL SYSTEM DIAGNOSTIC")
     print("=" * 70)
-    print(f"   Time: {datetime.utcnow().isoformat()}Z")
+    print(f"   Time: {datetime.now(timezone.utc).isoformat()}Z")
     print("=" * 70)
     
     results = []
@@ -65,7 +65,7 @@ def run_full_diagnostic():
         
         market_age_hours = None
         if latest_update:
-            market_age_hours = (datetime.utcnow() - latest_update).total_seconds() / 3600
+            market_age_hours = (datetime.now(timezone.utc) - latest_update).total_seconds() / 3600
         
         if open_markets == 0:
             results.append(DiagnosticResult("Markets", "fail", 
@@ -96,12 +96,12 @@ def run_full_diagnostic():
         
         data_age_hours = None
         if latest_bar:
-            data_age_hours = (datetime.utcnow() - latest_bar).total_seconds() / 3600
+            data_age_hours = (datetime.now(timezone.utc) - latest_bar).total_seconds() / 3600
         
         # Count recent bars
         recent_bars = session.execute(text("""
             SELECT COUNT(*) FROM ohlcv_bars WHERE timestamp >= :since
-        """), {"since": datetime.utcnow() - timedelta(hours=24)}).scalar()
+        """), {"since": datetime.now(timezone.utc) - timedelta(hours=24)}).scalar()
         
         if total_bars == 0:
             results.append(DiagnosticResult("OHLCV Data", "fail", 
@@ -191,7 +191,7 @@ def run_full_diagnostic():
     # 7. Data Coverage Check
     print("\n[7/8] Data Coverage...")
     with db.session() as session:
-        since = datetime.utcnow() - timedelta(days=7)
+        since = datetime.now(timezone.utc) - timedelta(days=7)
         coverage = session.execute(text("""
             SELECT 
                 (SELECT COUNT(DISTINCT market_id) FROM ohlcv_bars WHERE timestamp >= :since) as markets_with_ohlcv,
@@ -221,7 +221,7 @@ def run_full_diagnostic():
     with db.session() as session:
         recent_ohlcv = session.execute(text("""
             SELECT COUNT(*) FROM ohlcv_bars WHERE timestamp >= :since
-        """), {"since": datetime.utcnow() - timedelta(hours=1)}).scalar()
+        """), {"since": datetime.now(timezone.utc) - timedelta(hours=1)}).scalar()
         
         if recent_ohlcv == 0:
             results.append(DiagnosticResult("Collection", "fail", 

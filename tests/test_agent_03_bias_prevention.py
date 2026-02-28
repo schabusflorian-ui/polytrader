@@ -10,7 +10,7 @@ Tests that Agent 03's strategies properly prevent common biases:
 """
 
 from decimal import Decimal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import pytest
 from typing import List
 
@@ -67,8 +67,8 @@ class TestSurvivorshipBias:
             market_type=MarketType.BINARY,
             status=MarketStatus.CLOSED,  # Market is closed
             liquidity=Decimal("5000"),
-            created_at=datetime.utcnow() - timedelta(days=30),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc) - timedelta(days=30),
+            updated_at=datetime.now(timezone.utc),
         )
         
         outcomes = [
@@ -78,8 +78,8 @@ class TestSurvivorshipBias:
                 name="Yes",
                 price=Decimal("0.68"),
                 clob_token_id="token1",
-                created_at=datetime.utcnow() - timedelta(days=30),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc) - timedelta(days=30),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -112,8 +112,8 @@ class TestSurvivorshipBias:
             status=MarketStatus.OPEN,
             liquidity=Decimal("100"),  # Low liquidity
             volume_24h=Decimal("0"),  # Zero 24h volume
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         outcomes = [
@@ -123,8 +123,8 @@ class TestSurvivorshipBias:
                 name="Yes",
                 price=Decimal("0.70"),
                 clob_token_id="token2",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -152,7 +152,7 @@ class TestLookAheadBias:
         Look-ahead bias occurs when future information is used to make
         past decisions, inflating backtest performance.
         """
-        analysis_time = datetime.utcnow() - timedelta(days=7)
+        analysis_time = datetime.now(timezone.utc) - timedelta(days=7)
         
         market = Market(
             id="market-lookahead",
@@ -189,12 +189,12 @@ class TestLookAheadBias:
         result = strategy.analyze(market, market_data, strategy_context)
         
         # Verify result timestamp is reasonable
-        assert result.timestamp <= datetime.utcnow()
+        assert result.timestamp <= datetime.now(timezone.utc)
         
         # Verify no future data is referenced in signals
         if result.signals:
             for signal in result.signals:
-                assert signal.timestamp <= datetime.utcnow()
+                assert signal.timestamp <= datetime.now(timezone.utc)
 
     def test_doesnt_use_resolved_outcome_in_analysis(self, strategy, strategy_context):
         """
@@ -210,8 +210,8 @@ class TestLookAheadBias:
             status=MarketStatus.OPEN,  # Still open (before resolution)
             liquidity=Decimal("5000"),
             resolved_outcome_id=None,  # Not yet resolved
-            created_at=datetime.utcnow() - timedelta(days=10),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc) - timedelta(days=10),
+            updated_at=datetime.now(timezone.utc),
         )
         
         outcomes = [
@@ -223,8 +223,8 @@ class TestLookAheadBias:
                 clob_token_id="token4",
                 is_winning=None,  # Not yet known
                 resolved_price=None,  # Not yet resolved
-                created_at=datetime.utcnow() - timedelta(days=10),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc) - timedelta(days=10),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -268,8 +268,8 @@ class TestOverfitting:
                 market_type=MarketType.BINARY,
                 status=MarketStatus.OPEN,
                 liquidity=Decimal("5000"),
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             )
             
             # Same arbitrage condition across all categories
@@ -280,8 +280,8 @@ class TestOverfitting:
                     name="Yes",
                     price=Decimal("0.68"),  # 3% overpriced
                     clob_token_id=f"token-{category}",
-                    created_at=datetime.utcnow(),
-                    updated_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
+                    updated_at=datetime.now(timezone.utc),
                 ),
             ]
             
@@ -322,8 +322,8 @@ class TestOverfitting:
                 market_type=MarketType.BINARY,
                 status=MarketStatus.OPEN,
                 liquidity=Decimal("5000"),
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             )
             
             outcomes = [
@@ -333,8 +333,8 @@ class TestOverfitting:
                     name="Yes",
                     price=price,
                     clob_token_id=f"token-price-{i}",
-                    created_at=datetime.utcnow(),
-                    updated_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
+                    updated_at=datetime.now(timezone.utc),
                 ),
             ]
             
@@ -374,8 +374,8 @@ class TestSampleSizeBias:
                 market_type=MarketType.BINARY,
                 status=MarketStatus.OPEN,
                 liquidity=Decimal("5000"),
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             )
             
             # 30% of markets have arbitrage opportunities
@@ -389,8 +389,8 @@ class TestSampleSizeBias:
                     name="Yes",
                     price=price,
                     clob_token_id=f"token-batch-{i}",
-                    created_at=datetime.utcnow(),
-                    updated_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
+                    updated_at=datetime.now(timezone.utc),
                 ),
             ]
             
@@ -427,8 +427,8 @@ class TestSampleSizeBias:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("5000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         outcomes = [
@@ -438,8 +438,8 @@ class TestSampleSizeBias:
                 name="Yes",
                 price=Decimal("0.68"),
                 clob_token_id="token-single",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -484,8 +484,8 @@ class TestDataSnoopingBias:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("5000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         outcomes = [
@@ -495,8 +495,8 @@ class TestDataSnoopingBias:
                 name="Yes",
                 price=Decimal("0.68"),
                 clob_token_id="token-ex-ante",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -545,8 +545,8 @@ class TestDataSnoopingBias:
                 market_type=MarketType.BINARY,
                 status=MarketStatus.OPEN,
                 liquidity=Decimal(str(1000 + i * 1000)),
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             )
             
             outcomes = [
@@ -556,8 +556,8 @@ class TestDataSnoopingBias:
                     name="Yes",
                     price=Decimal("0.60") + Decimal(str(i * 0.01)),
                     clob_token_id=f"token-param-{i}",
-                    created_at=datetime.utcnow(),
-                    updated_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
+                    updated_at=datetime.now(timezone.utc),
                 ),
             ]
             
@@ -588,9 +588,9 @@ class TestTemporalConsistency:
         """
         # Create identical market conditions at different times
         times = [
-            datetime.utcnow() - timedelta(days=30),
-            datetime.utcnow() - timedelta(days=15),
-            datetime.utcnow(),
+            datetime.now(timezone.utc) - timedelta(days=30),
+            datetime.now(timezone.utc) - timedelta(days=15),
+            datetime.now(timezone.utc),
         ]
         
         results = []

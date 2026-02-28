@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Callable, Optional
@@ -316,7 +316,7 @@ class FeedbackController:
                 
                 # Check cooldown
                 if rule.last_triggered:
-                    elapsed = (datetime.utcnow() - rule.last_triggered).total_seconds()
+                    elapsed = (datetime.now(timezone.utc) - rule.last_triggered).total_seconds()
                     if elapsed < rule.cooldown_seconds:
                         continue
                 
@@ -329,7 +329,7 @@ class FeedbackController:
                             strategy_name,
                             rule.action_params,
                         )
-                        rule.last_triggered = datetime.utcnow()
+                        rule.last_triggered = datetime.now(timezone.utc)
                 except Exception as e:
                     logger.error(
                         "rule_check_failed",

@@ -19,7 +19,7 @@ Usage:
 import argparse
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Add src to path
@@ -247,9 +247,9 @@ def backfill_resolutions(
                                 try:
                                     db_market.resolution_date = date_parser.parse(closed_time)
                                 except:
-                                    db_market.resolution_date = datetime.utcnow()
+                                    db_market.resolution_date = datetime.now(timezone.utc)
                             else:
-                                db_market.resolution_date = datetime.utcnow()
+                                db_market.resolution_date = datetime.now(timezone.utc)
                             
                             market_repo.update(db_market)
                             

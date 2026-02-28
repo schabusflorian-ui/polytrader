@@ -7,7 +7,7 @@ Tests the complete integration:
 
 import os
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import Mock, MagicMock, patch
 
 import pytest
@@ -62,7 +62,7 @@ class TestKellyEndToEndIntegration:
         return OrderbookSnapshot(
             market_id=sample_market.id,
             outcome_id=sample_outcome.id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             bids=[
                 {"price": Decimal("0.60"), "size": Decimal("1000")},
                 {"price": Decimal("0.59"), "size": Decimal("2000")},
@@ -98,7 +98,7 @@ class TestKellyEndToEndIntegration:
             confidence=0.75,
             market_conditions={"volatility": "normal"},
             metadata={"test": "data"},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             market_data=market_data,  # Include market data with orderbook
         )
 
@@ -189,7 +189,7 @@ class TestKellyEndToEndIntegration:
             # Note: source_signals removed as it's not part of AggregatedSignal
             strategy_name="test_strategy",
             market_context={},
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         # Mock risk manager validation

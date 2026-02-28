@@ -3,7 +3,7 @@ Unit tests for cross-platform arbitrage components.
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import pytest
 
@@ -122,7 +122,7 @@ class TestArbitrageDetector:
             polymarket_market_id="poly_market_123",
             platform_market_id="KALSHI-TICKER",
             platform="kalshi",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             polymarket_bid=Decimal("0.40"),
             polymarket_ask=Decimal("0.42"),
             polymarket_mid=Decimal("0.41"),
@@ -158,7 +158,7 @@ class TestArbitrageDetector:
             polymarket_market_id="test",
             platform_market_id="test",
             platform="kalshi",
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             polymarket_bid=Decimal("0.49"),
             polymarket_ask=Decimal("0.51"),
             polymarket_mid=Decimal("0.50"),
@@ -272,7 +272,7 @@ class TestArbitrageSignalGenerator:
         # Create mock opportunity
         opportunity = ArbitrageOpportunity(
             opportunity_id="test_opp_123",
-            detected_at=datetime.utcnow(),
+            detected_at=datetime.now(timezone.utc),
             market_match_id="match_123",
             polymarket_market_id="poly_market_123",
             platform="kalshi",
@@ -299,7 +299,7 @@ class TestArbitrageSignalGenerator:
             capital_lock_days=30,
             liquidity_score=0.7,
             confidence=0.8,
-            expires_at=datetime.utcnow() + timedelta(minutes=15),
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
             status="active",
         )
         
@@ -325,7 +325,7 @@ class TestArbitrageSignalGenerator:
         # Low risk opportunity
         low_risk_opp = ArbitrageOpportunity(
             opportunity_id="test",
-            detected_at=datetime.utcnow(),
+            detected_at=datetime.now(timezone.utc),
             market_match_id="test",
             polymarket_market_id="test",
             platform="kalshi",
@@ -351,7 +351,7 @@ class TestArbitrageSignalGenerator:
             capital_lock_days=30,
             liquidity_score=0.8,
             confidence=0.9,
-            expires_at=datetime.utcnow() + timedelta(minutes=15),
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
         )
         
         risk_score = generator._calculate_risk_score(low_risk_opp)

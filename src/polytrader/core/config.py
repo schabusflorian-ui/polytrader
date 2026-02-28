@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal, Optional
@@ -1471,7 +1471,7 @@ class ConfigManager:
         
         # Update settings
         self._settings = new_settings
-        self._last_reload_time = datetime.utcnow()
+        self._last_reload_time = datetime.now(timezone.utc)
         
         # Notify listeners
         self._notify_listeners(old_settings, new_settings)

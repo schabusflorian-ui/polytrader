@@ -305,8 +305,8 @@ class EdgeEstimationIntegration:
         # Calculate time to close
         time_to_close_hours = None
         if market.end_date:
-            from datetime import datetime
-            seconds_to_close = (market.end_date - datetime.utcnow()).total_seconds()
+            from datetime import datetime, timezone
+            seconds_to_close = (market.end_date - datetime.now(timezone.utc)).total_seconds()
             time_to_close_hours = max(0.0, seconds_to_close / 3600)
         
         # Extract bid/ask from orderbook if available

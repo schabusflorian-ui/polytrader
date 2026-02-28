@@ -8,7 +8,7 @@ time to fill, partial fills, and order rejections.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -145,7 +145,7 @@ class ExecutionQualityTracker:
             submission_time: Submission time (uses current time if None).
         """
         if submission_time is None:
-            submission_time = datetime.utcnow()
+            submission_time = datetime.now(timezone.utc)
 
         # Check if already recorded
         existing = next(
@@ -217,7 +217,7 @@ class ExecutionQualityTracker:
         # Update fill time if filled
         if order.status in [OrderStatus.FILLED, OrderStatus.PARTIALLY_FILLED]:
             if execution.fill_time is None:
-                execution.fill_time = datetime.utcnow()
+                execution.fill_time = datetime.now(timezone.utc)
                 if execution.submission_time:
                     delta = execution.fill_time - execution.submission_time
                     execution.time_to_fill_ms = delta.total_seconds() * 1000.0

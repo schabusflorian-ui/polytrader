@@ -9,7 +9,7 @@ Tests cache-aside pattern for factor score lookups including:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, MagicMock, patch
 
 
@@ -36,7 +36,7 @@ class TestCachedFactorRepository:
         """Create a mock MarketFactorScoreModel."""
         model = Mock()
         model.market_id = "test_market_1"
-        model.score_date = datetime.utcnow() - timedelta(hours=0.5)
+        model.score_date = datetime.now(timezone.utc) - timedelta(hours=0.5)
         model.composite_score = 75.0
         model.liquidity_factor = 0.8
         model.momentum_factor = 0.6
@@ -110,7 +110,7 @@ class TestCachedFactorRepository:
         for mid in market_ids:
             model = Mock()
             model.market_id = mid
-            model.score_date = datetime.utcnow() - timedelta(hours=0.5)
+            model.score_date = datetime.now(timezone.utc) - timedelta(hours=0.5)
             models[f"factors:market:{mid}"] = model
 
         mock_cache.get_many.return_value = models
@@ -135,16 +135,16 @@ class TestCachedFactorRepository:
         # Only market_1 in cache
         model_1 = Mock()
         model_1.market_id = "market_1"
-        model_1.score_date = datetime.utcnow() - timedelta(hours=0.5)
+        model_1.score_date = datetime.now(timezone.utc) - timedelta(hours=0.5)
         mock_cache.get_many.return_value = {"factors:market:market_1": model_1}
 
         # DB returns missing markets
         model_2 = Mock()
         model_2.market_id = "market_2"
-        model_2.score_date = datetime.utcnow() - timedelta(hours=0.5)
+        model_2.score_date = datetime.now(timezone.utc) - timedelta(hours=0.5)
         model_3 = Mock()
         model_3.market_id = "market_3"
-        model_3.score_date = datetime.utcnow() - timedelta(hours=0.5)
+        model_3.score_date = datetime.now(timezone.utc) - timedelta(hours=0.5)
 
         repo._repo = Mock()
         repo._repo.get_latest_market_factors_batch.return_value = {
@@ -241,13 +241,13 @@ class TestCachedFactorRepository:
         # Setup stale cache entry (older than max_age_hours)
         stale_model = Mock()
         stale_model.market_id = "test_market_1"
-        stale_model.score_date = datetime.utcnow() - timedelta(hours=5)  # 5 hours old
+        stale_model.score_date = datetime.now(timezone.utc) - timedelta(hours=5)  # 5 hours old
         mock_cache.get.return_value = stale_model
 
         # Fresh data from DB
         fresh_model = Mock()
         fresh_model.market_id = "test_market_1"
-        fresh_model.score_date = datetime.utcnow() - timedelta(hours=0.5)
+        fresh_model.score_date = datetime.now(timezone.utc) - timedelta(hours=0.5)
         repo._repo = Mock()
         repo._repo.get_latest_market_factors.return_value = fresh_model
 

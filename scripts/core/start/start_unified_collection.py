@@ -34,7 +34,7 @@ import argparse
 import asyncio
 import signal
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Callable, Optional
@@ -288,10 +288,10 @@ class UnifiedCollectionService:
                 self._websocket_client = WebSocketClient()
                 await self._websocket_client.connect(channel="market")
                 self._ws_listen_task = asyncio.create_task(self._websocket_client.listen())
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] WebSocket connected eagerly (ready for subscriptions)", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] WebSocket connected eagerly (ready for subscriptions)", flush=True)
                 logger.info("websocket_connected_eagerly", message="WebSocket connected at startup; subscriptions will be added when markets are discovered")
             except Exception as e:
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] WebSocket eager connect failed: {e} (will retry in OHLCV collector)", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] WebSocket eager connect failed: {e} (will retry in OHLCV collector)", flush=True)
                 logger.warning("websocket_eager_connect_failed", error=str(e))
                 self._websocket_client = None
 
@@ -345,10 +345,10 @@ class UnifiedCollectionService:
             try:
                 self.collector_status[name] = CollectorStatus.STARTING
                 self.collector_stats[name].start_count += 1
-                self.collector_stats[name].last_start = datetime.utcnow()
+                self.collector_stats[name].last_start = datetime.now(timezone.utc)
 
                 logger.info(f"collector_starting", collector=name)
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Starting {config.name}...", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Starting {config.name}...", flush=True)
 
                 # Run the actual collector
                 if name == "ohlcv":
@@ -365,7 +365,7 @@ class UnifiedCollectionService:
             except Exception as e:
                 self.collector_status[name] = CollectorStatus.FAILED
                 self.collector_stats[name].last_error = str(e)
-                self.collector_stats[name].last_error_time = datetime.utcnow()
+                self.collector_stats[name].last_error_time = datetime.now(timezone.utc)
 
                 logger.error(
                     "collector_failed",
@@ -374,20 +374,20 @@ class UnifiedCollectionService:
                     exc_info=True,
                 )
 
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] ERROR: {config.name} failed: {e}")
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] ERROR: {config.name} failed: {e}")
 
                 # Check restart rate limit
                 if not self._can_restart(name):
-                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] {config.name}: Too many restarts, waiting...")
+                    print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {config.name}: Too many restarts, waiting...")
                     await asyncio.sleep(300)  # Wait 5 minutes before trying again
                     continue
 
                 # Restart with delay
                 self.collector_status[name] = CollectorStatus.RESTARTING
                 self.collector_stats[name].restart_count += 1
-                self.restart_times[name].append(datetime.utcnow())
+                self.restart_times[name].append(datetime.now(timezone.utc))
 
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Restarting {config.name} in {config.restart_delay_seconds}s...")
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Restarting {config.name} in {config.restart_delay_seconds}s...")
                 await asyncio.sleep(config.restart_delay_seconds)
 
         self.collector_status[name] = CollectorStatus.STOPPED
@@ -395,7 +395,7 @@ class UnifiedCollectionService:
     def _can_restart(self, name: str) -> bool:
         """Check if collector can be restarted (rate limiting)."""
         config = self.collectors[name]
-        cutoff = datetime.utcnow() - timedelta(hours=1)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
         recent_restarts = [t for t in self.restart_times[name] if t > cutoff]
         self.restart_times[name] = recent_restarts  # Cleanup old entries
         return len(recent_restarts) < config.max_restarts_per_hour
@@ -483,7 +483,7 @@ class UnifiedCollectionService:
             # Debug: Check if we have any markets at all
             total_markets = session.execute(text("SELECT COUNT(*) FROM markets WHERE status = 'open'")).scalar()
             total_outcomes = session.execute(text("SELECT COUNT(*) FROM outcomes WHERE clob_token_id IS NOT NULL")).scalar()
-            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] TIER1 Debug: {total_markets} open markets, {total_outcomes} outcomes with clob_token_id", flush=True)
+            print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] TIER1 Debug: {total_markets} open markets, {total_outcomes} outcomes with clob_token_id", flush=True)
 
             # Try volume-based query first, fall back to recency if no volume data
             query_with_volume = text("""
@@ -502,7 +502,7 @@ class UnifiedCollectionService:
 
             # If no results with volume, fall back to most recently updated markets
             if not rows:
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] TIER1: No markets with volume_24h > 0, using recency fallback", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] TIER1: No markets with volume_24h > 0, using recency fallback", flush=True)
                 query_fallback = text("""
                     SELECT DISTINCT m.id, o.id as outcome_id, o.clob_token_id, m.updated_at
                     FROM markets m
@@ -605,7 +605,7 @@ class UnifiedCollectionService:
         from polytrader.data.storage import MarketRepository, OutcomeRepository
 
         self.collector_status["ohlcv"] = CollectorStatus.RUNNING
-        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV collector task started, fetching markets...", flush=True)
+        print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] OHLCV collector task started, fetching markets...", flush=True)
 
         # Wait for markets (e.g. after discovery has run). Retry so Railway doesn't give up when OHLCV starts before discovery.
         market_outcomes: list[tuple[str, str, str]] = []
@@ -613,15 +613,15 @@ class UnifiedCollectionService:
         while self.running and wait_attempts < max_wait_attempts:
             try:
                 market_outcomes = self._get_active_markets(limit=self.ohlcv_limit)
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV _get_active_markets returned {len(market_outcomes)} markets", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] OHLCV _get_active_markets returned {len(market_outcomes)} markets", flush=True)
             except Exception as e:
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV _get_active_markets failed: {e}", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] OHLCV _get_active_markets failed: {e}", flush=True)
                 logger.exception("ohlcv_get_active_markets_error")
                 market_outcomes = []
             if market_outcomes:
                 break
             wait_attempts += 1
-            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV waiting for markets (attempt {wait_attempts}/{max_wait_attempts})", flush=True)
+            print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] OHLCV waiting for markets (attempt {wait_attempts}/{max_wait_attempts})", flush=True)
             logger.info(
                 "ohlcv_waiting_for_markets",
                 attempt=wait_attempts,
@@ -631,7 +631,7 @@ class UnifiedCollectionService:
             await asyncio.sleep(30)
 
         if not market_outcomes:
-            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV: no markets after wait, sleeping 60s", flush=True)
+            print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] OHLCV: no markets after wait, sleeping 60s", flush=True)
             logger.warning("ohlcv_no_markets", min_liquidity=self.min_liquidity_usd)
             await asyncio.sleep(60)
             return
@@ -639,7 +639,7 @@ class UnifiedCollectionService:
         # Polymarket WebSocket expects assets_ids = CLOB token IDs, not our DB outcome ids
         subscription_list = [(m, ct) for m, _o, ct in market_outcomes]
 
-        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV collector starting with {len(market_outcomes)} markets", flush=True)
+        print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] OHLCV collector starting with {len(market_outcomes)} markets", flush=True)
         logger.info(
             "ohlcv_collector_starting",
             markets=len(market_outcomes),
@@ -659,7 +659,7 @@ class UnifiedCollectionService:
         MAX_BUFFER_PER_OUTCOME = 10000  # Cap to prevent OOM if saves stall
         # Track last close price per outcome for gap-fill bars (illiquid markets)
         last_known_close: dict[str, tuple[Decimal, str, str]] = {}  # outcome_key → (price, outcome_id, market_id)
-        last_save = datetime.utcnow()
+        last_save = datetime.now(timezone.utc)
         save_interval = timedelta(minutes=self.ohlcv_interval)
         first_price_logged = False
 
@@ -680,7 +680,7 @@ class UnifiedCollectionService:
 
                 if outcome_id and price is not None:
                     buf = price_buffer[outcome_id]
-                    buf.append((datetime.utcnow(), Decimal(str(price))))
+                    buf.append((datetime.now(timezone.utc), Decimal(str(price))))
                     # Prevent unbounded growth if bar saves are stalling
                     if len(buf) > MAX_BUFFER_PER_OUTCOME:
                         # Keep most recent half (preserves open/close accuracy)
@@ -688,7 +688,7 @@ class UnifiedCollectionService:
                     self.collector_stats["ohlcv"].data_points_collected += 1
                     if not first_price_logged:
                         first_price_logged = True
-                        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV first price received (WebSocket OK)", flush=True)
+                        print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] OHLCV first price received (WebSocket OK)", flush=True)
                         logger.info(
                             "ohlcv_first_price_received",
                             outcome_id=str(outcome_id)[:32],
@@ -705,7 +705,7 @@ class UnifiedCollectionService:
 
             bars_created = 0
             keys = [str(k) for k, ticks in price_buffer.items() if ticks]
-            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV save_bars: {len(keys)} buffer keys, {len(last_known_close)} gap-fill candidates", flush=True)
+            print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] OHLCV save_bars: {len(keys)} buffer keys, {len(last_known_close)} gap-fill candidates", flush=True)
 
             if not keys and not last_known_close:
                 logger.debug("ohlcv_save_skipped", reason="no_ticks_and_no_history")
@@ -732,7 +732,7 @@ class UnifiedCollectionService:
                             if o.clob_token_id:
                                 outcomes_by_key[str(o.clob_token_id)] = o
 
-                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV outcome resolution: {len(outcomes_by_key)} resolved from {len(keys)} buffer keys", flush=True)
+                    print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] OHLCV outcome resolution: {len(outcomes_by_key)} resolved from {len(keys)} buffer keys", flush=True)
 
                     unresolved: list[str] = []
                     for outcome_id, ticks in list(price_buffer.items()):
@@ -777,7 +777,7 @@ class UnifiedCollectionService:
                     # Gap-fill targets = last_known_close keys NOT in keys.
                     gap_bars = 0
                     keys_set = set(keys)
-                    now = datetime.utcnow()
+                    now = datetime.now(timezone.utc)
                     bar_start_now = now.replace(second=0, microsecond=0)
                     bar_start_now = bar_start_now - timedelta(minutes=bar_start_now.minute % self.ohlcv_interval)
                     for key, (last_price, oid, mid) in last_known_close.items():
@@ -820,7 +820,7 @@ class UnifiedCollectionService:
                         message="Buffer keys not found in outcomes table (id or clob_token_id); check DB vs WebSocket ids",
                     )
                 if bars_created > 0:
-                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] OHLCV bars saved: {bars_created}", flush=True)
+                    print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] OHLCV bars saved: {bars_created}", flush=True)
                     logger.info("ohlcv_bars_saved", count=bars_created)
 
             except Exception as e:
@@ -843,9 +843,9 @@ class UnifiedCollectionService:
             await asyncio.sleep(10)
 
             # Save bars periodically
-            if datetime.utcnow() - last_save >= save_interval:
+            if datetime.now(timezone.utc) - last_save >= save_interval:
                 await save_bars()
-                last_save = datetime.utcnow()
+                last_save = datetime.now(timezone.utc)
 
     async def _run_orderbook_collector(self) -> None:
         """Run orderbook snapshot collector with tiered collection support."""
@@ -855,7 +855,7 @@ class UnifiedCollectionService:
 
         # Check if tiered collection is enabled
         if self.tiered_orderbook_config.enabled:
-            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook collector: TIERED mode enabled", flush=True)
+            print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Orderbook collector: TIERED mode enabled", flush=True)
             logger.info(
                 "orderbook_tiered_mode_enabled",
                 tier1_limit=self.tiered_orderbook_config.tier1_limit,
@@ -864,14 +864,14 @@ class UnifiedCollectionService:
             )
             await self._run_tiered_orderbook_collector()
         else:
-            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook collector: FLAT mode (legacy)", flush=True)
+            print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Orderbook collector: FLAT mode (legacy)", flush=True)
             await self._run_flat_orderbook_collector()
 
     async def _run_flat_orderbook_collector(self) -> None:
         """Run orderbook collector in flat mode (original behavior)."""
         from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
 
-        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook collector task started, fetching markets...", flush=True)
+        print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Orderbook collector task started, fetching markets...", flush=True)
 
         ingestion = OrderbookIngestionService(self.database)
 
@@ -881,15 +881,15 @@ class UnifiedCollectionService:
         while self.running and self.collector_status["orderbook"] == CollectorStatus.RUNNING and wait_attempts < max_wait_attempts:
             try:
                 market_outcomes = self._get_active_markets(limit=self.orderbook_limit)
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook _get_active_markets returned {len(market_outcomes)} markets", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Orderbook _get_active_markets returned {len(market_outcomes)} markets", flush=True)
             except Exception as e:
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook _get_active_markets failed: {e}", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Orderbook _get_active_markets failed: {e}", flush=True)
                 logger.exception("orderbook_get_active_markets_error")
                 market_outcomes = []
             if market_outcomes:
                 break
             wait_attempts += 1
-            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook waiting for markets (attempt {wait_attempts}/{max_wait_attempts})", flush=True)
+            print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Orderbook waiting for markets (attempt {wait_attempts}/{max_wait_attempts})", flush=True)
             logger.info(
                 "orderbook_waiting_for_markets",
                 attempt=wait_attempts,
@@ -908,7 +908,7 @@ class UnifiedCollectionService:
                     continue
 
                 snapshots_before = self.collector_stats["orderbook"].data_points_collected
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook cycle: {len(market_outcomes)} markets", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Orderbook cycle: {len(market_outcomes)} markets", flush=True)
                 logger.info(
                     "orderbook_cycle_starting",
                     markets=len(market_outcomes),
@@ -958,7 +958,7 @@ class UnifiedCollectionService:
 
         ingestion = OrderbookIngestionService(self.database)
 
-        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Tiered orderbook collector started", flush=True)
+        print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Tiered orderbook collector started", flush=True)
         logger.info(
             "tiered_orderbook_collector_started",
             tier1=f"{self.tiered_orderbook_config.tier1_limit} markets every {self.tiered_orderbook_config.tier1_interval_seconds}s",
@@ -970,23 +970,23 @@ class UnifiedCollectionService:
         loop_count = 0
         while self.running and self.collector_status["orderbook"] == CollectorStatus.RUNNING:
             loop_count += 1
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
 
             # Debug: Print loop iteration every 30 seconds
             if loop_count % 3 == 1:
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Orderbook loop iteration {loop_count}", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Orderbook loop iteration {loop_count}", flush=True)
 
             # Tier 1: Top liquidity markets (collect frequently)
             should_run_tier1 = self._should_run_tier("tier1", now, self.tiered_orderbook_config.tier1_interval_seconds)
             if loop_count == 1:
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Tier1 should_run: {should_run_tier1} (interval: {self.tiered_orderbook_config.tier1_interval_seconds}s)", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Tier1 should_run: {should_run_tier1} (interval: {self.tiered_orderbook_config.tier1_interval_seconds}s)", flush=True)
             if should_run_tier1:
                 await self._collect_tier("tier1", self._get_tier1_markets, ingestion)
 
             # Tier 2: Medium liquidity markets (collect less frequently)
             should_run_tier2 = self._should_run_tier("tier2", now, self.tiered_orderbook_config.tier2_interval_seconds)
             if loop_count == 1:
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Tier2 should_run: {should_run_tier2} (interval: {self.tiered_orderbook_config.tier2_interval_seconds}s)", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Tier2 should_run: {should_run_tier2} (interval: {self.tiered_orderbook_config.tier2_interval_seconds}s)", flush=True)
             if should_run_tier2:
                 await self._collect_tier("tier2", self._get_tier2_markets, ingestion)
 
@@ -994,7 +994,7 @@ class UnifiedCollectionService:
             if self.tiered_orderbook_config.tier3_enabled:
                 should_run_tier3 = self._should_run_tier("tier3", now, self.tiered_orderbook_config.tier3_interval_seconds)
                 if loop_count == 1:
-                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Tier3 should_run: {should_run_tier3} (interval: {self.tiered_orderbook_config.tier3_interval_seconds}s)", flush=True)
+                    print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Tier3 should_run: {should_run_tier3} (interval: {self.tiered_orderbook_config.tier3_interval_seconds}s)", flush=True)
                 if should_run_tier3:
                     await self._collect_tier("tier3", self._get_tier3_markets, ingestion)
 
@@ -1018,17 +1018,17 @@ class UnifiedCollectionService:
         """Collect orderbook snapshots for a specific tier."""
         try:
             # Get markets for this tier
-            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] {tier_name.upper()}: Querying for markets...", flush=True)
+            print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {tier_name.upper()}: Querying for markets...", flush=True)
             market_outcomes = get_markets_func()
-            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] {tier_name.upper()}: Query returned {len(market_outcomes)} markets", flush=True)
+            print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {tier_name.upper()}: Query returned {len(market_outcomes)} markets", flush=True)
 
             if not market_outcomes:
                 logger.debug(f"{tier_name}_no_markets")
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] {tier_name.upper()}: No markets found, skipping collection", flush=True)
-                self.tier_last_run[tier_name] = datetime.utcnow()
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {tier_name.upper()}: No markets found, skipping collection", flush=True)
+                self.tier_last_run[tier_name] = datetime.now(timezone.utc)
                 return
 
-            print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] {tier_name.upper()}: collecting {len(market_outcomes)} markets", flush=True)
+            print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {tier_name.upper()}: collecting {len(market_outcomes)} markets", flush=True)
             logger.info(
                 f"{tier_name}_collection_starting",
                 markets=len(market_outcomes),
@@ -1059,8 +1059,8 @@ class UnifiedCollectionService:
             snapshots_collected = self.tier_stats[tier_name]["snapshots_collected"] - snapshots_before
             success_rate = (snapshots_collected / len(market_outcomes) * 100) if market_outcomes else 0
 
-            self.tier_last_run[tier_name] = datetime.utcnow()
-            self.tier_stats[tier_name]["last_run"] = datetime.utcnow()
+            self.tier_last_run[tier_name] = datetime.now(timezone.utc)
+            self.tier_stats[tier_name]["last_run"] = datetime.now(timezone.utc)
 
             logger.info(
                 f"{tier_name}_collection_complete",
@@ -1071,7 +1071,7 @@ class UnifiedCollectionService:
             )
 
             print(
-                f"[{datetime.utcnow().strftime('%H:%M:%S')}] {tier_name.upper()}: "
+                f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {tier_name.upper()}: "
                 f"{snapshots_collected}/{len(market_outcomes)} snapshots ({success_rate:.1f}% success rate)",
                 flush=True,
             )
@@ -1086,12 +1086,12 @@ class UnifiedCollectionService:
         self.collector_status["market_discovery"] = CollectorStatus.RUNNING
 
         logger.info("market_discovery_initializing")
-        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: initializing service...", flush=True)
+        print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery: initializing service...", flush=True)
 
         discovery = MarketDiscoveryService(database=self.database)
 
         logger.info("market_discovery_service_ready")
-        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: service ready, entering loop...", flush=True)
+        print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery: service ready, entering loop...", flush=True)
 
         # Debug: Check loop condition
         logger.info(
@@ -1100,16 +1100,16 @@ class UnifiedCollectionService:
             status=self.collector_status["market_discovery"],
             interval_minutes=self.market_discovery_interval,
         )
-        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: Loop check - running={self.running}, status={self.collector_status['market_discovery']}, interval={self.market_discovery_interval} min", flush=True)
+        print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery: Loop check - running={self.running}, status={self.collector_status['market_discovery']}, interval={self.market_discovery_interval} min", flush=True)
 
         while self.running and self.collector_status["market_discovery"] == CollectorStatus.RUNNING:
             try:
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: ENTERED LOOP - starting discovery cycle", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery: ENTERED LOOP - starting discovery cycle", flush=True)
                 logger.info("market_discovery_starting")
 
                 # Discover new markets (returns count of new markets found)
                 # discover_markets is sync; run in thread to avoid blocking and "await int" error
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: Calling discover_markets() with incremental=True, limit=500, max_markets=None", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery: Calling discover_markets() with incremental=True, limit=500, max_markets=None", flush=True)
 
                 try:
                     # Full discovery mode: Discover ALL markets using pagination
@@ -1125,10 +1125,10 @@ class UnifiedCollectionService:
                         ),
                         timeout=600.0  # 10 minutes max (allows full market coverage in 1-2 cycles)
                     )
-                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: discover_markets() returned: {new_count}", flush=True)
+                    print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery: discover_markets() returned: {new_count}", flush=True)
                 except asyncio.TimeoutError:
                     logger.error("market_discovery_timeout", timeout_seconds=600)
-                    print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: TIMEOUT after 600s - skipping this cycle", flush=True)
+                    print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery: TIMEOUT after 600s - skipping this cycle", flush=True)
                     new_count = 0
 
                 self.collector_stats["market_discovery"].data_points_collected += 1
@@ -1148,7 +1148,7 @@ class UnifiedCollectionService:
 
             except Exception as e:
                 logger.error("market_discovery_error", error=str(e), exc_info=True)
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery ERROR: {e}", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery ERROR: {e}", flush=True)
 
             # Wait for next discovery
             await asyncio.sleep(self.market_discovery_interval * 60)
@@ -1159,7 +1159,7 @@ class UnifiedCollectionService:
             running=self.running,
             status=self.collector_status["market_discovery"],
         )
-        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Market Discovery: Loop EXITED - running={self.running}, status={self.collector_status['market_discovery']}", flush=True)
+        print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery: Loop EXITED - running={self.running}, status={self.collector_status['market_discovery']}", flush=True)
 
     async def _health_monitor(self) -> None:
         """Monitor health of all collectors."""
@@ -1184,7 +1184,7 @@ class UnifiedCollectionService:
                 status_line.append(f"{emoji} {name}({stats.data_points_collected})")
 
             if status_line:
-                print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] Health: {' | '.join(status_line)}", flush=True)
+                print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Health: {' | '.join(status_line)}", flush=True)
 
     def _print_final_stats(self) -> None:
         """Print final statistics."""

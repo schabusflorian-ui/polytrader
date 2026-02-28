@@ -7,7 +7,7 @@ Handles ranking, capital allocation, and leaderboard generation for competitive 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -395,7 +395,7 @@ class AgentCompetition:
         # Create leaderboard
         leaderboard = Leaderboard(
             rankings=rankings,
-            competition_date=datetime.utcnow(),
+            competition_date=datetime.now(timezone.utc),
             total_agents=len(rankings),
             total_capital=total_capital or self.config.total_capital,
             config=self.config,

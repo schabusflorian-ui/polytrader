@@ -116,7 +116,7 @@ class MarketMetricsCalculator:
         # Initialize metrics monitoring
         _init_metrics()
         
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
         
         try:
             logger.info("calculating_metrics", market_id=market_id[:16], outcome_id=outcome_id[:16] if outcome_id else None, timeframe=timeframe)
@@ -137,7 +137,7 @@ class MarketMetricsCalculator:
             metrics = MarketMetrics(
                 market_id=market_id,
                 outcome_id=outcome_id,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 timeframe=timeframe
             )
             
@@ -177,13 +177,13 @@ class MarketMetricsCalculator:
                     setattr(metrics, key, value)
             
             # Record success
-            duration = (datetime.utcnow() - start_time).total_seconds()
+            duration = (datetime.now(timezone.utc) - start_time).total_seconds()
             if _metrics_calculations_total:
                 _metrics_calculations_total.inc(labels={'status': 'success', 'timeframe': timeframe})
             if _metrics_calculation_duration:
                 _metrics_calculation_duration.observe(duration, labels={'timeframe': timeframe})
             if _metrics_last_calculation_timestamp:
-                _metrics_last_calculation_timestamp.set(datetime.utcnow().timestamp())
+                _metrics_last_calculation_timestamp.set(datetime.now(timezone.utc).timestamp())
             
             logger.info("metrics_calculated", market_id=market_id[:16], has_value_ratio=metrics.value_ratio is not None, duration_ms=int(duration * 1000))
             return metrics

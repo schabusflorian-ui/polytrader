@@ -19,7 +19,7 @@ import argparse
 import asyncio
 import sys
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urljoin
 
@@ -62,7 +62,7 @@ class RailwayVerifier:
         """
         print(f"\n{'='*60}")
         print(f"Railway Deployment Verification")
-        print(f"Started: {datetime.utcnow().isoformat()}Z")
+        print(f"Started: {datetime.now(timezone.utc).isoformat()}Z")
         print(f"API URL: {self.api_url}")
         if self.frontend_url:
             print(f"Frontend URL: {self.frontend_url}")

@@ -6,7 +6,7 @@ Wraps existing PolymarketSignalGenerator as BaseStrategy for backward compatibil
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -197,5 +197,5 @@ class LegacySignalGeneratorAdapter(BaseStrategy):
                 "legacy_generator": True,
                 "signal_count": len(signals),
             },
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )

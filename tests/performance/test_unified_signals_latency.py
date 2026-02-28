@@ -7,7 +7,7 @@ Tests latency, throughput, and scalability of the unified signals engine.
 import pytest
 import asyncio
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 from polytrader.signals.polymarket.signal_fusion_engine import SignalFusionEngine
@@ -29,8 +29,8 @@ def create_test_market(market_id: str = "test_market") -> Market:
         market_type="binary",
         volume_24h=Decimal("10000"),
         liquidity=Decimal("50000"),
-        start_date=datetime.utcnow() - timedelta(days=1),
-        end_date=datetime.utcnow() + timedelta(days=1),
+        start_date=datetime.now(timezone.utc) - timedelta(days=1),
+        end_date=datetime.now(timezone.utc) + timedelta(days=1),
     )
 
 
@@ -52,18 +52,18 @@ def mock_collector():
         "whale_net_flow": {
             "score": 0.6,
             "age_seconds": 10.0,
-            "timestamp": datetime.utcnow(),
+            "timestamp": datetime.now(timezone.utc),
         },
         "orderbook_imbalance": {
             "score": 0.5,
             "age_seconds": 5.0,
-            "timestamp": datetime.utcnow(),
+            "timestamp": datetime.now(timezone.utc),
         },
         "strategy_signals": {
             "score": 0.7,
             "confidence": 0.75,
             "age_seconds": 8.0,
-            "timestamp": datetime.utcnow(),
+            "timestamp": datetime.now(timezone.utc),
         },
     })
     return collector
@@ -297,7 +297,7 @@ class TestCircuitBreakerPerformance:
         slow_collector = MagicMock(spec=SignalCollector)
         async def slow_collect(*args, **kwargs):
             await asyncio.sleep(1.0)  # 1 second delay
-            return {"whale_net_flow": {"score": 0.5, "age_seconds": 0.0, "timestamp": datetime.utcnow()}}
+            return {"whale_net_flow": {"score": 0.5, "age_seconds": 0.0, "timestamp": datetime.now(timezone.utc)}}
         
         slow_collector.collect_signals = slow_collect
         

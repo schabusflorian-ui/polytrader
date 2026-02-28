@@ -13,7 +13,7 @@ Critical risks being tested:
 5. Poor quality price data → poor correlations → WRONG SIZING
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock, patch
 import numpy as np
@@ -55,7 +55,7 @@ class TestCorrelationFallbackChain:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
             category="politics",
         )
 
@@ -68,7 +68,7 @@ class TestCorrelationFallbackChain:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
             category="politics",
         )
 
@@ -143,7 +143,7 @@ class TestCorrelationFallbackChain:
                     uncertainty=0.1,
                     expected_payoff=0.5,
                     current_fraction=0.0,
-                    entry_time=datetime.utcnow(),
+                    entry_time=datetime.now(timezone.utc),
                     category="crypto",
                 )
                 active_bets.append(bet)
@@ -200,7 +200,7 @@ class TestCorrelationFallbackChain:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
 
         bet2 = ActiveBet(
@@ -212,7 +212,7 @@ class TestCorrelationFallbackChain:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
 
         bet3 = ActiveBet(
@@ -224,7 +224,7 @@ class TestCorrelationFallbackChain:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
 
         active_bets = [bet1, bet2, bet3]
@@ -236,7 +236,7 @@ class TestCorrelationFallbackChain:
         correlation_matrix = CorrelationMatrix(
             bet_ids=["bet1", "bet2", "bet3"],
             matrix=singular_matrix,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
             decay_factor=0.95,
         )
 
@@ -355,8 +355,8 @@ class TestCorrelationFallbackChain:
         estimator = CorrelationEstimator(config, database=None)
 
         # Simulate price data with no variance (all same price)
-        prices1 = [(datetime.utcnow() - timedelta(hours=i), Decimal("0.50")) for i in range(50)]
-        prices2 = [(datetime.utcnow() - timedelta(hours=i), Decimal("0.50")) for i in range(50)]
+        prices1 = [(datetime.now(timezone.utc) - timedelta(hours=i), Decimal("0.50")) for i in range(50)]
+        prices2 = [(datetime.now(timezone.utc) - timedelta(hours=i), Decimal("0.50")) for i in range(50)]
 
         # Calculate log returns (will be all zeros)
         returns1 = estimator._calculate_log_returns(prices1)
@@ -414,7 +414,7 @@ class TestCorrelationFallbackChain:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
             category="politics",
         )
 
@@ -427,7 +427,7 @@ class TestCorrelationFallbackChain:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
             category="politics",
         )
 
@@ -440,7 +440,7 @@ class TestCorrelationFallbackChain:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
             category="politics",
         )
 
@@ -494,8 +494,8 @@ class TestCorrelationValidation:
         estimator = CorrelationEstimator(config, database=None)
 
         # Add correlations to cache
-        estimator._correlation_cache[("bet1", "bet2")] = (0.5, datetime.utcnow())
-        estimator._correlation_cache[("bet2", "bet3")] = (0.6, datetime.utcnow())
+        estimator._correlation_cache[("bet1", "bet2")] = (0.5, datetime.now(timezone.utc))
+        estimator._correlation_cache[("bet2", "bet3")] = (0.6, datetime.now(timezone.utc))
 
         assert len(estimator._correlation_cache) == 2
 
@@ -520,7 +520,7 @@ class TestCorrelationValidation:
         correlation_matrix = CorrelationMatrix(
             bet_ids=["bet1", "bet2"],
             matrix=invalid_matrix,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
             decay_factor=0.95,
         )
 

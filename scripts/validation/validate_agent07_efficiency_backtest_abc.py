@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -244,7 +244,7 @@ def main() -> None:
     end_date = (
         datetime.fromisoformat(args.end_date.replace("Z", "+00:00"))
         if args.end_date
-        else datetime.utcnow()
+        else datetime.now(timezone.utc)
     )
     start_date = end_date - timedelta(days=args.days)
 

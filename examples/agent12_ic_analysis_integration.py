@@ -5,7 +5,7 @@ This example shows how to integrate the IC analysis system into your trading loo
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from polytrader.core.logging import get_logger
@@ -71,7 +71,7 @@ class ICIntegratedTradingLoop:
         if self.last_ic_update is None:
             return True
         
-        hours_since_update = (datetime.utcnow() - self.last_ic_update).total_seconds() / 3600
+        hours_since_update = (datetime.now(timezone.utc) - self.last_ic_update).total_seconds() / 3600
         return hours_since_update >= 24
     
     async def update_ic_analysis(self):
@@ -129,7 +129,7 @@ class ICIntegratedTradingLoop:
         print(self.weight_allocator.generate_allocation_report(statuses))
         print("=" * 80 + "\n")
         
-        self.last_ic_update = datetime.utcnow()
+        self.last_ic_update = datetime.now(timezone.utc)
     
     async def generate_signals(self, markets, market_data, context):
         """Generate signals from active strategies only."""
@@ -229,7 +229,7 @@ class ICIntegratedTradingLoop:
             exit_price=exit_price,
             return_pct=return_pct,
             pnl=pnl,
-            exit_timestamp=datetime.utcnow(),
+            exit_timestamp=datetime.now(timezone.utc),
             strategy_name=strategy_name,
         )
         

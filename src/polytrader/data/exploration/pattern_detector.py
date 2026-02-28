@@ -9,7 +9,7 @@ Detects:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import numpy as np
@@ -93,7 +93,7 @@ class PatternDetector:
         Returns:
             Dictionary mapping (market_id, outcome_id) to list of (timestamp, price).
         """
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=days_back)
 
         price_data: dict[tuple[str, str], list[tuple[datetime, float]]] = {}

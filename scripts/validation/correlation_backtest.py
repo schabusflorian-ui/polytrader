@@ -5,7 +5,7 @@ Compares portfolio performance with and without correlation-aware position sizin
 to validate the effectiveness of the correlation adjustment system.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 from dataclasses import dataclass
@@ -495,7 +495,7 @@ async def main():
     backtester = CorrelationBacktester()
     
     # Run backtest for last 90 days
-    end_date = datetime.utcnow()
+    end_date = datetime.now(timezone.utc)
     start_date = end_date - timedelta(days=90)
     
     result = await backtester.run_comparison(

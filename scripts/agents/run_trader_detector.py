@@ -33,7 +33,7 @@ import argparse
 import asyncio
 import signal
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -148,7 +148,7 @@ class TraderDetectorRunner:
         else:
             print("NEW TRADER DETECTION SERVICE (POLLING)")
         print("=" * 60)
-        print(f"Started at: {datetime.utcnow().isoformat()}")
+        print(f"Started at: {datetime.now(timezone.utc).isoformat()}")
         print(f"Mode: {self.mode}")
         if self.mode == "polling":
             print(f"Poll interval: {self.poll_interval}s")
@@ -200,14 +200,14 @@ class TraderDetectorRunner:
                     new_traders = await self.detector.poll_and_detect()
                     
                     if new_traders:
-                        print(f"\n[{datetime.utcnow().strftime('%H:%M:%S')}] "
+                        print(f"\n[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] "
                               f"Discovered {len(new_traders)} new trader(s)")
                     
                     # Process profiling queue
                     profiles_completed = await self.detector.process_profiling_queue()
                     
                     if profiles_completed:
-                        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] "
+                        print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] "
                               f"Profiled {profiles_completed} trader(s)")
                 
                 # Log stats periodically
@@ -275,14 +275,14 @@ class TraderDetectorRunner:
                 result = await self.detector.process_realtime_trade(trade)
                 
                 if result:
-                    print(f"\n[{datetime.utcnow().strftime('%H:%M:%S')}] "
+                    print(f"\n[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] "
                           f"NEW: {result.address[:10]}... ${float(trade.usd_value):,.0f}")
                 
                 # Periodically process profiling queue
                 if trade_count[0] % 20 == 0:
                     profiles = await self.detector.process_profiling_queue()
                     if profiles > 0:
-                        print(f"[{datetime.utcnow().strftime('%H:%M:%S')}] "
+                        print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] "
                               f"Profiled {profiles} trader(s)")
         
         # Define error handler

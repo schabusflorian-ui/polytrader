@@ -9,7 +9,7 @@ Tests cover:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from polytrader.core.models_polymarket import Market, MarketStatus
@@ -180,7 +180,7 @@ class TestEnhancedEdgeCalculator:
             id="test",
             question="Test market",
             status=MarketStatus.OPEN,
-            end_date=datetime.utcnow() + timedelta(days=7),
+            end_date=datetime.now(timezone.utc) + timedelta(days=7),
             liquidity=Decimal("100000"),
             volume_24h=Decimal("50000"),
         )

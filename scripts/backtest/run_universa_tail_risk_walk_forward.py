@@ -21,7 +21,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -70,7 +70,7 @@ def main() -> None:
     competition = AgentCompetition()
     runner = AgentBacktestRunner(agent_registry=agent_registry, database=db, competition=competition)
 
-    end_date = datetime.utcnow()
+    end_date = datetime.now(timezone.utc)
     if args.quick:
         start_date = end_date - timedelta(days=180)
         train_days, test_days = 60, 20

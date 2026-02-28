@@ -6,7 +6,7 @@ Tests recent whale activity tracking.
 
 import pytest
 from decimal import Decimal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 from polytrader.analytics.factors.smart_money_momentum import (
@@ -32,7 +32,7 @@ def calculator(mock_session):
 async def test_calculate_momentum_strong_accumulation(calculator, mock_session):
     """Test momentum when whales are accumulating (buying)."""
     # Arrange: Multiple whales increasing positions
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     mock_result = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result.fetchall.return_value = [
         MagicMock(
@@ -60,7 +60,7 @@ async def test_calculate_momentum_strong_accumulation(calculator, mock_session):
 async def test_calculate_momentum_strong_distribution(calculator, mock_session):
     """Test momentum when whales are distributing (selling)."""
     # Arrange: Whales selling
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     mock_result = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result.fetchall.return_value = [
         MagicMock(
@@ -105,7 +105,7 @@ async def test_calculate_momentum_no_activity(calculator, mock_session):
 async def test_calculate_momentum_mixed_signals(calculator, mock_session):
     """Test with mixed whale activity (some buying, some selling)."""
     # Arrange: Mixed signals
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     mock_result = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result.fetchall.return_value = [
         MagicMock(
@@ -146,7 +146,7 @@ async def test_calculate_momentum_mixed_signals(calculator, mock_session):
 async def test_get_momentum_factor(calculator, mock_session):
     """Test factor calculation for FactorCalculator integration."""
     # Arrange
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     mock_result = MagicMock()  # fetchall is sync, so use MagicMock
     mock_result.fetchall.return_value = [
         MagicMock(
@@ -204,7 +204,7 @@ def test_position_change_dataclass():
         trader_id="whale1",
         trader_tier="whale",
         size_delta=Decimal("5000"),
-        timestamp=datetime.utcnow(),
+        timestamp=datetime.now(timezone.utc),
         change_type="increase"
     )
     

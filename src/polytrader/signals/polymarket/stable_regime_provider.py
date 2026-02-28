@@ -9,7 +9,7 @@ Strategies and mixin can use get_stable_regime() instead of raw scorer.identify_
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Union
 
 from polytrader.core.logging import get_logger
@@ -66,7 +66,7 @@ class StableRegimeProvider:
         Returns:
             Stable regime string (same format as MarketRegime.value).
         """
-        now = timestamp or datetime.utcnow()
+        now = timestamp or datetime.now(timezone.utc)
         current_str = (
             current_regime.value
             if hasattr(current_regime, "value")

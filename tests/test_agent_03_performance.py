@@ -9,7 +9,7 @@ Tests the performance characteristics and benchmarks for Agent 03's strategies:
 """
 
 from decimal import Decimal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import time
 import pytest
 
@@ -60,8 +60,8 @@ class TestExecutionSpeed:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("5000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         outcomes = [
@@ -71,8 +71,8 @@ class TestExecutionSpeed:
                 name="Yes",
                 price=Decimal("0.68"),
                 clob_token_id="token1",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -106,8 +106,8 @@ class TestExecutionSpeed:
                 market_type=MarketType.BINARY,
                 status=MarketStatus.OPEN,
                 liquidity=Decimal("5000"),
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             )
             
             outcomes = [
@@ -117,8 +117,8 @@ class TestExecutionSpeed:
                     name="Yes",
                     price=Decimal("0.60") + Decimal(str(i % 10)) * Decimal("0.01"),
                     clob_token_id=f"token-batch-{i}",
-                    created_at=datetime.utcnow(),
-                    updated_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
+                    updated_at=datetime.now(timezone.utc),
                 ),
             ]
             
@@ -155,8 +155,8 @@ class TestScalability:
             market_type=MarketType.CATEGORICAL,
             status=MarketStatus.OPEN,
             liquidity=Decimal("20000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         # Create 50 outcomes
@@ -169,8 +169,8 @@ class TestScalability:
                     name=f"Option {i}",
                     price=Decimal("0.02"),  # 50 outcomes * 0.02 = 1.00
                     clob_token_id=f"token-cat-{i}",
-                    created_at=datetime.utcnow(),
-                    updated_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
+                    updated_at=datetime.now(timezone.utc),
                 )
             )
         
@@ -214,8 +214,8 @@ class TestExpectedPerformance:
                 market_type=MarketType.BINARY,
                 status=MarketStatus.OPEN,
                 liquidity=Decimal("5000"),
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             )
             
             # 80% have 2-3% arbitrage (should generate signals)
@@ -229,8 +229,8 @@ class TestExpectedPerformance:
                     name="Yes",
                     price=price,
                     clob_token_id=f"token-sim-{i}",
-                    created_at=datetime.utcnow(),
-                    updated_at=datetime.utcnow(),
+                    created_at=datetime.now(timezone.utc),
+                    updated_at=datetime.now(timezone.utc),
                 ),
             ]
             
@@ -330,8 +330,8 @@ class TestResourceUsage:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("5000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         outcomes = [
@@ -341,8 +341,8 @@ class TestResourceUsage:
                 name="Yes",
                 price=Decimal("0.68"),
                 clob_token_id="token-mem",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -375,8 +375,8 @@ class TestRiskMetrics:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("5000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         outcomes = [
@@ -386,8 +386,8 @@ class TestRiskMetrics:
                 name="Yes",
                 price=Decimal("0.68"),
                 clob_token_id="token-risk-1",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         
@@ -415,8 +415,8 @@ class TestRiskMetrics:
             market_type=MarketType.BINARY,
             status=MarketStatus.OPEN,
             liquidity=Decimal("5000"),
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         
         outcomes = [
@@ -426,8 +426,8 @@ class TestRiskMetrics:
                 name="Yes",
                 price=Decimal("0.42"),  # Underpriced
                 clob_token_id="token-risk-2",
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
             ),
         ]
         

@@ -20,7 +20,7 @@ This construction:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import List, Optional
 
@@ -99,7 +99,7 @@ class BarbellAllocation:
     max_loss_tail: float = 0.0  # Max loss if all tails fail
     max_loss_income: float = 0.0  # Max loss if all income positions fail
     
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass
@@ -265,7 +265,7 @@ class BarbellPortfolioConstructor:
             total_convexity=self._calculate_total_convexity(tail_signals, tail_sizes),
             max_loss_tail=max_loss_tail,
             max_loss_income=max_loss_income,
-            timestamp=datetime.utcnow()
+            timestamp=datetime.now(timezone.utc)
         )
         
         return allocation

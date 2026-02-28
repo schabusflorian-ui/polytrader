@@ -8,7 +8,7 @@ factor attribution, and regime detection for strategy selection.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from statistics import stdev
 from typing import Optional
@@ -62,7 +62,7 @@ class StrategyMetrics:
     # Metadata
     first_trade_date: Optional[datetime] = None
     last_trade_date: Optional[datetime] = None
-    calculation_date: datetime = field(default_factory=datetime.utcnow)
+    calculation_date: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass
@@ -80,7 +80,7 @@ class MarketRegime:
     mean_reversion_score: float
     liquidity_score: float
     
-    detection_timestamp: datetime = field(default_factory=datetime.utcnow)
+    detection_timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass
@@ -106,7 +106,7 @@ class StrategyComparison:
     recommended_weights: dict[str, float]  # Suggested portfolio weights
     avoid_strategies: list[str]  # Strategies to avoid
     
-    calculation_date: datetime = field(default_factory=datetime.utcnow)
+    calculation_date: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class StrategyComparisonEngine:
@@ -144,7 +144,7 @@ class StrategyComparisonEngine:
             StrategyComparison with comprehensive analysis.
         """
         lookback = lookback_days or self.lookback_days
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback)
         
         # Calculate metrics for each strategy
         strategy_metrics = {}
@@ -217,7 +217,7 @@ class StrategyComparisonEngine:
         Returns:
             StrategyMetrics or None if insufficient data.
         """
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         try:
             # Query trade outcomes from database
@@ -357,7 +357,7 @@ class StrategyComparisonEngine:
         Returns:
             MarketRegime classification.
         """
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         try:
             # Aggregate market data for regime detection

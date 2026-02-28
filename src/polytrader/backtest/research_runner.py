@@ -1195,7 +1195,7 @@ def export_research_summary(
         output_path: Path to output JSON file.
     """
     summary = {
-        "generated_at": datetime.utcnow().isoformat(),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
         "total_strategies": len(results),
         "passed_validation": sum(1 for r in results if r.passed_validation),
         "deployable": sum(1 for r in results if r.is_deployable),

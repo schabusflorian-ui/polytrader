@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -102,7 +102,7 @@ class PaperTradingSimulator:
         self.daily_bankrolls: list[tuple[datetime, Decimal]] = []
         
         # Metrics
-        self.start_time = datetime.utcnow()
+        self.start_time = datetime.now(timezone.utc)
     
     async def run_trading_day(
         self,
@@ -120,7 +120,7 @@ class PaperTradingSimulator:
         Returns:
             Day summary.
         """
-        day_start = datetime.utcnow()
+        day_start = datetime.now(timezone.utc)
         
         # Update position prices and calculate unrealized P&L
         self._update_positions(current_prices)
@@ -197,7 +197,7 @@ class PaperTradingSimulator:
             outcome_id=order.outcome_id,
             size=order.size,
             entry_price=price,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
             current_price=price,
             unrealized_pnl=Decimal(0),
             category=getattr(order, 'category', 'unknown'),

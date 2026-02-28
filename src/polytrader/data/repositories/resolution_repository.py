@@ -7,7 +7,7 @@ for probability estimation and strategy calibration.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -141,7 +141,7 @@ class ResolutionRepository:
             ResolutionStatistics or None if no data.
         """
         if min_date is None:
-            min_date = datetime.utcnow() - timedelta(days=lookback_days)
+            min_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         with self.database.session() as session:
             # Get resolved markets in category
@@ -222,7 +222,7 @@ class ResolutionRepository:
         Returns:
             Dictionary mapping category to ResolutionStatistics.
         """
-        min_date = datetime.utcnow() - timedelta(days=lookback_days)
+        min_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         with self.database.session() as session:
             # Get categories with resolution counts
@@ -279,7 +279,7 @@ class ResolutionRepository:
             True if successful, False otherwise.
         """
         if resolution_date is None:
-            resolution_date = datetime.utcnow()
+            resolution_date = datetime.now(timezone.utc)
         
         with self.database.session() as session:
             try:
@@ -414,7 +414,7 @@ class ResolutionRepository:
         Returns:
             List of recently resolved markets.
         """
-        since = datetime.utcnow() - timedelta(hours=hours)
+        since = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         with self.database.session() as session:
             markets = session.query(MarketModel).filter(

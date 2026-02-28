@@ -8,7 +8,7 @@ Run with: pytest tests/performance/test_trading_cycle_performance.py -v
 
 import statistics
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List
 from unittest.mock import MagicMock, patch
@@ -74,8 +74,8 @@ def create_mock_market(
         category=category,
         status="open",
         market_type="binary",
-        start_date=datetime.utcnow() - timedelta(days=1),
-        end_date=datetime.utcnow() + timedelta(days=30),
+        start_date=datetime.now(timezone.utc) - timedelta(days=1),
+        end_date=datetime.now(timezone.utc) + timedelta(days=30),
         resolution_date=None,
         volume_total=volume_total,
         volume_24h=volume_24h,

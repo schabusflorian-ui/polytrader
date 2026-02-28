@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import sys
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Dict, List, Any
 from decimal import Decimal
@@ -896,7 +896,7 @@ def generate_report(all_data: Dict[str, Any], coverage: Dict[str, Any], gaps: Di
     report = []
     report.append("# Information Flow Strategy Data Analysis Report")
     report.append("")
-    report.append(f"**Generated**: {datetime.utcnow().isoformat()}")
+    report.append(f"**Generated**: {datetime.now(timezone.utc).isoformat()}")
     report.append("")
     
     # Executive Summary
@@ -1158,7 +1158,7 @@ def main() -> None:
     # Save JSON summary
     json_path = Path(__file__).parent.parent / "INFORMATION_FLOW_DATA_ANALYSIS.json"
     summary = {
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "completeness_score": coverage["completeness_score"],
         "data_sources": all_data,
         "coverage": coverage,

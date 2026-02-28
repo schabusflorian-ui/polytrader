@@ -8,7 +8,7 @@ in batches, keeping only one row per unique (market_id, outcome_id, timestamp, t
 
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 sys.path.insert(0, '/Users/florianschabus/polytrader')
 
@@ -113,7 +113,7 @@ def main():
     print("\n" + "="*70)
     print("FAST OHLCV DEDUPLICATION")
     print("="*70)
-    print(f"Started: {datetime.utcnow().isoformat()}")
+    print(f"Started: {datetime.now(timezone.utc).isoformat()}")
     
     db = get_database()
     
@@ -194,7 +194,7 @@ def main():
         print(f"\n  Skipping constraint - {remaining:,} groups still remaining")
     
     print("\n" + "="*70)
-    print(f"Completed: {datetime.utcnow().isoformat()}")
+    print(f"Completed: {datetime.now(timezone.utc).isoformat()}")
     print("="*70)
 
 

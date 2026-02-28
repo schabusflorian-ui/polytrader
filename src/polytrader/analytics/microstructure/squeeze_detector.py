@@ -25,7 +25,7 @@ Detection:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional
 
 from sqlalchemy import text
@@ -257,7 +257,7 @@ class SqueezeDetector:
         window_hours: int = 4
     ) -> float:
         """Get recent price velocity (change per hour)."""
-        cutoff_time = datetime.utcnow() - timedelta(hours=window_hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=window_hours)
         
         query = text("""
             WITH price_window AS (
@@ -394,7 +394,7 @@ class SqueezeDetector:
         return SqueezeSignal(
             market_id=market_id,
             outcome_id=outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             squeeze_type=squeeze_type,
             intensity=intensity,
             estimated_move=estimated_move,
@@ -521,7 +521,7 @@ class LiquidationCascadeDetector:
         if not positions:
             return CascadeRisk(
                 market_id=market_id,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 risk_level="LOW",
                 risk_score=0.0,
                 estimated_cascade_size=0.0,
@@ -567,7 +567,7 @@ class LiquidationCascadeDetector:
         
         return CascadeRisk(
             market_id=market_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             risk_level=risk_level,
             risk_score=risk_ratio,
             estimated_cascade_size=at_risk_size,

@@ -12,7 +12,7 @@ Usage:
 
 import sys
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 # Add project root to path
@@ -63,9 +63,9 @@ def deploy_pilot_agent(dry_run: bool = False):
         "allocated_capital": Decimal("10000"),  # $10K pilot capital
         "max_position_per_market": Decimal("500"),  # $500 max per market
         "max_total_exposure": Decimal("5000"),  # $5K max total
-        "last_optimization_date": datetime.utcnow().isoformat(),
+        "last_optimization_date": datetime.now(timezone.utc).isoformat(),
         "backtest_sharpe_ratio": 1.2,  # Baseline from tournament
-        "deployment_date": datetime.utcnow().isoformat(),
+        "deployment_date": datetime.now(timezone.utc).isoformat(),
         "notes": "Week 5 pilot deployment for self-learning validation",
     }
 
@@ -126,7 +126,7 @@ def deploy_pilot_agent(dry_run: bool = False):
                 regime_strategy_map=agent_config["regime_strategy_map"],
                 allocated_capital=agent_config["allocated_capital"],
                 initial_capital=agent_config["allocated_capital"],
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
 
             state_manager.save_agent_state(agent_state)

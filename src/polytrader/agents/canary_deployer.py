@@ -7,7 +7,7 @@ Handles gradual rollout of agents with performance monitoring and rollback capab
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -129,7 +129,7 @@ class CanaryDeployer:
         deployment = CanaryDeployment(
             agent_name=agent_name,
             agent_version=agent_version,
-            deployment_time=datetime.utcnow(),
+            deployment_time=datetime.now(timezone.utc),
             status=CanaryStatus.ACTIVE,
             canary_capital=canary_capital,
             full_capital=full_capital,
@@ -226,7 +226,7 @@ class CanaryDeployer:
 
         # Update deployment record
         deployment.check_count += 1
-        deployment.last_check_time = datetime.utcnow()
+        deployment.last_check_time = datetime.now(timezone.utc)
         deployment.live_sharpe = agent.metrics.sharpe_ratio_7d
         deployment.max_drawdown = agent.metrics.max_drawdown_pct
         deployment.total_trades = agent.metrics.total_trades
@@ -271,7 +271,7 @@ class CanaryDeployer:
             return False, "Invalid deployment time"
 
         hours_deployed = (
-            datetime.utcnow() - deployment.deployment_time
+            datetime.now(timezone.utc) - deployment.deployment_time
         ).total_seconds() / 3600
 
         if hours_deployed < self.config.canary_duration_hours:
@@ -333,7 +333,7 @@ class CanaryDeployer:
 
         # Update deployment record
         deployment.status = CanaryStatus.SUCCESS
-        deployment.completion_time = datetime.utcnow()
+        deployment.completion_time = datetime.now(timezone.utc)
         deployment.promoted_to_live = True
 
         self._update_deployment(deployment)
@@ -373,7 +373,7 @@ class CanaryDeployer:
 
         # Update deployment record
         deployment.status = CanaryStatus.ROLLED_BACK
-        deployment.completion_time = datetime.utcnow()
+        deployment.completion_time = datetime.now(timezone.utc)
         deployment.rollback_reason = reason
 
         self._update_deployment(deployment)
@@ -426,7 +426,7 @@ class CanaryDeployer:
                 if success:
                     results["promotions"].append({
                         "agent": agent_name,
-                        "duration_hours": (datetime.utcnow() - deployment.deployment_time).total_seconds() / 3600,
+                        "duration_hours": (datetime.now(timezone.utc) - deployment.deployment_time).total_seconds() / 3600,
                     })
 
         logger.info(

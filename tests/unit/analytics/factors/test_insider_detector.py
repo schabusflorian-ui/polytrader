@@ -6,7 +6,7 @@ for suspiciously high win rates, early entry timing, and other insider signals.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
@@ -362,7 +362,7 @@ class TestInsiderScoreDataClass:
             signals=signals,
             confidence=0.85,
             flagged_for_review=True,
-            timestamp=datetime.utcnow()
+            timestamp=datetime.now(timezone.utc)
         )
 
         assert score.trader_address == "0x123"

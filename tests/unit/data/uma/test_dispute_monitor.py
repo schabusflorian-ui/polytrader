@@ -1,6 +1,6 @@
 """Unit tests for DisputeMonitor."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -21,13 +21,13 @@ def sample_dispute():
     return UMADispute(
         dispute_id="test_dispute_001",
         market_id="test_market_001",
-        disputed_at=datetime.utcnow(),
+        disputed_at=datetime.now(timezone.utc),
         disputer_address="0x1234",
         original_outcome="YES",
         disputed_outcome="NO",
         bond_amount=Decimal("10000"),
         status="voting",
-        voting_ends_at=datetime.utcnow() + timedelta(days=2),
+        voting_ends_at=datetime.now(timezone.utc) + timedelta(days=2),
         total_votes_for=Decimal("5000"),
         total_votes_against=Decimal("3000"),
         votes_revealed=10,
@@ -131,8 +131,8 @@ def test_add_vote_record(dispute_monitor, sample_voter):
     vote_record = VoteRecord(
         vote_id="vote_001",
         dispute_id="dispute_001",
-        voted_at=datetime.utcnow(),
-        revealed_at=datetime.utcnow(),
+        voted_at=datetime.now(timezone.utc),
+        revealed_at=datetime.now(timezone.utc),
         vote_direction="for",
         vote_amount=Decimal("100000"),
         was_with_majority=True,

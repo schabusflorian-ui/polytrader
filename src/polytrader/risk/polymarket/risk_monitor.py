@@ -7,7 +7,7 @@ Real-time risk monitoring and alerting.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
 
@@ -154,7 +154,7 @@ class RiskMonitor:
         }
 
         return RiskMetrics(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             portfolio_exposure=portfolio_exposure,
             portfolio_exposure_pct=portfolio_exposure_pct,
             current_drawdown=current_drawdown,
@@ -259,7 +259,7 @@ class RiskMonitor:
                 "description": finding.description,
                 "position_id": finding.position_id,
                 "market_id": finding.market_id,
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             }
             for finding in report.findings
         ]

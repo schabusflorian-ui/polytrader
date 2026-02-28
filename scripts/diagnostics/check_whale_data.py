@@ -11,7 +11,7 @@ Usage:
 import asyncio
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Add project root to path
@@ -30,7 +30,7 @@ async def check_whale_data():
     print("=" * 60)
     print("WHALE DATA DIAGNOSTIC")
     print("=" * 60)
-    print(f"Time: {datetime.utcnow().isoformat()}Z")
+    print(f"Time: {datetime.now(timezone.utc).isoformat()}Z")
     print()
 
     # Use separate sessions for each query to avoid transaction cascade failures

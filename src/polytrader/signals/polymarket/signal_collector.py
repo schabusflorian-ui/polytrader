@@ -15,7 +15,7 @@ Reuses existing analyzers and handles missing data gracefully.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from polytrader.core.logging import get_logger
@@ -310,7 +310,7 @@ class SignalCollector:
             if not score_date:
                 return None
 
-            age_seconds = (datetime.utcnow() - score_date).total_seconds()
+            age_seconds = (datetime.now(timezone.utc) - score_date).total_seconds()
             if age_seconds > MAX_FACTOR_AGE_SECONDS:
                 self.logger.warning(
                     "stale_precomputed_factors",
@@ -364,7 +364,7 @@ class SignalCollector:
         if not factors or not factors.score_date:
             return False
 
-        age_seconds = (datetime.utcnow() - factors.score_date).total_seconds()
+        age_seconds = (datetime.now(timezone.utc) - factors.score_date).total_seconds()
 
         if age_seconds > MAX_FACTOR_AGE_SECONDS:
             self.logger.warning(
@@ -461,7 +461,7 @@ class SignalCollector:
                 },
                 # age_seconds: 0.0 means freshly calculated factors
                 "age_seconds": 0.0,
-                "timestamp": datetime.utcnow(),
+                "timestamp": datetime.now(timezone.utc),
                 "source": "on_demand",  # Track that this was calculated fresh
             }
 
@@ -514,7 +514,7 @@ class SignalCollector:
             score = risk_map.get(insider_risk.risk_level, 0.0)
             
             # Calculate age from timestamp
-            age_seconds = (datetime.utcnow() - insider_risk.timestamp).total_seconds()
+            age_seconds = (datetime.now(timezone.utc) - insider_risk.timestamp).total_seconds()
             
             insider_signal = {
                 "score": score,
@@ -561,7 +561,7 @@ class SignalCollector:
                 return None
             
             # Calculate age from timestamp
-            age_seconds = (datetime.utcnow() - orderbook_signals.timestamp).total_seconds()
+            age_seconds = (datetime.now(timezone.utc) - orderbook_signals.timestamp).total_seconds()
             
             # Use the combined signal_strength directly
             orderbook_signal = {
@@ -611,7 +611,7 @@ class SignalCollector:
             score = (intelligence.quality_score - 0.5) * 2  # Normalize to -1 to 1
             
             # Calculate age
-            age_seconds = (datetime.utcnow() - intelligence.last_updated).total_seconds()
+            age_seconds = (datetime.now(timezone.utc) - intelligence.last_updated).total_seconds()
             
             intelligence_signal = {
                 "score": score,
@@ -676,10 +676,10 @@ class SignalCollector:
                 
                 # Calculate consensus metrics
                 avg_confidence = sum(row[1] for row in rows if row[1]) / len(rows)
-                most_recent_timestamp = rows[0][3] if rows else datetime.utcnow()
+                most_recent_timestamp = rows[0][3] if rows else datetime.now(timezone.utc)
                 
                 # Calculate age
-                age_seconds = (datetime.utcnow() - most_recent_timestamp).total_seconds()
+                age_seconds = (datetime.now(timezone.utc) - most_recent_timestamp).total_seconds()
                 
                 # Simple consensus: average confidence acts as score
                 # Positive confidence = bullish, higher is better
@@ -735,7 +735,7 @@ class SignalCollector:
             score = signal.strength if signal.direction.value > 0 else -signal.strength
             
             # Calculate age
-            age_seconds = (datetime.utcnow() - signal.timestamp).total_seconds()
+            age_seconds = (datetime.now(timezone.utc) - signal.timestamp).total_seconds()
             
             momentum_signal = {
                 "score": score,
@@ -801,7 +801,7 @@ class SignalCollector:
                 
                 if signal_row:
                     # Calculate age
-                    age_seconds = (datetime.utcnow() - signal_row.generated_at).total_seconds()
+                    age_seconds = (datetime.now(timezone.utc) - signal_row.generated_at).total_seconds()
                     
                     # Score is positive for BUY, negative for SELL
                     score = float(signal_row.strength or 0.5)
@@ -846,7 +846,7 @@ class SignalCollector:
                 
                 if alert_row:
                     # Calculate age
-                    age_seconds = (datetime.utcnow() - alert_row.created_at).total_seconds()
+                    age_seconds = (datetime.now(timezone.utc) - alert_row.created_at).total_seconds()
                     
                     # Determine direction from price (>0.5 = bullish)
                     trade_price = float(alert_row.trade_price) if alert_row.trade_price else 0.5

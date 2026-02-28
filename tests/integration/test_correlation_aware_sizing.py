@@ -8,7 +8,7 @@ NOTE: These tests use an outdated API (ActiveBet.size field was removed).
 They are skipped pending API update to use current_fraction instead.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -52,7 +52,7 @@ class TestCorrelationAwareSizing:
                 expected_payoff=0.0,
                 current_fraction=0.0,
                 size=Decimal("150"),  # Each position is $150
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
                 category="politics",
             )
             existing_bets.append(bet)
@@ -68,7 +68,7 @@ class TestCorrelationAwareSizing:
             expected_payoff=0.0,
             current_fraction=0.0,
             size=Decimal("150"),  # Proposed $150
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
             category="politics",
         )
         
@@ -81,7 +81,7 @@ class TestCorrelationAwareSizing:
                 [0.7, 0.7, 1.0, 0.7],
                 [0.7, 0.7, 0.7, 1.0],
             ]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         # Moderate variance for each bet
@@ -133,7 +133,7 @@ class TestCorrelationAwareSizing:
                 expected_payoff=0.0,
                 current_fraction=0.0,
                 size=Decimal("100"),
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
                 category="politics",
             ),
             ActiveBet(
@@ -146,7 +146,7 @@ class TestCorrelationAwareSizing:
                 expected_payoff=0.0,
                 current_fraction=0.0,
                 size=Decimal("100"),
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
                 category="sports",
             ),
             ActiveBet(
@@ -159,7 +159,7 @@ class TestCorrelationAwareSizing:
                 expected_payoff=0.0,
                 current_fraction=0.0,
                 size=Decimal("100"),
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
                 category="crypto",
             ),
         ]
@@ -172,7 +172,7 @@ class TestCorrelationAwareSizing:
                 [0.0, 1.0, 0.0],
                 [0.0, 0.0, 1.0],
             ]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         variances = np.array([0.3, 0.3, 0.3])
@@ -212,7 +212,7 @@ class TestCorrelationAwareSizing:
                 expected_payoff=0.0,
                 current_fraction=0.0,
                 size=Decimal("100"),
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
             )
             for i in range(4)
         ]
@@ -221,7 +221,7 @@ class TestCorrelationAwareSizing:
         corr_matrix = CorrelationMatrix(
             bet_ids=["bet0", "bet1", "bet2", "bet3"],
             matrix=np.full((4, 4), 0.8),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         np.fill_diagonal(corr_matrix.matrix, 1.0)
         
@@ -291,7 +291,7 @@ class TestCorrelationAwareSizing:
                 expected_payoff=0.0,
                 current_fraction=0.0,
                 size=Decimal("50"),  # $50 each
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
             )
             for i in range(2)
         ]
@@ -308,7 +308,7 @@ class TestCorrelationAwareSizing:
                 expected_payoff=0.0,
                 current_fraction=0.0,
                 size=Decimal("100"),  # $100 each (2x)
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
             )
             for i in range(2)
         ]
@@ -319,7 +319,7 @@ class TestCorrelationAwareSizing:
                 [1.0, 0.5],
                 [0.5, 1.0],
             ]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         variances = np.array([0.3, 0.3])

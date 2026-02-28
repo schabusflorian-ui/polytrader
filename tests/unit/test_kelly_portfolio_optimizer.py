@@ -2,7 +2,7 @@
 Unit tests for portfolio optimizer.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import numpy as np
@@ -24,7 +24,7 @@ class TestPortfolioKellyOptimizer:
         
         # For empty bets, we can't create a CorrelationMatrix with empty array
         # The optimizer handles empty bets directly
-        result = optimizer.optimize([], CorrelationMatrix(bet_ids=[], matrix=np.array([[]]).reshape(0, 0), last_updated=datetime.utcnow()), np.array([]))
+        result = optimizer.optimize([], CorrelationMatrix(bet_ids=[], matrix=np.array([[]]).reshape(0, 0), last_updated=datetime.now(timezone.utc)), np.array([]))
         
         assert len(result) == 0
 
@@ -42,14 +42,14 @@ class TestPortfolioKellyOptimizer:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         bet_ids = ["bet1"]
         matrix = CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=np.array([[1.0]]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         variances = np.array([0.1])
@@ -77,7 +77,7 @@ class TestPortfolioKellyOptimizer:
                 uncertainty=0.1,
                 expected_payoff=0.5,
                 current_fraction=0.0,
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
             )
             for i in range(3)
         ]
@@ -86,7 +86,7 @@ class TestPortfolioKellyOptimizer:
         matrix = CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=np.eye(3),  # Uncorrelated
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         variances = np.array([0.1, 0.1, 0.1])
@@ -111,14 +111,14 @@ class TestPortfolioKellyOptimizer:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         bet_ids = ["bet1"]
         matrix = CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=np.array([[1.0]]),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         # Wrong variance length
@@ -141,7 +141,7 @@ class TestPortfolioKellyOptimizer:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         expected_return = optimizer._calculate_expected_return(bet)
@@ -163,7 +163,7 @@ class TestPortfolioKellyOptimizer:
             uncertainty=0.1,
             expected_payoff=0.5,
             current_fraction=0.0,
-            entry_time=datetime.utcnow(),
+            entry_time=datetime.now(timezone.utc),
         )
         
         expected_return = optimizer._calculate_expected_return(bet)
@@ -186,7 +186,7 @@ class TestPortfolioKellyOptimizer:
                 uncertainty=0.1,
                 expected_payoff=0.5,
                 current_fraction=0.0,
-                entry_time=datetime.utcnow(),
+                entry_time=datetime.now(timezone.utc),
             )
             for i in range(2)
         ]
@@ -195,7 +195,7 @@ class TestPortfolioKellyOptimizer:
         matrix = CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=np.eye(2),
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
         
         variances = np.array([0.1, 0.1])

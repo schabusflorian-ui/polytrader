@@ -23,7 +23,7 @@ Usage:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 from dataclasses import dataclass
@@ -355,7 +355,7 @@ class DatabaseMonitor:
                 "utilization_pct": conn_stats.utilization_pct,
             },
             "database_size": db_size["size_pretty"],
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
 

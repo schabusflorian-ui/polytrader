@@ -7,7 +7,7 @@ Models how prices behave as markets approach expiry.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -134,7 +134,7 @@ class TimeDecayAnalyzer:
         Returns:
             ConvergenceModel with convergence parameters
         """
-        now = as_of_time or datetime.utcnow()
+        now = as_of_time or datetime.now(timezone.utc)
         # Get category
         category = (market.category or "default").lower()
         
@@ -213,7 +213,7 @@ class TimeDecayAnalyzer:
         Returns:
             OptimalTiming recommendation
         """
-        now = as_of_time or datetime.utcnow()
+        now = as_of_time or datetime.now(timezone.utc)
         convergence_model = self.calculate_convergence_rate(market, market_data, as_of_time)
         
         # Get category-specific entry window
@@ -301,13 +301,13 @@ class TimeDecayAnalyzer:
         # Generate timestamps (hourly until expiry)
         timestamps = []
         if market.end_date:
-            current_time = datetime.utcnow()
+            current_time = datetime.now(timezone.utc)
             while current_time < market.end_date:
                 timestamps.append(current_time)
                 current_time += timedelta(hours=1)
         else:
             # Default 24 hours
-            current_time = datetime.utcnow()
+            current_time = datetime.now(timezone.utc)
             for _ in range(24):
                 timestamps.append(current_time)
                 current_time += timedelta(hours=1)
@@ -356,7 +356,7 @@ class TimeDecayAnalyzer:
         """
         if not market.end_date:
             return False
-        now = as_of_time or datetime.utcnow()
+        now = as_of_time or datetime.now(timezone.utc)
         convergence_model = self.calculate_convergence_rate(market, as_of_time=now)
         time_to_close = market.end_date - now
         return time_to_close < convergence_model.acceleration_threshold

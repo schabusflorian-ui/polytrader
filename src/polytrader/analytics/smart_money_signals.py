@@ -13,7 +13,7 @@ Features:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -116,7 +116,7 @@ class SmartMoneySignalGenerator:
         self.recent_alerts[market_id].append(alert)
         
         # Clean old alerts
-        cutoff = datetime.utcnow() - self.alert_window
+        cutoff = datetime.now(timezone.utc) - self.alert_window
         self.recent_alerts[market_id] = [
             a for a in self.recent_alerts[market_id]
             if a.timestamp > cutoff
@@ -196,7 +196,7 @@ class SmartMoneySignalGenerator:
         # Create signal
         signal = SmartMoneySignal(
             market_id=market_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             signal_type=signal_type,
             signal_strength=signal_strength,
             confidence=confidence,
@@ -208,7 +208,7 @@ class SmartMoneySignalGenerator:
             recent_closes=closes,
             recent_increases=increases,
             recent_decreases=decreases,
-            expires_at=datetime.utcnow() + self.signal_ttl,
+            expires_at=datetime.now(timezone.utc) + self.signal_ttl,
             reason=reason,
         )
         
@@ -319,7 +319,7 @@ class SmartMoneySignalGenerator:
                 signal_repo = SignalRepository(session)
                 
                 # Build query
-                cutoff = datetime.utcnow()
+                cutoff = datetime.now(timezone.utc)
                 
                 # Get recent signals
                 db_signals = signal_repo.list_by_strategy(

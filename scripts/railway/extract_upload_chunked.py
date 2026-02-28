@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 import os
 import json
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy import create_engine, select, func, text
 from sqlalchemy.orm import sessionmaker
@@ -123,8 +123,8 @@ def extract_and_upload_markets():
                     if market.get(decimal_field):
                         market[decimal_field] = Decimal(market[decimal_field])
 
-                market["created_at"] = datetime.utcnow()
-                market["updated_at"] = datetime.utcnow()
+                market["created_at"] = datetime.now(timezone.utc)
+                market["updated_at"] = datetime.now(timezone.utc)
 
                 batch.append(market)
 
@@ -219,8 +219,8 @@ def extract_and_upload_outcomes():
                 if outcome.get("resolved_price"):
                     outcome["resolved_price"] = Decimal(outcome["resolved_price"])
 
-                outcome["created_at"] = datetime.utcnow()
-                outcome["updated_at"] = datetime.utcnow()
+                outcome["created_at"] = datetime.now(timezone.utc)
+                outcome["updated_at"] = datetime.now(timezone.utc)
 
                 batch.append(outcome)
 
@@ -325,7 +325,7 @@ def extract_and_upload_ohlcv_chunked():
                     for field in ["open", "high", "low", "close", "volume"]:
                         bar[field] = Decimal(bar[field])
 
-                    bar["created_at"] = datetime.utcnow()
+                    bar["created_at"] = datetime.now(timezone.utc)
 
                     batch.append(bar)
 

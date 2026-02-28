@@ -11,7 +11,7 @@ Models how quickly arbitrage edges decay to determine optimal:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -252,7 +252,7 @@ class EdgeDecayModel:
         # Calculate time exit
         time_exit_seconds = profile.time_exit_seconds
         time_exit_seconds = max(self.min_time_exit_seconds, min(time_exit_seconds, self.max_time_exit_seconds))
-        time_exit_at = datetime.utcnow() + timedelta(seconds=time_exit_seconds)
+        time_exit_at = datetime.now(timezone.utc) + timedelta(seconds=time_exit_seconds)
         
         # Trailing stop for high-edge opportunities
         trailing_stop = None

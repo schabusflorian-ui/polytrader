@@ -73,7 +73,7 @@ class WalletCluster:
     insider_score: Decimal = Decimal("0")
     
     # Timestamps
-    first_detected: datetime = field(default_factory=datetime.utcnow)
+    first_detected: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     last_activity: Optional[datetime] = None
 
 

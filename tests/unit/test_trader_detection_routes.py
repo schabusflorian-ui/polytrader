@@ -6,7 +6,7 @@ Tests the route handlers directly without needing the full server startup.
 
 import pytest
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 
@@ -188,7 +188,7 @@ class TestTokenResolver:
             current_price=Decimal("0.45"),
             end_date=None,
             created_at=None,
-            resolved_at=datetime.utcnow(),
+            resolved_at=datetime.now(timezone.utc),
         )
         
         desc = info.short_description()
@@ -278,7 +278,7 @@ class TestNewTraderDetector:
             side="buy",
             size_usd=Decimal("10000"),
             price=0.65,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         assert trade.side == "buy"
@@ -297,12 +297,12 @@ class TestNewTraderDetector:
             side="buy",
             size_usd=Decimal("20000"),
             price=0.65,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         candidate = NewTraderCandidate(
             address="0x" + "1" * 40,
-            discovered_at=datetime.utcnow(),
+            discovered_at=datetime.now(timezone.utc),
             discovery_trade=discovery_trade,
             trade_count=3,
             total_volume=Decimal("50000"),

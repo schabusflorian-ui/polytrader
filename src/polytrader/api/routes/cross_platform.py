@@ -6,7 +6,7 @@ Endpoints for managing market matches, verification workflow, and arbitrage oppo
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -232,7 +232,7 @@ async def verify_match(
             "success": True,
             "match_id": match_id,
             "verification_status": new_status,
-            "verified_at": datetime.utcnow().isoformat(),
+            "verified_at": datetime.now(timezone.utc).isoformat(),
         }
         
     except HTTPException:
@@ -531,7 +531,7 @@ async def deactivate_match(
             "success": True,
             "match_id": match_id,
             "is_active": False,
-            "deactivated_at": datetime.utcnow().isoformat(),
+            "deactivated_at": datetime.now(timezone.utc).isoformat(),
         }
         
     except HTTPException:

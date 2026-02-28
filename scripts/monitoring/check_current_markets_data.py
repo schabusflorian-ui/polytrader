@@ -7,7 +7,7 @@ Tests markets with different intervals and strategies to identify which ones hav
 
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 # Add src to path
 sys.path.insert(0, "src")
@@ -66,7 +66,7 @@ def check_market_data(market_id: str, outcomes: list, clob_client: CLOBClient) -
             }
             
             if strategy['days']:
-                end_date = datetime.utcnow()
+                end_date = datetime.now(timezone.utc)
                 start_date = end_date - timedelta(days=strategy['days'])
                 params['start_ts'] = int(start_date.timestamp())
                 params['end_ts'] = int(end_date.timestamp())

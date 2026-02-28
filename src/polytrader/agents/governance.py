@@ -7,7 +7,7 @@ Handles agent promotion, demotion, and retirement based on performance rules.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional
@@ -249,15 +249,15 @@ class AgentGovernance:
         if decision.action == GovernanceAction.PROMOTE:
             agent.lifecycle_stage = decision.to_stage
             agent.allocated_capital = decision.capital_allocation
-            agent.stage_entry_time = datetime.utcnow()
+            agent.stage_entry_time = datetime.now(timezone.utc)
 
             if decision.to_stage == AgentLifecycleStage.PAPER:
-                agent.metrics.promotion_date = datetime.utcnow()
+                agent.metrics.promotion_date = datetime.now(timezone.utc)
 
         elif decision.action == GovernanceAction.RETIRE:
             agent.lifecycle_stage = AgentLifecycleStage.RETIRED
             agent.allocated_capital = Decimal("0")
-            agent.metrics.retirement_date = datetime.utcnow()
+            agent.metrics.retirement_date = datetime.now(timezone.utc)
             agent.metrics.retirement_reason = decision.reason
 
         # Save state

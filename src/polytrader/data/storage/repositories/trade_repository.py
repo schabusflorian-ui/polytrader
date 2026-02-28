@@ -4,7 +4,7 @@ Repository for trade operations.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -37,7 +37,7 @@ class TradeRepository:
             Created trade model.
         """
         db_trade = TradeModel(
-            id=trade.id or f"trade_{datetime.utcnow().timestamp()}",
+            id=trade.id or f"trade_{datetime.now(timezone.utc).timestamp()}",
             order_id=trade.order_id,
             symbol=trade.symbol,
             market_id=trade.market_id,

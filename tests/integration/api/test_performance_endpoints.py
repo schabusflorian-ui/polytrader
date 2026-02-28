@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import MagicMock, patch
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 
 from polytrader.api.main import app
 
@@ -64,8 +64,8 @@ class TestListStrategyPerformance:
         mock_perf.total_pnl = Decimal("5000")
         mock_perf.win_rate = Decimal("0.60")
         mock_perf.average_pnl = Decimal("100")
-        mock_perf.last_signal_time = datetime.utcnow()
-        mock_perf.last_trade_time = datetime.utcnow()
+        mock_perf.last_signal_time = datetime.now(timezone.utc)
+        mock_perf.last_trade_time = datetime.now(timezone.utc)
 
         mock_repo = MagicMock()
         mock_repo.get_all.return_value = [mock_perf]
@@ -118,8 +118,8 @@ class TestGetStrategyPerformance:
         mock_perf.total_pnl = Decimal("5000")
         mock_perf.win_rate = Decimal("0.60")
         mock_perf.average_pnl = Decimal("100")
-        mock_perf.last_signal_time = datetime.utcnow()
-        mock_perf.last_trade_time = datetime.utcnow()
+        mock_perf.last_signal_time = datetime.now(timezone.utc)
+        mock_perf.last_trade_time = datetime.now(timezone.utc)
 
         mock_repo = MagicMock()
         mock_repo.get.return_value = mock_perf
@@ -161,7 +161,7 @@ class TestListStrategyHealth:
         mock_health.success_count = 995
         mock_health.average_latency_ms = Decimal("50.5")
         mock_health.last_error_time = None
-        mock_health.last_success_time = datetime.utcnow()
+        mock_health.last_success_time = datetime.now(timezone.utc)
         mock_health.circuit_breaker_opened_at = None
 
         mock_repo = MagicMock()
@@ -204,7 +204,7 @@ class TestGetStrategyHealth:
         mock_health.success_count = 995
         mock_health.average_latency_ms = Decimal("50.5")
         mock_health.last_error_time = None
-        mock_health.last_success_time = datetime.utcnow()
+        mock_health.last_success_time = datetime.now(timezone.utc)
         mock_health.circuit_breaker_opened_at = None
 
         mock_repo = MagicMock()
@@ -262,7 +262,7 @@ class TestListStrategyResults:
         mock_result.market_conditions = {"volatility": "low"}
         mock_result.metadata = {}
         mock_result.execution_latency_ms = Decimal("25.5")
-        mock_result.timestamp = datetime.utcnow()
+        mock_result.timestamp = datetime.now(timezone.utc)
 
         mock_repo = MagicMock()
         mock_repo.get_recent.return_value = [mock_result]

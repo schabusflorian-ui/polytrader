@@ -18,7 +18,7 @@ def test_models_direct():
         MarketIntelligence,
         TradingOpportunity,
     )
-    from datetime import datetime
+    from datetime import datetime, timezone
     
     # Test enums
     assert OpportunityType.MISPRICING.value == "mispricing"
@@ -40,7 +40,7 @@ def test_models_direct():
         volume_24h=10000,
         liquidity=50000,
         price_trend=PriceTrend.BULLISH,
-        last_updated=datetime.utcnow(),
+        last_updated=datetime.now(timezone.utc),
     )
     assert intel.market_id == "test"
     assert intel.quality_score == 0.8
@@ -68,7 +68,7 @@ def test_cache_direct():
         volume_24h=10000,
         liquidity=50000,
         price_trend=PriceTrend.BULLISH,
-        last_updated=datetime.utcnow(),
+        last_updated=datetime.now(timezone.utc),
     )
     
     cache.set_intelligence("test", intel)

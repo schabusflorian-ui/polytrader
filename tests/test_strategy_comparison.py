@@ -9,7 +9,7 @@ Tests:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock, MagicMock, patch
 
@@ -84,7 +84,7 @@ class TestStrategyMetricsCalculation:
         # PnLs that create a drawdown
         pnls = [10.0, 5.0, 15.0, -10.0, -5.0, 0.0, 10.0, 20.0]
         timestamps = [
-            datetime.utcnow() - timedelta(days=len(pnls)-i-1)  # Forward in time
+            datetime.now(timezone.utc) - timedelta(days=len(pnls)-i-1)  # Forward in time
             for i in range(len(pnls))
         ]
         
@@ -100,7 +100,7 @@ class TestStrategyMetricsCalculation:
     def test_calculate_drawdown_no_losses(self, comparison_engine):
         """Test drawdown with no losses."""
         pnls = [10.0, 15.0, 20.0, 25.0]
-        timestamps = [datetime.utcnow() - timedelta(days=len(pnls)-i-1) for i in range(len(pnls))]
+        timestamps = [datetime.now(timezone.utc) - timedelta(days=len(pnls)-i-1) for i in range(len(pnls))]
         
         max_dd, avg_dd, dd_duration, recovery = comparison_engine._calculate_drawdown_metrics(
             pnls, timestamps

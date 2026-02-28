@@ -12,7 +12,7 @@ Runs microstructure signal generation across multiple markets with:
 import sys
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -69,7 +69,7 @@ class PaperTradingEngine:
         self.signals_generated: List[MicrostructureSignal] = []
         
         # Performance tracking
-        self.start_time = datetime.utcnow()
+        self.start_time = datetime.now(timezone.utc)
         self.last_update = self.start_time
     
     def run(
@@ -109,12 +109,12 @@ class PaperTradingEngine:
         print()
         
         # Run trading loop
-        end_time = datetime.utcnow() + timedelta(hours=duration_hours)
+        end_time = datetime.now(timezone.utc) + timedelta(hours=duration_hours)
         iteration = 0
         
-        while datetime.utcnow() < end_time:
+        while datetime.now(timezone.utc) < end_time:
             iteration += 1
-            current_time = datetime.utcnow()
+            current_time = datetime.now(timezone.utc)
             
             print(f"[{current_time.strftime('%H:%M:%S')}] Iteration #{iteration}")
             print("-" * 70)
@@ -129,7 +129,7 @@ class PaperTradingEngine:
             self._display_status(new_signals)
             
             # Sleep until next check
-            if datetime.utcnow() < end_time:
+            if datetime.now(timezone.utc) < end_time:
                 print(f"\n⏳ Sleeping {check_interval_minutes} minutes until next check...")
                 print()
                 time.sleep(check_interval_minutes * 60)
@@ -268,7 +268,7 @@ class PaperTradingEngine:
                 return "take_profit"
         
         # Check time horizon
-        time_held = (datetime.utcnow() - signal.timestamp).total_seconds() / 3600
+        time_held = (datetime.now(timezone.utc) - signal.timestamp).total_seconds() / 3600
         if time_held >= signal.time_horizon_hours:
             return "time_exit"
         
@@ -311,7 +311,7 @@ class PaperTradingEngine:
             'entry_price': signal.entry_price,
             'exit_price': exit_price,
             'entry_time': signal.timestamp,
-            'exit_time': datetime.utcnow(),
+            'exit_time': datetime.now(timezone.utc),
             'size': float(signal.position_size),
             'pnl': float(pnl),
             'pnl_pct': float(pnl / signal.position_size * 100),
@@ -404,7 +404,7 @@ class PaperTradingEngine:
         print()
         
         # Overall stats
-        runtime = (datetime.utcnow() - self.start_time).total_seconds() / 3600
+        runtime = (datetime.now(timezone.utc) - self.start_time).total_seconds() / 3600
         print(f"📊 Session Stats:")
         print(f"   Runtime: {runtime:.1f} hours")
         print(f"   Signals Generated: {len(self.signals_generated)}")

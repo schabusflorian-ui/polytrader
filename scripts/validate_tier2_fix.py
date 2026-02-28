@@ -13,7 +13,7 @@ Requirements:
 import asyncio
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 # Add src to path
@@ -247,7 +247,7 @@ async def main():
     print("=" * 70)
     print("TIER2 PERFORMANCE FIX - VALIDATION SUITE")
     print("=" * 70)
-    print(f"Timestamp: {datetime.utcnow().isoformat()}")
+    print(f"Timestamp: {datetime.now(timezone.utc).isoformat()}")
 
     results = []
 

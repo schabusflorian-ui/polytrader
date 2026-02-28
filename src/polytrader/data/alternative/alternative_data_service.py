@@ -8,7 +8,7 @@ for trading strategies, signal generation, and market analysis.
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import text
@@ -81,7 +81,7 @@ class AlternativeDataService:
         """
         try:
             with self.database.session() as session:
-                cutoff = datetime.utcnow() - timedelta(hours=hours)
+                cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
                 
                 query = text("""
                     SELECT 
@@ -112,7 +112,7 @@ class AlternativeDataService:
                     "avg_credibility": float(result.avg_credibility or 0),
                     "avg_quality": float(result.avg_quality or 0),
                     "latest_article": result.latest_article,
-                    "hours_since_news": (datetime.utcnow() - result.latest_article).total_seconds() / 3600 if result.latest_article else None,
+                    "hours_since_news": (datetime.now(timezone.utc) - result.latest_article).total_seconds() / 3600 if result.latest_article else None,
                 }
         except Exception as e:
             logger.error("get_market_news_sentiment_failed", market_id=market_id, error=str(e))
@@ -142,7 +142,7 @@ class AlternativeDataService:
         """
         try:
             with self.database.session() as session:
-                cutoff = datetime.utcnow() - timedelta(hours=hours)
+                cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
                 
                 query = text("""
                     SELECT COUNT(*) as count
@@ -182,7 +182,7 @@ class AlternativeDataService:
         """
         try:
             with self.database.session() as session:
-                cutoff = datetime.utcnow() - timedelta(hours=hours)
+                cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
                 
                 query = text("""
                     SELECT 

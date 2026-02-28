@@ -19,7 +19,7 @@ High concentration creates:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Literal, Optional
 
 from sqlalchemy import text
@@ -136,7 +136,7 @@ class PositionConcentrationMonitor:
             return ConcentrationMetrics(
                 market_id=market_id,
                 outcome_id=outcome_id,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 hhi_yes=0.0,
                 hhi_no=0.0,
                 hhi_total=0.0,
@@ -178,7 +178,7 @@ class PositionConcentrationMonitor:
         return ConcentrationMetrics(
             market_id=market_id,
             outcome_id=outcome_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             hhi_yes=hhi_yes,
             hhi_no=hhi_no,
             hhi_total=hhi_total,
@@ -303,7 +303,7 @@ class PositionConcentrationMonitor:
                 return ConcentrationAlert(
                     market_id=market_id,
                     outcome_id=outcome_id,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     alert_level="CRITICAL",
                     message=f"CRITICAL concentration on {side} side: HHI = {hhi:.2f}",
                     hhi=hhi,
@@ -314,7 +314,7 @@ class PositionConcentrationMonitor:
                 return ConcentrationAlert(
                     market_id=market_id,
                     outcome_id=outcome_id,
-                    timestamp=datetime.utcnow(),
+                    timestamp=datetime.now(timezone.utc),
                     alert_level="HIGH",
                     message=f"High concentration on {side} side: HHI = {hhi:.2f}",
                     hhi=hhi,

@@ -3,7 +3,7 @@ Integration tests for trade planning workflow.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from polytrader.core.models import Order, Signal
@@ -44,8 +44,8 @@ def test_market():
         category="Test",
         status=MarketStatus.OPEN,
         market_type=MarketType.BINARY,
-        start_date=datetime.utcnow(),
-        end_date=datetime.utcnow() + timedelta(days=7),
+        start_date=datetime.now(timezone.utc),
+        end_date=datetime.now(timezone.utc) + timedelta(days=7),
         volume_total=Decimal("10000"),
         volume_24h=Decimal("1000"),
         liquidity=Decimal("5000"),
@@ -118,7 +118,7 @@ def test_signal_generation(test_database, test_market, test_outcome):
             bar = OHLCVBar(
                 market_id="test_market_1",
                 outcome_id="test_outcome_1",
-                timestamp=datetime.utcnow() - timedelta(minutes=20-i),
+                timestamp=datetime.now(timezone.utc) - timedelta(minutes=20-i),
                 timeframe=Timeframe.MINUTE_1,
                 open=Decimal("0.5") + Decimal(str(i * 0.001)),
                 high=Decimal("0.5") + Decimal(str(i * 0.001 + 0.01)),

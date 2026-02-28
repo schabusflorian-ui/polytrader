@@ -19,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -102,7 +102,7 @@ class TestResult:
     metadata: Dict[str, Any] = field(default_factory=dict)
     """Additional result metadata."""
     
-    tested_at: datetime = field(default_factory=datetime.utcnow)
+    tested_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     """When the test was run."""
 
 
@@ -128,7 +128,7 @@ class Hypothesis:
     status: HypothesisStatus = HypothesisStatus.REGISTERED
     """Current status of the hypothesis."""
     
-    registered_at: datetime = field(default_factory=datetime.utcnow)
+    registered_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     """When the hypothesis was registered."""
     
     registered_by: str = "unknown"
@@ -471,7 +471,7 @@ class HypothesisRegistry:
         lines = [
             "=" * 60,
             "HYPOTHESIS REGISTRY REPORT",
-            f"Generated: {datetime.utcnow().isoformat()}",
+            f"Generated: {datetime.now(timezone.utc).isoformat()}",
             "=" * 60,
             "",
         ]
@@ -522,7 +522,7 @@ class HypothesisRegistry:
         
         data = {
             "version": "1.0",
-            "updated_at": datetime.utcnow().isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
             "hypotheses": {
                 hid: hyp.to_dict()
                 for hid, hyp in self.hypotheses.items()

@@ -7,7 +7,7 @@ Fetches real historical dispute data from UMA Optimistic Oracle for testing.
 import asyncio
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
@@ -201,7 +201,7 @@ async def fetch_historical_disputes():
     # Save to file
     print(f"\n💾 Saving data to file...")
     data = {
-        "fetched_at": datetime.utcnow().isoformat(),
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
         "block_range": {"from": from_block, "to": current_block},
         "statistics": {
             "assertions": len(assertion_events),

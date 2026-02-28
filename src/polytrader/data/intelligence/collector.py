@@ -4,7 +4,7 @@ Intelligence Collector - Continuous data collection for all markets.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -121,7 +121,7 @@ class IntelligenceCollector:
                 stats["markets_collected"] += 1
 
             self._stats["markets_collected"] += stats["markets_collected"]
-            self._stats["last_collection"] = datetime.utcnow()
+            self._stats["last_collection"] = datetime.now(timezone.utc)
 
             logger.info(
                 "collection_completed",
@@ -263,8 +263,8 @@ class IntelligenceCollector:
                 primary_outcome_id = outcomes[0].id
 
             # Fetch last 24 hours of hourly data
-            end_time = int(datetime.utcnow().timestamp())
-            start_time = int((datetime.utcnow() - timedelta(hours=24)).timestamp())
+            end_time = int(datetime.now(timezone.utc).timestamp())
+            start_time = int((datetime.now(timezone.utc) - timedelta(hours=24)).timestamp())
 
             try:
                 ohlcv_data = self.gamma_client.get_ohlcv(
@@ -364,7 +364,7 @@ class IntelligenceCollector:
                     net_whale_flow_24h=net_flow,
                     whale_direction=whale_direction,
                     top_whale_conviction=float(row.avg_conviction or 0) if row.avg_conviction else None,
-                    timestamp=datetime.utcnow()
+                    timestamp=datetime.now(timezone.utc)
                 )
                 
         except Exception as e:

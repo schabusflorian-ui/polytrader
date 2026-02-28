@@ -5,7 +5,7 @@ Tests the management of theta decay (negative bleed) from tail positions.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 from polytrader.portfolio.theta_decay_manager import (
@@ -21,7 +21,7 @@ class TestPosition:
     
     def test_create_position(self):
         """Test creating a basic position."""
-        entry = datetime.utcnow() - timedelta(days=5)
+        entry = datetime.now(timezone.utc) - timedelta(days=5)
         position = Position(
             market_id="market_1",
             outcome_id="outcome_1",
@@ -43,7 +43,7 @@ class TestPosition:
     
     def test_days_held_property(self):
         """Test days_held calculation."""
-        entry = datetime.utcnow() - timedelta(days=7)
+        entry = datetime.now(timezone.utc) - timedelta(days=7)
         position = Position(
             market_id="market_1",
             outcome_id="outcome_1",
@@ -59,7 +59,7 @@ class TestPosition:
     
     def test_unrealized_pnl_yes_position_loss(self):
         """Test unrealized PnL for YES position with loss."""
-        entry = datetime.utcnow() - timedelta(days=5)
+        entry = datetime.now(timezone.utc) - timedelta(days=5)
         position = Position(
             market_id="market_1",
             outcome_id="outcome_1",
@@ -76,7 +76,7 @@ class TestPosition:
     
     def test_unrealized_pnl_yes_position_gain(self):
         """Test unrealized PnL for YES position with gain."""
-        entry = datetime.utcnow() - timedelta(days=5)
+        entry = datetime.now(timezone.utc) - timedelta(days=5)
         position = Position(
             market_id="market_1",
             outcome_id="outcome_1",
@@ -93,7 +93,7 @@ class TestPosition:
     
     def test_unrealized_pnl_no_position(self):
         """Test unrealized PnL for NO position."""
-        entry = datetime.utcnow() - timedelta(days=5)
+        entry = datetime.now(timezone.utc) - timedelta(days=5)
         position = Position(
             market_id="market_1",
             outcome_id="outcome_1",
@@ -141,7 +141,7 @@ class TestPortfolioThetaMetrics:
     def test_create_metrics(self):
         """Test creating portfolio metrics."""
         metrics = PortfolioThetaMetrics(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             total_daily_theta=10.0,
             total_weekly_theta=70.0,
             theta_to_capital_ratio=0.001,
@@ -158,7 +158,7 @@ class TestPortfolioThetaMetrics:
     def test_metrics_with_alert(self):
         """Test metrics with bleed alert."""
         metrics = PortfolioThetaMetrics(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             total_daily_theta=50.0,
             total_weekly_theta=350.0,
             theta_to_capital_ratio=0.005,  # 0.5%
@@ -196,7 +196,7 @@ class TestThetaDecayManager:
             size=100.0,
             entry_price=0.05,
             current_price=0.04,
-            entry_date=datetime.utcnow() - timedelta(days=5),
+            entry_date=datetime.now(timezone.utc) - timedelta(days=5),
             time_to_resolution_days=25.0,
             category="politics"
         )
@@ -238,7 +238,7 @@ class TestThetaDecayManager:
             size=100.0,
             entry_price=0.05,
             current_price=0.02,  # Very low price, some optionality
-            entry_date=datetime.utcnow() - timedelta(days=20),
+            entry_date=datetime.now(timezone.utc) - timedelta(days=20),
             time_to_resolution_days=5.0,  # Close to resolution
             category="politics"
         )
@@ -258,7 +258,7 @@ class TestThetaDecayManager:
             size=100.0,
             entry_price=0.05,
             current_price=0.03,
-            entry_date=datetime.utcnow() - timedelta(days=25),
+            entry_date=datetime.now(timezone.utc) - timedelta(days=25),
             time_to_resolution_days=2.0,  # Very close to resolution
             category="politics"
         )
@@ -278,7 +278,7 @@ class TestThetaDecayManager:
             size=100.0,
             entry_price=0.10,
             current_price=0.03,  # 70% loss
-            entry_date=datetime.utcnow() - timedelta(days=15),
+            entry_date=datetime.now(timezone.utc) - timedelta(days=15),
             time_to_resolution_days=15.0,
             category="politics"
         )
@@ -307,7 +307,7 @@ class TestThetaDecayManager:
                 size=100.0,
                 entry_price=0.05,
                 current_price=0.04,
-                entry_date=datetime.utcnow() - timedelta(days=5),
+                entry_date=datetime.now(timezone.utc) - timedelta(days=5),
                 time_to_resolution_days=25.0
             )
             for i in range(5)
@@ -330,7 +330,7 @@ class TestThetaDecayManager:
                 size=500.0,  # Large position
                 entry_price=0.02,  # Very low price = high theta
                 current_price=0.02,
-                entry_date=datetime.utcnow() - timedelta(days=1),
+                entry_date=datetime.now(timezone.utc) - timedelta(days=1),
                 time_to_resolution_days=10.0
             )
             for i in range(20)  # Many positions
@@ -388,7 +388,7 @@ class TestThetaDecayManager:
                 size=100.0,
                 entry_price=0.05,
                 current_price=0.05,  # No loss
-                entry_date=datetime.utcnow() - timedelta(days=1),
+                entry_date=datetime.now(timezone.utc) - timedelta(days=1),
                 time_to_resolution_days=60.0  # Long time horizon
             )
         ]
@@ -408,7 +408,7 @@ class TestThetaDecayManager:
                 size=100.0,
                 entry_price=0.10,
                 current_price=0.02,  # Large loss
-                entry_date=datetime.utcnow() - timedelta(days=20),
+                entry_date=datetime.now(timezone.utc) - timedelta(days=20),
                 time_to_resolution_days=3.0  # Near resolution
             ),
             Position(
@@ -418,7 +418,7 @@ class TestThetaDecayManager:
                 size=100.0,
                 entry_price=0.05,
                 current_price=0.04,
-                entry_date=datetime.utcnow() - timedelta(days=5),
+                entry_date=datetime.now(timezone.utc) - timedelta(days=5),
                 time_to_resolution_days=25.0
             ),
         ]
@@ -448,7 +448,7 @@ class TestThetaDecayManagerEdgeCases:
             size=0.0,  # Zero size
             entry_price=0.05,
             current_price=0.04,
-            entry_date=datetime.utcnow() - timedelta(days=5),
+            entry_date=datetime.now(timezone.utc) - timedelta(days=5),
             time_to_resolution_days=25.0
         )
         
@@ -466,7 +466,7 @@ class TestThetaDecayManagerEdgeCases:
             size=100.0,
             entry_price=0.05,
             current_price=0.04,
-            entry_date=datetime.utcnow() - timedelta(days=30),
+            entry_date=datetime.now(timezone.utc) - timedelta(days=30),
             time_to_resolution_days=0.0  # Already resolved
         )
         
@@ -483,7 +483,7 @@ class TestThetaDecayManagerEdgeCases:
             size=100.0,
             entry_price=0.05,
             current_price=0.05,
-            entry_date=datetime.utcnow(),  # Just entered
+            entry_date=datetime.now(timezone.utc),  # Just entered
             time_to_resolution_days=30.0
         )
         
@@ -509,7 +509,7 @@ class TestThetaDecayManagerEdgeCases:
                 size=100.0,
                 entry_price=0.05,
                 current_price=0.04,
-                entry_date=datetime.utcnow() - timedelta(days=5),
+                entry_date=datetime.now(timezone.utc) - timedelta(days=5),
                 time_to_resolution_days=25.0
             )
         ]

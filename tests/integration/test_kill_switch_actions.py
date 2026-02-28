@@ -8,7 +8,7 @@ Tests verify that the kill switch actually stops trading when activated:
 """
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -150,7 +150,7 @@ async def test_cancel_pending_orders_with_orders(kill_switch):
                 quantity=Decimal("10.0"),
                 price=Decimal("0.50"),
                 status="PENDING",
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
             session.add(order)
             session.flush()
@@ -224,7 +224,7 @@ async def test_kill_switch_integration(kill_switch):
             quantity=Decimal("100.0"),
             price=Decimal("0.45"),
             status="PENDING",
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
         )
         session.add(order)
         session.flush()

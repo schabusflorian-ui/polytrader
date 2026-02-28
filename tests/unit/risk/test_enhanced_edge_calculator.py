@@ -12,7 +12,7 @@ Tests cover:
 
 import pytest
 from decimal import Decimal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, MagicMock
 from typing import Optional
 
@@ -32,7 +32,7 @@ def create_mock_market(
     """Create a mock market for testing."""
     mock = Mock(spec=Market)
     mock.id = market_id
-    mock.end_date = end_date or (datetime.utcnow() + timedelta(days=7))
+    mock.end_date = end_date or (datetime.now(timezone.utc) + timedelta(days=7))
     mock.liquidity = liquidity
     mock.category = "politics"
     return mock
@@ -50,7 +50,7 @@ def create_edge_context(
     """Create an EdgeContext for testing."""
     if market is None:
         market = create_mock_market(
-            end_date=datetime.utcnow() + timedelta(hours=hours_to_close)
+            end_date=datetime.now(timezone.utc) + timedelta(hours=hours_to_close)
         )
     
     return EdgeContext(

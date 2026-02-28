@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Optional, Any
@@ -127,7 +127,7 @@ class EdgeAlert:
     message: str
     current_clv: float
     previous_clv: float
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class CLVService:
@@ -213,7 +213,7 @@ class CLVService:
         Returns:
             CLVRecord with calculated CLV.
         """
-        timestamp = timestamp or datetime.utcnow()
+        timestamp = timestamp or datetime.now(timezone.utc)
         
         # Calculate CLV
         if side.lower() == "buy":
@@ -278,7 +278,7 @@ class CLVService:
         # Filter by period
         if period != "all":
             days = int(period.replace("d", ""))
-            cutoff = datetime.utcnow() - timedelta(days=days)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
             records = [r for r in records if r.timestamp >= cutoff]
         
         # Handle empty data
@@ -578,7 +578,7 @@ class CLVService:
         Returns:
             Number of records removed.
         """
-        cutoff = datetime.utcnow() - timedelta(days=self.max_history_days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=self.max_history_days)
         original_count = len(self._records)
         
         # Filter main list

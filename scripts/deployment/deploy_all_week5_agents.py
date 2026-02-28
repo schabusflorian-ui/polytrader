@@ -12,7 +12,7 @@ Usage:
 
 import sys
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 import argparse
 
@@ -219,7 +219,7 @@ def deploy_agent(agent_id: str, state_manager: AgentStateManager, dry_run: bool 
                 regime_strategy_map=config["regime_map"],
                 allocated_capital=Decimal(str(config["capital"])),
                 initial_capital=Decimal(str(config["capital"])),
-                created_at=datetime.utcnow(),
+                created_at=datetime.now(timezone.utc),
             )
 
             state_manager.save_agent_state(agent_state)

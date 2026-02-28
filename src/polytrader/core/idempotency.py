@@ -11,7 +11,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, TypeVar, Union
 
 from sqlalchemy import text
@@ -75,7 +75,7 @@ class IdempotencyStore:
             return None
 
         # Check expiration
-        if datetime.utcnow() > record.expires_at:
+        if datetime.now(timezone.utc) > record.expires_at:
             del self._records[key]
             return None
 
@@ -101,7 +101,7 @@ class IdempotencyStore:
         Returns:
             Created IdempotencyRecord.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         ttl = ttl_seconds or self.default_ttl
 
         record = IdempotencyRecord(
@@ -160,7 +160,7 @@ class IdempotencyStore:
         Returns:
             Number of records cleaned up.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         expired_keys = [
             key
             for key, record in self._records.items()
@@ -243,7 +243,7 @@ class DatabaseIdempotencyStore:
         Returns:
             Created IdempotencyRecord.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         ttl = ttl_seconds or self.default_ttl
         expires_at = now + timedelta(seconds=ttl)
 

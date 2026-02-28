@@ -10,7 +10,7 @@ Usage: python scripts/diagnostic/count_resolution_not_found.py
 """
 
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Ensure we can import from src
@@ -27,7 +27,7 @@ from polytrader.data.storage.models import MarketModel
 def _get_pending_resolutions(db, lookback_days: int = 30) -> list[str]:
     """Replicate ResolutionMonitor.get_pending_resolutions using DB only (no Gamma)."""
     with db.session() as session:
-        cutoff_date = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         markets = (
             session.query(MarketModel)
             .filter(

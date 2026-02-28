@@ -11,7 +11,7 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../src'))
 
 from decimal import Decimal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from polytrader.data.storage import get_database
 from polytrader.data.storage.repositories import MarketRepository, OutcomeRepository, PositionRepository
 from polytrader.data.polymarket import GammaClient
@@ -193,8 +193,8 @@ def test_resolution_monitor_processing(market_info):
                 current_price=entry_price,  # Before resolution
                 realized_pnl=Decimal("0"),
                 unrealized_pnl=Decimal("0"),
-                created_at=datetime.utcnow() - timedelta(hours=1),  # Created before resolution
-                updated_at=datetime.utcnow() - timedelta(hours=1),
+                created_at=datetime.now(timezone.utc) - timedelta(hours=1),  # Created before resolution
+                updated_at=datetime.now(timezone.utc) - timedelta(hours=1),
             )
 
             session.add(position)

@@ -11,7 +11,7 @@ Determines when to recalculate bet sizes based on triggers:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -71,7 +71,7 @@ class Rebalancer:
         Returns:
             Tuple of (should_rebalance, trigger).
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Check minimum interval (hysteresis)
         if self._last_rebalance:
@@ -135,7 +135,7 @@ class Rebalancer:
             bankroll: Current bankroll (to track for next change detection).
             trigger: Rebalance trigger.
         """
-        self._last_rebalance = datetime.utcnow()
+        self._last_rebalance = datetime.now(timezone.utc)
         
         if bankroll is not None:
             self._last_bankroll = bankroll
@@ -163,7 +163,7 @@ class Rebalancer:
         
         interval = timedelta(seconds=self.config.rebalance_interval_seconds)
         next_rebalance = self._last_rebalance + interval
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         if next_rebalance > now:
             return next_rebalance - now

@@ -8,7 +8,7 @@ Analyzes actual observed correlations and recommends adjustments to:
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 from typing import Dict, Tuple
 import argparse
@@ -73,7 +73,7 @@ class CorrelationCalibrator:
         )
         
         report = {
-            'calibration_date': datetime.utcnow().isoformat(),
+            'calibration_date': datetime.now(timezone.utc).isoformat(),
             'lookback_days': self.lookback_days,
             'num_markets': len(markets),
             'num_correlations_computed': sum(len(v) for v in self.observed_correlations.values()),
@@ -89,7 +89,7 @@ class CorrelationCalibrator:
     async def _get_markets_with_history(self) -> list[Market]:
         """Get markets that have sufficient price history."""
         
-        cutoff_date = datetime.utcnow() - timedelta(days=self.lookback_days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=self.lookback_days)
         
         with self.database.session() as session:
             repo = MarketRepository(session)

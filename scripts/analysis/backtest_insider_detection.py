@@ -23,7 +23,7 @@ Usage:
 
 import argparse
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass
@@ -185,7 +185,7 @@ class InsiderBacktester:
     
     async def _get_resolved_markets(self, lookback_days: int) -> List[Dict]:
         """Get all resolved markets in the lookback period."""
-        cutoff = datetime.utcnow() - timedelta(days=lookback_days)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=lookback_days)
         
         query = text("""
             SELECT 
@@ -361,7 +361,7 @@ class InsiderBacktester:
                 sharpe_estimate=0.0,
                 trade_threshold=trade_threshold,
                 age_threshold_hours=age_threshold,
-                analysis_date=datetime.utcnow()
+                analysis_date=datetime.now(timezone.utc)
             )
         
         # Count by category
@@ -423,7 +423,7 @@ class InsiderBacktester:
             sharpe_estimate=sharpe,
             trade_threshold=trade_threshold,
             age_threshold_hours=age_threshold,
-            analysis_date=datetime.utcnow()
+            analysis_date=datetime.now(timezone.utc)
         )
     
     def _log_results(self, result: BacktestResult) -> None:

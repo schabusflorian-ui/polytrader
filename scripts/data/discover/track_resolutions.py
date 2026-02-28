@@ -14,7 +14,7 @@ Usage:
 
 import argparse
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 sys.path.insert(0, "src")
 
@@ -57,7 +57,7 @@ def check_resolutions():
                         # Update market with resolution
                         market.status = MarketStatus.RESOLVED
                         market.resolved_outcome_id = market_data.resolved_outcome_id
-                        market.resolution_date = datetime.utcnow()
+                        market.resolution_date = datetime.now(timezone.utc)
                         
                         market_repo.update(market)
                         

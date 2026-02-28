@@ -7,7 +7,7 @@ portfolio construction tools.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -96,7 +96,7 @@ class PortfolioOptimizerService:
                 allocations=[],
                 total_size=Decimal(0),
                 hrp_weights=np.array([]),
-                timestamp=datetime.utcnow().isoformat(),
+                timestamp=datetime.now(timezone.utc).isoformat(),
             )
         
         n_assets = len(signals)
@@ -154,7 +154,7 @@ class PortfolioOptimizerService:
             allocations=allocations,
             total_size=total_size,
             hrp_weights=hrp_weights,
-            timestamp=datetime.utcnow().isoformat(),
+            timestamp=datetime.now(timezone.utc).isoformat(),
         )
     
     def _calculate_expected_returns(

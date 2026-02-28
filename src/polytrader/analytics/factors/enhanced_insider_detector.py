@@ -110,7 +110,7 @@ class EnhancedInsiderSignal:
     time_horizon_hours: int = 72
     
     # Timestamps
-    generated_at: datetime = field(default_factory=datetime.utcnow)
+    generated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     expires_at: Optional[datetime] = None
 
 
@@ -142,7 +142,7 @@ class InsiderAnalysisResult:
     false_positive_evidence: Dict = field(default_factory=dict)
     
     # Timestamps
-    analyzed_at: datetime = field(default_factory=datetime.utcnow)
+    analyzed_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class EnhancedInsiderDetector:

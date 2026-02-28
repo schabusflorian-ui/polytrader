@@ -19,7 +19,7 @@ that map to the unified types.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Optional, Dict
 
@@ -344,7 +344,7 @@ class RegimeDetector:
         Returns:
             RegimeDetection with classified regime.
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         
         # Compute regime metrics
         metrics = self._compute_metrics(price_data, volume_data)
@@ -567,7 +567,7 @@ class RegimeDetector:
         if self.last_update_time is None:
             return True
         
-        elapsed = (datetime.utcnow() - self.last_update_time).total_seconds()
+        elapsed = (datetime.now(timezone.utc) - self.last_update_time).total_seconds()
         return elapsed >= self.update_frequency
     
     def get_regime_history(
@@ -585,7 +585,7 @@ class RegimeDetector:
         if hours is None:
             return self.regime_history.copy()
         
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         return [
             d for d in self.regime_history
             if d.timestamp >= cutoff

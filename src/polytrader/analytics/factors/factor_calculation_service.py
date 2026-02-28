@@ -416,10 +416,27 @@ class FactorCalculationService:
             factors_dict = calc_for_ranking._calculate_percentile_rankings(factors_dict)
 
             # Store results using a fresh session
+            # Use current time (batch completion), NOT start_time (batch start).
+            # Using start_time caused factors to appear 50+ minutes stale for long
+            # Tier 2 batches, triggering the signal engine's staleness circuit breaker.
             if factors_dict:
-                async with self.database.async_session() as store_session:
-                    store_calc = FactorCalculator(store_session)
-                    await store_calc.store_factors(factors_dict, start_time)
+                try:
+                    async with self.database.async_session() as store_session:
+                        store_calc = FactorCalculator(store_session)
+                        stored = await store_calc.store_factors(factors_dict, datetime.now(timezone.utc))
+                        logger.info(
+                            "tier1_factors_stored",
+                            count=stored,
+                            markets=len(factors_dict),
+                        )
+                except Exception as e:
+                    logger.error(
+                        "tier1_factor_storage_failed",
+                        error=str(e),
+                        error_type=type(e).__name__,
+                        market_count=len(factors_dict),
+                        exc_info=True,
+                    )
 
                 # Warm Redis cache with computed factors (Tier 1 = top 100 markets)
                 from polytrader.core.cache import is_redis_cache
@@ -611,10 +628,25 @@ class FactorCalculationService:
             factors_dict = calc_for_ranking._calculate_percentile_rankings(factors_dict)
 
             # Store results using a fresh session
+            # Use current time (batch completion), NOT start_time — see Tier 1 comment.
             if factors_dict:
-                async with self.database.async_session() as store_session:
-                    store_calc = FactorCalculator(store_session)
-                    await store_calc.store_factors(factors_dict, start_time)
+                try:
+                    async with self.database.async_session() as store_session:
+                        store_calc = FactorCalculator(store_session)
+                        stored = await store_calc.store_factors(factors_dict, datetime.now(timezone.utc))
+                        logger.info(
+                            "tier2_factors_stored",
+                            count=stored,
+                            markets=len(factors_dict),
+                        )
+                except Exception as e:
+                    logger.error(
+                        "tier2_factor_storage_failed",
+                        error=str(e),
+                        error_type=type(e).__name__,
+                        market_count=len(factors_dict),
+                        exc_info=True,
+                    )
 
                 # Warm Redis cache with computed factors
                 from polytrader.core.cache import is_redis_cache

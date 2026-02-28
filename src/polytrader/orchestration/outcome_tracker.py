@@ -6,7 +6,7 @@ Records outcomes for both Agent 10 (Edge Estimation) and Agent 12 (IC Analysis).
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -154,7 +154,7 @@ class OutcomeTracker:
                 exit_price=float(trade.exit_price) if hasattr(trade, 'exit_price') else float(trade.entry_price),
                 return_pct=return_pct,
                 pnl=float(trade.pnl) if hasattr(trade, 'pnl') else 0.0,
-                exit_timestamp=getattr(trade, 'exit_timestamp', datetime.utcnow()),
+                exit_timestamp=getattr(trade, 'exit_timestamp', datetime.now(timezone.utc)),
                 strategy_name=original_signal.source,
             )
             

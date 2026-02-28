@@ -6,7 +6,7 @@ Tests the deterministic state machine for position lifecycle management.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -62,7 +62,7 @@ class TestPositionContext:
             market_id="test-market",
             position_id="pos-123",
             current_state=PositionState.AT_TARGET,
-            state_entered_at=datetime.utcnow() - timedelta(hours=5),
+            state_entered_at=datetime.now(timezone.utc) - timedelta(hours=5),
             side="yes",
             current_size=Decimal("100"),
             target_size=Decimal("100"),
@@ -86,7 +86,7 @@ class TestPositionContext:
             market_id="test-market",
             position_id="pos-123",
             current_state=PositionState.BUILDING,
-            state_entered_at=datetime.utcnow(),
+            state_entered_at=datetime.now(timezone.utc),
             side="yes",
             current_size=Decimal("50"),
             target_size=Decimal("100"),
@@ -426,7 +426,7 @@ class TestPortfolioStateMachine:
         
         # Manually set state time to past max
         ctx = sm._positions["pos-123"]
-        ctx.state_entered_at = datetime.utcnow() - timedelta(hours=30)
+        ctx.state_entered_at = datetime.now(timezone.utc) - timedelta(hours=30)
         
         # Should now have timeout warning
         warning = sm.check_state_timeout("pos-123")

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import pickle
 from abc import ABC, abstractmethod
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from cachetools import TTLCache
@@ -106,7 +106,7 @@ class InMemoryCache(Cache):
     def set(self, key: str, value: Any, ttl: Optional[int] = None) -> None:
         """Set value in cache."""
         ttl_seconds = ttl if ttl is not None else self.default_ttl
-        expiry = datetime.utcnow() + timedelta(seconds=ttl_seconds)
+        expiry = datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds)
         self.cache[key] = (value, expiry)
         # NOTE: cache_set log removed to reduce log volume
 

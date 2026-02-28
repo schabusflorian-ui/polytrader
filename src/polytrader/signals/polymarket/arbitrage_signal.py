@@ -6,7 +6,7 @@ Converts cross-platform arbitrage opportunities into unified trading signals.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
 from polytrader.core.logging import get_logger
@@ -137,7 +137,7 @@ class ArbitrageSignalGenerator:
             "strategy_name": "cross_platform_arbitrage",
             "market_id": opp.polymarket_market_id,
             "outcome_id": "",  # Would need to be filled in with actual outcome
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             
             # Core signal fields
             "direction": direction,

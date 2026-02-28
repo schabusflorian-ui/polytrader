@@ -7,7 +7,7 @@ Tracks P&L and risk by strategy, market, and category for professional traders.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -176,7 +176,7 @@ class RiskAttribution:
                 attr.risk_contribution = float(strategy_risk / portfolio_risk) if portfolio_risk > 0 else 0.0
 
             return AttributionReport(
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 strategy_attributions=strategy_attributions,
                 category_attributions=category_attributions,
                 total_realized_pnl=total_realized_pnl,

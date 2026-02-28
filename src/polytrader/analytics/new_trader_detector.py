@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional, Set, Callable, Any
 from collections import defaultdict
@@ -240,7 +240,7 @@ class NewTraderDetector:
                     
                     # Update stats
                     self.stats['polls_completed'] += 1
-                    self._last_poll_time = datetime.utcnow()
+                    self._last_poll_time = datetime.now(timezone.utc)
                     
                 except Exception as e:
                     # CRITICAL: Rollback the session to clear aborted transaction state
@@ -303,7 +303,7 @@ class NewTraderDetector:
                 # Create candidate
                 candidate = NewTraderCandidate(
                     address=address,
-                    discovered_at=datetime.utcnow(),
+                    discovered_at=datetime.now(timezone.utc),
                     discovery_trade=trade,
                     trade_count=1,
                     total_volume=trade.size_usd,
@@ -431,7 +431,7 @@ class NewTraderDetector:
                     # Create candidate
                     candidate = NewTraderCandidate(
                         address=address,
-                        discovered_at=datetime.utcnow(),
+                        discovered_at=datetime.now(timezone.utc),
                         discovery_trade=trade,
                         trade_count=1,
                         total_volume=trade.size_usd,
@@ -584,7 +584,7 @@ class NewTraderDetector:
         Returns:
             List of detected trades
         """
-        cutoff_time = datetime.utcnow() - timedelta(minutes=self.lookback_minutes)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=self.lookback_minutes)
         
         # Option 1: Try to get from existing data collection
         # (assumes trades are being collected elsewhere)
@@ -1106,7 +1106,7 @@ class NewTraderDetector:
                 if row.wallet_age_hours is not None:
                     return float(row.wallet_age_hours)
                 elif row.first_seen_timestamp:
-                    age_delta = datetime.utcnow() - row.first_seen_timestamp
+                    age_delta = datetime.now(timezone.utc) - row.first_seen_timestamp
                     return age_delta.total_seconds() / 3600.0
             return None
 

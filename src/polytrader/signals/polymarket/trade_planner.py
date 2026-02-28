@@ -57,6 +57,37 @@ from polytrader.core.regime_service import RegimeService
 
 logger = get_logger(__name__)
 
+# Module-level reference for diagnostics API access
+_trade_planner_instance: Optional["TradePlanner"] = None
+
+
+def get_last_cycle_diagnostics() -> dict:
+    """Get diagnostics from the last signal generation cycle.
+
+    Returns pipeline funnel, skip counters, timings, and rejection reasons
+    from the most recent TradePlanner.plan_trades() run. Used by
+    /health/trade-planning-debug endpoint.
+
+    Returns:
+        Dict with funnel, skip_counters, timings, rejection_reasons,
+        or status: "NO_DATA" if no cycle has completed yet.
+    """
+    tp = _trade_planner_instance
+    if tp is None:
+        return {"status": "NOT_INITIALIZED", "note": "TradePlanner not yet created"}
+
+    funnel = getattr(tp, "_last_plan_trades_funnel", None)
+    if funnel is None:
+        return {"status": "NO_DATA", "note": "No signal generation cycle completed yet"}
+
+    return {
+        "status": "OK",
+        "pipeline_funnel": funnel,
+        "skip_counters": getattr(tp, "_last_plan_trades_skip_counters", {}),
+        "timings_ms": getattr(tp, "_last_plan_trades_timings", {}),
+        "rejection_reasons": getattr(tp, "_last_plan_trades_rejection_reasons", {}),
+    }
+
 
 class TradePlanner:
     """Orchestrates the complete trade planning workflow."""
@@ -396,6 +427,54 @@ class TradePlanner:
             except Exception as e:
                 logger.warning("failed_to_register_agent04_strategies", error=str(e))
 
+            # Temporal Timing (Agent 05)
+            try:
+                from polytrader.signals.polymarket.strategies.temporal_pattern_strategy import (
+                    TemporalPatternStrategy,
+                )
+                from polytrader.signals.polymarket.strategies.optimal_timing_strategy import (
+                    OptimalTimingStrategy,
+                )
+                from polytrader.signals.polymarket.strategies.agent_05_enhanced import (
+                    Agent05Enhanced,
+                )
+
+                self.strategy_registry.register(
+                    strategy_class=TemporalPatternStrategy,
+                    default_config={
+                        "min_signal_strength": 0.65,
+                        "min_pattern_confidence": 0.60,
+                    },
+                    description="Temporal pattern recognition using time-of-day and day-of-week signals",
+                    tags=["timing", "patterns", "temporal", "agent05"],
+                )
+                self.strategy_registry.register(
+                    strategy_class=OptimalTimingStrategy,
+                    default_config={
+                        "min_signal_strength": 0.65,
+                        "min_timing_quality": 0.60,
+                        "min_expected_return": 0.05,
+                        "max_hold_days": 5.0,
+                    },
+                    description="Optimal timing strategy using convergence models",
+                    tags=["timing", "optimization", "convergence", "agent05"],
+                )
+                self.strategy_registry.register(
+                    strategy_class=Agent05Enhanced,
+                    default_config={
+                        "enable_smart_money": True,
+                        "enable_quality_filter": True,
+                        "enable_ensemble": True,
+                        "enable_calibration": True,
+                        "min_quality_score": 0.4,
+                    },
+                    description="Enhanced Agent 5 meta-strategy with smart money, quality filter, ensemble, and calibration",
+                    tags=["timing", "agent05", "enhanced"],
+                )
+                logger.info("agent05_strategies_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_agent05_strategies", error=str(e))
+
             # Technical Execution
             try:
                 from polytrader.signals.polymarket.strategies.register_technical_execution_strategies import (
@@ -734,6 +813,10 @@ class TradePlanner:
             kill_switch_active=self.safety_controls.is_kill_switch_active(),
         )
 
+        # Register as module-level singleton for diagnostics API access
+        global _trade_planner_instance
+        _trade_planner_instance = self
+
     def _filter_markets_for_strategy(
         self,
         markets: list[Market],
@@ -854,28 +937,12 @@ class TradePlanner:
             min_volume_24h=None,             # Gamma API doesn't provide this field - MUST be None to override config default
             min_liquidity=None,              # Use tier system only (FILTER tier < $1)
             filter_illiquid=False,           # Allow all tiers (even FILTER tier < $1)
-            max_time_to_close_hours=8760,  # 1 year (TEMPORARY: widened to find ANY markets)
-            min_time_to_close_hours=0.1,  # 6 minutes (TEMPORARY: allow markets closing soon)
+            max_time_to_close_hours=8760,  # 1 year — strategies apply their own time filters
+            min_time_to_close_hours=0.1,  # 6 minutes — strategies apply their own minimums
             limit=50,
         )
 
         logger.debug("markets_filtered_basic", count=len(markets))
-
-        # DIAGNOSTIC: Track specific markets through the filtering pipeline
-        target_market_ids = {"635516", "1303355", "1349991", "1360259"}
-        selected_market_ids = {m.id for m in markets}
-        found_targets_basic = target_market_ids & selected_market_ids
-        if found_targets_basic:
-            logger.debug(
-                "target_markets_after_basic_filter",
-                found_targets=list(found_targets_basic),
-                total_selected=len(markets),
-            )
-        else:
-            logger.debug(
-                "target_markets_not_in_basic_filter",
-                selected_market_ids=list(selected_market_ids)[:20],  # First 20 for debugging
-            )
 
         # Step 1b: Add markets with statistical arbitrage opportunities
         # These may not be in the top 50 by volume but have exploitable price deviations
@@ -942,21 +1009,6 @@ class TradePlanner:
             pre_factor_count=pre_factor_count,
             post_factor_count=len(markets),
         )
-
-        # DIAGNOSTIC: Check which target markets made it through all filters
-        final_market_ids = {m.id for m in markets}
-        found_targets_final = target_market_ids & final_market_ids
-        if found_targets_final:
-            logger.debug(
-                "target_markets_after_all_filters",
-                found_targets=list(found_targets_final),
-                total_selected=len(markets),
-            )
-        else:
-            logger.debug(
-                "target_markets_excluded",
-                final_market_ids=list(final_market_ids)[:10],  # First 10 for debugging
-            )
 
         if self.use_new_framework:
             return await self._plan_trades_new_framework(

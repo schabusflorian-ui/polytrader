@@ -6,7 +6,7 @@ Tests implied volatility extraction and smile analysis for prediction markets.
 
 import pytest
 import math
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from polytrader.analytics.options_analogs.volatility_smile import (
@@ -22,7 +22,7 @@ class TestImpliedVolatility:
     
     def test_create_implied_vol(self):
         """Test creating implied volatility."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         iv = ImpliedVolatility(
             market_id="market_1",
             outcome_id="outcome_1",
@@ -47,7 +47,7 @@ class TestVolatilitySmile:
     
     def test_create_smile(self):
         """Test creating a volatility smile."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         smile = VolatilitySmile(
             market_id="market_1",
             timestamp=now,
@@ -69,7 +69,7 @@ class TestVolatilitySmile:
     
     def test_smile_defaults(self):
         """Test smile default values."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         smile = VolatilitySmile(
             market_id="market_1",
             timestamp=now
@@ -86,7 +86,7 @@ class TestVolatilitySurface:
     
     def test_create_surface(self):
         """Test creating a volatility surface."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         surface = VolatilitySurface(
             category="politics",
             timestamp=now,
@@ -335,7 +335,7 @@ class TestVolatilitySmileAnalyzer:
         # Mock query to return few results
         mock_result = MagicMock()
         mock_result.fetchall.return_value = [
-            MagicMock(price=0.50, timestamp=datetime.utcnow())
+            MagicMock(price=0.50, timestamp=datetime.now(timezone.utc))
         ]  # Only one row
         mock_session.execute.return_value = mock_result
         

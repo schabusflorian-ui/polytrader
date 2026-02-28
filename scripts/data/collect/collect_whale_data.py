@@ -71,7 +71,7 @@ def collect_whale_profiles():
             # Store in database
             with database.session() as session:
                 from sqlalchemy import text
-                from datetime import datetime
+                from datetime import datetime, timezone
                 
                 # Determine tier
                 tier = "novice"
@@ -128,9 +128,9 @@ def collect_whale_profiles():
                     "max_position_size": max_position_size,
                     "total_volume_traded": total_volume,
                     "trader_tier": tier,
-                    "api_last_updated": datetime.utcnow(),
-                    "created_at": datetime.utcnow(),
-                    "updated_at": datetime.utcnow()
+                    "api_last_updated": datetime.now(timezone.utc),
+                    "created_at": datetime.now(timezone.utc),
+                    "updated_at": datetime.now(timezone.utc)
                 })
                 session.commit()
             

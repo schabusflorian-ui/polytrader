@@ -14,7 +14,7 @@ from polytrader.data.intelligence.models import (
     PriceTrend,
     MarketQuery,
 )
-from datetime import datetime
+from datetime import datetime, timezone
 
 from tests.integration.conftest import requires_postgres_compatible_db
 
@@ -60,7 +60,7 @@ class TestIntelligenceAPI:
             volume_24h=50000.0,
             liquidity=100000.0,
             price_trend=PriceTrend.BULLISH,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc),
         )
 
     def test_api_initialization(self, api):
@@ -95,7 +95,7 @@ class TestIntelligenceAPI:
             volatility_score=0.70,
             spread_score=0.90,
             volume_score=0.80,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         
         cache.set_quality_score("test_market", score)
@@ -190,7 +190,7 @@ class TestIntelligenceAPI:
             volatility_score=0.70,
             spread_score=0.90,
             volume_score=0.80,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
         )
         cache.set_quality_score("market_1", quality_score)
         
@@ -244,7 +244,7 @@ class TestIntelligenceAPIIntegration:
                 volume_24h=50000.0 + (i * 10000),
                 liquidity=100000.0 + (i * 20000),
                 price_trend=PriceTrend.BULLISH,
-                last_updated=datetime.utcnow(),
+                last_updated=datetime.now(timezone.utc),
             )
             cache.set_intelligence(f"market_{i}", intel)
             
@@ -256,7 +256,7 @@ class TestIntelligenceAPIIntegration:
                 volatility_score=0.70,
                 spread_score=0.90,
                 volume_score=0.80,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
             )
             cache.set_quality_score(f"market_{i}", score)
         

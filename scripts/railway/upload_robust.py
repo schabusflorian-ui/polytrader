@@ -33,7 +33,7 @@ import json
 import time
 import argparse
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from dataclasses import dataclass, asdict, field
 from typing import Iterator, Optional
 from decimal import Decimal
@@ -114,7 +114,7 @@ class UploadProgress:
 
     def save(self):
         """Persist progress to disk."""
-        self.last_updated = datetime.utcnow().isoformat()
+        self.last_updated = datetime.now(timezone.utc).isoformat()
         with open(PROGRESS_FILE, "w") as f:
             json.dump(asdict(self), f, indent=2, default=json_serializer)
 
@@ -130,14 +130,14 @@ class UploadProgress:
                 for table, tdata in data.get("tables", {}).items():
                     progress.tables[table] = TableProgress(**tdata)
                 return progress
-        return cls(started_at=datetime.utcnow().isoformat())
+        return cls(started_at=datetime.now(timezone.utc).isoformat())
 
     def get_table(self, table: str) -> TableProgress:
         """Get or create table progress."""
         if table not in self.tables:
             self.tables[table] = TableProgress(
                 table=table,
-                started_at=datetime.utcnow().isoformat(),
+                started_at=datetime.now(timezone.utc).isoformat(),
             )
         return self.tables[table]
 
@@ -146,7 +146,7 @@ def log_error(table: str, record_id: str, error: str, record_data: dict = None):
     """Log error to JSONL file for debugging."""
     with open(ERROR_LOG_FILE, "a") as f:
         entry = {
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "table": table,
             "record_id": record_id,
             "error": str(error)[:500],  # Truncate long errors
@@ -395,7 +395,7 @@ def upload_table(
             table_progress.rows_skipped += skipped
             pk_col = get_primary_key_column(table_name)
             table_progress.last_id = str(batch[-1].get(pk_col))
-            table_progress.last_updated = datetime.utcnow().isoformat()
+            table_progress.last_updated = datetime.now(timezone.utc).isoformat()
             progress.save()  # Checkpoint after each batch
 
             # Progress display
@@ -507,7 +507,7 @@ def main():
 
     # Load or create progress
     progress = UploadProgress.load() if args.resume else UploadProgress(
-        started_at=datetime.utcnow().isoformat()
+        started_at=datetime.now(timezone.utc).isoformat()
     )
 
     # Upload tables

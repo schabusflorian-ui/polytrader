@@ -6,7 +6,7 @@ Stores backtest runs for tracking, comparison, and learning across all agents.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from uuid import uuid4
 
@@ -126,8 +126,8 @@ class BacktestResultModel(Base):
     status = Column(String(50), default="completed")
     error_message = Column(Text, nullable=True)
     execution_time_seconds = Column(Numeric(10, 2), nullable=True)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     notes = Column(Text, nullable=True)
     
     # Relationships
@@ -166,7 +166,7 @@ class BacktestResultTradeModel(Base):
     is_winning = Column(Boolean, nullable=True)
     strategy_name = Column(String(255), nullable=True)
     category = Column(String(100), nullable=True)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     
     # Relationships
     backtest_result = relationship("BacktestResultModel", back_populates="trades")
@@ -222,8 +222,8 @@ class StrategyRejectionModel(Base):
     research_run_id = Column(UUID(as_uuid=True), nullable=True, index=True)
 
     # Metadata
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     # Indexes for efficient querying
     __table_args__ = (

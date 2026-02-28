@@ -11,7 +11,7 @@ These tests use synthetic data with known true probabilities to verify:
 import pytest
 import random
 from decimal import Decimal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Tuple
 import math
 
@@ -31,7 +31,7 @@ def create_mock_market(hours_to_close: float = 168):
     """Create a mock market."""
     mock = Mock()
     mock.id = "test-market"
-    mock.end_date = datetime.utcnow() + timedelta(hours=hours_to_close)
+    mock.end_date = datetime.now(timezone.utc) + timedelta(hours=hours_to_close)
     mock.liquidity = Decimal("100000")
     mock.category = "test"
     return mock

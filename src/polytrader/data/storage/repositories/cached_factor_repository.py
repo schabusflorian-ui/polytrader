@@ -14,7 +14,7 @@ Performance characteristics:
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from sqlalchemy.orm import Session
@@ -357,9 +357,9 @@ class CachedFactorRepository:
                 return False
 
             # Ensure timezone-aware comparison
-            now = datetime.utcnow()
-            if hasattr(score_date, "replace") and score_date.tzinfo is not None:
-                score_date = score_date.replace(tzinfo=None)
+            now = datetime.now(timezone.utc)
+            if hasattr(score_date, "tzinfo") and score_date.tzinfo is None:
+                score_date = score_date.replace(tzinfo=timezone.utc)
 
             age = now - score_date
             return age <= timedelta(hours=max_age_hours)

@@ -22,7 +22,7 @@ import argparse
 import asyncio
 import sys
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
@@ -99,7 +99,7 @@ async def run_lifecycle_check(dry_run: bool = False, verbose: bool = False) -> d
     database = get_database()
 
     stats = {
-        "start_time": datetime.utcnow().isoformat(),
+        "start_time": datetime.now(timezone.utc).isoformat(),
         "dry_run": dry_run,
         "pre_check": {},
         "post_check": {},
@@ -153,7 +153,7 @@ async def run_lifecycle_check(dry_run: bool = False, verbose: bool = False) -> d
                     LIMIT 20
                 """))
 
-                now = datetime.utcnow()
+                now = datetime.now(timezone.utc)
                 for row in result.fetchall():
                     addr = row[0][:12] + "..."
                     status = row[1]
@@ -232,7 +232,7 @@ async def run_lifecycle_check(dry_run: bool = False, verbose: bool = False) -> d
         logger.error("lifecycle_check_failed", error=str(e))
         raise
 
-    stats["end_time"] = datetime.utcnow().isoformat()
+    stats["end_time"] = datetime.now(timezone.utc).isoformat()
     return stats
 
 

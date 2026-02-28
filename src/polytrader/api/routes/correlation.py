@@ -9,7 +9,7 @@ Provides market correlation analysis including:
 - Portfolio correlation risk
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -228,7 +228,7 @@ async def get_portfolio_correlation_risk(
                 "concentration_risk": "HIGH" if avg_correlation > 0.5 else "MEDIUM" if avg_correlation > 0.3 else "LOW",
                 "diversification_quality": "POOR" if avg_correlation > 0.5 else "MODERATE" if avg_correlation > 0.3 else "GOOD",
             },
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
         
     except HTTPException:

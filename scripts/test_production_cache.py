@@ -10,7 +10,7 @@ It simulates the trading loop's signal queries to validate caching works.
 import os
 import sys
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
@@ -82,7 +82,7 @@ def main():
             func.count(SignalModel.id).label('signal_count'),
             func.max(SignalModel.timestamp).label('latest_signal')
         ).filter(
-            SignalModel.timestamp >= datetime.utcnow() - timedelta(hours=24)
+            SignalModel.timestamp >= datetime.now(timezone.utc) - timedelta(hours=24)
         ).group_by(
             SignalModel.market_id,
             SignalModel.outcome_id

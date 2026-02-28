@@ -8,7 +8,7 @@ This script initializes and runs the trading loop continuously.
 import asyncio
 import signal
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Add project root to path
@@ -41,7 +41,7 @@ async def main():
     
     logger.info(
         "trading_orchestrator_starting",
-        start_time=datetime.utcnow().isoformat(),
+        start_time=datetime.now(timezone.utc).isoformat(),
         version="1.0.0",
     )
     

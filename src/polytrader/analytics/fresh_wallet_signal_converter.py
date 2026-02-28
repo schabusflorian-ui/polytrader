@@ -336,7 +336,7 @@ class FreshWalletSignalConverter:
             liquidity_risk = 0.5  # Unknown = medium risk
         
         # Expiry
-        expires_at = datetime.utcnow() + timedelta(hours=self.config.signal_ttl_hours)
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=self.config.signal_ttl_hours)
         
         # Insert signal
         import json

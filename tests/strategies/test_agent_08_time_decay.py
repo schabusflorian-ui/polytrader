@@ -8,7 +8,7 @@ Prompt-specific tests for Agent 08 (Time Decay & Convergence Modeling).
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -21,7 +21,7 @@ from polytrader.core.types import SignalDirection
 
 
 def _market(category: str, hours_to_close: float | None) -> Market:
-    end = (datetime.utcnow() + timedelta(hours=hours_to_close)) if hours_to_close is not None else None
+    end = (datetime.now(timezone.utc) + timedelta(hours=hours_to_close)) if hours_to_close is not None else None
     return Market(
         id="test-market",
         slug="test",

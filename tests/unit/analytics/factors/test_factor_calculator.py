@@ -5,7 +5,7 @@ Tests factor calculation, percentile ranking, and database operations.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock, AsyncMock, patch
 import numpy as np
@@ -56,7 +56,7 @@ class TestFactorCalculator:
         market.id = "market_123"
         market.liquidity = Decimal("10000.5")
         market.volume_24h = Decimal("5000.25")
-        market.end_date = datetime.utcnow() + timedelta(days=30)
+        market.end_date = datetime.now(timezone.utc) + timedelta(days=30)
         market.category = "Politics"
         return market
     
@@ -86,7 +86,7 @@ class TestFactorCalculator:
     
     def test_calculate_time_to_close_factor(self, calculator, sample_market):
         """Test time-to-close factor calculation."""
-        reference_date = datetime.utcnow()
+        reference_date = datetime.now(timezone.utc)
         result = calculator._calculate_time_to_close_factor(sample_market, reference_date)
         
         assert result is not None
@@ -96,9 +96,9 @@ class TestFactorCalculator:
     def test_calculate_time_to_close_factor_closed(self, calculator):
         """Test time-to-close factor for closed market."""
         market = Mock(spec=MarketModel)
-        market.end_date = datetime.utcnow() - timedelta(days=1)  # Already closed
+        market.end_date = datetime.now(timezone.utc) - timedelta(days=1)  # Already closed
         
-        result = calculator._calculate_time_to_close_factor(market, datetime.utcnow())
+        result = calculator._calculate_time_to_close_factor(market, datetime.now(timezone.utc))
         assert result is None
     
     def test_calculate_category_factors_politics(self, calculator, sample_market):
@@ -123,7 +123,7 @@ class TestFactorCalculator:
     def test_calculate_momentum(self, calculator):
         """Test momentum calculation."""
         # Create synthetic price history
-        base_time = datetime.utcnow()
+        base_time = datetime.now(timezone.utc)
         prices = [
             (base_time, Decimal("0.60")),  # Current
             (base_time - timedelta(days=1), Decimal("0.58")),
@@ -139,7 +139,7 @@ class TestFactorCalculator:
     
     def test_calculate_momentum_insufficient_data(self, calculator):
         """Test momentum calculation with insufficient data."""
-        prices = [(datetime.utcnow(), Decimal("0.55"))]
+        prices = [(datetime.now(timezone.utc), Decimal("0.55"))]
         
         momentum = calculator._calculate_momentum(prices, days=7)
         assert momentum is None
@@ -147,7 +147,7 @@ class TestFactorCalculator:
     def test_calculate_volatility(self, calculator):
         """Test volatility calculation."""
         # Create synthetic price history with known volatility
-        base_time = datetime.utcnow()
+        base_time = datetime.now(timezone.utc)
         prices = []
         for i in range(10):
             # Alternating prices to create volatility
@@ -162,8 +162,8 @@ class TestFactorCalculator:
     def test_calculate_volatility_insufficient_data(self, calculator):
         """Test volatility calculation with insufficient data."""
         prices = [
-            (datetime.utcnow(), Decimal("0.55")),
-            (datetime.utcnow() - timedelta(days=1), Decimal("0.54")),
+            (datetime.now(timezone.utc), Decimal("0.55")),
+            (datetime.now(timezone.utc) - timedelta(days=1), Decimal("0.54")),
         ]
         
         volatility = calculator._calculate_volatility(prices, days=7)
@@ -254,15 +254,15 @@ class TestFactorCalculatorAsync:
         # Mock database response
         mock_result = AsyncMock()
         mock_result.all.return_value = [
-            (datetime.utcnow(), Decimal("0.55")),
-            (datetime.utcnow() - timedelta(days=1), Decimal("0.54")),
+            (datetime.now(timezone.utc), Decimal("0.55")),
+            (datetime.now(timezone.utc) - timedelta(days=1), Decimal("0.54")),
         ]
         mock_session.execute.return_value = mock_result
         
         prices = await calculator._get_price_history(
             "market_123",
             "outcome_456",
-            datetime.utcnow(),
+            datetime.now(timezone.utc),
             days=7,
         )
         
