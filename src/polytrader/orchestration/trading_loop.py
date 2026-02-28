@@ -637,219 +637,117 @@ class TradingOrchestrator:
         except Exception as e:
             logger.error("shutdown_final_reconciliation_error", error=str(e), exc_info=True)
 
-    async def _setup_scheduled_tasks(self) -> None:
-        """Setup scheduled tasks using modular task classes.
+    def _get_scheduled_task_definitions(self) -> list[dict]:
+        """Declarative scheduled task definitions.
 
-        Phase 4: Tasks are now delegated to specialized task classes:
+        Each dict has: task_id, func, interval_seconds, and optional timeout_seconds.
+        Conditional tasks check their service attribute before inclusion.
+
+        Phase 4: Tasks delegated to specialized task classes:
         - MarketTasks: Market discovery, context calculation
         - MonitoringTasks: Health checks, drawdown, OHLCV health
         - ReconciliationTasks: Position sync, account reconciliation
-
-        Benefits:
-        - Cleaner separation of concerns
-        - Easier testing of individual task modules
-        - Reduced trading_loop.py complexity
+        - RetentionTasks: Data retention cleanup
         """
-        # === MARKET TASKS ===
-        # Market discovery needs longer timeout because:
-        # 1. Cold cache startup requires loading thousands of market IDs
-        # 2. Gamma API pagination can be slow
-        # 3. Processing markets with outcomes is I/O heavy
-        # Configurable via MARKET_DISCOVERY_TIMEOUT_SECONDS (e.g. 600 on Railway)
-        self.scheduler.add_periodic_task(
-            task_id="market_discovery",
-            func=self.market_tasks.discover_markets_task,
-            interval_seconds=self.settings.market_discovery_interval_minutes * 60,
-            timeout_seconds=self.settings.market_discovery_timeout_seconds,
-        )
+        s = self.settings
 
-        # === SIGNAL GENERATION (Hot Path - SignalPipeline) ===
-        # Increased timeout from 45s to configurable (default 120s) to prevent
-        # "unexpected EOF on client connection" errors from mid-transaction kills
-        self.scheduler.add_periodic_task(
-            task_id="signal_generation",
-            func=self._generate_signals_task,
-            interval_seconds=self.settings.signal_generation_interval_minutes * 60,
-            timeout_seconds=self.settings.signal_generation_timeout_seconds,
-        )
+        # Always-on tasks
+        tasks = [
+            # --- Market ---
+            {"task_id": "market_discovery",     "func": self.market_tasks.discover_markets_task,
+             "interval_seconds": int(s.market_discovery_interval_minutes * 60),
+             "timeout_seconds": s.market_discovery_timeout_seconds},
 
-        # === RECONCILIATION TASKS ===
-        self.scheduler.add_periodic_task(
-            task_id="resolution_monitoring",
-            func=self.reconciliation_tasks.monitor_resolutions_task,
-            interval_seconds=self.settings.resolution_monitoring_interval_minutes * 60,
-            timeout_seconds=300,
-        )
+            # --- Signal generation (hot path) ---
+            {"task_id": "signal_generation",    "func": self._generate_signals_task,
+             "interval_seconds": int(s.signal_generation_interval_minutes * 60),
+             "timeout_seconds": s.signal_generation_timeout_seconds},
 
-        self.scheduler.add_periodic_task(
-            task_id="position_valuation",
-            func=self.reconciliation_tasks.position_valuation_task,
-            interval_seconds=120,
-            timeout_seconds=60,
-        )
+            # --- Reconciliation ---
+            {"task_id": "resolution_monitoring","func": self.reconciliation_tasks.monitor_resolutions_task,
+             "interval_seconds": int(s.resolution_monitoring_interval_minutes * 60),
+             "timeout_seconds": 300},
+            {"task_id": "position_valuation",   "func": self.reconciliation_tasks.position_valuation_task,
+             "interval_seconds": 120, "timeout_seconds": 60},
+            {"task_id": "reconciliation",       "func": self.reconciliation_tasks.reconciliation_task,
+             "interval_seconds": 300, "timeout_seconds": 120},
+            {"task_id": "position_sync",        "func": self.reconciliation_tasks.sync_positions_task,
+             "interval_seconds": 300, "timeout_seconds": 120},
 
-        self.scheduler.add_periodic_task(
-            task_id="reconciliation",
-            func=self.reconciliation_tasks.reconciliation_task,
-            interval_seconds=300,
-            timeout_seconds=120,
-        )
+            # --- Monitoring ---
+            {"task_id": "health_check",         "func": self.monitoring_tasks.health_check_task,
+             "interval_seconds": s.health_check_interval_seconds, "timeout_seconds": 30},
+            {"task_id": "alert_delivery",       "func": self.monitoring_tasks.deliver_alerts_task,
+             "interval_seconds": 30,  "timeout_seconds": 15},
+            {"task_id": "drawdown_protection",  "func": self.monitoring_tasks.check_drawdown_protection_task,
+             "interval_seconds": 30,  "timeout_seconds": 60},
+            {"task_id": "ohlcv_health_check",   "func": self.monitoring_tasks.check_ohlcv_health,
+             "interval_seconds": 1800},
+            {"task_id": "execution_quality_log", "func": self.monitoring_tasks.log_execution_quality_task,
+             "interval_seconds": 3600},
 
-        self.scheduler.add_periodic_task(
-            task_id="position_sync",
-            func=self.reconciliation_tasks.sync_positions_task,
-            interval_seconds=300,
-            timeout_seconds=120,
-        )
+            # --- Retention (daily cleanup + hourly stats) ---
+            {"task_id": "retention_cleanup_all", "func": self.retention_tasks.cleanup_all_task,
+             "interval_seconds": 86400},
+            {"task_id": "retention_stats",      "func": self.retention_tasks.retention_stats_task,
+             "interval_seconds": 3600},
+        ]
 
-        # === MONITORING TASKS ===
-        self.scheduler.add_periodic_task(
-            task_id="health_check",
-            func=self.monitoring_tasks.health_check_task,
-            interval_seconds=self.settings.health_check_interval_seconds,
-            timeout_seconds=30,
-        )
-
-        self.scheduler.add_periodic_task(
-            task_id="alert_delivery",
-            func=self.monitoring_tasks.deliver_alerts_task,
-            interval_seconds=30,
-            timeout_seconds=15,
-        )
-        logger.info("alert_delivery_task_scheduled", interval_seconds=30)
-
-        self.scheduler.add_periodic_task(
-            task_id="drawdown_protection",
-            func=self.monitoring_tasks.check_drawdown_protection_task,
-            interval_seconds=30,
-            timeout_seconds=60,  # Increased from 15s to prevent connection resets
-        )
-
-        self.scheduler.add_periodic_task(
-            task_id="ohlcv_health_check",
-            func=self.monitoring_tasks.check_ohlcv_health,
-            interval_seconds=1800,
-        )
-
-        self.scheduler.add_periodic_task(
-            task_id="execution_quality_log",
-            func=self.monitoring_tasks.log_execution_quality_task,
-            interval_seconds=3600,
-        )
-
-        # Tail position monitoring (Taleb-style optionality exits)
+        # Conditional: Tail position monitoring (Taleb-style optionality exits)
         if self.tail_position_monitor:
-            self.scheduler.add_periodic_task(
-                task_id="tail_position_monitoring",
-                func=self.monitoring_tasks.check_tail_positions_task,
-                interval_seconds=1800,
-            )
-            logger.info("tail_position_monitoring_scheduled")
-
-        # Whale monitoring delegated to standalone service
-        if self.settings.whale_tracking_enabled:
-            logger.info(
-                "whale_monitoring_delegated_to_service",
-                message="Whale monitoring handled by standalone whale-monitoring service",
+            tasks.append(
+                {"task_id": "tail_position_monitoring", "func": self.monitoring_tasks.check_tail_positions_task,
+                 "interval_seconds": 1800},
             )
 
-        # Dynamic recalibration pipeline (Bill Benter concept)
+        # Conditional: Recalibration pipeline (Bill Benter concept)
         if self.recalibration_orchestrator:
-            # Hourly IC check (global)
-            self.scheduler.add_periodic_task(
-                task_id="recalibration_ic_check",
-                func=self.monitoring_tasks.run_ic_check_task,
-                interval_seconds=3600,  # 1 hour
-            )
+            tasks.extend([
+                {"task_id": "recalibration_ic_check",   "func": self.monitoring_tasks.run_ic_check_task,
+                 "interval_seconds": 3600},
+                {"task_id": "recalibration_daily",      "func": self.monitoring_tasks.run_daily_recalibration_task,
+                 "interval_seconds": 86400},
+                {"task_id": "recalibration_categories", "func": self.monitoring_tasks.run_category_recalibration_task,
+                 "interval_seconds": 86400},
+                {"task_id": "recalibration_retirement", "func": self.monitoring_tasks.run_retirement_check_task,
+                 "interval_seconds": 604800},
+            ])
 
-            # Daily weight optimization (global)
-            self.scheduler.add_periodic_task(
-                task_id="recalibration_daily",
-                func=self.monitoring_tasks.run_daily_recalibration_task,
-                interval_seconds=86400,  # 24 hours
-            )
-
-            # Daily category-specific recalibration (runs after global)
-            self.scheduler.add_periodic_task(
-                task_id="recalibration_categories",
-                func=self.monitoring_tasks.run_category_recalibration_task,
-                interval_seconds=86400,  # 24 hours
-            )
-
-            # Weekly factor retirement check
-            self.scheduler.add_periodic_task(
-                task_id="recalibration_retirement",
-                func=self.monitoring_tasks.run_retirement_check_task,
-                interval_seconds=604800,  # 7 days
-            )
-            
-            logger.info("recalibration_tasks_scheduled")
-
-        # Market Context Service scheduled tasks (tiered calculation)
+        # Conditional: Market Context Service (tiered calculation)
         if self.market_context_service:
-            # Tier 1: Top 100 markets (by volume) every 15 minutes
-            self.scheduler.add_periodic_task(
-                task_id="market_context_tier1",
-                func=self.market_tasks.calculate_market_context_tier1_task,
-                interval_seconds=900,  # 15 minutes
-            )
+            tasks.extend([
+                {"task_id": "market_context_tier1",   "func": self.market_tasks.calculate_market_context_tier1_task,
+                 "interval_seconds": 900},
+                {"task_id": "market_context_tier2",   "func": self.market_tasks.calculate_market_context_tier2_task,
+                 "interval_seconds": 3600},
+                {"task_id": "market_context_cleanup", "func": self.market_tasks.cleanup_market_context_task,
+                 "interval_seconds": 86400},
+            ])
 
-            # Tier 2: All active markets every 60 minutes
-            self.scheduler.add_periodic_task(
-                task_id="market_context_tier2",
-                func=self.market_tasks.calculate_market_context_tier2_task,
-                interval_seconds=3600,  # 60 minutes
-            )
-
-            # Daily cleanup of old context records (90 day retention)
-            self.scheduler.add_periodic_task(
-                task_id="market_context_cleanup",
-                func=self.market_tasks.cleanup_market_context_task,
-                interval_seconds=86400,  # 24 hours
-            )
-
-            logger.info(
-                "market_context_tasks_scheduled",
-                tier1_interval_minutes=15,
-                tier2_interval_minutes=60,
-                cleanup_interval_hours=24,
-            )
-
-        # Data Retention Tasks (daily cleanup at 3 AM UTC)
-        # These implement application-level retention policies for high-growth tables
-        # See: docs/audit/F6_RETENTION_POLICY_REPORT.md
-        # Schedule at 3 AM UTC to avoid interfering with trading hours
-        self.scheduler.add_periodic_task(
-            task_id="retention_cleanup_all",
-            func=self.retention_tasks.cleanup_all_task,
-            interval_seconds=86400,  # 24 hours
-            # Note: First run may take 30-60 minutes for large deletes
-            # Subsequent runs should be faster (only delta cleanup)
-        )
-
-        # Retention stats logging (hourly monitoring)
-        self.scheduler.add_periodic_task(
-            task_id="retention_stats",
-            func=self.retention_tasks.retention_stats_task,
-            interval_seconds=3600,  # 1 hour
-        )
-
-        logger.info(
-            "retention_tasks_scheduled",
-            cleanup_interval_hours=24,
-            stats_interval_hours=1,
-        )
-
-        # Daily IC computation (Agent 12 — Information Coefficient)
+        # Conditional: IC computation (Agent 12)
         if self.ic_service:
-            self.scheduler.add_periodic_task(
-                task_id="ic_computation_daily",
-                func=self.monitoring_tasks.compute_daily_ic_task,
-                interval_seconds=86400,  # 24 hours
+            tasks.append(
+                {"task_id": "ic_computation_daily", "func": self.monitoring_tasks.compute_daily_ic_task,
+                 "interval_seconds": 86400},
             )
-            logger.info("ic_computation_scheduled")
 
-        logger.info("scheduled_tasks_setup_completed")
+        return tasks
+
+    async def _setup_scheduled_tasks(self) -> None:
+        """Register all scheduled tasks from declarative definitions."""
+        task_defs = self._get_scheduled_task_definitions()
+
+        for task_def in task_defs:
+            kwargs = {
+                "task_id": task_def["task_id"],
+                "func": task_def["func"],
+                "interval_seconds": task_def["interval_seconds"],
+            }
+            if "timeout_seconds" in task_def:
+                kwargs["timeout_seconds"] = task_def["timeout_seconds"]
+            self.scheduler.add_periodic_task(**kwargs)
+
+        logger.info("scheduled_tasks_setup_completed", task_count=len(task_defs))
 
     def _validate_idempotency_persistence(self) -> None:
         """Validate that idempotency store is database-backed in production.
