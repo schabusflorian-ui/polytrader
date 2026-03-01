@@ -356,7 +356,7 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                     "expected_value": str(edge_calc.expected_value),
                     "confidence": str(confidence),
                     "volume_spike": str(features.volume_spike) if features.volume_spike is not None else "None",
-                    "estimated_prob": str(reversion_target),  # Probability price reaches reversion target
+                    "estimated_prob": str(fair_value),  # Strategy's estimate of true outcome probability
                 },
             )
             
