@@ -660,8 +660,8 @@ class TestWSDataPath:
         # WS depth arrays should be preserved (for slippage estimation)
         assert len(captured_snapshot.bids) == 2
         assert len(captured_snapshot.asks) == 2
-        assert captured_snapshot.bids[0]["price"] == Decimal("0.002")
-        assert captured_snapshot.bids[1]["price"] == Decimal("0.001")
+        assert captured_snapshot.bids[0]["price"] == "0.002"
+        assert captured_snapshot.bids[1]["price"] == "0.001"
 
     def test_ws_data_depth_metrics_computed(
         self, mock_database, mock_ws_data, mock_gamma_market

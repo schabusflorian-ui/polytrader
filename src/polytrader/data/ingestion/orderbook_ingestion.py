@@ -232,12 +232,13 @@ class OrderbookIngestionService:
         bids = ws_data.get("bids", [])
         asks = ws_data.get("asks", [])
 
+        # Store as strings to match CLOB format (JSONB column can't serialize Decimal)
         parsed_bids = [
-            {"price": Decimal(str(b["price"])), "size": Decimal(str(b["size"]))}
+            {"price": str(b["price"]), "size": str(b["size"])}
             for b in bids
         ]
         parsed_asks = [
-            {"price": Decimal(str(a["price"])), "size": Decimal(str(a["size"]))}
+            {"price": str(a["price"]), "size": str(a["size"])}
             for a in asks
         ]
 
