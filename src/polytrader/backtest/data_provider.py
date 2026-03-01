@@ -21,6 +21,7 @@ import pandas as pd
 from polytrader.core.logging import get_logger
 from polytrader.core.models import OHLCVBar
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot, Outcome
+from polytrader.core.orderbook_utils import complement_orderbook, is_binary_no_outcome
 from polytrader.core.types import Timeframe
 from polytrader.data.storage import (
     Database,
@@ -264,6 +265,10 @@ class DataProvider:
                     
                     # Sort by timestamp
                     filtered_snapshots.sort(key=lambda s: s.timestamp)
+                    # Complement prices for binary No outcomes (historical data stored in Yes terms)
+                    market = self._prefetch_markets.get(market_id)
+                    if market and is_binary_no_outcome(outcome.name, market.market_type):
+                        filtered_snapshots = [complement_orderbook(s) for s in filtered_snapshots]
                     self._prefetch_orderbook[market_id][outcome.id] = filtered_snapshots
         
         self._prefetched = True
@@ -1318,6 +1323,10 @@ class DataProvider:
                         bids=latest_snapshot.bids,
                         asks=latest_snapshot.asks,
                     )
+                    # Complement prices for binary No outcomes (historical data in Yes terms)
+                    outcome_for_ob = outcomes[0] if outcomes else None
+                    if outcome_for_ob and is_binary_no_outcome(outcome_for_ob.name, market.market_type):
+                        orderbook = complement_orderbook(orderbook)
 
             result = {
                 "market": market,

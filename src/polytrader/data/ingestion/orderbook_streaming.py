@@ -15,6 +15,7 @@ from typing import Callable, Optional
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models_polymarket import OrderbookSnapshot
+from polytrader.core.orderbook_utils import complement_orderbook, is_binary_no_outcome
 from polytrader.data.polymarket import WebSocketClient
 from polytrader.data.storage import (
     Database,
@@ -360,7 +361,7 @@ class OrderbookStreamingService:
             # Parse timestamp (milliseconds from Polymarket)
             timestamp_ms = data.get("timestamp")
             if timestamp_ms:
-                timestamp = datetime.fromtimestamp(timestamp_ms / 1000.0)
+                timestamp = datetime.fromtimestamp(timestamp_ms / 1000.0, tz=timezone.utc)
             else:
                 timestamp = datetime.now(timezone.utc)
 
@@ -431,7 +432,7 @@ class OrderbookStreamingService:
             # Parse timestamp (milliseconds from Polymarket)
             timestamp_ms = data.get("timestamp")
             if timestamp_ms:
-                timestamp = datetime.fromtimestamp(timestamp_ms / 1000.0)
+                timestamp = datetime.fromtimestamp(timestamp_ms / 1000.0, tz=timezone.utc)
             else:
                 timestamp = datetime.now(timezone.utc)
 
@@ -510,6 +511,9 @@ class OrderbookStreamingService:
             snapshot_for_db = snapshot.model_copy(
                 update={"market_id": db_market_id, "outcome_id": db_outcome_id}
             )
+            # Complement prices for binary No outcomes (CLOB is priced in Yes terms)
+            if is_binary_no_outcome(db_outcome.name, market.market_type):
+                snapshot_for_db = complement_orderbook(snapshot_for_db)
             repo = OrderbookSnapshotRepository(session)
             repo.create(snapshot_for_db)
 

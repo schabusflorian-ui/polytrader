@@ -17,6 +17,7 @@ from typing import Literal, Optional
 
 from polytrader.core.exceptions import DataNotFoundError
 from polytrader.core.logging import get_logger
+from polytrader.core.orderbook_utils import complement_orderbook, is_binary_no_outcome
 from polytrader.data.polymarket import CLOBClient, GammaClient
 from polytrader.data.storage import (
     Database,
@@ -90,8 +91,14 @@ class OrderbookIngestionService:
                         clob_token_id=outcome_id[:32] + "..." if len(str(outcome_id)) > 32 else outcome_id,
                     )
                     return "outcome_not_in_db"
-                # Extract id before session closes to avoid DetachedInstanceError
+                # Extract fields before session closes to avoid DetachedInstanceError
                 db_outcome_id = db_outcome.id
+                db_outcome_name = db_outcome.name
+
+                # Load market_type for binary No outcome complement
+                from polytrader.data.storage import MarketModel
+                db_market = session.query(MarketModel).get(db_market_id)
+                db_market_type = db_market.market_type if db_market else None
 
             # Fetch orderbook from CLOB API (market_id can be condition_id for CLOB; outcome_id = CLOB token ID)
             # CLOB provides full depth (bids/asks arrays) for slippage estimation
@@ -144,6 +151,10 @@ class OrderbookIngestionService:
 
             # Use DB canonical ids for FK: market_id -> markets.id, outcome_id -> outcomes.id
             snapshot = snapshot.model_copy(update=update_dict)
+
+            # Complement prices for binary No outcomes (CLOB is priced in Yes terms)
+            if db_market_type and is_binary_no_outcome(db_outcome_name, db_market_type):
+                snapshot = complement_orderbook(snapshot)
 
             # Store in database
             with self.database.session() as session:
