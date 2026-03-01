@@ -1,9 +1,10 @@
-"""Unit tests for OrderbookIngestionService Gamma + CLOB hybrid approach.
+"""Unit tests for OrderbookIngestionService hybrid ingestion approach.
 
 Tests that:
 - Gamma API values are used for best_bid/best_ask/spread (correct binary market values)
-- CLOB API provides full depth (bids/asks arrays for slippage estimation)
-- Graceful fallback to CLOB-only when Gamma fails
+- WS depth data is preferred over CLOB REST when available
+- Graceful fallback to CLOB REST when WS data is absent or unparseable
+- complement_orderbook works correctly with WS-sourced depth
 """
 
 from decimal import Decimal
@@ -68,6 +69,29 @@ def mock_database():
     session_ctx.__enter__ = MagicMock(return_value=session)
     session_ctx.__exit__ = MagicMock(return_value=None)
     return database
+
+
+@pytest.fixture
+def mock_ws_data():
+    """Create mock WebSocket orderbook message.
+
+    Same format as Polymarket WS book event — verified by shadow experiment
+    (100/100 price match with CLOB REST).
+    """
+    return {
+        "event_type": "book",
+        "asset_id": "token_xyz",
+        "market": "0xabc123",
+        "timestamp": 1706000000000,
+        "bids": [
+            {"price": "0.002", "size": "100"},
+            {"price": "0.001", "size": "200"},
+        ],
+        "asks": [
+            {"price": "0.999", "size": "50"},
+            {"price": "0.998", "size": "75"},
+        ],
+    }
 
 
 class TestIngestSnapshotHybrid:
@@ -380,3 +404,313 @@ class TestServiceLifecycle:
 
         clob_client.close.assert_called_once()
         gamma_client.close.assert_called_once()
+
+
+class TestWSDataPath:
+    """Tests for WebSocket depth data path (Phase 2).
+
+    Verifies that when ws_data is provided with event_type="book",
+    depth is parsed from WS (no CLOB REST call). Gamma API still
+    provides corrected best_bid/best_ask/spread.
+    """
+
+    def test_ws_data_skips_clob_rest(
+        self, mock_database, mock_ws_data, mock_gamma_market
+    ):
+        """When ws_data with event_type='book' is provided, CLOB REST is NOT called."""
+        clob_client = MagicMock()
+        gamma_client = MagicMock()
+        gamma_client.get_market.return_value = mock_gamma_market
+
+        market_repo = MagicMock()
+        market_repo.resolve_to_db_market_id.return_value = "558972"
+
+        outcome_repo = MagicMock()
+        mock_outcome = MagicMock()
+        mock_outcome.id = "outcome-123"
+        mock_outcome.name = "Yes"
+        outcome_repo.get_by_clob_token_id.return_value = mock_outcome
+
+        snapshot_repo = MagicMock()
+        captured_snapshot = None
+
+        def capture_create(snapshot):
+            nonlocal captured_snapshot
+            captured_snapshot = snapshot
+
+        snapshot_repo.create = capture_create
+
+        with patch(
+            "polytrader.data.ingestion.orderbook_ingestion.MarketRepository",
+            return_value=market_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OrderbookSnapshotRepository",
+            return_value=snapshot_repo,
+        ):
+            service = OrderbookIngestionService(
+                database=mock_database,
+                clob_client=clob_client,
+                gamma_client=gamma_client,
+            )
+            result = service.ingest_snapshot("558972", "token_xyz", ws_data=mock_ws_data)
+
+        assert result == "ok"
+        # CLOB REST should NOT have been called
+        clob_client.get_orderbook.assert_not_called()
+        # WS depth should be in snapshot
+        assert captured_snapshot is not None
+        assert len(captured_snapshot.bids) == 2
+        assert len(captured_snapshot.asks) == 2
+
+    def test_ws_data_non_book_event_falls_back_to_rest(
+        self, mock_database, mock_clob_snapshot, mock_gamma_market
+    ):
+        """When ws_data has event_type != 'book', CLOB REST IS called (fallback)."""
+        delta_ws_data = {
+            "event_type": "delta",
+            "asset_id": "token_xyz",
+            "market": "0xabc123",
+            "bids": [{"price": "0.5", "size": "10"}],
+            "asks": [],
+        }
+
+        clob_client = MagicMock()
+        clob_client.get_orderbook.return_value = mock_clob_snapshot
+        gamma_client = MagicMock()
+        gamma_client.get_market.return_value = mock_gamma_market
+
+        market_repo = MagicMock()
+        market_repo.resolve_to_db_market_id.return_value = "558972"
+
+        outcome_repo = MagicMock()
+        mock_outcome = MagicMock()
+        mock_outcome.id = "outcome-123"
+        mock_outcome.name = "Yes"
+        outcome_repo.get_by_clob_token_id.return_value = mock_outcome
+
+        snapshot_repo = MagicMock()
+
+        with patch(
+            "polytrader.data.ingestion.orderbook_ingestion.MarketRepository",
+            return_value=market_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OrderbookSnapshotRepository",
+            return_value=snapshot_repo,
+        ):
+            service = OrderbookIngestionService(
+                database=mock_database,
+                clob_client=clob_client,
+                gamma_client=gamma_client,
+            )
+            result = service.ingest_snapshot("558972", "token_xyz", ws_data=delta_ws_data)
+
+        assert result == "ok"
+        # CLOB REST SHOULD have been called (fallback from non-book event)
+        clob_client.get_orderbook.assert_called_once()
+
+    def test_ws_data_parse_failure_falls_back_to_rest(
+        self, mock_database, mock_clob_snapshot, mock_gamma_market
+    ):
+        """When ws_data has malformed bids, CLOB REST IS called (fallback)."""
+        malformed_ws_data = {
+            "event_type": "book",
+            "asset_id": "token_xyz",
+            "market": "0xabc123",
+            "bids": [{"bad_key": "no_price"}],  # Missing "price" key
+            "asks": [],
+        }
+
+        clob_client = MagicMock()
+        clob_client.get_orderbook.return_value = mock_clob_snapshot
+        gamma_client = MagicMock()
+        gamma_client.get_market.return_value = mock_gamma_market
+
+        market_repo = MagicMock()
+        market_repo.resolve_to_db_market_id.return_value = "558972"
+
+        outcome_repo = MagicMock()
+        mock_outcome = MagicMock()
+        mock_outcome.id = "outcome-123"
+        mock_outcome.name = "Yes"
+        outcome_repo.get_by_clob_token_id.return_value = mock_outcome
+
+        snapshot_repo = MagicMock()
+
+        with patch(
+            "polytrader.data.ingestion.orderbook_ingestion.MarketRepository",
+            return_value=market_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OrderbookSnapshotRepository",
+            return_value=snapshot_repo,
+        ):
+            service = OrderbookIngestionService(
+                database=mock_database,
+                clob_client=clob_client,
+                gamma_client=gamma_client,
+            )
+            result = service.ingest_snapshot("558972", "token_xyz", ws_data=malformed_ws_data)
+
+        assert result == "ok"
+        # CLOB REST SHOULD have been called (fallback from parse failure)
+        clob_client.get_orderbook.assert_called_once()
+
+    def test_ws_data_none_uses_rest(
+        self, mock_database, mock_clob_snapshot, mock_gamma_market
+    ):
+        """When ws_data=None (default), CLOB REST IS called (backward compat)."""
+        clob_client = MagicMock()
+        clob_client.get_orderbook.return_value = mock_clob_snapshot
+        gamma_client = MagicMock()
+        gamma_client.get_market.return_value = mock_gamma_market
+
+        market_repo = MagicMock()
+        market_repo.resolve_to_db_market_id.return_value = "558972"
+
+        outcome_repo = MagicMock()
+        mock_outcome = MagicMock()
+        mock_outcome.id = "outcome-123"
+        mock_outcome.name = "Yes"
+        outcome_repo.get_by_clob_token_id.return_value = mock_outcome
+
+        snapshot_repo = MagicMock()
+
+        with patch(
+            "polytrader.data.ingestion.orderbook_ingestion.MarketRepository",
+            return_value=market_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OrderbookSnapshotRepository",
+            return_value=snapshot_repo,
+        ):
+            service = OrderbookIngestionService(
+                database=mock_database,
+                clob_client=clob_client,
+                gamma_client=gamma_client,
+            )
+            # ws_data not provided (default None)
+            result = service.ingest_snapshot("558972", "token_xyz")
+
+        assert result == "ok"
+        # CLOB REST SHOULD have been called (no WS data)
+        clob_client.get_orderbook.assert_called_once()
+
+    def test_ws_data_with_gamma_override(
+        self, mock_database, mock_ws_data, mock_gamma_market
+    ):
+        """Gamma values override WS per-token prices; WS depth arrays preserved."""
+        clob_client = MagicMock()
+        gamma_client = MagicMock()
+        gamma_client.get_market.return_value = mock_gamma_market
+
+        market_repo = MagicMock()
+        market_repo.resolve_to_db_market_id.return_value = "558972"
+
+        outcome_repo = MagicMock()
+        mock_outcome = MagicMock()
+        mock_outcome.id = "outcome-123"
+        mock_outcome.name = "Yes"
+        outcome_repo.get_by_clob_token_id.return_value = mock_outcome
+
+        snapshot_repo = MagicMock()
+        captured_snapshot = None
+
+        def capture_create(snapshot):
+            nonlocal captured_snapshot
+            captured_snapshot = snapshot
+
+        snapshot_repo.create = capture_create
+
+        with patch(
+            "polytrader.data.ingestion.orderbook_ingestion.MarketRepository",
+            return_value=market_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OrderbookSnapshotRepository",
+            return_value=snapshot_repo,
+        ):
+            service = OrderbookIngestionService(
+                database=mock_database,
+                clob_client=clob_client,
+                gamma_client=gamma_client,
+            )
+            result = service.ingest_snapshot("558972", "token_xyz", ws_data=mock_ws_data)
+
+        assert result == "ok"
+        assert captured_snapshot is not None
+
+        # Gamma values should override WS per-token prices
+        assert captured_snapshot.best_bid_price == Decimal("0.002")
+        assert captured_snapshot.best_ask_price == Decimal("0.003")  # Gamma, not WS 0.999
+        assert captured_snapshot.spread == Decimal("0.001")  # Gamma
+        assert captured_snapshot.midpoint == Decimal("0.0025")
+
+        # WS depth arrays should be preserved (for slippage estimation)
+        assert len(captured_snapshot.bids) == 2
+        assert len(captured_snapshot.asks) == 2
+        assert captured_snapshot.bids[0]["price"] == Decimal("0.002")
+        assert captured_snapshot.bids[1]["price"] == Decimal("0.001")
+
+    def test_ws_data_depth_metrics_computed(
+        self, mock_database, mock_ws_data, mock_gamma_market
+    ):
+        """WS-parsed snapshot includes computed depth metrics."""
+        clob_client = MagicMock()
+        gamma_client = MagicMock()
+        gamma_client.get_market.return_value = mock_gamma_market
+
+        market_repo = MagicMock()
+        market_repo.resolve_to_db_market_id.return_value = "558972"
+
+        outcome_repo = MagicMock()
+        mock_outcome = MagicMock()
+        mock_outcome.id = "outcome-123"
+        mock_outcome.name = "Yes"
+        outcome_repo.get_by_clob_token_id.return_value = mock_outcome
+
+        snapshot_repo = MagicMock()
+        captured_snapshot = None
+
+        def capture_create(snapshot):
+            nonlocal captured_snapshot
+            captured_snapshot = snapshot
+
+        snapshot_repo.create = capture_create
+
+        with patch(
+            "polytrader.data.ingestion.orderbook_ingestion.MarketRepository",
+            return_value=market_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.data.ingestion.orderbook_ingestion.OrderbookSnapshotRepository",
+            return_value=snapshot_repo,
+        ):
+            service = OrderbookIngestionService(
+                database=mock_database,
+                clob_client=clob_client,
+                gamma_client=gamma_client,
+            )
+            result = service.ingest_snapshot("558972", "token_xyz", ws_data=mock_ws_data)
+
+        assert result == "ok"
+        assert captured_snapshot is not None
+
+        # Depth metrics from WS data: bids=[100, 200], asks=[50, 75]
+        assert captured_snapshot.bid_depth == Decimal("300")
+        assert captured_snapshot.ask_depth == Decimal("125")
+        assert captured_snapshot.total_depth == Decimal("425")
+        assert captured_snapshot.imbalance_ratio == pytest.approx(2.4, rel=1e-3)
