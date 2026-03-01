@@ -502,6 +502,11 @@ class ICMonitor:
             logger.info("ics_calculated_with_backtest_tools", ics=ics, sample_size=ic_report.total_markets)
         except Exception as e:
             logger.error("backtest_ic_calculation_failed", error=str(e), exc_info=True)
+            # Rollback to clear invalid transaction state so the session remains usable
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
             # Fallback to empty dict
             ics = {}
         

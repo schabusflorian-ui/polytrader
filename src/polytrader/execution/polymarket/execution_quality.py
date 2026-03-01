@@ -262,7 +262,7 @@ class ExecutionQualityTracker:
                 average_fill_percentage=0.0,
                 partial_fill_rate=0.0,
                 metrics_by_market={},
-                metrics_by_size={},
+                metrics_by_order_size={},
             )
 
         total_orders = len(executions)

@@ -286,6 +286,11 @@ class FactorICAnalyzer:
                     error=str(e),
                     exc_info=True
                 )
+                # Rollback to clear invalid transaction state so subsequent queries can proceed
+                try:
+                    await self.session.rollback()
+                except Exception:
+                    pass
 
         # Apply multiple comparison correction (FDR)
         factor_results = self._apply_fdr_correction(factor_results)
@@ -509,7 +514,11 @@ class FactorICAnalyzer:
                     error=str(e),
                     exc_info=True
                 )
-        
+                try:
+                    await self.session.rollback()
+                except Exception:
+                    pass
+
         # Test if category effect is significant (ANOVA)
         category_effect = self._test_category_effect(category_results)
         
