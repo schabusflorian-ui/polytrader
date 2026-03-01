@@ -139,9 +139,19 @@ class LatencyTracker:
     ```
     """
 
+    # Default warning threshold (ms) for operations not in the override map
+    DEFAULT_WARNING_THRESHOLD_MS = 1000.0
+
+    # Operations where higher latency is expected (e.g., external REST API calls
+    # for data collection). These are not latency-critical trading paths.
+    OPERATION_WARNING_THRESHOLDS: dict[str, float] = {
+        "tier1_single_market": 5000.0,
+        "tier2_single_market": 5000.0,
+    }
+
     def __init__(self, max_history: int = 10000):
         """Initialize latency tracker.
-        
+
         Args:
             max_history: Maximum number of measurements to keep in history.
         """
@@ -233,13 +243,17 @@ class LatencyTracker:
         if len(self._measurements) > self.max_history:
             self._measurements = self._measurements[-self.max_history :]
 
-        # Log if latency is high
-        if measurement.latency_ms > 1000.0:  # > 1 second
+        # Log if latency exceeds the operation-specific threshold
+        threshold = self.OPERATION_WARNING_THRESHOLDS.get(
+            measurement.operation_name, self.DEFAULT_WARNING_THRESHOLD_MS
+        )
+        if measurement.latency_ms > threshold:
             logger.warning(
                 "high_latency_detected",
                 operation=measurement.operation_name,
                 component=measurement.component,
                 latency_ms=measurement.latency_ms,
+                threshold_ms=threshold,
             )
 
     def get_recent_measurements(
