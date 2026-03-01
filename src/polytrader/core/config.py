@@ -747,8 +747,11 @@ class Settings(BaseSettings):
 
     # Orderbook Streaming Configuration
     orderbook_streaming_enabled: bool = Field(
-        default=True,
-        description="Enable real-time orderbook streaming via WebSocket",
+        default=False,
+        description="Enable real-time orderbook streaming via WebSocket. "
+        "Disable when data-collection runs as a separate service (default) to avoid "
+        "duplicate writes to orderbook_snapshots with uncorrected per-token prices. "
+        "The data-collection service writes Gamma-corrected snapshots; this writer does not.",
     )
 
     # Real-time Arbitrage Detection Configuration
