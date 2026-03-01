@@ -140,6 +140,7 @@ def get_last_cycle_diagnostics() -> dict:
         "timings_ms": getattr(tp, "_last_plan_trades_timings", {}),
         "rejection_reasons": getattr(tp, "_last_plan_trades_rejection_reasons", {}),
         "rejection_details": getattr(tp, "_last_plan_trades_rejection_details", []),
+        "market_ids_processed": getattr(tp, "_last_plan_trades_market_ids", []),
     }
 
 
@@ -1020,6 +1021,19 @@ class TradePlanner:
         except Exception as e:
             logger.warning("statistical_arbitrage_scan_failed", error=str(e))
 
+        # Remove near-resolved markets (all outcomes at extreme prices)
+        pre_resolved_count = len(markets)
+        try:
+            markets = self.market_filter.filter_near_resolved_markets(markets)
+        except Exception as e:
+            logger.warning("near_resolved_filter_failed", error=str(e))
+        if len(markets) < pre_resolved_count:
+            logger.info(
+                "near_resolved_markets_removed",
+                removed=pre_resolved_count - len(markets),
+                remaining=len(markets),
+            )
+
         # Apply factor-based sorting if enabled
         # Markets WITH factors are prioritized (sorted to top) but markets WITHOUT
         # factors are NOT excluded — only 6 of ~35 strategies use factors, and those
@@ -1778,8 +1792,8 @@ class TradePlanner:
             # Tail-risk and arbitrage strategies intentionally trade at extreme
             # prices (penny markets, near-certain outcomes) — skip price checks.
             _MARKET_MAKING_STRATEGIES = {
-                "spread_capture", "liquidity_farming", "bonding",
-                "imbalance_reversion", "orderflow",
+                "spread_capture_strategy", "liquidity_farming_strategy",
+                "bonding_strategy", "imbalance_reversion", "orderflow_strategy",
             }
             _EXTREME_PRICE_STRATEGIES = {
                 "tail_risk_optionality", "tail_risk_vol_scaled",
@@ -1807,7 +1821,14 @@ class TradePlanner:
                 rejection_reasons[reason] = rejection_reasons.get(reason, 0) + 1
                 # Capture rejection detail (capped at 20 to avoid bloat)
                 if len(state.accumulators.execution_rejection_details) < 20:
-                    detail = {"reason": reason, "market_id": market.id}
+                    detail = {
+                        "reason": reason,
+                        "market_id": market.id,
+                        "contributing_strategies": list(aggregated_signal.contributing_strategies),
+                        "skip_spread": _is_market_making,
+                        "skip_edge": _is_market_making or _is_extreme_price,
+                        "skip_price": _is_extreme_price,
+                    }
                     if validation_result.rejection_detail:
                         detail.update(validation_result.rejection_detail)
                     state.accumulators.execution_rejection_details.append(detail)
@@ -1816,6 +1837,10 @@ class TradePlanner:
                     market_id=market.id,
                     outcome_id=aggregated_signal.outcome_id,
                     rejection_reason=reason,
+                    contributing_strategies=list(aggregated_signal.contributing_strategies),
+                    skip_spread=_is_market_making,
+                    skip_edge=_is_market_making or _is_extreme_price,
+                    skip_price=_is_extreme_price,
                     **(validation_result.rejection_detail or {}),
                 )
                 continue
@@ -2256,6 +2281,7 @@ class TradePlanner:
         self._last_plan_trades_funnel = dict(funnel)
         self._last_plan_trades_rejection_reasons = dict(rejection_reasons)
         self._last_plan_trades_rejection_details = list(state.accumulators.execution_rejection_details)
+        self._last_plan_trades_market_ids = [m.id for m in state.markets_to_process]
 
         # Publish to database for cross-process visibility (API reads this)
         _store_diagnostics_cross_process({
@@ -2267,6 +2293,7 @@ class TradePlanner:
             "rejection_details": self._last_plan_trades_rejection_details,
             "planned_orders": len(planned_orders),
             "markets_processed": markets_processed_count,
+            "market_ids_processed": self._last_plan_trades_market_ids,
         })
 
         return planned_orders

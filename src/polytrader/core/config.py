@@ -410,8 +410,12 @@ class Settings(BaseSettings):
         description="Signal generation task interval in minutes",
     )
     max_factor_age_minutes: float = Field(
-        default=30.0,
-        description="Maximum age of factor scores (minutes) before staleness circuit breaker nullifies them. Markets with stale factors will be skipped by factor-dependent strategies.",
+        default=75.0,
+        description="Maximum age of factor scores (minutes) before staleness circuit breaker nullifies them. Aligned to Tier 2 calculation interval (60 min) + 15 min buffer.",
+    )
+    max_trades_per_cycle: int = Field(
+        default=10,
+        description="Maximum number of orders to create per signal cycle. Markets processed = 2x this value.",
     )
     max_markets_per_signal_cycle: int = Field(
         default=0,

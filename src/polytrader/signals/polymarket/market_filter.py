@@ -992,6 +992,21 @@ class MarketFilter:
                 .subquery()
             )
 
+            # Exclude decided markets: require at least one outcome in tradeable range
+            min_tradeable = 0.005
+            max_tradeable = 0.995
+            if self.threshold_config:
+                min_tradeable = float(self.threshold_config.get_market_filter("min_tradeable_outcome_price") or min_tradeable)
+                max_tradeable = float(self.threshold_config.get_market_filter("max_tradeable_outcome_price") or max_tradeable)
+
+            tradeable_market_ids = (
+                session.query(OutcomeModel.market_id)
+                .filter(OutcomeModel.price > min_tradeable)
+                .filter(OutcomeModel.price < max_tradeable)
+                .distinct()
+                .subquery()
+            )
+
             # Join with markets and filter by deviation
             results = (
                 session.query(
@@ -1003,6 +1018,7 @@ class MarketFilter:
                     MarketModel.id == price_sum_subquery.c.market_id,
                 )
                 .filter(MarketModel.status == "open")
+                .filter(MarketModel.id.in_(session.query(tradeable_market_ids.c.market_id)))
                 .filter(
                     func.abs(price_sum_subquery.c.total_price - 1.0) >= float(min_deviation)
                 )
@@ -1026,3 +1042,75 @@ class MarketFilter:
         )
 
         return opportunities
+
+    def filter_near_resolved_markets(
+        self,
+        markets: list[Market],
+    ) -> list[Market]:
+        """Remove markets where ALL outcomes are at extreme prices (effectively decided).
+
+        A market is considered "near-resolved" when no outcome price falls within
+        the tradeable range [min_price, max_price]. These markets have known outcomes
+        awaiting formal resolution — no strategy can extract edge from them.
+
+        Uses conservative thresholds (default 0.005/0.995) to preserve the operating
+        range of tail-risk strategies (0.01-0.12) and extreme-price strategies.
+
+        Args:
+            markets: List of markets to filter.
+
+        Returns:
+            Filtered list with near-resolved markets removed.
+        """
+        if not markets:
+            return []
+
+        # Load thresholds from config
+        min_price = 0.005
+        max_price = 0.995
+        if self.threshold_config:
+            min_price = float(self.threshold_config.get_market_filter("min_tradeable_outcome_price") or min_price)
+            max_price = float(self.threshold_config.get_market_filter("max_tradeable_outcome_price") or max_price)
+
+        market_ids = [m.id for m in markets]
+
+        with self.database.session() as session:
+            from polytrader.data.storage import OutcomeRepository
+
+            outcome_repo = OutcomeRepository(session)
+            outcomes_by_market = outcome_repo.get_by_markets_batch(market_ids)
+
+        kept = []
+        removed_count = 0
+        for market in markets:
+            outcomes = outcomes_by_market.get(market.id, [])
+
+            # Fail open: keep markets with no outcomes in DB
+            if not outcomes:
+                kept.append(market)
+                continue
+
+            # Keep if ANY outcome is in tradeable range
+            has_tradeable = any(
+                min_price <= float(o.price) <= max_price
+                for o in outcomes
+                if o.price is not None
+            )
+
+            if has_tradeable:
+                kept.append(market)
+            else:
+                removed_count += 1
+                record_market_filter_rejection("near_resolved", market.id)
+
+        if removed_count > 0:
+            logger.info(
+                "near_resolved_filter_applied",
+                total=len(markets),
+                removed=removed_count,
+                kept=len(kept),
+                min_price=min_price,
+                max_price=max_price,
+            )
+
+        return kept

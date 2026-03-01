@@ -92,9 +92,11 @@ class SignalPipeline:
             account_equity = self._get_account_equity()
 
             # Plan trades
+            from polytrader.core.config import get_settings
+            max_trades = get_settings().max_trades_per_cycle
             orders = await self.trade_planner.plan_trades(
                 account_equity=account_equity,
-                max_trades=10,
+                max_trades=max_trades,
                 min_signal_strength=0.05,
             )
 

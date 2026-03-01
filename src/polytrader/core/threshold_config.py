@@ -29,6 +29,8 @@ DEFAULT_THRESHOLDS = {
         "min_volume_24h": 100,
         "max_time_to_close_hours": 720,
         "min_time_to_close_hours": 0.5,
+        "min_tradeable_outcome_price": 0.005,
+        "max_tradeable_outcome_price": 0.995,
     },
     "edge_calculation": {
         "min_edge_threshold": 0.01,  # 1%
