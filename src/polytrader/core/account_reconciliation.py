@@ -77,75 +77,78 @@ class AccountReconciliationService:
             logger.error("reconciliation_failed_get_account", account_id=account_id, error=str(e))
             raise
 
-        # Get all transactions up to reconciliation date
+        # Get all transactions and process within session (ORM objects need active session)
         with self.database.session() as session:
             transaction_repo = AccountTransactionRepository(session)
             transactions = transaction_repo.get_by_account(
                 account_id=account_id,
                 end_date=reconciliation_date,
-                limit=10000,  # Reduced from 100000 - add pagination if >10k transactions
-            )
-
-        # Warn if transaction limit reached (reconciliation may be incomplete)
-        if len(transactions) == 10000:
-            logger.warning(
-                "reconciliation_transaction_limit_reached",
-                account_id=account_id,
                 limit=10000,
-                message="Transaction count may exceed limit - reconciliation incomplete"
             )
 
-        # Calculate expected balance from transactions
-        # Transactions are ordered by created_at DESC (newest first), reverse for chronological order
-        transactions_chronological = list(reversed(transactions)) if transactions else []
+            # Warn if transaction limit reached (reconciliation may be incomplete)
+            if len(transactions) == 10000:
+                logger.warning(
+                    "reconciliation_transaction_limit_reached",
+                    account_id=account_id,
+                    limit=10000,
+                    message="Transaction count may exceed limit - reconciliation incomplete"
+                )
 
-        if transactions_chronological:
-            # Get initial balance from oldest transaction (first in chronological list)
-            initial_balance = transactions_chronological[0].balance_before
-            # Sum all transaction amounts
-            total_delta = sum(t.amount for t in transactions_chronological)
-            expected_balance = initial_balance + total_delta
+            # Calculate expected balance from transactions
+            # Transactions are ordered by created_at DESC (newest first), reverse for chronological order
+            transactions_chronological = list(reversed(transactions)) if transactions else []
 
-            # For equity, use the newest transaction's equity_after (last in chronological list)
-            expected_equity = (
-                transactions_chronological[-1].equity_after
-                if transactions_chronological[-1].equity_after
-                else expected_balance
-            )
-        else:
-            # No transactions, expected balance is current balance
-            initial_balance = actual_balance
-            expected_balance = actual_balance
-            expected_equity = actual_equity
+            if transactions_chronological:
+                # Get initial balance from oldest transaction (first in chronological list)
+                initial_balance = transactions_chronological[0].balance_before
+                # Sum all transaction amounts
+                total_delta = sum(t.amount for t in transactions_chronological)
+                expected_balance = initial_balance + total_delta
 
-        # Calculate discrepancies
-        balance_discrepancy = actual_balance - expected_balance
-        equity_discrepancy = actual_equity - expected_equity
+                # For equity, use the newest transaction's equity_after (last in chronological list)
+                expected_equity = (
+                    transactions_chronological[-1].equity_after
+                    if transactions_chronological[-1].equity_after
+                    else expected_balance
+                )
+            else:
+                # No transactions, expected balance is current balance
+                initial_balance = actual_balance
+                expected_balance = actual_balance
+                expected_equity = actual_equity
 
-        # Check if balanced (allow small rounding differences)
-        tolerance = Decimal("0.01")  # 1 cent tolerance
-        is_balanced = abs(balance_discrepancy) <= tolerance and abs(equity_discrepancy) <= tolerance
+            # Calculate discrepancies
+            balance_discrepancy = actual_balance - expected_balance
+            equity_discrepancy = actual_equity - expected_equity
 
-        # Find discrepancies in transaction sequence
-        discrepancies = []
-        if not is_balanced and transactions_chronological:
-            # Check each transaction for consistency
-            running_balance = initial_balance
-            for transaction in transactions_chronological:
-                if abs(transaction.balance_before - running_balance) > tolerance:
-                    discrepancies.append(
-                        {
-                            "transaction_id": transaction.id,
-                            "transaction_type": transaction.transaction_type,
-                            "expected_balance_before": running_balance,
-                            "actual_balance_before": transaction.balance_before,
-                            "discrepancy": transaction.balance_before - running_balance,
-                            "created_at": transaction.created_at.isoformat() if transaction.created_at else None,
-                        }
-                    )
-                running_balance = transaction.balance_after
+            # Check if balanced (allow small rounding differences)
+            tolerance = Decimal("0.01")  # 1 cent tolerance
+            is_balanced = abs(balance_discrepancy) <= tolerance and abs(equity_discrepancy) <= tolerance
 
-        # Generate summary
+            # Find discrepancies in transaction sequence
+            discrepancies = []
+            if not is_balanced and transactions_chronological:
+                # Check each transaction for consistency
+                running_balance = initial_balance
+                for transaction in transactions_chronological:
+                    if abs(transaction.balance_before - running_balance) > tolerance:
+                        discrepancies.append(
+                            {
+                                "transaction_id": transaction.id,
+                                "transaction_type": transaction.transaction_type,
+                                "expected_balance_before": running_balance,
+                                "actual_balance_before": transaction.balance_before,
+                                "discrepancy": transaction.balance_before - running_balance,
+                                "created_at": transaction.created_at.isoformat() if transaction.created_at else None,
+                            }
+                        )
+                    running_balance = transaction.balance_after
+
+            transaction_count = len(transactions)
+        # Session closed — all ORM attribute access is done above
+
+        # Generate summary (uses only plain Python values, no ORM access)
         if is_balanced:
             summary = f"Account {account_id} is balanced. Balance: {actual_balance}, Equity: {actual_equity}"
         else:
@@ -165,7 +168,7 @@ class AccountReconciliationService:
             balance_discrepancy=balance_discrepancy,
             equity_discrepancy=equity_discrepancy,
             is_balanced=is_balanced,
-            transaction_count=len(transactions),
+            transaction_count=transaction_count,
             discrepancies=discrepancies,
             summary=summary,
         )

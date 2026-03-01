@@ -292,29 +292,34 @@ class PerformanceAttributor:
             position_stmt = select(PositionModel)
             positions = list(session.execute(position_stmt).scalars())
 
-            # Calculate metrics (same as strategy but for all trades)
-            realized_pnl = -sum((t.fee for t in trades), Decimal("0"))
+            # Compute per-position PnL (positions track entry vs current price)
+            total_fees = sum((t.fee for t in trades), Decimal("0"))
+            position_pnls: list[Decimal] = []
             unrealized_pnl = Decimal("0")
             for position in positions:
                 if position.current_price and position.entry_price and position.quantity:
                     pnl = (position.current_price - position.entry_price) * position.quantity
+                    position_pnls.append(pnl)
                     unrealized_pnl += pnl
+
+            realized_pnl = -total_fees
             total_pnl = realized_pnl + unrealized_pnl
 
             starting_capital = Decimal("10000")
             total_return = float(total_pnl / starting_capital) if starting_capital > 0 else 0.0
 
-            winning_trades = sum(1 for t in trades if t.realized_pnl > 0)
-            win_rate = winning_trades / len(trades) if trades else 0.0
+            # Win/loss from positions (trades are fills, not round-trips)
+            winning_positions = sum(1 for pnl in position_pnls if pnl > 0)
+            win_rate = winning_positions / len(position_pnls) if position_pnls else 0.0
 
-            gross_profit = sum((t.realized_pnl for t in trades if t.realized_pnl > 0), Decimal("0"))
-            gross_loss = abs(sum((t.realized_pnl for t in trades if t.realized_pnl < 0), Decimal("0")))
+            gross_profit = sum((pnl for pnl in position_pnls if pnl > 0), Decimal("0"))
+            gross_loss = abs(sum((pnl for pnl in position_pnls if pnl < 0), Decimal("0")))
             profit_factor = float(gross_profit / gross_loss) if gross_loss > 0 else float("inf")
 
-            avg_trade_pnl = realized_pnl / len(trades) if trades else Decimal("0")
+            avg_trade_pnl = total_pnl / len(trades) if trades else Decimal("0")
 
             # Calculate volatility and risk-adjusted metrics
-            daily_returns = [float(-t.fee / starting_capital) for t in trades if t.fee]
+            daily_returns = [float(pnl / starting_capital) for pnl in position_pnls] if position_pnls else []
             if len(daily_returns) > 1:
                 mean_return = sum(daily_returns) / len(daily_returns)
                 variance = sum((r - mean_return) ** 2 for r in daily_returns) / (len(daily_returns) - 1)
