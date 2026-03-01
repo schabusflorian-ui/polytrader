@@ -50,6 +50,85 @@ def _float_from_meta(meta: dict, key: str) -> Optional[float]:
         return None
 
 
+def _resolve_estimated_prob(
+    strategy_result: "StrategyResult",
+    signal: "Signal",
+    entry_price: float,
+) -> tuple[float, str]:
+    """Resolve estimated probability through a multi-tier cascade.
+
+    In prediction markets, fair_value IS the estimated probability (price = probability).
+    We look for it through multiple sources, from most explicit to least.
+
+    NEVER falls back to strategy confidence — confidence measures certainty
+    about the signal, not the outcome probability.
+
+    Cascade:
+        1. estimated_prob from strategy_result.metadata
+        2. fair_value from strategy_result.metadata
+        3. estimated_prob or fair_value from matching signal in strategy_result.signals
+        4. BaseStrategy.estimate_fair_value(price, direction, strength)
+
+    Args:
+        strategy_result: The strategy result with metadata and signals.
+        signal: The core signal (for direction, strength, market_id, outcome_id).
+        entry_price: Current market price (used for Tier 4 computation).
+
+    Returns:
+        Tuple of (estimated_probability, source_tier_name).
+    """
+    meta = strategy_result.metadata or {}
+
+    # Tier 1: explicit estimated_prob in strategy result metadata
+    ep = _float_from_meta(meta, "estimated_prob")
+    if ep is not None and 0.0 < ep < 1.0:
+        return ep, "metadata_estimated_prob"
+
+    # Tier 2: fair_value in strategy result metadata
+    fv = _float_from_meta(meta, "fair_value")
+    if fv is not None and 0.0 < fv < 1.0:
+        return fv, "metadata_fair_value"
+
+    # Tier 3: estimated_prob or fair_value from matching signal in strategy_result.signals
+    if strategy_result.signals:
+        # First pass: prefer signal matching outcome_id
+        for sig in strategy_result.signals:
+            if not sig.metadata:
+                continue
+            if sig.outcome_id == signal.outcome_id:
+                sig_ep = _float_from_meta(sig.metadata, "estimated_prob")
+                if sig_ep is not None and 0.0 < sig_ep < 1.0:
+                    return sig_ep, "signal_estimated_prob"
+                sig_fv = _float_from_meta(sig.metadata, "fair_value")
+                if sig_fv is not None and 0.0 < sig_fv < 1.0:
+                    return sig_fv, "signal_fair_value"
+
+        # Second pass: any signal with estimated_prob or fair_value
+        for sig in strategy_result.signals:
+            if not sig.metadata:
+                continue
+            sig_ep = _float_from_meta(sig.metadata, "estimated_prob")
+            if sig_ep is not None and 0.0 < sig_ep < 1.0:
+                return sig_ep, "signal_estimated_prob_any"
+            sig_fv = _float_from_meta(sig.metadata, "fair_value")
+            if sig_fv is not None and 0.0 < sig_fv < 1.0:
+                return sig_fv, "signal_fair_value_any"
+
+    # Tier 4: compute from BaseStrategy.estimate_fair_value()
+    from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
+
+    computed_fv = BaseStrategy.estimate_fair_value(
+        price=entry_price,
+        direction=signal.direction,
+        strength=signal.strength,
+    )
+    if 0.0 < computed_fv < 1.0:
+        return computed_fv, "computed_fair_value"
+
+    # Final fallback: entry_price (no edge → filtered by edge threshold)
+    return max(0.01, min(0.99, entry_price)), "entry_price_fallback"
+
+
 @dataclass
 class IntegratedStrategyEvaluation:
     """Complete evaluation of a strategy signal."""
@@ -189,58 +268,21 @@ class IntegratedStrategyEvaluator:
             metadata_keys=list(strategy_result.metadata.keys()) if strategy_result.metadata else [],
         )
 
-        # Step 1: Calculate true edge first (before calibration)
-        # CRITICAL FIX: Use estimated_prob from metadata, not confidence
-        # Confidence represents confidence in the estimate, not the probability itself
-        estimated_prob = None
-
-        # Check StrategyResult.metadata first
-        if strategy_result.metadata and 'estimated_prob' in strategy_result.metadata:
-            try:
-                estimated_prob = float(strategy_result.metadata['estimated_prob'])
-            except (ValueError, TypeError):
-                pass
-
-        # Fallback: check individual signal metadata (strategies store estimated_prob
-        # on Signal.metadata, not StrategyResult.metadata)
-        if estimated_prob is None and strategy_result.signals:
-            # Prefer signal matching the specific outcome being evaluated
-            for sig in strategy_result.signals:
-                if sig.metadata and 'estimated_prob' in sig.metadata:
-                    if sig.outcome_id == signal.outcome_id:
-                        try:
-                            estimated_prob = float(sig.metadata['estimated_prob'])
-                            break
-                        except (ValueError, TypeError):
-                            pass
-            # If no outcome match, use any signal with estimated_prob
-            if estimated_prob is None:
-                for sig in strategy_result.signals:
-                    if sig.metadata and 'estimated_prob' in sig.metadata:
-                        try:
-                            estimated_prob = float(sig.metadata['estimated_prob'])
-                            break
-                        except (ValueError, TypeError):
-                            pass
-
-        # Last resort: use confidence (often wrong — confidence != probability)
-        if estimated_prob is None:
-            estimated_prob = strategy_result.confidence
-            logger.warning(
-                "using_confidence_as_probability",
-                strategy_name=strategy_result.strategy_name,
-                market_id=market.id,
-                confidence=strategy_result.confidence,
-                message="No estimated_prob in result or signal metadata, using confidence",
-            )
-        else:
-            logger.debug(
-                "using_estimated_prob_from_metadata",
-                strategy_name=strategy_result.strategy_name,
-                market_id=market.id,
-                estimated_prob=estimated_prob,
-                confidence=strategy_result.confidence,
-            )
+        # Step 1: Resolve estimated_prob via multi-tier cascade
+        # CRITICAL: confidence != probability. Never use confidence as estimated_prob.
+        estimated_prob, prob_source = _resolve_estimated_prob(
+            strategy_result=strategy_result,
+            signal=signal,
+            entry_price=float(entry_price),
+        )
+        logger.debug(
+            "estimated_prob_resolved",
+            strategy_name=strategy_result.strategy_name,
+            market_id=market.id,
+            estimated_prob=estimated_prob,
+            source_tier=prob_source,
+            confidence=strategy_result.confidence,
+        )
         
         edge_calc = self.edge_calculator.calculate_edge(
             strategy_probability=estimated_prob,

@@ -1075,8 +1075,8 @@ class TradePlanner:
             try:
                 market_scores = self.market_filter.filter_by_factor_score(
                     markets,
-                    min_score=0.0,  # Don't exclude by score; top_n limits count
-                    top_n=max_trades * 3,  # Get 3x candidates for strategy selection
+                    min_score=0.0,
+                    top_n=None,  # No pruning — all markets pass through, ordered by score
                     use_neutral_for_missing=True,  # Assign neutral score, let strategies decide
                 )
 

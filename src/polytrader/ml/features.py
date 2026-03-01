@@ -353,15 +353,26 @@ class FeatureExtractor:
             return
         
         # Momentum strength (average price change)
+        # Use only non-zero diffs to avoid dilution from gap-filled bars
+        # (forward-filled hours have identical close prices → diff = 0).
         if len(prices) >= 10:
-            recent_changes = prices.diff().tail(10)
-            features.momentum_strength = float(recent_changes.mean())
-            
+            all_changes = prices.diff().dropna()
+            nonzero_changes = all_changes[all_changes != 0]
+            recent_real = nonzero_changes.tail(self.lookback_period)
+
+            if len(recent_real) >= 3:
+                features.momentum_strength = float(recent_real.mean())
+            else:
+                # Fallback: use raw tail if too few non-zero changes
+                recent_changes = all_changes.tail(self.lookback_period)
+                features.momentum_strength = float(recent_changes.mean())
+                recent_real = recent_changes  # for consistency calc below
+
             # Momentum consistency (what % of changes are in same direction)
-            if len(recent_changes) > 0:
-                positive_changes = (recent_changes > 0).sum()
-                negative_changes = (recent_changes < 0).sum()
+            if len(recent_real) > 0:
+                positive_changes = (recent_real > 0).sum()
+                negative_changes = (recent_real < 0).sum()
                 total_changes = positive_changes + negative_changes
-                
+
                 if total_changes > 0:
                     features.momentum_consistency = max(positive_changes, negative_changes) / total_changes

@@ -1269,7 +1269,8 @@ class FactorCalculator:
         volume_percentiles = self._rank_percentile(volume_values, higher_is_better=True)
         momentum_percentiles = self._rank_percentile(momentum_values, higher_is_better=True)
         volatility_percentiles = self._rank_percentile(volatility_values, higher_is_better=False)  # Lower vol is better
-        time_to_close_percentiles = self._rank_percentile(time_to_close_values, higher_is_better=True)
+        # IC = -0.203 (p<0.001): shorter time-to-close predicts better returns
+        time_to_close_percentiles = self._rank_percentile(time_to_close_values, higher_is_better=False)
         smart_money_percentiles = self._rank_percentile(smart_money_values, higher_is_better=True)
         whale_activity_percentiles = self._rank_percentile(whale_activity_values, higher_is_better=True)
         # Lower age = newer = more mispricing opportunity, so higher_is_better=False
