@@ -193,20 +193,45 @@ class IntegratedStrategyEvaluator:
         # CRITICAL FIX: Use estimated_prob from metadata, not confidence
         # Confidence represents confidence in the estimate, not the probability itself
         estimated_prob = None
+
+        # Check StrategyResult.metadata first
         if strategy_result.metadata and 'estimated_prob' in strategy_result.metadata:
             try:
                 estimated_prob = float(strategy_result.metadata['estimated_prob'])
             except (ValueError, TypeError):
                 pass
-        
-        # Fallback to confidence only if no estimated_prob available
+
+        # Fallback: check individual signal metadata (strategies store estimated_prob
+        # on Signal.metadata, not StrategyResult.metadata)
+        if estimated_prob is None and strategy_result.signals:
+            # Prefer signal matching the specific outcome being evaluated
+            for sig in strategy_result.signals:
+                if sig.metadata and 'estimated_prob' in sig.metadata:
+                    if sig.outcome_id == signal.outcome_id:
+                        try:
+                            estimated_prob = float(sig.metadata['estimated_prob'])
+                            break
+                        except (ValueError, TypeError):
+                            pass
+            # If no outcome match, use any signal with estimated_prob
+            if estimated_prob is None:
+                for sig in strategy_result.signals:
+                    if sig.metadata and 'estimated_prob' in sig.metadata:
+                        try:
+                            estimated_prob = float(sig.metadata['estimated_prob'])
+                            break
+                        except (ValueError, TypeError):
+                            pass
+
+        # Last resort: use confidence (often wrong — confidence != probability)
         if estimated_prob is None:
             estimated_prob = strategy_result.confidence
             logger.warning(
                 "using_confidence_as_probability",
                 strategy_name=strategy_result.strategy_name,
                 market_id=market.id,
-                message="No estimated_prob in metadata, using confidence (may be incorrect)",
+                confidence=strategy_result.confidence,
+                message="No estimated_prob in result or signal metadata, using confidence",
             )
         else:
             logger.debug(
