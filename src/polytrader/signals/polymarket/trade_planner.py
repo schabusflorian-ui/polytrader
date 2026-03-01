@@ -240,7 +240,7 @@ class TradePlanner:
 
         _max_spread_pct = getattr(settings, "execution_validator_max_spread_pct", None)
         if _max_spread_pct is None:
-            _max_spread_pct = 10.0
+            _max_spread_pct = 50.0  # High cap — net_edge check is the real filter for value strategies
 
         _min_execution_price = getattr(settings, "execution_validator_min_execution_price", None)
         if _min_execution_price is None:
