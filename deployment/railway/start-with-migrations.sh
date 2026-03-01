@@ -34,4 +34,7 @@ exec python scripts/core/start/start_unified_collection.py \
     --orderbook-tier2-limit 300 \
     --orderbook-tier2-interval 900 \
     --orderbook-tier3-enabled \
-    --orderbook-tier3-interval 600
+    --orderbook-tier3-interval 600 \
+    --rest-ohlcv-limit 2000 \
+    --rest-ohlcv-interval 30 \
+    --rest-ohlcv-rate 5.0
