@@ -14,7 +14,7 @@ from typing import Any, Optional
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_debug, sampled_warning
 from polytrader.data.polymarket import GammaClient
 from polytrader.data.storage import Database, MarketRepository, OutcomeRepository, get_database
 
@@ -591,7 +591,8 @@ class MarketDiscoveryService:
                                             outcome_repo.get_or_create(outcome)
                                         except Exception as outcome_create_error:
                                             # Log individual outcome failures but continue
-                                            logger.warning(
+                                            sampled_warning(
+                                                logger,
                                                 "outcome_create_failed",
                                                 market_id=db_market.id,
                                                 outcome_data=outcome_data.get("name", "unknown"),
@@ -606,14 +607,16 @@ class MarketDiscoveryService:
                                     session.rollback()
                                     err_str = str(outcome_error).lower()
                                     if "uniqueviolation" in err_str or "duplicate key" in err_str:
-                                        logger.debug(
+                                        sampled_debug(
+                                            logger,
                                             "outcome_sync_failed",
                                             market_id=db_market.id,
                                             error=str(outcome_error),
                                             message="Outcome already exists (idempotent)",
                                         )
                                     else:
-                                        logger.warning(
+                                        sampled_warning(
+                                            logger,
                                             "outcome_sync_failed",
                                             market_id=db_market.id,
                                             error=str(outcome_error),
@@ -626,7 +629,6 @@ class MarketDiscoveryService:
                                     existing_market_ids.add(market_id)
                                     self._add_to_cache(market_id, market_data.get("slug"))
 
-                                logger.debug("market_synced", market_id=db_market.id, question=db_market.question)
 
                         except Exception as batch_error:
                             # Batch upsert failed - fall back to individual processing
@@ -657,7 +659,8 @@ class MarketDiscoveryService:
                                             if db_market is not None:
                                                 batch_skipped += 1
                                                 continue
-                                        logger.warning(
+                                        sampled_warning(
+                                            logger,
                                             "market_upsert_failed",
                                             market_id=market_id,
                                             error=str(upsert_error),
@@ -678,7 +681,8 @@ class MarketDiscoveryService:
                                                 outcome = self.gamma_client.parse_outcome(outcome_data, market.id)
                                                 outcome_repo.get_or_create(outcome)
                                             except Exception as outcome_create_error:
-                                                logger.warning(
+                                                sampled_warning(
+                                                    logger,
                                                     "outcome_create_failed",
                                                     market_id=market.id,
                                                     outcome_data=outcome_data.get("name", "unknown"),
@@ -691,14 +695,16 @@ class MarketDiscoveryService:
                                         session.rollback()
                                         err_str = str(outcome_error).lower()
                                         if "uniqueviolation" in err_str or "duplicate key" in err_str:
-                                            logger.debug(
+                                            sampled_debug(
+                                                logger,
                                                 "outcome_sync_failed",
                                                 market_id=market.id,
                                                 error=str(outcome_error),
                                                 message="Outcome already exists (idempotent)",
                                             )
                                         else:
-                                            logger.warning(
+                                            sampled_warning(
+                                                logger,
                                                 "outcome_sync_failed",
                                                 market_id=market.id,
                                                 error=str(outcome_error),
@@ -711,7 +717,6 @@ class MarketDiscoveryService:
                                         existing_market_ids.add(market_id)
                                         self._add_to_cache(market_id, market_data.get("slug"))
 
-                                    logger.debug("market_synced", market_id=market.id, question=market.question)
 
                                 except Exception as e:
                                     session.rollback()
@@ -727,8 +732,8 @@ class MarketDiscoveryService:
                     synced_count += batch_synced
                     skipped_count += batch_skipped
                     
-                    # Progress logging every 100 markets
-                    if synced_count % 100 == 0:
+                    # Progress logging every 500 markets
+                    if synced_count % 500 == 0:
                         logger.info(
                             "discovery_progress",
                             synced=synced_count,
