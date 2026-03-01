@@ -38,7 +38,7 @@ echo "  - Tiered orderbook collection enabled"
 echo "    - Tier 1: 200 markets @ 5 min"
 echo "    - Tier 2: 300 markets @ 15 min"
 echo "    - Tier 3: Enabled @ 10 min"
-echo "  - REST OHLCV polling: 2000 markets @ 30 min (5 req/s)"
+echo "  - REST OHLCV polling: 5000 outcomes @ 30 min (5 req/s)"
 echo "========================================"
 exec python scripts/core/start/start_unified_collection.py \
     --min-liquidity 500 \
@@ -52,6 +52,6 @@ exec python scripts/core/start/start_unified_collection.py \
     --orderbook-tier2-interval 900 \
     --orderbook-tier3-enabled \
     --orderbook-tier3-interval 600 \
-    --rest-ohlcv-limit 2000 \
+    --rest-ohlcv-limit 5000 \
     --rest-ohlcv-interval 30 \
     --rest-ohlcv-rate 5.0

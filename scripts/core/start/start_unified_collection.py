@@ -892,14 +892,15 @@ class UnifiedCollectionService:
                 WHERE m.status = 'open'
                   AND (m.end_date IS NULL OR m.end_date > NOW())
                   AND o.clob_token_id IS NOT NULL
-                  AND (COALESCE(m.liquidity, 0) >= :min_liq OR COALESCE(m.volume_24h, 0) > 0)
+                  AND (COALESCE(m.volume_24h, 0) > 0 OR EXISTS (
+                      SELECT 1 FROM trader_market_activity tma2 WHERE tma2.market_id = m.id
+                  ))
                   AND (CARDINALITY(:ws_ids) = 0 OR m.id != ALL(:ws_ids))
                 GROUP BY m.id, o.id, o.clob_token_id
                 ORDER BY tma_count DESC, m.volume_24h DESC NULLS LAST
                 LIMIT :limit
             """)
             rows = session.execute(query, {
-                "min_liq": self.min_liquidity_usd,
                 "ws_ids": ws_ids,
                 "limit": limit,
             })
@@ -952,8 +953,9 @@ class UnifiedCollectionService:
                     await asyncio.sleep(60)
                     continue
 
-                # 2-hour lookback to catch the latest 1h bar
-                lookback_ts = int((cycle_start - timedelta(hours=2)).timestamp())
+                # 24-hour lookback to catch sporadic traders (many TMA markets
+                # trade only a few times per day and miss a 2h window)
+                lookback_ts = int((cycle_start - timedelta(hours=24)).timestamp())
 
                 batch_bars: list = []
                 BATCH_SIZE = 50  # Flush to DB every 50 markets
