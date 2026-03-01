@@ -1066,8 +1066,10 @@ class MarketFilter:
             return []
 
         # Load thresholds from config
-        min_price = 0.005
-        max_price = 0.995
+        # Tightened from 0.005/0.995 — markets outside 0.02-0.98 are effectively
+        # decided and generate garbage signals from stale OHLCV moving averages
+        min_price = 0.02
+        max_price = 0.98
         if self.threshold_config:
             min_price = float(self.threshold_config.get_market_filter("min_tradeable_outcome_price") or min_price)
             max_price = float(self.threshold_config.get_market_filter("max_tradeable_outcome_price") or max_price)

@@ -372,6 +372,18 @@ class SignalEngine:
                 # Get or load market data from DB (latency tracked by caller)
                 market_data = self._get_market_data(market)
 
+            # Centralized market guard — skip untradeable markets before strategy analysis
+            skip_reason = self._should_skip_market(market, market_data)
+            if skip_reason:
+                sampled_debug(
+                    logger,
+                    "market_skipped_by_guard",
+                    market_id=market.id,
+                    strategy=strategy.name,
+                    reason=skip_reason,
+                )
+                return StrategyResult.no_signal(skip_reason, strategy_name=strategy.name)
+
             # Enrich context with factor scores if available
             enriched_context = self._enrich_context(market, market_data, context, factor_override=factor_override)
 
@@ -478,8 +490,20 @@ class SignalEngine:
             Strategy result or None if failed.
         """
         start_time = time.time()
-        
+
         try:
+            # Centralized market guard — skip untradeable markets before strategy analysis
+            skip_reason = self._should_skip_market(market, market_data)
+            if skip_reason:
+                sampled_debug(
+                    logger,
+                    "market_skipped_by_guard",
+                    market_id=market.id,
+                    strategy=strategy.name,
+                    reason=skip_reason,
+                )
+                return StrategyResult.no_signal(skip_reason, strategy_name=strategy.name)
+
             # Enrich context with factor scores if available
             enriched_context = self._enrich_context(market, market_data, context)
 
@@ -521,6 +545,53 @@ class SignalEngine:
                 error=str(e),
             )
             return None
+
+    def _should_skip_market(
+        self,
+        market: Market,
+        market_data: MarketData,
+    ) -> Optional[str]:
+        """Check if market should be skipped by ALL strategies.
+
+        Centralized guard that prevents strategies from generating signals
+        for markets that cannot produce valid trades (resolved, near-resolved,
+        zero liquidity, stale data). This protects all 49 strategies without
+        requiring per-strategy patches.
+
+        Returns:
+            Skip reason string, or None if market is tradeable.
+        """
+        # 1. Resolved market — no edge possible
+        if market.is_resolved():
+            return "market_resolved"
+
+        # 2. All outcomes at extreme prices — effectively decided, awaiting formal close
+        if market_data.all_outcomes:
+            all_extreme = all(
+                o.price is not None and (float(o.price) < 0.02 or float(o.price) > 0.98)
+                for o in market_data.all_outcomes
+            )
+            if all_extreme:
+                return "all_outcomes_extreme"
+
+        # 3. Open market with zero liquidity — likely resolved but status stale
+        if market.is_open() and market.liquidity is not None and float(market.liquidity) == 0:
+            return "zero_liquidity_open_market"
+
+        # 4. OHLCV data too stale (>24h old) — features/fair values will be wrong
+        if market_data.ohlcv is not None and len(market_data.ohlcv) > 0:
+            latest_ts = market_data.ohlcv.index.max()
+            if hasattr(latest_ts, "to_pydatetime"):
+                latest_dt = latest_ts.to_pydatetime()
+                if latest_dt.tzinfo is not None:
+                    now = datetime.now(timezone.utc)
+                else:
+                    now = datetime.utcnow()
+                age_hours = (now - latest_dt.replace(tzinfo=None)).total_seconds() / 3600
+                if age_hours > 24:
+                    return "ohlcv_stale"
+
+        return None  # Market is tradeable
 
     def _enrich_context(
         self,

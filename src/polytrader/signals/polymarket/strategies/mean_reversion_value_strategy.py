@@ -7,7 +7,7 @@ due to noise (not new information) and is likely to revert.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -137,37 +137,19 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             lookback_period=self.lookback_period,
         )
         
-        # Check liquidity (allow if None/0 for testing)
+        # Check liquidity — reject if missing/zero or below threshold
+        # Zero liquidity on open markets means the market is likely resolved
         market_liquidity = float(market.liquidity) if market.liquidity else 0.0
-        logger.debug(
-            "liquidity_check",
-            market_id=market.id,
-            market_liquidity=market_liquidity,
-            min_liquidity=float(self.min_liquidity),
-            passes=market_liquidity >= float(self.min_liquidity),
-        )
-        
-        # Only reject if liquidity is explicitly set, non-zero, and below threshold
-        # Allow None/0 liquidity for testing
-        if market.liquidity is not None and market.liquidity > 0 and market.liquidity < self.min_liquidity:
+        if not market.liquidity or float(market.liquidity) < float(self.min_liquidity):
             logger.debug(
                 "insufficient_liquidity",
                 market_id=market.id,
                 liquidity=market_liquidity,
                 min_liquidity=float(self.min_liquidity),
-                shortfall=float(self.min_liquidity) - market_liquidity,
             )
             return StrategyResult.no_signal(
                 "insufficient_liquidity",
-                metadata={"liquidity": float(market.liquidity)},
-            )
-        
-        # Warn if liquidity is 0/None but allow to continue
-        if market_liquidity == 0:
-            logger.debug(
-                "zero_liquidity_warning",
-                market_id=market.id,
-                message="Market has zero liquidity, proceeding anyway for testing",
+                metadata={"liquidity": market_liquidity},
             )
         
         # Need OHLCV data for mean/std calculation
@@ -192,7 +174,29 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 "insufficient_data",
                 metadata={"bars": ohlcv_bars},
             )
-        
+
+        # Check OHLCV recency — stale bars from pre-resolution produce wrong mean/std
+        latest_bar_ts = market_data.ohlcv.index.max()
+        if hasattr(latest_bar_ts, "to_pydatetime"):
+            latest_dt = latest_bar_ts.to_pydatetime()
+            now = context.current_time or datetime.now(timezone.utc)
+            # Normalize both to naive UTC for comparison
+            if latest_dt.tzinfo is not None:
+                latest_dt = latest_dt.replace(tzinfo=None)
+            if hasattr(now, 'tzinfo') and now.tzinfo is not None:
+                now = now.replace(tzinfo=None)
+            bar_age_hours = (now - latest_dt).total_seconds() / 3600
+            if bar_age_hours > 24:
+                logger.debug(
+                    "stale_ohlcv_data",
+                    market_id=market.id,
+                    bar_age_hours=round(bar_age_hours, 1),
+                )
+                return StrategyResult.no_signal(
+                    "stale_ohlcv_data",
+                    metadata={"bar_age_hours": round(bar_age_hours, 1)},
+                )
+
         signals = []
         
         # Analyze each outcome - use all_outcomes if available
