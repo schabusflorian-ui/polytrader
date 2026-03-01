@@ -78,7 +78,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
 
     def __init__(
         self,
-        min_deviation: float = 0.005,  # 0.5% — Polymarket binary markets deviate 0.3-1.5%
+        min_deviation: float = 0.04,  # 4% — must exceed single-leg fee breakeven (2.5% fee + slippage)
         min_liquidity: float = 100.0,  # Align with BacktestConfig.min_liquidity
         max_time_to_close_hours: float = 2160.0,  # 90 days — Polymarket markets resolve over weeks/months
         min_outcomes: int = 2,
@@ -87,7 +87,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
         """Initialize statistical arbitrage strategy.
         
         Args:
-            min_deviation: Minimum deviation from 1.0 to trade (default 0.5%).
+            min_deviation: Minimum deviation from 1.0 to trade (default 4%, above fee breakeven).
             min_liquidity: Minimum market liquidity in USD (default $100).
             max_time_to_close_hours: Maximum hours before market close (default 90 days).
             min_outcomes: Minimum number of outcomes required.
@@ -448,6 +448,7 @@ class StatisticalArbitrageStrategy(BaseStrategy):
             **regime_info,  # Include regime analysis
             "microstructure_boost": str(microstructure_boost),
             "fair_value": str(fair_value_estimate),
+            "estimated_prob": str(fair_value_estimate),
         }
         
         # Add regime information if available

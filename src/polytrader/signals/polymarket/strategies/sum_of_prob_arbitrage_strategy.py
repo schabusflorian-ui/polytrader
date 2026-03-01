@@ -64,25 +64,25 @@ class SumOfProbArbitrageStrategy(BaseStrategy):
     
     def __init__(
         self,
-        min_deviation: float = 0.003,  # 0.3% — Polymarket binary spreads are 0.3-1.5%
+        min_deviation: float = 0.06,  # 6% — must exceed two-leg fee breakeven (2.5% fee/leg + slippage)
         max_deviation: float = 0.20,  # 20% max (beyond this, suspicious)
         min_liquidity: Decimal = Decimal("100"),  # Align with BacktestConfig threshold
         min_liquidity_per_side: Decimal = Decimal("50"),  # Each side needs liquidity
-        spread_threshold: float = 0.003,  # 0.3% — Polymarket CLOB has tight spreads
+        spread_threshold: float = 0.02,  # 2% — realistic spread cost for two-leg execution
         min_volume_24h: Decimal = Decimal("10"),  # $10 minimum 24h volume
     ):
         """
         Initialize sum-of-probability arbitrage strategy.
         
         Args:
-            min_deviation: Minimum sum deviation from 1.0 to trigger (default 0.3%).
-                          Polymarket binary markets deviate 0.3-1.5%.
+            min_deviation: Minimum sum deviation from 1.0 to trigger (default 6%).
+                          Must exceed two-leg fee breakeven: 2×2.5% fee + slippage ≈ 5-6%.
             max_deviation: Maximum deviation to consider (default 20%).
                           Beyond this, likely bad data or illiquid market.
             min_liquidity: Minimum total market liquidity (default $100).
             min_liquidity_per_side: Minimum liquidity per outcome (default $50).
-            spread_threshold: Spread to subtract from apparent edge (default 0.3%).
-                            Polymarket CLOB has tighter spreads than traditional markets.
+            spread_threshold: Spread to subtract from apparent edge (default 2%).
+                            Accounts for realistic two-leg execution spread costs.
             min_volume_24h: Minimum 24h volume to ensure activity (default $10).
         """
         self.min_deviation = min_deviation
@@ -321,6 +321,7 @@ class SumOfProbArbitrageStrategy(BaseStrategy):
                 "paired_with": outcome_no.id,
                 "execution_note": "MUST execute both legs simultaneously",
                 "fair_value": str(fair_value_yes),
+                "estimated_prob": str(fair_value_yes),
             },
         ))
 
@@ -342,6 +343,7 @@ class SumOfProbArbitrageStrategy(BaseStrategy):
                 "paired_with": outcome_yes.id,
                 "execution_note": "MUST execute both legs simultaneously",
                 "fair_value": str(fair_value_no),
+                "estimated_prob": str(fair_value_no),
             },
         ))
         

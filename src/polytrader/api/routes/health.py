@@ -1703,16 +1703,26 @@ async def trade_planning_debug():
                 result["trade_planner_diagnostics"] = {"status": "ERROR", "error": str(e)}
 
             # 6. Factor freshness — are factor scores stale?
+            # Uses most recent score per open market (not all historical rows)
             try:
-                max_age = getattr(settings, "max_factor_age_minutes", 30.0)
+                max_age = getattr(settings, "max_factor_age_minutes", 75.0)
                 row = conn.execute(text("""
+                    WITH latest_per_market AS (
+                        SELECT DISTINCT ON (mfs.market_id)
+                            mfs.market_id,
+                            mfs.score_date
+                        FROM market_factor_scores mfs
+                        JOIN markets m ON m.id = mfs.market_id
+                        WHERE m.status = 'open'
+                        ORDER BY mfs.market_id, mfs.score_date DESC
+                    )
                     SELECT
                         COUNT(*) as total,
                         COUNT(*) FILTER (WHERE score_date > NOW() - make_interval(mins => CAST(:max_age AS integer))) as fresh,
                         COUNT(*) FILTER (WHERE score_date <= NOW() - make_interval(mins => CAST(:max_age AS integer))) as stale,
                         MAX(score_date) as newest,
                         MIN(score_date) as oldest
-                    FROM market_factor_scores
+                    FROM latest_per_market
                 """), {"max_age": max_age}).fetchone()
 
                 if row:
