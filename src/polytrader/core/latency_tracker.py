@@ -244,9 +244,13 @@ class LatencyTracker:
         if len(self._measurements) > self.max_history:
             self._measurements = self._measurements[-self.max_history :]
 
-        # Log if latency exceeds the operation-specific threshold
+        # Log if latency exceeds the operation/component-specific threshold.
+        # Check component name first (more specific), then operation name.
         threshold = self.OPERATION_WARNING_THRESHOLDS.get(
-            measurement.operation_name, self.DEFAULT_WARNING_THRESHOLD_MS
+            measurement.component,
+            self.OPERATION_WARNING_THRESHOLDS.get(
+                measurement.operation_name, self.DEFAULT_WARNING_THRESHOLD_MS
+            ),
         )
         if measurement.latency_ms > threshold:
             logger.warning(
