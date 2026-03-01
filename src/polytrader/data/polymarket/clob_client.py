@@ -6,6 +6,7 @@ The CLOB API provides order placement, cancellation, orderbook data, and price i
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import time
@@ -951,6 +952,28 @@ class CLOBClient:
         except httpx.RequestError as e:
             logger.error("api_request_failed", endpoint="/prices-history", error=str(e))
             raise BrokerConnectionError(f"Failed to connect to CLOB API: {e}") from e
+
+    async def get_price_history_async(
+        self,
+        token_id: str,
+        start_ts: Optional[int] = None,
+        end_ts: Optional[int] = None,
+        interval: str = "1h",
+        fidelity: Optional[int] = None,
+    ) -> list[dict[str, Any]]:
+        """Async wrapper for get_price_history via thread pool.
+
+        Same parameters and return value as get_price_history().
+        Uses asyncio.to_thread to avoid blocking the event loop.
+        """
+        return await asyncio.to_thread(
+            self.get_price_history,
+            token_id=token_id,
+            start_ts=start_ts,
+            end_ts=end_ts,
+            interval=interval,
+            fidelity=fidelity,
+        )
 
     def get_market_trades(
         self,

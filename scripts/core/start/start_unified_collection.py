@@ -161,6 +161,9 @@ class UnifiedCollectionService:
         min_liquidity_usd: float = 500,  # Minimum liquidity to track
         min_volume_24h: float = 0,  # Minimum 24h volume (0 = include all with liquidity)
         tiered_orderbook_config: Optional[TieredOrderbookConfig] = None,
+        rest_ohlcv_limit: int = 0,
+        rest_ohlcv_interval_minutes: int = 30,
+        rest_ohlcv_rate: float = 5.0,
     ):
         """Initialize unified collection service.
 
@@ -176,6 +179,9 @@ class UnifiedCollectionService:
             min_liquidity_usd: Minimum liquidity threshold for collection.
             min_volume_24h: Minimum 24h volume threshold (0 = include markets with liquidity).
             tiered_orderbook_config: Optional tiered orderbook collection configuration.
+            rest_ohlcv_limit: Max markets for REST OHLCV polling (0 = disabled).
+            rest_ohlcv_interval_minutes: Minutes between REST OHLCV cycles.
+            rest_ohlcv_rate: Max requests/second for REST OHLCV polling.
         """
         self.database = get_database()
         self.settings = get_settings()
@@ -204,6 +210,12 @@ class UnifiedCollectionService:
                 restart_delay_seconds=60,
                 max_restarts_per_hour=3,
             ),
+            "rest_ohlcv": CollectorConfig(
+                name="REST OHLCV Polling",
+                enabled=rest_ohlcv_limit > 0,
+                restart_delay_seconds=60,
+                max_restarts_per_hour=3,
+            ),
         }
 
         # Collector parameters
@@ -214,6 +226,12 @@ class UnifiedCollectionService:
         self.market_discovery_interval = market_discovery_interval_minutes
         self.min_liquidity_usd = min_liquidity_usd
         self.min_volume_24h = min_volume_24h
+        self.rest_ohlcv_limit = rest_ohlcv_limit
+        self.rest_ohlcv_interval = rest_ohlcv_interval_minutes
+        self.rest_ohlcv_rate = rest_ohlcv_rate
+
+        # Track WS-subscribed market IDs for REST tier exclusion
+        self._ws_market_ids: set[str] = set()
 
         # Collector state
         self.collector_status: dict[str, CollectorStatus] = {}
@@ -357,6 +375,8 @@ class UnifiedCollectionService:
                     await self._run_orderbook_collector()
                 elif name == "market_discovery":
                     await self._run_market_discovery()
+                elif name == "rest_ohlcv":
+                    await self._run_rest_ohlcv_collector()
 
             except asyncio.CancelledError:
                 self.collector_status[name] = CollectorStatus.STOPPED
@@ -638,6 +658,8 @@ class UnifiedCollectionService:
 
         # Polymarket WebSocket expects assets_ids = CLOB token IDs, not our DB outcome ids
         subscription_list = [(m, ct) for m, _o, ct in market_outcomes]
+        # Track WS market IDs so REST tier can exclude them
+        self._ws_market_ids = {m for m, _o, _ct in market_outcomes}
 
         print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] OHLCV collector starting with {len(market_outcomes)} markets", flush=True)
         logger.info(
@@ -846,6 +868,187 @@ class UnifiedCollectionService:
             if datetime.now(timezone.utc) - last_save >= save_interval:
                 await save_bars()
                 last_save = datetime.now(timezone.utc)
+
+    def _get_rest_ohlcv_markets(self, limit: int) -> list[tuple[str, str, str]]:
+        """Get markets for REST OHLCV polling, prioritizing those with TMA data.
+
+        Excludes markets already covered by WebSocket tier.
+
+        Returns:
+            List of (market_id, outcome_id, clob_token_id) tuples.
+        """
+        from sqlalchemy import text
+
+        results: list[tuple[str, str, str]] = []
+        ws_ids = list(self._ws_market_ids) if self._ws_market_ids else []
+
+        with self.database.session() as session:
+            query = text("""
+                SELECT m.id, o.id AS outcome_id, o.clob_token_id,
+                       COUNT(tma.trader_id) AS tma_count
+                FROM markets m
+                JOIN outcomes o ON o.market_id = m.id
+                LEFT JOIN trader_market_activity tma ON tma.market_id = m.id
+                WHERE m.status = 'open'
+                  AND (m.end_date IS NULL OR m.end_date > NOW())
+                  AND o.clob_token_id IS NOT NULL
+                  AND (COALESCE(m.liquidity, 0) >= :min_liq OR COALESCE(m.volume_24h, 0) > 0)
+                  AND (CARDINALITY(:ws_ids) = 0 OR m.id != ALL(:ws_ids))
+                GROUP BY m.id, o.id, o.clob_token_id
+                ORDER BY tma_count DESC, m.volume_24h DESC NULLS LAST
+                LIMIT :limit
+            """)
+            rows = session.execute(query, {
+                "min_liq": self.min_liquidity_usd,
+                "ws_ids": ws_ids,
+                "limit": limit,
+            })
+            for row in rows:
+                results.append((row.id, row.outcome_id, str(row.clob_token_id)))
+
+        return results
+
+    async def _run_rest_ohlcv_collector(self) -> None:
+        """Collect OHLCV bars via REST API for markets not covered by WebSocket.
+
+        Runs in a loop: each cycle fetches recent price history for up to
+        rest_ohlcv_limit markets, converts to OHLCV bars, and stores in DB.
+        Prioritizes markets with trader_market_activity (TMA/whale) data.
+        """
+        from decimal import Decimal
+
+        from polytrader.core.types import Timeframe
+        from polytrader.data.polymarket.clob_client import CLOBClient
+        from polytrader.data.storage import OHLCVBarRepository
+        from polytrader.core.models import OHLCVBar
+
+        self.collector_status["rest_ohlcv"] = CollectorStatus.RUNNING
+        clob = CLOBClient()
+        cycle_interval = timedelta(minutes=self.rest_ohlcv_interval)
+        sleep_between_calls = 1.0 / self.rest_ohlcv_rate  # e.g. 0.2s at 5 req/s
+
+        logger.warning(
+            "rest_ohlcv_collector_started",
+            limit=self.rest_ohlcv_limit,
+            interval_minutes=self.rest_ohlcv_interval,
+            rate=self.rest_ohlcv_rate,
+        )
+
+        while self.running and self.collector_status["rest_ohlcv"] == CollectorStatus.RUNNING:
+            cycle_start = datetime.now(timezone.utc)
+            bars_stored = 0
+            markets_fetched = 0
+            markets_empty = 0
+            errors = 0
+
+            try:
+                # Wait briefly for WS collector to populate _ws_market_ids
+                if not self._ws_market_ids:
+                    await asyncio.sleep(60)
+
+                markets = self._get_rest_ohlcv_markets(self.rest_ohlcv_limit)
+                if not markets:
+                    logger.info("rest_ohlcv_no_markets")
+                    await asyncio.sleep(60)
+                    continue
+
+                # 2-hour lookback to catch the latest 1h bar
+                lookback_ts = int((cycle_start - timedelta(hours=2)).timestamp())
+
+                batch_bars: list = []
+                BATCH_SIZE = 50  # Flush to DB every 50 markets
+
+                for market_id, outcome_id, clob_token_id in markets:
+                    if not self.running:
+                        break
+
+                    try:
+                        history = await clob.get_price_history_async(
+                            token_id=clob_token_id,
+                            start_ts=lookback_ts,
+                            interval="1h",
+                        )
+                        markets_fetched += 1
+
+                        if not history:
+                            markets_empty += 1
+                            await asyncio.sleep(sleep_between_calls)
+                            continue
+
+                        for entry in history:
+                            ts_value = entry.get("t") or entry.get("timestamp", 0)
+                            price_value = entry.get("p") or entry.get("price", 0)
+                            if not ts_value or not price_value:
+                                continue
+
+                            timestamp = datetime.fromtimestamp(ts_value, tz=timezone.utc)
+                            price = Decimal(str(price_value))
+
+                            batch_bars.append(OHLCVBar(
+                                market_id=market_id,
+                                outcome_id=outcome_id,
+                                timestamp=timestamp,
+                                timeframe=Timeframe.HOUR_1,
+                                open=price,
+                                high=price,
+                                low=price,
+                                close=price,
+                                volume=Decimal("0"),
+                            ))
+
+                    except Exception as e:
+                        errors += 1
+                        if errors <= 5:
+                            logger.debug(
+                                "rest_ohlcv_market_error",
+                                market_id=market_id,
+                                error=str(e),
+                            )
+
+                    # Flush batch to DB
+                    if len(batch_bars) >= BATCH_SIZE:
+                        try:
+                            with self.database.session() as session:
+                                repo = OHLCVBarRepository(session)
+                                repo.bulk_create_or_update(batch_bars)
+                                session.commit()
+                                bars_stored += len(batch_bars)
+                        except Exception as e:
+                            logger.warning("rest_ohlcv_batch_store_error", error=str(e))
+                        batch_bars = []
+
+                    await asyncio.sleep(sleep_between_calls)
+
+                # Flush remaining bars
+                if batch_bars:
+                    try:
+                        with self.database.session() as session:
+                            repo = OHLCVBarRepository(session)
+                            repo.bulk_create_or_update(batch_bars)
+                            session.commit()
+                            bars_stored += len(batch_bars)
+                    except Exception as e:
+                        logger.warning("rest_ohlcv_batch_store_error", error=str(e))
+
+            except Exception as e:
+                logger.error("rest_ohlcv_cycle_error", error=str(e), exc_info=True)
+
+            duration = (datetime.now(timezone.utc) - cycle_start).total_seconds()
+            logger.warning(
+                "rest_ohlcv_cycle_completed",
+                markets_fetched=markets_fetched,
+                markets_empty=markets_empty,
+                bars_stored=bars_stored,
+                errors=errors,
+                duration_seconds=round(duration, 1),
+            )
+            self.collector_stats["rest_ohlcv"].data_points_collected += bars_stored
+
+            # Sleep until next cycle
+            elapsed = datetime.now(timezone.utc) - cycle_start
+            remaining = cycle_interval - elapsed
+            if remaining.total_seconds() > 0:
+                await asyncio.sleep(remaining.total_seconds())
 
     async def _run_orderbook_collector(self) -> None:
         """Run orderbook snapshot collector with tiered collection support."""
@@ -1340,6 +1543,26 @@ Examples:
         help="Tier 3: Collection interval in seconds (default: 600)",
     )
 
+    # REST OHLCV polling arguments
+    parser.add_argument(
+        "--rest-ohlcv-limit",
+        type=int,
+        default=0,
+        help="Max markets for REST OHLCV polling tier (0 = disabled, default: 0)",
+    )
+    parser.add_argument(
+        "--rest-ohlcv-interval",
+        type=int,
+        default=30,
+        help="REST OHLCV polling cycle interval in minutes (default: 30)",
+    )
+    parser.add_argument(
+        "--rest-ohlcv-rate",
+        type=float,
+        default=5.0,
+        help="REST OHLCV max requests per second (default: 5.0)",
+    )
+
     args = parser.parse_args()
 
     # Parse collectors
@@ -1399,6 +1622,9 @@ Examples:
         min_liquidity_usd=args.min_liquidity,
         min_volume_24h=args.min_volume,
         tiered_orderbook_config=tiered_config,
+        rest_ohlcv_limit=args.rest_ohlcv_limit,
+        rest_ohlcv_interval_minutes=args.rest_ohlcv_interval,
+        rest_ohlcv_rate=args.rest_ohlcv_rate,
     )
 
     # Start health server for monitoring
