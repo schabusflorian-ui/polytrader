@@ -446,6 +446,23 @@ class ExecutionValidator:
                 fillable_quantity=Decimal("0"),
             )
 
+        # Check depth/best_price coherence — CLOB depth spans full 0-1 range
+        # while Gamma best_price reflects actual market. If mismatched, depth
+        # is unreliable for slippage estimation.
+        first_level_price = Decimal(str(levels[0].get("price", 0)))
+        if best_price > 0 and first_level_price > 0:
+            mismatch = abs(first_level_price - best_price) / best_price
+            if mismatch > Decimal("0.20"):
+                return SlippageEstimate(
+                    order_size=order_size,
+                    average_fill_price=best_price,
+                    best_price=best_price,
+                    slippage_pct=0.0,
+                    levels_consumed=0,
+                    partial_fill=True,
+                    fillable_quantity=Decimal("0"),
+                )
+
         # Walk the book
         remaining = order_size
         total_cost = Decimal("0")

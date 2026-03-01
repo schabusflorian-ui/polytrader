@@ -157,8 +157,8 @@ class TestComplementOrderbook:
         assert result.midpoint == original.midpoint
         assert result.spread == original.spread
 
-    def test_depth_lists_complement_and_swap(self):
-        """Full depth bids/asks lists complement prices and swap."""
+    def test_depth_lists_cleared(self):
+        """CLOB depth arrays are cleared (not transformed) for No outcomes."""
         snapshot = _make_snapshot(
             bids=[
                 {"price": "0.30", "size": "100"},
@@ -171,19 +171,9 @@ class TestComplementOrderbook:
         )
         result = complement_orderbook(snapshot)
 
-        # Old asks become new bids (complemented)
-        assert len(result.bids) == 2
-        assert Decimal(result.bids[0]["price"]) == Decimal("0.65")  # 1 - 0.35
-        assert result.bids[0]["size"] == "150"
-        assert Decimal(result.bids[1]["price"]) == Decimal("0.64")  # 1 - 0.36
-        assert result.bids[1]["size"] == "250"
-
-        # Old bids become new asks (complemented)
-        assert len(result.asks) == 2
-        assert Decimal(result.asks[0]["price"]) == Decimal("0.70")  # 1 - 0.30
-        assert result.asks[0]["size"] == "100"
-        assert Decimal(result.asks[1]["price"]) == Decimal("0.71")  # 1 - 0.29
-        assert result.asks[1]["size"] == "200"
+        # Depth arrays cleared — CLOB depth is per-token, not transformable
+        assert result.bids is None
+        assert result.asks is None
 
     def test_depth_metrics_swap(self):
         """bid_depth and ask_depth swap, imbalance inverts."""

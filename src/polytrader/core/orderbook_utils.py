@@ -79,25 +79,12 @@ def complement_orderbook(snapshot: OrderbookSnapshot) -> OrderbookSnapshot:
     # Spread is preserved (|ask - bid| is symmetric under complement)
     # update["spread"] — no change needed
 
-    # Complement and swap full depth lists
+    # Clear depth arrays for complemented snapshots — CLOB depth is per-token
+    # and cannot be meaningfully transformed to the opposite perspective.
+    # Setting to None triggers the "no depth" fallback in slippage estimation.
     if snapshot.bids is not None or snapshot.asks is not None:
-        # Old asks become new bids (complement prices)
-        if snapshot.asks is not None:
-            update["bids"] = [
-                {"price": str(ONE - Decimal(str(level["price"]))), "size": level["size"]}
-                for level in snapshot.asks
-            ]
-        else:
-            update["bids"] = None
-
-        # Old bids become new asks (complement prices)
-        if snapshot.bids is not None:
-            update["asks"] = [
-                {"price": str(ONE - Decimal(str(level["price"]))), "size": level["size"]}
-                for level in snapshot.bids
-            ]
-        else:
-            update["asks"] = None
+        update["bids"] = None
+        update["asks"] = None
 
     # Swap depth metrics
     if snapshot.bid_depth is not None or snapshot.ask_depth is not None:
