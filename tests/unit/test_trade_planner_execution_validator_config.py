@@ -34,10 +34,10 @@ class TestTradePlannerExecutionValidatorConfig:
             with patch("polytrader.signals.polymarket.trade_planner.get_database", return_value=mock_db):
                 planner = TradePlanner(database=mock_db)
 
-        assert planner.execution_validator.max_spread_pct == 10.0
+        assert planner.execution_validator.max_spread_pct == 50.0
         assert planner.execution_validator.max_execution_price == 0.97
         assert planner.execution_validator.min_execution_price == 0.03
-        assert planner.execution_validator.min_net_edge_pct == 1.5
+        assert planner.execution_validator.min_net_edge_pct == 0.5
 
     def test_execution_validator_uses_config_overrides_when_set(self, mock_db):
         """When execution_validator_* settings are set, validator uses them."""

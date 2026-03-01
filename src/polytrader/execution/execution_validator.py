@@ -644,6 +644,7 @@ class ExecutionValidator:
         order_size: Optional[Decimal] = None,
         skip_spread_check: bool = False,
         skip_edge_check: bool = False,
+        skip_price_check: bool = False,
     ) -> ValidationResult:
         """Validate a signal against real execution conditions.
 
@@ -656,6 +657,8 @@ class ExecutionValidator:
                 that manage their own spread risk).
             skip_edge_check: Skip net edge validation (for strategies where
                 spread IS the alpha, not a cost).
+            skip_price_check: Skip price boundary validation (for tail-risk
+                and arbitrage strategies that intentionally trade at extreme prices).
 
         Returns:
             ValidationResult indicating if trade should proceed.
@@ -728,9 +731,10 @@ class ExecutionValidator:
                 "execution_price": float(estimate.execution_price),
             })
 
-        # Check extreme prices
+        # Check extreme prices (skipped for tail-risk and arbitrage strategies
+        # that intentionally trade at extreme prices for asymmetric payoffs)
         exec_price_float = float(estimate.execution_price)
-        if exec_price_float < self.min_execution_price:
+        if not skip_price_check and exec_price_float < self.min_execution_price:
             logger.info(
                 "execution_validation_rejected",
                 rejection_reason="price_too_low",
@@ -745,7 +749,7 @@ class ExecutionValidator:
                 "min_execution_price": self.min_execution_price,
             })
 
-        if exec_price_float > self.max_execution_price:
+        if not skip_price_check and exec_price_float > self.max_execution_price:
             logger.info(
                 "execution_validation_rejected",
                 rejection_reason="price_too_high",

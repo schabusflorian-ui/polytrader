@@ -1775,19 +1775,29 @@ class TradePlanner:
             # This ensures edge remains positive after spread and fee costs.
             # Market-making strategies (spread_capture, liquidity_farming, etc.)
             # manage their own spread risk — skip spread/edge checks for those.
+            # Tail-risk and arbitrage strategies intentionally trade at extreme
+            # prices (penny markets, near-certain outcomes) — skip price checks.
             _MARKET_MAKING_STRATEGIES = {
                 "spread_capture", "liquidity_farming", "bonding",
                 "imbalance_reversion", "orderflow",
             }
-            _is_market_making = bool(
-                set(aggregated_signal.contributing_strategies) & _MARKET_MAKING_STRATEGIES
-            )
+            _EXTREME_PRICE_STRATEGIES = {
+                "tail_risk_optionality", "tail_risk_vol_scaled",
+                "tail_risk_financed", "tail_risk_taleb_style",
+                "tail_risk_taleb_conservative", "tail_risk_optionality_conservative",
+                "favorite_overpricing",
+                "statistical_arbitrage", "sum_of_prob_arbitrage",
+            }
+            _contributing = set(aggregated_signal.contributing_strategies)
+            _is_market_making = bool(_contributing & _MARKET_MAKING_STRATEGIES)
+            _is_extreme_price = bool(_contributing & _EXTREME_PRICE_STRATEGIES)
             validation_result = self.execution_validator.validate(
                 signal=aggregated_signal,
                 fair_value=getattr(aggregated_signal, "fair_value", None),
                 orderbook=None,   # Will fetch latest
                 skip_spread_check=_is_market_making,
                 skip_edge_check=_is_market_making,
+                skip_price_check=_is_extreme_price,
             )
 
             if not validation_result.is_valid:
