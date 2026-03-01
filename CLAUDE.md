@@ -301,6 +301,7 @@ docs(readme): add local development setup
 3. Review recent work: `git log --oneline -5`
 4. Understand current state before making changes
 5. Check `.cursor/audit/` for known issues and technical debt
+6. Check if a task template applies to your work — read `PROMPTS/TEMPLATES/README.md` and load the relevant template (bug fix, strategy dev, Railway, async/sync, data quality)
 
 ## Before Ending Any Session
 
