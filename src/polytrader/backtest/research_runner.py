@@ -221,7 +221,7 @@ class ResearchConfig:
 
     # Memory management (for Railway)
     gc_interval_markets: int = 100
-    max_markets_per_chunk: int = 200
+    max_markets_per_chunk: int = 500
 
     def validate(self) -> None:
         """Validate configuration."""
@@ -541,6 +541,7 @@ class StrategyResearchRunner:
                     start_date=start,
                     end_date=end,
                     initial_capital=initial_capital,
+                    max_markets=self.config.max_markets_per_chunk,
                 )
                 return result.sharpe_ratio
             except Exception as e:
@@ -657,6 +658,7 @@ class StrategyResearchRunner:
                 start_date=oos_start,
                 end_date=oos_end,
                 initial_capital=initial_capital,
+                max_markets=self.config.max_markets_per_chunk,
             )
 
             # Get false negative analysis for this strategy
@@ -720,8 +722,7 @@ class StrategyResearchRunner:
                     start_date=start_date,
                     end_date=end_date,
                     initial_capital=initial_capital,
-                    # Note: category filtering happens via strategy's market preferences
-                    # or via market_conditions filtering in the engine
+                    max_markets=self.config.max_markets_per_chunk,
                 )
 
                 # Determine if category should be enabled
@@ -818,6 +819,7 @@ class StrategyResearchRunner:
                 start_date=start_date,
                 end_date=end_date,
                 initial_capital=initial_capital,
+                max_markets=self.config.max_markets_per_chunk,
             )
 
             if result is None or result.total_trades == 0:
