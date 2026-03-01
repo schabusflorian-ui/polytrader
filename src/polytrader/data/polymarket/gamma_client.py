@@ -12,6 +12,7 @@ import time
 from typing import Any, Optional
 
 import httpx
+from cachetools import TTLCache
 
 from polytrader.core.cache import get_cache
 from polytrader.core.circuit_breaker import get_circuit_breaker, CircuitBreakerConfig, CircuitBreakerOpenError
@@ -63,6 +64,8 @@ class GammaClient:
         base_url: Optional[str] = None,
         timeout: int = 30,
         http2: bool = True,
+        antibot_delay: tuple[float, float] = (REQUEST_DELAY_MIN, REQUEST_DELAY_MAX),
+        market_cache_ttl: int = 60,
     ) -> None:
         """Initialize Gamma API client.
 
@@ -70,17 +73,26 @@ class GammaClient:
             base_url: Override base URL (defaults to production).
             timeout: Request timeout in seconds.
             http2: Use HTTP/2 (default True). Set False to avoid requiring httpx[http2]/h2.
+            antibot_delay: (min, max) seconds for random delay in get_market(). Reduce for
+                high-throughput internal callers where rate limiter alone is sufficient.
+            market_cache_ttl: TTL in seconds for the dedicated get_market() cache.
+                The global InMemoryCache ignores per-entry TTL, so get_market() uses a
+                dedicated TTLCache to support configurable TTL.
         """
         self.base_url = base_url or self.BASE_URL
         self.timeout = timeout
         # Enable HTTP/2 to appear more browser-like (optional; requires httpx[http2]/h2)
         self.client = httpx.Client(timeout=timeout, http2=http2)
         self.cache = get_cache()
+        self._antibot_delay = antibot_delay
+        # Dedicated market cache — bypasses global cache TTL limitation
+        # (InMemoryCache.set() ttl param is stored but never enforced on read)
+        self._market_cache: TTLCache = TTLCache(maxsize=500, ttl=market_cache_ttl)
         # Use shared rate limiter to coordinate across all GammaClient instances
         # Reduced from 10 req/s to 5 req/s sustained to avoid bot detection patterns
         # Lower capacity (10 vs 20) prevents bursts that trigger Cloudflare blocking
         self.rate_limiter = get_rate_limiter("gamma_api", rate=5.0, capacity=10)
-        
+
         # Initialize circuit breaker for Gamma API
         self.circuit_breaker = get_circuit_breaker(
             "gamma_api",
@@ -281,6 +293,9 @@ class GammaClient:
     def get_market(self, market_id: str, use_cache: bool = True) -> dict[str, Any]:
         """Fetch market details by ID with caching.
 
+        Uses a dedicated TTLCache (not the global cache) so that the TTL is
+        actually enforced per-entry. The global InMemoryCache ignores per-entry TTL.
+
         Args:
             market_id: Polymarket market ID.
             use_cache: Whether to use cache (default: True).
@@ -292,29 +307,29 @@ class GammaClient:
             DataNotFoundError: If market not found.
             DataError: If API request fails.
         """
-        # Check cache first
+        # Check dedicated market cache first
         if use_cache:
-            cache_key = f"gamma:market:{market_id}"
-            cached = self.cache.get(cache_key)
-            if cached:
-                logger.debug("cache_hit", cache_key=cache_key)
+            try:
+                cached = self._market_cache[market_id]
+                logger.debug("market_cache_hit", market_id=market_id)
                 return cached
-        
+            except KeyError:
+                pass
+
         # Rate limit before API call
         if not self.rate_limiter.acquire(blocking=True):
             logger.warning("rate_limiter_blocked", endpoint="get_market")
 
         # Add random delay to avoid bot detection patterns
-        time.sleep(random.uniform(REQUEST_DELAY_MIN, REQUEST_DELAY_MAX))
+        time.sleep(random.uniform(*self._antibot_delay))
 
         # Fetch from API
         result = self._get_market_from_api(market_id)
-        
-        # Cache the result
+
+        # Cache the result in dedicated market cache
         if use_cache:
-            cache_key = f"gamma:market:{market_id}"
-            self.cache.set(cache_key, result, ttl=60)  # 1 minute TTL
-        
+            self._market_cache[market_id] = result
+
         return result
 
     @retry_api_call(max_attempts=5, min_wait=1.0, max_wait=10.0, rate_limit_min_wait=60.0, rate_limit_max_wait=300.0)
