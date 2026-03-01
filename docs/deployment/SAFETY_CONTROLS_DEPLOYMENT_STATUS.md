@@ -100,7 +100,7 @@ Deploy the trading service to Railway to enable safety control validation:
 
 # Option 2: Via Railway CLI (if supported)
 railway service create trading
-railway up --service trading
+railway service trading && railway scale 1
 ```
 
 **Procfile Entry (trading service):**

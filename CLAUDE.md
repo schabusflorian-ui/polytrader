@@ -185,6 +185,88 @@ Adjust as we discover needs, but maintain separation of concerns.
 
 ---
 
+## Operational Quick Reference
+
+### Railway Services (EXACT names — use these, not guesses)
+
+| Service | RAM | Health Check | Notes |
+|---------|-----|-------------|-------|
+| `api` | 3GB | `/health/live` | FastAPI backend |
+| `paper-trading` | 2GB | **NONE** (worker) | Trading orchestrator. NOT "trading-loop" |
+| `data-collection` | 768MB | `:8001/health/live` | Market data ingestion |
+| `polytrader-factors` | 1.5GB | **NONE** (worker) | Factor pre-computation |
+| `orderbook-collection` | 384MB | **NONE** (worker) | Orderbook snapshots |
+| `insider-detection` | 768MB | **NONE** (worker) | Fresh wallet detection |
+| `polytrader-whales` | 384MB | **NONE** (worker) | Whale tracking |
+| `whale-monitoring` | 384MB | **NONE** (worker) | Tiered whale monitoring |
+| `polytrader-intelligence` | 384MB | **NONE** (worker) | Analytics service |
+| `backtest` | 8GB | **NONE** (batch, replicas=0) | On-demand research |
+| `backup-daily` | — | Cron 02:00 UTC | Daily backup |
+| `backup-weekly` | — | Cron Sun 03:00 UTC | Weekly backup |
+
+Full details: `docs/ref/SERVICES.md`. Source of truth: `railway.toml`.
+
+### Railway Constraints
+
+- **LOG_LEVEL**: Defaults to `WARNING` on Railway (500 log/sec limit). Use `RAILWAY_LOG_LEVEL=INFO` only for short debug sessions.
+- **Storage**: Ephemeral. Never persist to local filesystem. Use PostgreSQL or Redis.
+- **Deploy trigger**: Push to `main` = auto-deploy for services with watchPatterns.
+- **DB proxy timeout**: 5 min idle. `pool_recycle = 280s` mitigates this.
+- **Restart policy**: `ON_FAILURE`, max 3 retries. Then stays down — manual redeploy needed.
+- **Health checks**: Only `api` and `data-collection` have HTTP health checks. All others are workers.
+- **Railway CLI**: `/Users/florianschabus/.local/bin/railway`
+
+### Database
+
+- PostgreSQL on Railway: `metro.proxy.rlwy.net:54289`
+- Pool recycle: 280s (under 5-min proxy timeout)
+- Bootstrap: `deployment/railway/bootstrap-database.py` (advisory lock ID `8675309`)
+- Migrations: `deployment/railway/run-migrations.py` (plain SQL in `migrations/`, NOT Alembic)
+
+### Common Traps (read before you code)
+
+- `market.liquidity` is a CURRENT snapshot. Resolved markets = 0. Use `volume_total` for backtests.
+- `outcome.price` in DB is static (last-synced). Update from OHLCV close for backtesting.
+- CLOB `/prices-history` returns empty. Use Data API `/trades`.
+- CLOB `/markets` returns old markets only. Use Gamma `/events?active=true&closed=false`.
+- Same slug can have two IDs — resolve via repository. See DECISION-006 in `ARCHITECTURE.md`.
+- 17+ P0 async/sync mixing bugs. See `.cursor/audit/020_async_sync_mixing_findings.md`.
+- We do NOT use Alembic. Migrations are plain SQL in `migrations/`.
+
+Full list: `docs/ref/GOTCHAS.md`. Failed approaches: `docs/ref/DECISION_LOG.md`.
+
+### Before Touching Infrastructure
+
+Read these files first:
+- **Service config (source of truth)**: `railway.toml`
+- **Service registry**: `docs/ref/SERVICES.md`
+- **Common traps**: `docs/ref/GOTCHAS.md`
+- **Failed approaches**: `docs/ref/DECISION_LOG.md`
+- **Railway cheat sheet**: `docs/ref/RAILWAY_QUICK_REF.md`
+- **External APIs**: `docs/ref/API_QUICK_REF.md`
+- **Env vars**: `docs/ENVIRONMENT_VARIABLES.md`
+
+---
+
+## Documentation Maintenance
+
+### When to update `docs/ref/` files
+- **SERVICES.md**: When `railway.toml` changes (service added/removed/reconfigured)
+- **GOTCHAS.md**: When you discover a non-obvious behavior that wasted time
+- **DECISION_LOG.md**: When an approach is tried and rejected/fails
+- **RAILWAY_QUICK_REF.md**: When Railway CLI workflow or commands change
+- **API_QUICK_REF.md**: When external API behavior changes
+
+### Source of Truth Hierarchy
+1. Code and configuration files (`railway.toml`, `pyproject.toml`, source code)
+2. `docs/ref/` quick reference files
+3. `ARCHITECTURE.md` ADRs
+4. Full docs (`docs/*.md`)
+
+When documents conflict, lower-numbered sources win.
+
+---
+
 ## Git Workflow
 
 ### Branch Naming
@@ -226,6 +308,7 @@ docs(readme): add local development setup
 2. Summarize what was accomplished
 3. Note any pending items or blockers
 4. Leave the codebase in a working state
+5. Update `docs/ref/GOTCHAS.md` and `docs/ref/DECISION_LOG.md` if you discovered new traps or rejected approaches
 
 ---
 
@@ -285,16 +368,37 @@ When in doubt, ask. When confident, execute. Always verify.
 
 ## See Also
 
-### Navigation
-- **Strategy development**: `PROMPTS/README.md`
+### Quick Reference (read FIRST for operational work)
+- **Service registry**: `docs/ref/SERVICES.md`
+- **Common traps**: `docs/ref/GOTCHAS.md`
+- **Failed approaches**: `docs/ref/DECISION_LOG.md`
+- **Railway cheat sheet**: `docs/ref/RAILWAY_QUICK_REF.md`
+- **External API cheat sheet**: `docs/ref/API_QUICK_REF.md`
+- **Environment variables**: `docs/ENVIRONMENT_VARIABLES.md`
+- **Service config (source of truth)**: `railway.toml`
+
+### Architecture & Design
 - **System architecture**: `ARCHITECTURE.md`
-- **All documentation**: `docs/README.md`
+- **ADRs**: `ARCHITECTURE.md` (DECISION-001 through DECISION-006)
+- **Module boundaries**: `docs/MODULE_BOUNDARIES.md`
+- **API contracts**: `docs/API_CONTRACTS.md`
+
+### Operations (deep dives)
+- **Railway operations**: `docs/RAILWAY_OPERATIONS.md`
+- **Operational runbooks**: `docs/OPERATIONAL_RUNBOOKS.md`
+- **Incident response**: `docs/INCIDENT_RESPONSE_PLAYBOOK.md`
+- **Deployment runbook**: `docs/DEPLOYMENT_RUNBOOK.md`
 
 ### Technical Debt
 - **Known issues**: `.cursor/audit/000_AUDIT_INDEX.md`
 - **P0/P1 bugs**: Check audit index before working on affected components
+- **Async/sync P0s**: `.cursor/audit/020_async_sync_mixing_findings.md`
 
-### Trading Agents
-- **How agents work**: `docs/AUTONOMOUS_AGENTS_FAQ.md`
-- **Current status**: `docs/AGENT_DEPLOYMENT_STATUS.md`
+### Strategy & Agents
+- **Strategy development**: `PROMPTS/README.md`
+- **Agent FAQ**: `docs/AUTONOMOUS_AGENTS_FAQ.md`
+- **Agent status**: `docs/AGENT_DEPLOYMENT_STATUS.md`
 - **Agent prompts**: `PROMPTS/AGENTS/`
+
+### All Documentation
+- **Navigation hub**: `docs/README.md` (370+ docs)

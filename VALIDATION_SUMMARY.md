@@ -70,7 +70,7 @@ The FK fix is confirmed working AND IC initialization bug is fixed. Now validate
 ### Option 1: Run Health Check Script (Recommended)
 
 ```bash
-# Connect to production trading-loop service
+# Connect to production paper-trading service
 railway shell
 
 # Run comprehensive health check

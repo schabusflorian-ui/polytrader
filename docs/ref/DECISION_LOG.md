@@ -1,0 +1,55 @@
+# Decision Log: Rejected & Failed Approaches
+
+When you try something and it doesn't work, add it here so the next agent doesn't repeat the mistake.
+
+Format: What was tried, why it failed, what we did instead, date.
+
+---
+
+## Data Collection
+
+- **DL-001** (2026-01): Tried CLOB `/prices-history` for historical OHLCV data. Returns empty arrays for ALL markets (old and active, all intervals tested). **Use Data API `/trades` instead** and build OHLCV from raw trades.
+
+- **DL-002** (2026-01): Tried CLOB `/markets` for market discovery. Returns only old markets (2021-2024), no current markets. **Use Gamma `/events?active=true&closed=false`** for active market discovery.
+
+- **DL-003** (2026-02): Tried using `market.liquidity` for backtest market filtering/ranking. Failed because resolved markets have `liquidity=0` (it's a current API snapshot, not historical). **Use `volume_total` instead** — it's cumulative and survives resolution.
+
+- **DL-004** (2026-02): Tried using `outcome.price` from database for backtest pricing. Failed because it's static (last-synced value, never updated). **Update from OHLCV bar close prices** during backtest data loading.
+
+---
+
+## Architecture
+
+- **DL-010** (2025-01): Considered Apache Kafka for message queue between components. **Deferred** — overkill for current scale (single-instance deployment). Using direct calls between components. Revisit when horizontally scaling. See DECISION-005 in `ARCHITECTURE.md`.
+
+- **DL-011** (2025-01): Considered Redis from day 1 for caching. **Deferred to Phase 3** — in-memory `TTLCache` is sufficient for single-instance. Now using Railway-managed Redis (`redis-q233.railway.internal`). See DECISION-004 in `ARCHITECTURE.md`.
+
+- **DL-012** (2026-01): Considered JSON column for whale position snapshots (one row per whale, positions as JSON blob). **Chose normalized schema instead** — one row per position per snapshot. Better for filtering by market, outcome, tier. See DECISION-002b in `ARCHITECTURE.md`.
+
+- **DL-013** (2026-02): Tried using `market.midpoint` attribute on market objects. **Does not exist** — this is a P0 bug in smart router. Use CLOB API `/midpoint` endpoint or calculate from orderbook.
+
+---
+
+## Operations
+
+- **DL-020** (2026-02): Tried `LOG_LEVEL=INFO` on Railway. Hit 500 log/sec rate limit, causing log drops and missed diagnostics. **Default to `WARNING`**. Use `RAILWAY_LOG_LEVEL=INFO` only for short debugging sessions.
+
+- **DL-021** (2026-02): Deployed custom Redis service on Railway. Switched to **Railway-managed Redis** (`Redis-Q233`). Use `REDISHOST=redis-q233.railway.internal`. The custom "redis" service was removed.
+
+- **DL-022** (2026-02): Tried using `railway up --service <name>` to start services. **Not a valid Railway CLI command**. Use `railway service <name>` to switch context, then `railway scale 1` to start. Or use Railway Dashboard.
+
+---
+
+## Execution
+
+- **DL-030** (2026-02): Execution service had fail-open validation — exceptions in the enhanced validator caused `approved=True` instead of rejecting the order. **Fixed to fail-closed** (`approved=False` on exception). See `docs/fixes/CRITICAL_BUGS_FIXED.md`.
+
+- **DL-031** (2026-02): Execution service silently fell back to paper trading when it encountered errors in live mode. **Added `POLYTRADER_ALLOW_PAPER_FALLBACK=false`** to prevent silent mode switching in production. This is a data integrity issue, not a convenience feature.
+
+---
+
+## Database
+
+- **DL-040** (2026-02): Connection pool exhaustion caused by holding connections across long operations. **Set `pool_recycle=280`** (under Railway's 5-min proxy timeout). Also investigate `DB_POOL_RECYCLE_SECONDS` env var.
+
+- **DL-041**: Tried running Alembic migrations on Railway. **We don't use Alembic** — migrations are plain SQL files in `migrations/` applied by `deployment/railway/run-migrations.py`. The bootstrap uses advisory lock ID `8675309`.

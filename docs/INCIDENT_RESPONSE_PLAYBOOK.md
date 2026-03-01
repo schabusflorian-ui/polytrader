@@ -88,7 +88,7 @@ This playbook defines procedures for responding to production incidents with the
 
 1. **Verify kill switch is active:**
    ```bash
-   railway logs --service trading-loop | grep -i "kill_switch"
+   railway logs --service paper-trading | grep -i "kill_switch"
    ```
 
 2. **Check reason for activation:**
@@ -106,7 +106,7 @@ This playbook defines procedures for responding to production incidents with the
 3. **Review recent activity:**
    ```bash
    # Check last 100 log lines for errors
-   railway logs --service trading-loop --num 100 | grep -E "ERROR|CRITICAL"
+   railway logs --service paper-trading --num 100 | grep -E "ERROR|CRITICAL"
 
    # Check recent trades
    psql $DATABASE_URL -c "SELECT * FROM trades ORDER BY created_at DESC LIMIT 10;"
@@ -155,7 +155,7 @@ This playbook defines procedures for responding to production incidents with the
 
    Or via Railway:
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator_name')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator_name')"
    ```
 
 2. **Monitor for 30 minutes:**
@@ -192,7 +192,7 @@ This playbook defines procedures for responding to production incidents with the
 
 1. **Verify circuit breaker status:**
    ```bash
-   railway logs --service trading-loop | grep -i "circuit_breaker"
+   railway logs --service paper-trading | grep -i "circuit_breaker"
    ```
 
 2. **Check drawdown metrics:**
@@ -312,7 +312,7 @@ safety.drawdown_monitor.manually_reset_circuit_breaker(authorized_by="operator_n
 
 2. **Check order execution logs:**
    ```bash
-   railway logs --service trading-loop | grep -E "order_submitted|order_filled|order_cancelled"
+   railway logs --service paper-trading | grep -E "order_submitted|order_filled|order_cancelled"
    ```
 
 3. **Review recent trades:**
@@ -348,7 +348,7 @@ safety.drawdown_monitor.manually_reset_circuit_breaker(authorized_by="operator_n
 
 3. **Restart services:**
    ```bash
-   railway restart --service trading-loop
+   railway restart --service paper-trading
    ```
 
 4. **Deactivate kill switch:**
@@ -464,12 +464,12 @@ safety.drawdown_monitor.manually_reset_circuit_breaker(authorized_by="operator_n
 
 2. **Check connection pool:**
    ```bash
-   railway logs --service trading-loop | grep -i "connection pool"
+   railway logs --service paper-trading | grep -i "connection pool"
    ```
 
 3. **Restart services if needed:**
    ```bash
-   railway restart --service trading-loop
+   railway restart --service paper-trading
    railway restart --service data-collection
    ```
 
@@ -647,12 +647,12 @@ After resolving any P0 or P1 incident, complete a postmortem:
 
 ### Activate Kill Switch
 ```bash
-railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('reason', 'operator')"
+railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('reason', 'operator')"
 ```
 
 ### Check Safety Status
 ```bash
-railway logs --service trading-loop | grep -E "kill_switch|circuit_breaker|safety_status"
+railway logs --service paper-trading | grep -E "kill_switch|circuit_breaker|safety_status"
 ```
 
 ### Check Recent Trades

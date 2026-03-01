@@ -1,14 +1,14 @@
 # Railway Log Analysis Results - Safety Controls Investigation
 
 **Date:** 2026-02-08
-**Services Analyzed:** data-collection, trading (trading-loop)
+**Services Analyzed:** data-collection, trading (paper-trading)
 **Analysis Period:** Last 2 hours of logs
 
 ---
 
 ## Executive Summary
 
-Analyzed logs from both data-collection and trading-loop services. **Key Finding:** Trading loop is actively running and querying markets, but **no evidence of safety controls being initialized or used**.
+Analyzed logs from both data-collection and paper-trading services. **Key Finding:** Trading loop is actively running and querying markets, but **no evidence of safety controls being initialized or used**.
 
 ---
 
@@ -204,7 +204,7 @@ From the logs, confirmed services:
    - Status: Healthy, 527k+ data points
    - Safety controls: Not applicable
 
-2. **trading (trading-loop)** ✅ Running
+2. **trading (paper-trading)** ✅ Running
    - Role: Generate signals, execute trades
    - Status: Active market queries
    - Safety controls: ❌ NOT FOUND in logs

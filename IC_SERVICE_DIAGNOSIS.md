@@ -264,7 +264,7 @@ Before IC service can run:
 4. **Monitor Order Execution**
    ```bash
    # Watch for new orders
-   railway logs --service trading-loop --follow | grep "order_"
+   railway logs --service paper-trading --follow | grep "order_"
    ```
 
 5. **Verify First Successful Trade**

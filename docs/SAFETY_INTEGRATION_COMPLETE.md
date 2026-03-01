@@ -172,7 +172,7 @@ Railway will automatically deploy the latest commit from main.
 Look for safety control initialization:
 
 ```bash
-railway logs --service trading-loop --lines 500 --follow
+railway logs --service paper-trading --lines 500 --follow
 ```
 
 **Expected Log Entries:**
@@ -363,7 +363,7 @@ safety.activate_kill_switch('Manual stop requested', 'operator')
 
 **Check Status:**
 ```bash
-railway logs --service trading-loop --lines 100 | grep kill_switch
+railway logs --service paper-trading --lines 100 | grep kill_switch
 ```
 
 ---

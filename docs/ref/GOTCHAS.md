@@ -1,0 +1,53 @@
+# Gotchas & Traps
+
+Things that have bitten agents before. Read the relevant section before working in that area.
+
+---
+
+## Data & Backtesting
+
+- **G-001**: `market.liquidity` is a CURRENT snapshot, not historical. Resolved markets have `liquidity=0`. Never use for backtest ranking/filtering.
+- **G-002**: Use `volume_total` for ranking/filtering in backtests. It's cumulative and survives market resolution.
+- **G-003**: `outcome.price` in DB is static (last-synced value). For backtesting, update from OHLCV bar close prices. See `data_provider.py:get_prefetched_market_state()`.
+- **G-004**: `bar_ts_index = {}` (empty dict) causes the backtest engine to fall back to processing ALL markets at every timestamp. Always verify the index is populated.
+- **G-005**: Prefetched outcomes are SHARED instances across timesteps. Mutation is OK for price updates — this is by design.
+
+---
+
+## External APIs
+
+- **G-010**: CLOB `/prices-history` returns empty arrays for ALL markets (old and active, all intervals). Do NOT use. Use Data API `/trades` to build historical data.
+- **G-011**: CLOB `/markets` returns only old markets (2021-2024). Do NOT use for market discovery. Use Gamma `/events?active=true&closed=false` instead.
+- **G-012**: Same market slug can appear with two different numeric IDs (`event_id` vs `id`). The repository handles this via `market_aliases`. Always resolve markets via the repository, never assume a single ID. See DECISION-006 in `ARCHITECTURE.md`.
+- **G-013**: Rate limits — Data API: ~0.2s between requests. Gamma: 10 req/s burst 20. CLOB: 15 req/s burst 30.
+- **G-014**: Some Gamma markets have empty `clobTokenIds` — these markets are not tradable yet. Always check before processing.
+
+---
+
+## Railway & Deployment
+
+- **G-020**: `LOG_LEVEL` defaults to `WARNING` on Railway (500 log/sec rate limit). Use `RAILWAY_LOG_LEVEL=INFO` only for short debugging sessions, then set it back.
+- **G-021**: Railway storage is **ephemeral**. Never persist state to local filesystem. Use PostgreSQL or Redis.
+- **G-022**: Push to `main` = auto-deploy for services with `watchPatterns`. The `backtest` service has NO watchPatterns (won't auto-deploy).
+- **G-023**: Service names in old docs are WRONG. Always verify against `railway.toml`. Common mistakes: "trading-loop" (correct: `paper-trading`), "analytics" (no such service), "whales" (correct: `polytrader-whales`), "intelligence" (correct: `polytrader-intelligence`).
+- **G-024**: Only `api` and `data-collection` have HTTP health checks. All other services are workers with NO HTTP endpoints. Don't try to curl them.
+- **G-025**: Railway DB proxy timeout is 5 minutes. Pool recycle is set to 280s to stay under this. If you see `Connection reset`, this is likely the cause.
+- **G-026**: Railway restart policy is `ON_FAILURE` with max 3 retries. After 3 crashes, the service stays down and requires manual intervention (redeploy or scale).
+
+---
+
+## Code Patterns
+
+- **G-030**: 17+ P0 async/sync mixing bugs documented in `.cursor/audit/020_async_sync_mixing_findings.md`. Multiple files use `async with self.database.session()` on a sync context manager. Check audit before touching async code.
+- **G-031**: `POLYTRADER_ALLOW_PAPER_FALLBACK=false` in production. The execution service had a bug where exceptions caused silent fallback to paper trading — this is a data integrity risk. See `.cursor/audit/001_execution_service_findings.md`.
+- **G-032**: Kill switch fail-safe: if DB is unreachable, `is_active()` returns `TRUE` (halt trading). This is correct behavior — DB outage = automatic trading halt.
+- **G-033**: `database.get_session()` does not exist but is called in multiple files. Use the correct session pattern from `core/database.py`. See audit finding 021.
+
+---
+
+## Research Pipeline
+
+- **G-040**: `BacktestConfig.min_confidence` default is `0.5`, but `research_runner` overrides it to `0.05`. If you're running backtests outside the research runner, set this explicitly or you'll filter out most signals.
+- **G-041**: Walk-forward split: 60% train, 5% purge, 15% validation, 20% OOS. The purge gap prevents information leakage between train and validation.
+- **G-042**: Set `RESEARCH_RUN_ID` env var to bypass checkpoint and force a fresh research run.
+- **G-043**: `SignalFunnelTracer` fields for debugging signal flow: `raw_signals_generated`, `signals_after_aggregation`, `orders_created`, `fills_executed`.

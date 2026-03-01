@@ -216,7 +216,7 @@ Watch logs for latency metrics:
 railway logs -s factor-calculation | grep "factor_tier.*_run"
 
 # Arbitrage latency
-railway logs -s trading-loop | grep "arbitrage.*latency"
+railway logs -s paper-trading | grep "arbitrage.*latency"
 
 # Subscription health
 railway logs -s realtime-ingestion | grep "subscription_health_check"

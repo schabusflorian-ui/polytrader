@@ -38,7 +38,7 @@
 ### 1.3 Known issues (from existing docs and audit index)
 
 - **Safety controls:** RAILWAY_VALIDATION_FINDINGS.md — safety controls use in-memory state and structured logs; no evidence in logs of initialization or use on Railway; DB access from local machine not possible (internal hostname).
-- **Logs:** RAILWAY_LOG_ANALYSIS_RESULTS.md — no safety-related log keywords in data-collection or trading-loop; default `RAILWAY_LOG_LEVEL` drops INFO/DEBUG on Railway (rate limit 500 logs/sec).
+- **Logs:** RAILWAY_LOG_ANALYSIS_RESULTS.md — no safety-related log keywords in data-collection or paper-trading; default `RAILWAY_LOG_LEVEL` drops INFO/DEBUG on Railway (rate limit 500 logs/sec).
 - **Previous code audit:** `.cursor/audit/000_AUDIT_INDEX.md` — 8 component P0 + 17+ async/sync P0, plus P1/P2 in execution, risk, trading loop, Kelly, smart router, risk manager; session and type boundary issues.
 - **Migrations:** 86 SQL files (000–074), mixed naming (numeric, letter suffixes); TimescaleDB optional with fallback; SQLite-specific and `_no_timescale` variants present.
 

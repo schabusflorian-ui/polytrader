@@ -55,24 +55,27 @@ This document provides step-by-step runbooks for common operational tasks with t
 
 2. **Start services in order:**
 
-   Start database first (if separate service):
-   ```bash
-   railway up --service postgres
-   ```
-   Wait 30 seconds for database to be ready.
+   Database is Railway-managed (no separate service to start).
 
-   Start core services:
+   Start data services first (let data catch up before trading):
    ```bash
-   railway up --service trading-loop
-   railway up --service data-collection
-   railway up --service api
+   railway service data-collection && railway scale 1
+   railway service orderbook-collection && railway scale 1
+   railway service api && railway scale 1
+   ```
+
+   Wait 5-10 minutes for data freshness, then start trading:
+   ```bash
+   railway service paper-trading && railway scale 1
    ```
 
    Start supporting services:
    ```bash
-   railway up --service analytics
-   railway up --service intelligence
-   railway up --service whales
+   railway service polytrader-factors && railway scale 1
+   railway service polytrader-whales && railway scale 1
+   railway service whale-monitoring && railway scale 1
+   railway service polytrader-intelligence && railway scale 1
+   railway service insider-detection && railway scale 1
    ```
 
 3. **Verify services started:**
@@ -83,14 +86,14 @@ This document provides step-by-step runbooks for common operational tasks with t
 
 4. **Check logs for errors:**
    ```bash
-   railway logs --service trading-loop --num 50
+   railway logs --service paper-trading --num 50
    railway logs --service data-collection --num 50
    ```
    Expected: No ERROR or CRITICAL messages
 
 5. **Verify database connectivity:**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.data.storage.database import get_db; next(get_db()); print('DB connected')"
+   railway run --service paper-trading -- python -c "from polytrader.data.storage.database import get_db; next(get_db()); print('DB connected')"
    ```
    Expected: "DB connected"
 
@@ -131,30 +134,34 @@ This document provides step-by-step runbooks for common operational tasks with t
 
 1. **Activate kill switch first:**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Scheduled maintenance', 'operator')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Scheduled maintenance', 'operator')"
    ```
    Wait 10 seconds for kill switch to take effect.
 
 2. **Stop services in reverse order:**
 
-   Stop supporting services first:
+   Stop trading first:
    ```bash
-   railway down --service whales
-   railway down --service intelligence
-   railway down --service analytics
+   railway service paper-trading && railway scale 0
    ```
 
-   Stop core services:
+   Stop supporting services:
    ```bash
-   railway down --service api
-   railway down --service data-collection
-   railway down --service trading-loop
+   railway service polytrader-intelligence && railway scale 0
+   railway service whale-monitoring && railway scale 0
+   railway service polytrader-whales && railway scale 0
+   railway service polytrader-factors && railway scale 0
+   railway service insider-detection && railway scale 0
    ```
 
-   Stop database last (if separate service):
+   Stop data services:
    ```bash
-   railway down --service postgres
+   railway service orderbook-collection && railway scale 0
+   railway service data-collection && railway scale 0
+   railway service api && railway scale 0
    ```
+
+   Database is Railway-managed (no service to stop).
 
 3. **Verify services stopped:**
    ```bash
@@ -178,9 +185,9 @@ This document provides step-by-step runbooks for common operational tasks with t
 ### Troubleshooting
 
 **If services won't stop:**
-- Use `railway down --force` to force stop
-- Check Railway dashboard for stuck processes
-- Contact Railway support if needed
+- Use Railway Dashboard to set replicas to 0
+- Redeploy with an empty start command if needed
+- Contact Railway support if services are stuck
 
 ---
 
@@ -207,7 +214,7 @@ This document provides step-by-step runbooks for common operational tasks with t
 
 2. **Activate kill switch (if trading changes):**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Deployment in progress', 'operator')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Deployment in progress', 'operator')"
    ```
 
 3. **Commit and push changes:**
@@ -223,19 +230,12 @@ This document provides step-by-step runbooks for common operational tasks with t
    railway status
    ```
 
-   Or manually trigger:
-   ```bash
-   railway up
-   ```
-
-5. **Run database migrations (if any):**
-   ```bash
-   railway run -- alembic upgrade head
-   ```
+   Migrations run automatically during service startup (bootstrap-database.py + run-migrations.py).
+   No need for manual Alembic commands — we use plain SQL migrations in `migrations/`.
 
 6. **Monitor deployment:**
    ```bash
-   railway logs --service trading-loop --follow
+   railway logs --service paper-trading --follow
    ```
    Watch for:
    - Service starting successfully
@@ -248,15 +248,15 @@ This document provides step-by-step runbooks for common operational tasks with t
    curl https://your-api-domain.railway.app/health
 
    # Test database connection
-   railway run --service trading-loop -- python -c "from polytrader.data.storage.database import get_db; next(get_db()); print('DB OK')"
+   railway run --service paper-trading -- python -c "from polytrader.data.storage.database import get_db; next(get_db()); print('DB OK')"
 
    # Test safety controls
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; print(get_safety_controls().get_safety_status(10000.0))"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; print(get_safety_controls().get_safety_status(10000.0))"
    ```
 
 8. **Deactivate kill switch (if activated):**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator')"
    ```
 
 9. **Monitor for 30 minutes:**
@@ -284,7 +284,7 @@ If deployment fails or issues detected:
 **If deployment fails:**
 - Check Railway logs for build errors
 - Verify environment variables: `railway vars`
-- Check database migrations: `railway run -- alembic current`
+- Check migration status: `SELECT * FROM _migrations ORDER BY applied_at DESC LIMIT 5;`
 - Consider rollback if issues persist
 
 ---
@@ -303,13 +303,13 @@ If deployment fails or issues detected:
 
 1. **Activate kill switch immediately:**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Rollback in progress', 'operator')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Rollback in progress', 'operator')"
    ```
 
 2. **Identify stable version:**
    ```bash
    # Check recent deployments on Railway
-   railway logs --service trading-loop | grep "deployment"
+   railway logs --service paper-trading | grep "deployment"
 
    # Or check Git history
    git log --oneline -10
@@ -325,16 +325,11 @@ If deployment fails or issues detected:
    ```
 
 4. **Rollback database migrations (if needed):**
-   ```bash
-   # Check current migration
-   railway run -- alembic current
-
-   # Downgrade one migration
-   railway run -- alembic downgrade -1
-
-   # Or downgrade to specific version
-   railway run -- alembic downgrade <revision>
+   We use plain SQL migrations, not Alembic. To check current state:
+   ```sql
+   SELECT migration_name, status, applied_at FROM _migrations ORDER BY applied_at DESC LIMIT 5;
    ```
+   For rollbacks, manually apply the reverse SQL or restore from backup.
 
 5. **Verify rollback:**
    ```bash
@@ -348,18 +343,18 @@ If deployment fails or issues detected:
    curl https://your-api-domain.railway.app/health
 
    # Test database
-   railway run --service trading-loop -- python -c "from polytrader.data.storage.database import get_db; next(get_db()); print('DB OK')"
+   railway run --service paper-trading -- python -c "from polytrader.data.storage.database import get_db; next(get_db()); print('DB OK')"
    ```
 
 7. **Review logs:**
    ```bash
-   railway logs --service trading-loop --num 100
+   railway logs --service paper-trading --num 100
    ```
    Expected: No errors, normal startup
 
 8. **Deactivate kill switch:**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator')"
    ```
 
 9. **Monitor for 1 hour:**
@@ -399,12 +394,13 @@ If deployment fails or issues detected:
 
 1. **Review pending migrations:**
    ```bash
-   # Check current version
-   railway run -- alembic current
+   # Connect to database and check migration status
+   railway connect postgres
 
-   # Check pending migrations
-   railway run -- alembic heads
+   # In psql:
+   SELECT migration_name, status, applied_at FROM _migrations ORDER BY applied_at DESC LIMIT 10;
    ```
+   Compare with SQL files in `migrations/` directory to see what's pending.
 
 2. **Backup database (precaution):**
    ```bash
@@ -414,37 +410,32 @@ If deployment fails or issues detected:
 
 3. **Test migration locally:**
    ```bash
-   # On local database
-   alembic upgrade head
+   # Run the migration runner locally
+   python deployment/railway/run-migrations.py
 
    # Verify schema
    psql $LOCAL_DATABASE_URL -c "\dt"
-
-   # Test rollback
-   alembic downgrade -1
-   alembic upgrade head
    ```
 
 4. **Activate kill switch (for safety):**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Database migration', 'operator')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Database migration', 'operator')"
    ```
 
 5. **Run migration on production:**
-   ```bash
-   railway run -- alembic upgrade head
-   ```
+   Migrations run automatically on service restart (via bootstrap + run-migrations.py).
+   To trigger: redeploy any service from Railway Dashboard or push to main.
 
 6. **Verify migration:**
-   ```bash
-   # Check current version
-   railway run -- alembic current
+   ```sql
+   -- Check migration applied
+   SELECT migration_name, status, applied_at FROM _migrations ORDER BY applied_at DESC LIMIT 5;
 
-   # Verify tables exist
-   psql $DATABASE_URL -c "\dt"
+   -- Verify tables exist
+   \dt
 
-   # Test basic queries
-   psql $DATABASE_URL -c "SELECT COUNT(*) FROM <new_table>;"
+   -- Test basic queries
+   SELECT COUNT(*) FROM <new_table>;
    ```
 
 7. **Restart services:**
@@ -458,12 +449,12 @@ If deployment fails or issues detected:
    curl https://your-api-domain.railway.app/health
 
    # Test database queries through app
-   railway logs --service trading-loop --num 50
+   railway logs --service paper-trading --num 50
    ```
 
 9. **Deactivate kill switch:**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator')"
    ```
 
 ### Verification
@@ -477,14 +468,10 @@ If deployment fails or issues detected:
 
 If migration fails:
 ```bash
-# Downgrade migration
-railway run -- alembic downgrade -1
-
-# Or restore from backup
+# We don't use Alembic. Restore from backup instead:
 psql $DATABASE_URL < backup_file.sql
 
-# Restart services
-railway restart
+# Then redeploy services from Railway Dashboard
 ```
 
 ### Troubleshooting
@@ -511,12 +498,12 @@ railway restart
 
 1. **Activate kill switch:**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Manual stop - <reason>', '<your-name>')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Manual stop - <reason>', '<your-name>')"
    ```
 
 2. **Verify kill switch active:**
    ```bash
-   railway logs --service trading-loop | grep -i "kill_switch" | tail -5
+   railway logs --service paper-trading | grep -i "kill_switch" | tail -5
    ```
    Expected: "Kill switch activated" message
 
@@ -533,7 +520,7 @@ railway restart
 
 5. **Monitor logs:**
    ```bash
-   railway logs --service trading-loop --follow
+   railway logs --service paper-trading --follow
    ```
    Verify no new trades being placed
 
@@ -541,7 +528,7 @@ railway restart
 
 When safe to resume:
 ```bash
-railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('<your-name>')"
+railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('<your-name>')"
 ```
 
 ---
@@ -561,7 +548,7 @@ railway run --service trading-loop -- python -c "from polytrader.safety import g
 
 1. **Activate kill switch:**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Manual position adjustment', 'operator')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Manual position adjustment', 'operator')"
    ```
 
 2. **Backup positions table:**
@@ -610,7 +597,7 @@ railway run --service trading-loop -- python -c "from polytrader.safety import g
 
 8. **Deactivate kill switch:**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator')"
    ```
 
 9. **Monitor for 30 minutes:**
@@ -644,17 +631,17 @@ INSERT INTO positions SELECT * FROM positions_backup;
 
 **Recent errors:**
 ```bash
-railway logs --service trading-loop | grep -E "ERROR|CRITICAL" | tail -50
+railway logs --service paper-trading | grep -E "ERROR|CRITICAL" | tail -50
 ```
 
 **Safety events:**
 ```bash
-railway logs --service trading-loop | grep -E "kill_switch|circuit_breaker|safety_violation" | tail -20
+railway logs --service paper-trading | grep -E "kill_switch|circuit_breaker|safety_violation" | tail -20
 ```
 
 **Recent trades:**
 ```bash
-railway logs --service trading-loop | grep "order_submitted" | tail -10
+railway logs --service paper-trading | grep "order_submitted" | tail -10
 ```
 
 **API errors:**
@@ -664,7 +651,7 @@ railway logs --service data-collection | grep "api_error" | tail -20
 
 **Performance issues:**
 ```bash
-railway logs --service trading-loop | grep -E "slow_query|timeout" | tail -20
+railway logs --service paper-trading | grep -E "slow_query|timeout" | tail -20
 ```
 
 ### Log Analysis Tips
@@ -676,15 +663,15 @@ railway logs --service trading-loop | grep -E "slow_query|timeout" | tail -20
 2. **Time-based filtering:**
    ```bash
    # Last 1 hour
-   railway logs --service trading-loop --since 1h
+   railway logs --service paper-trading --since 1h
 
    # Last 24 hours
-   railway logs --service trading-loop --since 24h
+   railway logs --service paper-trading --since 24h
    ```
 
 3. **Export logs for analysis:**
    ```bash
-   railway logs --service trading-loop --num 10000 > logs_export.txt
+   railway logs --service paper-trading --num 10000 > logs_export.txt
    ```
 
 ---
@@ -717,7 +704,7 @@ railway logs --service trading-loop | grep -E "slow_query|timeout" | tail -20
 
 4. **Check safety status:**
    ```bash
-   railway logs --service trading-loop | grep "safety_status" | tail -1
+   railway logs --service paper-trading | grep "safety_status" | tail -1
    ```
    Expected: Kill switch inactive, circuit breaker not tripped
 
@@ -734,7 +721,7 @@ railway logs --service trading-loop | grep -E "slow_query|timeout" | tail -20
 
 7. **Check error rate:**
    ```bash
-   railway logs --service trading-loop --num 1000 | grep -c "ERROR"
+   railway logs --service paper-trading --num 1000 | grep -c "ERROR"
    ```
    Expected: <10 (low error rate)
 
@@ -764,7 +751,7 @@ railway logs --service trading-loop | grep -E "slow_query|timeout" | tail -20
 
 2. **Activate kill switch:**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Config update', 'operator')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Config update', 'operator')"
    ```
 
 3. **Update configuration in code:**
@@ -793,12 +780,12 @@ railway logs --service trading-loop | grep -E "slow_query|timeout" | tail -20
 
 6. **Verify new configuration:**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import SafetyConfig; print(SafetyConfig.production())"
+   railway run --service paper-trading -- python -c "from polytrader.safety import SafetyConfig; print(SafetyConfig.production())"
    ```
 
 7. **Deactivate kill switch:**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator')"
    ```
 
 8. **Monitor for 1 hour:**
@@ -821,17 +808,19 @@ railway logs --service trading-loop | grep -E "slow_query|timeout" | tail -20
 # Check status
 railway status
 
-# View logs
-railway logs --service trading-loop --follow
+# Switch service context and view logs
+railway service paper-trading
+railway logs
 
-# Restart service
-railway restart --service trading-loop
+# View logs for specific service (shorthand)
+railway logs --service paper-trading
 
-# Run command
-railway run --service trading-loop -- python script.py
+# Scale service up/down
+railway service paper-trading && railway scale 1   # start
+railway service paper-trading && railway scale 0   # stop
 
-# Deploy
-railway up
+# Deploy (push to main triggers auto-deploy)
+git push origin main
 ```
 
 ### Database
@@ -849,16 +838,22 @@ pg_dump $DATABASE_URL > backup.sql
 psql $DATABASE_URL < backup.sql
 ```
 
-### Safety Controls
-```bash
-# Activate kill switch
-railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('reason', 'operator')"
+### Safety Controls (via SQL — preferred method)
+```sql
+-- Activate kill switch
+UPDATE kill_switch_state
+SET is_active = TRUE, activated_at = NOW(),
+    activated_by = 'operator', activation_reason = 'reason'
+WHERE id = 1;
 
-# Deactivate kill switch
-railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().deactivate_kill_switch('operator')"
+-- Deactivate kill switch
+UPDATE kill_switch_state
+SET is_active = FALSE, deactivated_at = NOW(), deactivated_by = 'operator'
+WHERE id = 1;
 
-# Check safety status
-railway logs --service trading-loop | grep "safety_status" | tail -1
+-- Check kill switch status
+SELECT is_active, activated_at, activated_by, activation_reason
+FROM kill_switch_state WHERE id = 1;
 ```
 
 ---

@@ -186,7 +186,7 @@ Use the leader election system:
 ```python
 from polytrader.orchestration.leader_election import LeaderElection
 
-leader = LeaderElection(service_name="trading-loop")
+leader = LeaderElection(service_name="trading-loop")  # docker-compose service name (Railway service: `paper-trading`)
 async with leader:
     if leader.is_leader:
         await execute_trades()

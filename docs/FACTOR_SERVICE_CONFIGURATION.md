@@ -51,7 +51,7 @@ DB_POOL_RECYCLE_SECONDS=600  # Recycle connections every 10 min
 
 ### Default Values (Other Services)
 
-For most other services (trading-loop, api, data-collection), use defaults:
+For most other services (paper-trading, api, data-collection), use defaults:
 
 ```bash
 DB_ASYNC_POOL_SIZE=3       # Conservative default
@@ -103,7 +103,7 @@ Railway PostgreSQL Pro has ~50-100 max connections shared across **all services*
 
 ```
 Services sharing database:
-- trading-loop:        8 connections
+- paper-trading:      8 connections
 - api:                 6 connections
 - data-collection:     5 connections
 - factor-calculation: 25 connections

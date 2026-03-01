@@ -132,7 +132,7 @@ If this fails:
 
 ```bash
 # Check if trading loop is running
-railway logs --service trading-loop --tail 50
+railway logs --service paper-trading --tail 50
 
 # Look for these messages:
 # "Starting trading loop..."
@@ -408,7 +408,7 @@ curl -s $RAILWAY_URL/api/performance/strategies | jq '.[].total_signals'
 # Should be > 0 after 10-20 min
 
 # If 0, check logs for strategy errors:
-railway logs --service trading-loop | grep -i "error\|exception"
+railway logs --service paper-trading | grep -i "error\|exception"
 
 # Check risk validation isn't rejecting trades:
 railway logs | grep -i "kelly\|validation"
@@ -512,7 +512,7 @@ python scripts/validate_paper_trading.py
 railway logs --follow
 
 # Get specific service logs
-railway logs --service trading-loop
+railway logs --service paper-trading
 railway logs --service api
 
 # Check deployment status

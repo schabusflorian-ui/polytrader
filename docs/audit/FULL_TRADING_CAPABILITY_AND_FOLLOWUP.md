@@ -27,7 +27,7 @@ The audit index lists **8 component P0** and **17+ async/sync P0** as “MUST FI
 | **Risk enforcer** | Position calculation ignores order side (SELL bug) | **Follow-up:** Fix per 002_risk_enforcer_findings.md. |
 | **Async/sync (cross-component)** | 17+ P0 in trading_loop, api routes, scripts (e.g. `database.get_session()`, `async with db.session()`) | **Follow-up:** Audit 020_async_sync_mixing_findings.md; fix each call site. |
 
-**Action:** With the sponsor, agree which P0 are already fixed (input 13). Then systematically fix and test remaining P0 from the findings files above. Re-run execution/risk and trading-loop tests after each change.
+**Action:** With the sponsor, agree which P0 are already fixed (input 13). Then systematically fix and test remaining P0 from the findings files above. Re-run execution/risk and paper-trading tests after each change.
 
 ### 1.2 Data and pipeline (must be healthy)
 
@@ -113,7 +113,7 @@ The audit index lists **8 component P0** and **17+ async/sync P0** as “MUST FI
 
 ## 3. Suggested order of work
 
-1. **Confirm P0 status** with sponsor (input 13); fix any remaining component and async/sync P0; run execution/risk and trading-loop tests.  
+1. **Confirm P0 status** with sponsor (input 13); fix any remaining component and async/sync P0; run execution/risk and paper-trading tests.  
 2. **Verify data pipeline** on Railway: data-collection, factor-calculation, and discovery healthy; no persistent factor staleness or discovery timeouts.  
 3. **Harden execution and safety:** explicit paper fallback policy, safety startup log, and use of `/api/safety/status` in runbooks.  
 4. **Then:** performance tuning (signal latency, E2E metrics, DB), cleanup (migrations, RegimeDetector), and cost/right-sizing.

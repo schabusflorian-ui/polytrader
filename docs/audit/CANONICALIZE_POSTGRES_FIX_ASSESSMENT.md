@@ -43,7 +43,7 @@ So: **for the market-id and canonicalize path, trading should run as expected.**
 **Before relying on live trading:**
 
 1. **Confirm deployment state**
-   - P0 execution/trading-loop fixes are in the build you deploy (see `.cursor/audit/000_AUDIT_INDEX.md` and `001_execution_service_findings.md`).
+   - P0 execution/paper-trading fixes are in the build you deploy (see `.cursor/audit/000_AUDIT_INDEX.md` and `001_execution_service_findings.md`).
    - M-028 (paper fallback) is merged and env is set; avoid silent fallback to paper if you intend live.
 
 2. **Optional but recommended**

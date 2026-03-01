@@ -482,7 +482,7 @@ cronExpression = "0 2 * * *"  # 2 AM daily
 ### 16. Add Worker Health Checks
 **Estimated Time**: 3 hours
 
-For trading-loop and data-collection services:
+For `paper-trading` and `data-collection` Railway services:
 ```python
 # Write heartbeat file every 60 seconds
 def write_heartbeat():

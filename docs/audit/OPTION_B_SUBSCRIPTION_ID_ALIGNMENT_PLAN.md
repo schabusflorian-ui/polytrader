@@ -1,6 +1,6 @@
 # Option B: Subscription ID alignment — investigation and implementation plan
 
-**Goal:** Fix trading-loop `subscription_health_check` 100% stale by ensuring the same **market_id** (and outcome_id) format is used at **register** and in **record_message**, so heartbeats stay fresh when realtime arbitrage is enabled.
+**Goal:** Fix paper-trading `subscription_health_check` 100% stale by ensuring the same **market_id** (and outcome_id) format is used at **register** and in **record_message**, so heartbeats stay fresh when realtime arbitrage is enabled.
 
 **Context:** [TRADING_LOOP_SUBSCRIPTION_HEALTH_CHECK_INVESTIGATION.md](TRADING_LOOP_SUBSCRIPTION_HEALTH_CHECK_INVESTIGATION.md). Option A is disabling realtime arbitrage on the loop; Option B is fixing ID alignment so the loop can keep arbitrage without stale warnings.
 
@@ -35,7 +35,7 @@ So at **register** we use **numeric** `market.id`. At **record_message** we use 
 
 Before or in parallel with implementation:
 
-1. Set **LOG_LEVEL=DEBUG** for `polytrader.data.ingestion` on the trading-loop service.
+1. Set **LOG_LEVEL=DEBUG** for `polytrader.data.ingestion` on the paper-trading service.
 2. Look for:
    - **subscription_ids_registered** — sample of registered IDs (should show numeric market_id).
    - **heartbeat_auto_registered** — when a message arrives for an unregistered sub_id. If many, compare those sub_ids with the registered sample; expect `price:0x...:token` vs registered `price:1349991:token`.

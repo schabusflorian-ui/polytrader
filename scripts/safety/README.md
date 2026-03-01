@@ -27,7 +27,7 @@ python scripts/safety/validate_safety_controls.py
 
 **Railway testing:**
 ```bash
-railway run --service trading-loop -- python scripts/safety/validate_safety_controls.py
+railway run --service paper-trading -- python scripts/safety/validate_safety_controls.py
 ```
 
 ### Expected Output

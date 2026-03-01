@@ -139,12 +139,12 @@ Look for these key log patterns:
 
 ### Log Level
 
-Production log level is `INFO` (not `DEBUG`). This prevents Railway log rate limiting. To temporarily enable debug logs:
+Production log level is `WARNING` (not `INFO` or `DEBUG`). This prevents Railway's 500 log/sec rate limit from causing log drops. To temporarily enable more verbose logs:
 
-1. Set `LOG_LEVEL=debug` in Railway service environment
+1. Set `RAILWAY_LOG_LEVEL=info` in Railway service environment
 2. Redeploy the service
 3. Investigate the issue
-4. **Set back to `LOG_LEVEL=info`** when done
+4. **Set back to `WARNING`** when done — do not leave at INFO
 
 ---
 

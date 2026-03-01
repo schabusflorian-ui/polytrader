@@ -240,7 +240,7 @@ railway run -s data-collection psql $DATABASE_URL -c \
 ### If migration doesn't run automatically:
 ```bash
 # Manually trigger redeploy
-railway up --service data-collection --detach
+railway service data-collection && railway scale 1
 
 # Or redeploy existing deployment
 railway service # Get service ID

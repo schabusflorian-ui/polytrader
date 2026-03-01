@@ -326,13 +326,13 @@ EOF
 ### Step 2: Restart Services
 
 **Railway Services to Restart:**
-1. `trading-loop` (arbitrage_handler.py)
+1. `paper-trading` (arbitrage_handler.py)
 2. `factor-calculation` (factor_calculation_service.py)
 3. `realtime-ingestion` (realtime_ingestion.py)
 
 ```bash
 # Railway will auto-restart on push, or manually:
-railway restart -s trading-loop
+railway restart -s paper-trading
 railway restart -s factor-calculation
 railway restart -s realtime-ingestion
 ```
@@ -342,7 +342,7 @@ railway restart -s realtime-ingestion
 **Check for latency warnings:**
 ```bash
 # Arbitrage latency budget exceeded
-railway logs -s trading-loop | grep "arbitrage_latency_budget_exceeded"
+railway logs -s paper-trading | grep "arbitrage_latency_budget_exceeded"
 
 # Factor calculation P95/P99
 railway logs -s factor-calculation | grep "factor_tier.*_run"

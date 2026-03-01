@@ -166,7 +166,7 @@ After deployment on Feb 16, the validator is:
 ### Step 1: Check Railway Logs for Validation Rejections
 
 ```bash
-railway logs --service trading-loop --tail 5000 | grep -E "price_too_low|signal_skipped|no_orderbook|spread_too_wide|market_quality"
+railway logs --service paper-trading --tail 5000 | grep -E "price_too_low|signal_skipped|no_orderbook|spread_too_wide|market_quality"
 ```
 
 **Expected to find:**
@@ -178,7 +178,7 @@ railway logs --service trading-loop --tail 5000 | grep -E "price_too_low|signal_
 ### Step 2: Check If TradePlanner Is Running
 
 ```bash
-railway logs --service trading-loop --tail 5000 | grep "trade_planning"
+railway logs --service paper-trading --tail 5000 | grep "trade_planning"
 ```
 
 **Expected to find:**

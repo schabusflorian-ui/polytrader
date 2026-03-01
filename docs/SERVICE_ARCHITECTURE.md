@@ -43,6 +43,8 @@ Ground truth list of all services in Polytrader deployment.
 
 ### trading-loop
 
+> **Note:** The docker-compose service is named `trading-loop`. The corresponding Railway service is named `paper-trading`.
+
 - **Container**: polytrader-trading
 - **Image**: polytrader:latest (custom build)
 - **Port**: None (internal only)

@@ -292,10 +292,10 @@ railway logs -s factor-calculation | grep "factor_tier2_run"
 
 ```bash
 # Check arbitrage latency (within budget)
-railway logs -s trading-loop | grep "arbitrage_e2e_latency_complete"
+railway logs -s paper-trading | grep "arbitrage_e2e_latency_complete"
 
 # Check budget violations
-railway logs -s trading-loop | grep "arbitrage_latency_budget_exceeded"
+railway logs -s paper-trading | grep "arbitrage_latency_budget_exceeded"
 ```
 
 **Expected Log Format (Within Budget):**

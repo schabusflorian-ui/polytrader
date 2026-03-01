@@ -42,7 +42,7 @@ The first service (from your repo) will be the API:
 ### Step 4: Create Trading Loop Service
 
 1. Click **"+ New"** → **"GitHub Repo"** → Select same `polytrader` repo
-2. Go to **"Settings"** → rename to: `trading-loop`
+2. Go to **"Settings"** → rename to: `paper-trading`
 3. Set **"Start Command"**:
    ```
    bash scripts/railway/start-trading.sh
@@ -101,7 +101,7 @@ Railway Project
 │   ├── Health check: /health/
 │   └── Metrics: /api/metrics
 │
-├── trading-loop (Worker)
+├── paper-trading (Worker)
 │   ├── Runs: Signal generation, trade execution
 │   ├── Uses: Subgraph OI factors, whale data
 │   └── Logs: Visible in Railway dashboard
@@ -156,7 +156,7 @@ railway logs -s api
 
 Or CLI:
 ```bash
-railway service restart -s trading-loop
+railway service restart -s paper-trading
 ```
 
 ### Connect to Database
@@ -240,7 +240,7 @@ Set up Railway webhooks to notify you:
 
 1. Check data-collection service is running
 2. Verify OHLCV data in database
-3. Check trading-loop logs for errors
+3. Check paper-trading logs for errors
 
 ### High costs
 

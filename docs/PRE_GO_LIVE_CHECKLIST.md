@@ -230,7 +230,7 @@ pytest tests/ -v --cov=src/polytrader/safety --cov-report=term-missing
 **Verification:**
 ```bash
 # Check paper trading logs
-railway logs --service trading-loop | grep -E "order_submitted|trade_executed|safety_violation"
+railway logs --service paper-trading | grep -E "order_submitted|trade_executed|safety_violation"
 
 # Review last 7 days of trades
 psql $DATABASE_URL -c "SELECT COUNT(*), SUM(pnl) FROM trades WHERE created_at > NOW() - INTERVAL '7 days';"
@@ -337,7 +337,7 @@ railway run bash -c "df -h"
 - [ ] **Rollback tested in staging** (verify rollback procedure works)
 
 **Rollback Procedure:**
-1. Stop trading loop: `railway run --service trading-loop -- kill -TERM 1`
+1. Stop trading loop: `railway run --service paper-trading -- kill -TERM 1`
 2. Revert deployment: `railway rollback`
 3. Run down migrations: `railway run -- alembic downgrade -1`
 4. Restart services: `railway up`
@@ -374,7 +374,7 @@ After deployment, monitor for:
 
 1. **Activate Kill Switch Immediately:**
    ```bash
-   railway run --service trading-loop -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Emergency stop', 'operator')"
+   railway run --service paper-trading -- python -c "from polytrader.safety import get_safety_controls; get_safety_controls().activate_kill_switch('Emergency stop', 'operator')"
    ```
 
 2. **Stop All Services:**
