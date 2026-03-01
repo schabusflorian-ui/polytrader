@@ -528,7 +528,9 @@ class IntegratedStrategyEvaluator:
 
         # Calculate portfolio concentration
         total_position_value = sum(
-            float(p.market_value) for p in current_positions.values() if p.market_value
+            float(p.quantity or 0) * float(p.current_price or 0)
+            for p in current_positions.values()
+            if p.quantity and p.current_price
         )
         portfolio_concentration = (
             (total_position_value + float(estimated_position_value)) / float(account_equity)

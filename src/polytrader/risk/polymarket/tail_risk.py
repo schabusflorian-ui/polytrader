@@ -176,13 +176,20 @@ class TailRiskCalculator:
 
         # Get returns for each position's market
         portfolio_returns = []
-        total_value = sum(float(p.market_value) for p in positions if p.market_value)
+        def _position_value(p):
+            """Compute position market value from quantity * current_price."""
+            if p.quantity and p.current_price:
+                return float(p.quantity) * float(p.current_price)
+            return 0.0
+
+        total_value = sum(_position_value(p) for p in positions)
 
         if total_value == 0:
             return pd.Series(dtype=float)
 
         for position in positions:
-            if not position.market_id or position.market_value is None:
+            pos_value = _position_value(position)
+            if not position.market_id or pos_value == 0:
                 continue
 
             # Get returns for this market
@@ -194,7 +201,7 @@ class TailRiskCalculator:
                 continue
 
             # Weight by position value
-            weight = float(position.market_value) / total_value
+            weight = pos_value / total_value
             weighted_returns = market_returns * weight
             portfolio_returns.append(weighted_returns)
 
