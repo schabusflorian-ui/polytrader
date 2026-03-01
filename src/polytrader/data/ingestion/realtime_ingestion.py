@@ -15,8 +15,9 @@ from polytrader.core.config import get_settings
 from polytrader.core.latency_tracker import get_latency_tracker
 from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.price_message_parsing import parse_orderbook_message, parse_price_message
+from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
 from polytrader.data.ingestion.pipeline_monitor import PipelineMonitor
-from polytrader.data.polymarket import WebSocketClient
+from polytrader.data.polymarket import CLOBClient, GammaClient, WebSocketClient
 from polytrader.data.storage import Database, OrderbookSnapshotRepository, OutcomeRepository, get_database
 from polytrader.observability import record_realtime_ingestion_skip
 
@@ -65,6 +66,18 @@ class RealtimeIngestionService:
 
         # Latency tracking for component-level measurement
         self.latency_tracker = get_latency_tracker()
+
+        # Shared orderbook ingestion service — reuse clients + connection pools across messages
+        self._orderbook_service = OrderbookIngestionService(
+            database=self.database,
+            clob_client=CLOBClient(),
+            gamma_client=GammaClient(),
+        )
+
+        # Per-outcome write throttle: outcome_id -> last write timestamp (monotonic).
+        # Prevents flooding DB with orderbook writes for rapidly-updating markets.
+        self._orderbook_write_timestamps: dict[str, float] = {}
+        self._orderbook_write_interval_seconds = 10.0
 
     def _normalize_market_id_for_heartbeat(self, market_id: Optional[str]) -> Optional[str]:
         """Resolve wire market_id (e.g. condition_id 0x...) to numeric for subscription_id alignment with register."""
@@ -328,14 +341,17 @@ class RealtimeIngestionService:
         else:
             self.monitor.record_message("orderbook", sub_id)
 
+        # Throttle: skip DB write if we wrote this outcome recently
+        last_write = self._orderbook_write_timestamps.get(outcome_id, 0.0)
+        if (t0 - last_write) < self._orderbook_write_interval_seconds:
+            return
+
         try:
             # Component: Database update (run sync DB ops in thread pool to avoid blocking event loop)
             with self.latency_tracker.measure_component("websocket_db_update"):
-                from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
+                await asyncio.to_thread(self._orderbook_service.ingest_snapshot, market_id, outcome_id)
 
-                ingestion_service = OrderbookIngestionService(self.database)
-                await asyncio.to_thread(ingestion_service.ingest_snapshot, market_id, outcome_id)
-
+            self._orderbook_write_timestamps[outcome_id] = time.monotonic()
             latency_ms = (time.monotonic() - t0) * 1000
             self.monitor.record_latency("orderbook", latency_ms)
             logger.debug("orderbook_updated", market_id=market_id, outcome_id=outcome_id, latency_ms=round(latency_ms, 1))

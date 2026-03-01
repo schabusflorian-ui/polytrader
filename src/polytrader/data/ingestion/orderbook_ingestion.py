@@ -67,24 +67,20 @@ class OrderbookIngestionService:
             "ok" if ingested; "outcome_not_in_db", "orderbook_404", or "error" on failure.
         """
         try:
-            # Resolve market_id to DB canonical id (orderbook_snapshots.market_id FK -> markets.id).
-            # Use shared resolver: returns None if condition_id (0x...) not yet canonicalized or not found.
+            # Resolve market_id and outcome_id to DB canonical ids in a single session.
+            # market_id FK -> markets.id, outcome_id FK -> outcomes.id
             db_market_id: Optional[str] = None
+            db_outcome_id: str | None = None
             with self.database.session() as session:
                 market_repo = MarketRepository(session)
                 db_market_id = market_repo.resolve_to_db_market_id(market_id)
-            if not db_market_id:
-                logger.info(
-                    "orderbook_market_not_canonicalized",
-                    market_id=market_id[:32] + "..." if len(str(market_id)) > 32 else market_id,
-                )
-                return "error"
+                if not db_market_id:
+                    logger.info(
+                        "orderbook_market_not_canonicalized",
+                        market_id=market_id[:32] + "..." if len(str(market_id)) > 32 else market_id,
+                    )
+                    return "error"
 
-            # Resolve CLOB token ID to DB outcome id (orderbook_snapshots.outcome_id FK -> outcomes.id)
-            # Extract the id into a local variable BEFORE the session closes to avoid
-            # DetachedInstanceError when accessing ORM attributes outside the session.
-            db_outcome_id: str | None = None
-            with self.database.session() as session:
                 outcome_repo = OutcomeRepository(session)
                 db_outcome = outcome_repo.get_by_clob_token_id(outcome_id)
                 if not db_outcome:
@@ -94,6 +90,7 @@ class OrderbookIngestionService:
                         clob_token_id=outcome_id[:32] + "..." if len(str(outcome_id)) > 32 else outcome_id,
                     )
                     return "outcome_not_in_db"
+                # Extract id before session closes to avoid DetachedInstanceError
                 db_outcome_id = db_outcome.id
 
             # Fetch orderbook from CLOB API (market_id can be condition_id for CLOB; outcome_id = CLOB token ID)

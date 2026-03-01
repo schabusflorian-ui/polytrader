@@ -147,6 +147,7 @@ class LatencyTracker:
     OPERATION_WARNING_THRESHOLDS: dict[str, float] = {
         "tier1_single_market": 5000.0,
         "tier2_single_market": 5000.0,
+        "websocket_db_update": 500.0,
     }
 
     def __init__(self, max_history: int = 10000):
