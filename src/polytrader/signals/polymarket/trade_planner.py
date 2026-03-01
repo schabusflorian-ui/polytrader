@@ -1796,7 +1796,7 @@ class TradePlanner:
                 fair_value=getattr(aggregated_signal, "fair_value", None),
                 orderbook=None,   # Will fetch latest
                 skip_spread_check=_is_market_making,
-                skip_edge_check=_is_market_making,
+                skip_edge_check=_is_market_making or _is_extreme_price,
                 skip_price_check=_is_extreme_price,
             )
 
