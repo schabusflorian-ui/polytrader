@@ -583,11 +583,11 @@ class SignalEngine:
             latest_ts = market_data.ohlcv.index.max()
             if hasattr(latest_ts, "to_pydatetime"):
                 latest_dt = latest_ts.to_pydatetime()
-                if latest_dt.tzinfo is not None:
-                    now = datetime.now(timezone.utc)
-                else:
-                    now = datetime.utcnow()
-                age_hours = (now - latest_dt.replace(tzinfo=None)).total_seconds() / 3600
+                # Normalize both to aware UTC for safe subtraction
+                now = datetime.now(timezone.utc)
+                if latest_dt.tzinfo is None:
+                    latest_dt = latest_dt.replace(tzinfo=timezone.utc)
+                age_hours = (now - latest_dt).total_seconds() / 3600
                 if age_hours > 24:
                     return "ohlcv_stale"
 
