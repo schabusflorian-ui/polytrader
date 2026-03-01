@@ -4,7 +4,8 @@
 -- trader_market_activity freshness in addition to OHLCV freshness. This index
 -- supports the batch query: GROUP BY market_id, MAX(updated_at) for ~94k markets.
 --
--- Uses CONCURRENTLY to avoid locking the table during index creation.
+-- Note: Cannot use CONCURRENTLY because the migration runner executes
+-- within a transaction block. Brief table lock during creation is acceptable.
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_tma_market_updated
+CREATE INDEX IF NOT EXISTS idx_tma_market_updated
 ON trader_market_activity(market_id, updated_at DESC);
