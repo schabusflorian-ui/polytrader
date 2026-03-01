@@ -342,7 +342,9 @@ class RecalibrationOrchestrator:
             async with self.database.async_session() as session:
                 if self.ic_monitor is None:
                     await self.initialize_components(session)
-                
+                else:
+                    self.ic_monitor.refresh_session(session)
+
                 # Check IC drift
                 drift = await self.ic_monitor.check_ic_drift(lookback_days=30)
                 details["ic_drift"] = drift
@@ -438,7 +440,9 @@ class RecalibrationOrchestrator:
             async with self.database.async_session() as session:
                 if self.ic_monitor is None:
                     await self.initialize_components(session)
-                
+                else:
+                    self.ic_monitor.refresh_session(session)
+
                 # 1. Full IC analysis (longer lookback)
                 drift_30d = await self.ic_monitor.check_ic_drift(lookback_days=30)
                 drift_90d = await self.ic_monitor.check_ic_drift(lookback_days=90)
@@ -673,7 +677,9 @@ class RecalibrationOrchestrator:
             async with self.database.async_session() as session:
                 if self.ic_monitor is None:
                     await self.initialize_components(session)
-                
+                else:
+                    self.ic_monitor.refresh_session(session)
+
                 # Get recent ICs
                 recent_ics = await self.ic_monitor._calculate_recent_ics(lookback_days=30)
                 details["recent_ics"] = recent_ics
@@ -785,7 +791,9 @@ class RecalibrationOrchestrator:
             async with self.database.async_session() as session:
                 if self.ic_monitor is None:
                     await self.initialize_components(session)
-                
+                else:
+                    self.ic_monitor.refresh_session(session)
+
                 success = self.ic_monitor.reinstate_factor(factor_name)
                 details["reinstatement_success"] = success
                 
@@ -983,7 +991,9 @@ class RecalibrationOrchestrator:
             async with self.database.async_session() as session:
                 if self.ic_monitor is None:
                     await self.initialize_components(session)
-                
+                else:
+                    self.ic_monitor.refresh_session(session)
+
                 # Calculate IC for this category's resolved markets
                 category_ics = await self._calculate_category_ics(session, category, lookback_days=30)
                 details["category_ics"] = category_ics

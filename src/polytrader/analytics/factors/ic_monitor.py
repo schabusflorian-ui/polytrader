@@ -95,7 +95,7 @@ class ICMonitor:
             self.ic_analyzer = None
             if use_backtest_tools:
                 logger.warning("backtest_tools_not_available_falling_back_to_simple")
-        
+
         # Baseline ICs from 910-market validation (Jan 2026)
         # smart_money and whale_activity re-enabled with conservative weights;
         # baseline IC set to 0.0 (unknown) so any positive signal is tracked
@@ -122,7 +122,18 @@ class ICMonitor:
             retirement_weeks=retirement_weeks,
             baseline_ics=self.baseline_ics
         )
-    
+
+    def refresh_session(self, session: AsyncSession) -> None:
+        """Refresh the database session to prevent stale connection errors.
+
+        Preserves accumulated state (baseline_ics, global_ic_history, retired_factors)
+        while giving all DB operations a live connection. Re-creates FactorICAnalyzer
+        since it (and its 15+ nested sub-objects) are stateless.
+        """
+        self.session = session
+        if self.use_backtest_tools:
+            self.ic_analyzer = FactorICAnalyzer(session)
+
     def _load_retirement_state(self) -> None:
         """Load retirement state from file."""
         state_file = Path(self.RETIREMENT_STATE_FILE)
@@ -492,12 +503,6 @@ class ICMonitor:
             logger.info("ics_calculated_with_backtest_tools", ics=ics, sample_size=ic_report.total_markets)
         except Exception as e:
             logger.error("backtest_ic_calculation_failed", error=str(e), exc_info=True)
-            # Rollback to clear invalid transaction state so the session remains usable
-            try:
-                await self.session.rollback()
-            except Exception:
-                pass
-            # Fallback to empty dict
             ics = {}
         
         return ics
