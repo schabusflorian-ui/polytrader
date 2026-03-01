@@ -1007,12 +1007,18 @@ class UnifiedCollectionService:
 
                     # Flush batch to DB
                     if len(batch_bars) >= BATCH_SIZE:
+                        # Deduplicate: API may return duplicate timestamps
+                        deduped = {
+                            (b.market_id, b.outcome_id, b.timestamp, b.timeframe): b
+                            for b in batch_bars
+                        }
+                        unique_bars = list(deduped.values())
                         try:
                             with self.database.session() as session:
                                 repo = OHLCVBarRepository(session)
-                                repo.bulk_create_or_update(batch_bars)
+                                repo.bulk_create_or_update(unique_bars)
                                 session.commit()
-                                bars_stored += len(batch_bars)
+                                bars_stored += len(unique_bars)
                         except Exception as e:
                             logger.warning("rest_ohlcv_batch_store_error", error=str(e))
                         batch_bars = []
@@ -1021,12 +1027,17 @@ class UnifiedCollectionService:
 
                 # Flush remaining bars
                 if batch_bars:
+                    deduped = {
+                        (b.market_id, b.outcome_id, b.timestamp, b.timeframe): b
+                        for b in batch_bars
+                    }
+                    unique_bars = list(deduped.values())
                     try:
                         with self.database.session() as session:
                             repo = OHLCVBarRepository(session)
-                            repo.bulk_create_or_update(batch_bars)
+                            repo.bulk_create_or_update(unique_bars)
                             session.commit()
-                            bars_stored += len(batch_bars)
+                            bars_stored += len(unique_bars)
                     except Exception as e:
                         logger.warning("rest_ohlcv_batch_store_error", error=str(e))
 
