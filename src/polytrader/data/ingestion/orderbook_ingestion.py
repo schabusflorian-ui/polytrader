@@ -257,7 +257,7 @@ class OrderbookIngestionService:
         bid_depth = sum(Decimal(str(b["size"])) for b in bids) if bids else None
         ask_depth = sum(Decimal(str(a["size"])) for a in asks) if asks else None
         total_depth = (bid_depth + ask_depth) if bid_depth is not None and ask_depth is not None else None
-        imbalance_ratio = float(bid_depth / ask_depth) if ask_depth and ask_depth > 0 else None
+        imbalance_ratio = float(bid_depth / ask_depth) if bid_depth is not None and ask_depth and ask_depth > 0 else None
 
         return OrderbookSnapshot(
             market_id=market_id,
