@@ -369,6 +369,7 @@ When in doubt, ask. When confident, execute. Always verify.
 ## See Also
 
 ### Quick Reference (read FIRST for operational work)
+- **Task templates**: `PROMPTS/TEMPLATES/` (bug fix, strategy dev, Railway, async/sync, data quality)
 - **Service registry**: `docs/ref/SERVICES.md`
 - **Common traps**: `docs/ref/GOTCHAS.md`
 - **Failed approaches**: `docs/ref/DECISION_LOG.md`
