@@ -83,13 +83,21 @@ class StrategyOptimizationPipeline:
         self,
         config: Optional[BacktestConfig] = None,
         reports_dir: str = "reports/optimization",
+        max_markets: Optional[int] = None,
     ) -> None:
-        self.config = config or BacktestConfig()
+        if config is not None:
+            self.config = config
+        else:
+            # Use low min_confidence for per-strategy optimization — the default
+            # 0.5 is designed for multi-strategy ensembles and filters out most
+            # single-strategy signals.
+            self.config = BacktestConfig(min_confidence=0.05)
         self.engine = BacktestEngine(config=self.config)
         self.optimizer = ParameterOptimizer(engine=self.engine, config=self.config)
         self.walk_forward = WalkForwardAnalyzer(engine=self.engine, config=self.config)
         self.reports_dir = Path(reports_dir)
         self.reports_dir.mkdir(parents=True, exist_ok=True)
+        self.max_markets = max_markets
 
     def measure_baseline(
         self,
@@ -123,6 +131,7 @@ class StrategyOptimizationPipeline:
             start_date=start_date,
             end_date=end_date,
             initial_capital=initial_capital,
+            max_markets=self.max_markets,
         )
 
         logger.info(

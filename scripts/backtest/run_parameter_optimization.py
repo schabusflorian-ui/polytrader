@@ -29,6 +29,11 @@ from typing import Any, Optional
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
+# Disable SQLAlchemy echo for backtests — echo=True in dev mode generates
+# millions of log lines that dominate runtime via I/O.
+import os as _os
+_os.environ["ENVIRONMENT"] = "production"
+
 from polytrader.backtest.engine import BacktestConfig
 from polytrader.backtest.optimization import ParameterOptimizer, OptimizationResult
 from polytrader.backtest.walk_forward import WalkForwardAnalyzer
@@ -564,21 +569,27 @@ def run_optimization_campaign(
     return report
 
 
-def run_pipeline_baseline(strategy_name: str, days: int, capital: float) -> None:
+def run_pipeline_baseline(
+    strategy_name: str, days: int, capital: float,
+    max_markets: Optional[int] = None,
+    end_date: Optional[datetime] = None,
+) -> None:
     """Run baseline measurement using the optimization pipeline."""
     from polytrader.backtest.strategy_optimization_pipeline import (
         StrategyOptimizationPipeline,
     )
 
-    end_date = datetime(2026, 1, 29)
+    end_date = end_date or datetime(2024, 12, 1)
     start_date = end_date - timedelta(days=days)
 
     print(f"\n{'=' * 70}")
     print(f"BASELINE: {strategy_name}")
     print(f"{'=' * 70}")
     print(f"  Period: {start_date.date()} to {end_date.date()}")
+    if max_markets:
+        print(f"  Max markets: {max_markets}")
 
-    pipeline = StrategyOptimizationPipeline()
+    pipeline = StrategyOptimizationPipeline(max_markets=max_markets)
     result = pipeline.measure_baseline(
         strategy_name=strategy_name,
         start_date=start_date,
@@ -599,14 +610,16 @@ def run_pipeline_baseline(strategy_name: str, days: int, capital: float) -> None
 
 
 def run_pipeline_sensitivity(
-    strategy_name: str, days: int, capital: float, objective: str
+    strategy_name: str, days: int, capital: float, objective: str,
+    max_markets: Optional[int] = None,
+    end_date: Optional[datetime] = None,
 ) -> None:
     """Run sensitivity analysis using the optimization pipeline."""
     from polytrader.backtest.strategy_optimization_pipeline import (
         StrategyOptimizationPipeline,
     )
 
-    end_date = datetime(2026, 1, 29)
+    end_date = end_date or datetime(2024, 12, 1)
     start_date = end_date - timedelta(days=days)
 
     if strategy_name not in PARAMETER_SPACES:
@@ -619,7 +632,7 @@ def run_pipeline_sensitivity(
     print(f"  Period: {start_date.date()} to {end_date.date()}")
     print(f"  Objective: {objective}")
 
-    pipeline = StrategyOptimizationPipeline()
+    pipeline = StrategyOptimizationPipeline(max_markets=max_markets)
 
     # Measure baseline first
     baseline = pipeline.measure_baseline(
@@ -662,13 +675,15 @@ def run_pipeline_full(
     objective: str,
     method: str,
     iterations: int,
+    max_markets: Optional[int] = None,
+    end_date: Optional[datetime] = None,
 ) -> None:
     """Run full optimization + validation pipeline."""
     from polytrader.backtest.strategy_optimization_pipeline import (
         StrategyOptimizationPipeline,
     )
 
-    end_date = datetime(2026, 1, 29)
+    end_date = end_date or datetime(2024, 12, 1)
     start_date = end_date - timedelta(days=days)
 
     if strategy_name not in PARAMETER_SPACES:
@@ -679,7 +694,7 @@ def run_pipeline_full(
     print(f"FULL OPTIMIZATION: {strategy_name}")
     print(f"{'=' * 70}")
 
-    pipeline = StrategyOptimizationPipeline()
+    pipeline = StrategyOptimizationPipeline(max_markets=max_markets)
 
     # Step 1: Baseline
     print(f"\n--- Step 1: Baseline ---")
@@ -777,6 +792,12 @@ def main():
         help="Days of data to use (default: 14)",
     )
     parser.add_argument(
+        "--end-date",
+        type=str,
+        default="2024-12-01",
+        help="End date for backtest period YYYY-MM-DD (default: 2024-12-01)",
+    )
+    parser.add_argument(
         "--capital",
         type=float,
         default=10000,
@@ -811,6 +832,12 @@ def main():
         action="store_true",
         help="Run full optimize + validate pipeline (requires --strategy)",
     )
+    parser.add_argument(
+        "--max-markets",
+        type=int,
+        default=None,
+        help="Limit number of markets to process (for faster testing)",
+    )
 
     args = parser.parse_args()
 
@@ -819,15 +846,17 @@ def main():
         if not args.strategy:
             print("Error: --baseline requires --strategy")
             sys.exit(1)
-        run_pipeline_baseline(args.strategy, args.days, args.capital)
+        end = datetime.strptime(args.end_date, "%Y-%m-%d")
+        run_pipeline_baseline(args.strategy, args.days, args.capital, args.max_markets, end)
         return
 
     if args.sensitivity:
         if not args.strategy:
             print("Error: --sensitivity requires --strategy")
             sys.exit(1)
+        end = datetime.strptime(args.end_date, "%Y-%m-%d")
         run_pipeline_sensitivity(
-            args.strategy, args.days, args.capital, args.objective
+            args.strategy, args.days, args.capital, args.objective, args.max_markets, end
         )
         return
 
@@ -835,9 +864,10 @@ def main():
         if not args.strategy:
             print("Error: --validate requires --strategy")
             sys.exit(1)
+        end = datetime.strptime(args.end_date, "%Y-%m-%d")
         run_pipeline_full(
             args.strategy, args.days, args.capital, args.objective,
-            args.method, args.iterations,
+            args.method, args.iterations, args.max_markets, end,
         )
         return
 

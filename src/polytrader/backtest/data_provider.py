@@ -917,6 +917,14 @@ class DataProvider:
                 where_clauses = []
                 params = {"limit": max_markets or 10000, "min_price_levels": min_price_levels}
 
+                # Always filter OHLCV bars by date range to avoid full table scans
+                if start_date is not None:
+                    where_clauses.append("o.timestamp >= :start_ts")
+                    params["start_ts"] = start_date
+                if end_date is not None:
+                    where_clauses.append("o.timestamp <= :end_ts")
+                    params["end_ts"] = end_date
+
                 if min_liquidity is not None:
                     # Use GREATEST(liquidity, volume_total/1000) so resolved markets
                     # (liquidity=0) with high historical volume are still included.
