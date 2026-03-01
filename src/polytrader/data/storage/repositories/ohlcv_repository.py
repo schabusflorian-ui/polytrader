@@ -513,7 +513,7 @@ class OHLCVBarRepository:
         # Use PostgreSQL INSERT ... ON CONFLICT DO UPDATE
         stmt = insert(OHLCVBarModel).values(values)
         stmt = stmt.on_conflict_do_update(
-            constraint="uq_ohlcv_bars_market_outcome_timestamp_timeframe",
+            constraint="uq_ohlcv_bars_market_outcome_time",
             set_={
                 "open": stmt.excluded.open,
                 "high": stmt.excluded.high,
