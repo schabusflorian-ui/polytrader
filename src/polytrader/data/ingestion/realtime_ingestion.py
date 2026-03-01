@@ -349,7 +349,9 @@ class RealtimeIngestionService:
         try:
             # Component: Database update (run sync DB ops in thread pool to avoid blocking event loop)
             with self.latency_tracker.measure_component("websocket_db_update"):
-                await asyncio.to_thread(self._orderbook_service.ingest_snapshot, market_id, outcome_id)
+                await asyncio.to_thread(
+                    self._orderbook_service.ingest_snapshot, market_id, outcome_id, ws_data=data
+                )
 
             self._orderbook_write_timestamps[outcome_id] = time.monotonic()
             latency_ms = (time.monotonic() - t0) * 1000

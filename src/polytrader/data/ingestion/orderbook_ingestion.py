@@ -40,6 +40,9 @@ class OrderbookIngestionService:
     - Gamma API for correct best_bid/best_ask/spread (handles YES/NO combination)
     """
 
+    # Shadow comparison: max samples before auto-stop
+    _SHADOW_COMPARE_MAX = 100
+
     def __init__(
         self,
         database: Optional[Database] = None,
@@ -56,13 +59,22 @@ class OrderbookIngestionService:
         self.database = database or get_database()
         self.clob_client = clob_client or CLOBClient()
         self.gamma_client = gamma_client or GammaClient()
+        self._shadow_compare_count = 0
+        self._shadow_mismatches = 0
 
-    def ingest_snapshot(self, market_id: str, outcome_id: str) -> IngestResult:
+    def ingest_snapshot(
+        self,
+        market_id: str,
+        outcome_id: str,
+        ws_data: Optional[dict] = None,
+    ) -> IngestResult:
         """Ingest a single orderbook snapshot.
 
         Args:
             market_id: Market ID (numeric from DB or condition_id 0x... from WebSocket).
             outcome_id: CLOB token ID (used for API); resolved to DB outcome id for FK.
+            ws_data: Optional raw WebSocket message dict. When provided, WS depth is
+                compared against CLOB REST depth (shadow experiment). No behavior change.
 
         Returns:
             "ok" if ingested; "outcome_not_in_db", "orderbook_404", or "error" on failure.
@@ -110,6 +122,10 @@ class OrderbookIngestionService:
                     outcome_id=outcome_id[:32] + "..." if len(str(outcome_id)) > 32 else outcome_id,
                 )
                 return "orderbook_404"
+
+            # Shadow experiment: compare WS depth vs CLOB REST depth (auto-stops after N samples)
+            if ws_data and self._shadow_compare_count < self._SHADOW_COMPARE_MAX:
+                self._run_shadow_comparison(ws_data, snapshot, market_id, outcome_id)
 
             # Fetch Gamma market data for correct best_bid/best_ask/spread
             # Gamma API combines YES/NO orderbooks to compute UI-visible prices
@@ -186,6 +202,88 @@ class OrderbookIngestionService:
                 exc_info=True,
             )
             return "error"
+
+    def _run_shadow_comparison(
+        self,
+        ws_data: dict,
+        clob_snapshot: "OrderbookSnapshot",
+        market_id: str,
+        outcome_id: str,
+    ) -> None:
+        """Compare WS depth against CLOB REST depth. Logs discrepancies.
+
+        No behavior change — this is purely observational. Auto-stops after
+        _SHADOW_COMPARE_MAX samples and emits a summary.
+        """
+        from decimal import InvalidOperation
+
+        self._shadow_compare_count += 1
+        try:
+            ws_event_type = ws_data.get("event_type")
+            ws_bids = ws_data.get("bids", [])
+            ws_asks = ws_data.get("asks", [])
+
+            # Parse WS best bid/ask (same logic as CLOB _parse_orderbook)
+            ws_best_bid = None
+            ws_best_ask = None
+            if ws_bids and isinstance(ws_bids, list) and isinstance(ws_bids[0], dict):
+                try:
+                    ws_best_bid = Decimal(str(ws_bids[0]["price"]))
+                except (KeyError, InvalidOperation, TypeError):
+                    pass
+            if ws_asks and isinstance(ws_asks, list) and isinstance(ws_asks[0], dict):
+                try:
+                    ws_best_ask = Decimal(str(ws_asks[0]["price"]))
+                except (KeyError, InvalidOperation, TypeError):
+                    pass
+
+            # Compare
+            clob_bids_count = len(clob_snapshot.bids) if clob_snapshot.bids else 0
+            clob_asks_count = len(clob_snapshot.asks) if clob_snapshot.asks else 0
+            ws_bids_count = len(ws_bids) if isinstance(ws_bids, list) else 0
+            ws_asks_count = len(ws_asks) if isinstance(ws_asks, list) else 0
+
+            bid_match = ws_best_bid == clob_snapshot.best_bid_price
+            ask_match = ws_best_ask == clob_snapshot.best_ask_price
+            depth_match = (ws_bids_count == clob_bids_count and ws_asks_count == clob_asks_count)
+
+            is_mismatch = not (bid_match and ask_match and depth_match)
+            if is_mismatch:
+                self._shadow_mismatches += 1
+
+            # Log every mismatch at WARNING; log matches at DEBUG (sampled)
+            if is_mismatch or self._shadow_compare_count <= 3:
+                logger.warning(
+                    "shadow_ws_vs_clob_comparison",
+                    sample=self._shadow_compare_count,
+                    market_id=market_id[:32] if len(str(market_id)) > 32 else market_id,
+                    event_type=ws_event_type,
+                    ws_bids=ws_bids_count,
+                    clob_bids=clob_bids_count,
+                    ws_asks=ws_asks_count,
+                    clob_asks=clob_asks_count,
+                    ws_best_bid=float(ws_best_bid) if ws_best_bid else None,
+                    clob_best_bid=float(clob_snapshot.best_bid_price) if clob_snapshot.best_bid_price else None,
+                    ws_best_ask=float(ws_best_ask) if ws_best_ask else None,
+                    clob_best_ask=float(clob_snapshot.best_ask_price) if clob_snapshot.best_ask_price else None,
+                    bid_match=bid_match,
+                    ask_match=ask_match,
+                    depth_match=depth_match,
+                    is_mismatch=is_mismatch,
+                )
+
+            # Emit summary when experiment completes
+            if self._shadow_compare_count >= self._SHADOW_COMPARE_MAX:
+                logger.warning(
+                    "shadow_comparison_complete",
+                    total_samples=self._shadow_compare_count,
+                    mismatches=self._shadow_mismatches,
+                    mismatch_pct=round(self._shadow_mismatches / self._shadow_compare_count * 100, 1),
+                    verdict="EQUIVALENT" if self._shadow_mismatches == 0 else "DIVERGENT",
+                )
+
+        except Exception as e:
+            logger.debug("shadow_comparison_error", error=str(e))
 
     def ingest_snapshots_bulk(self, market_outcomes: list[tuple[str, str]]) -> int:
         """Bulk ingest orderbook snapshots for multiple market/outcome pairs.
