@@ -87,6 +87,7 @@ class BacktestConfig:
     timeframe: Timeframe = Timeframe.HOUR_1  # Default timeframe for OHLCV data (most common in DB)
     min_confidence: float = 0.5  # Minimum aggregated confidence to act on a signal (0-1)
     direction_threshold: float = 0.1  # Minimum |avg_direction| to classify LONG/SHORT (aggregator)
+    signal_aggregation_method: str = "max_confidence"  # Aggregation method: weighted_average, max_confidence, majority_vote, consensus
     kelly_config: Optional[KellyConfig] = None  # Kelly bet sizing configuration
     use_entry_timing_optimizer: bool = False  # Agent 08: gate orders by ENTER/WAIT/SKIP
     use_event_driven_stepping: bool = True  # Skip empty timesteps; only visit bar / resolution / daily timestamps
@@ -301,7 +302,9 @@ class BacktestEngine:
 
         # Initialize components
         signal_engine = SignalEngine(database=self.database, enable_caching=False)
-        signal_aggregator = SignalAggregator()
+        from polytrader.signals.polymarket.signal_aggregator import AggregationMethod
+        agg_method = AggregationMethod(self.config.signal_aggregation_method)
+        signal_aggregator = SignalAggregator(method=agg_method)
         # Lazy import to avoid circular dependency
         from polytrader.risk.polymarket import PolymarketRiskManager
         risk_manager = PolymarketRiskManager(database=self.database)

@@ -74,10 +74,12 @@ class StrategyOptimizationPipeline:
     WalkForwardAnalyzer into a sequential workflow.
     """
 
-    # Validation thresholds
-    MIN_OOS_TRADES: int = 30
+    # Validation thresholds — tuned for prediction market signal frequency.
+    # Prediction markets trade infrequently; equity-style thresholds (30 trades,
+    # 50% consistency) reject most valid strategies.
+    MIN_OOS_TRADES: int = 5
     MAX_OVERFITTING_SCORE: float = 1.5
-    MIN_CONSISTENCY_SCORE: float = 0.5
+    MIN_CONSISTENCY_SCORE: float = 0.3
 
     def __init__(
         self,
@@ -183,6 +185,7 @@ class StrategyOptimizationPipeline:
             end_date=end_date,
             initial_capital=initial_capital,
             objective=objective,
+            max_markets=self.max_markets,
         )
 
         baseline_score = rankings[0]["scores"]["default"] if rankings else 0.0
@@ -248,6 +251,7 @@ class StrategyOptimizationPipeline:
             initial_capital=initial_capital,
             objective=objective,
             method=method,
+            max_markets=self.max_markets,
             **kwargs,
         )
 
@@ -258,8 +262,8 @@ class StrategyOptimizationPipeline:
         start_date: datetime,
         end_date: datetime,
         initial_capital: Decimal = Decimal("10000"),
-        train_days: int = 60,
-        test_days: int = 14,
+        train_days: int = 30,
+        test_days: int = 7,
     ) -> ValidationResult:
         """Validate optimized parameters with walk-forward analysis.
 
@@ -298,6 +302,7 @@ class StrategyOptimizationPipeline:
             test_period=timedelta(days=test_days),
             initial_capital=initial_capital,
             anchored=True,
+            max_markets=self.max_markets,
         )
 
         overfitting_score = wf_result.overfitting_score
@@ -337,6 +342,7 @@ class StrategyOptimizationPipeline:
                 start_date=holdout_start,
                 end_date=end_date,
                 initial_capital=initial_capital,
+                max_markets=self.max_markets,
             )
             holdout_sharpe = holdout_result.sharpe_ratio
             holdout_trades = holdout_result.total_trades
@@ -485,6 +491,34 @@ class StrategyOptimizationPipeline:
             logger.info("report_saved", path=str(output_path))
 
         return report
+
+    def reduce_param_space(
+        self,
+        param_space: dict[str, Any],
+        sensitivity: SensitivityResult,
+        top_k: int = 3,
+    ) -> dict[str, Any]:
+        """Keep only the top-K most impactful parameters in the grid.
+
+        Args:
+            param_space: Full parameter space (grid format).
+            sensitivity: Sensitivity analysis result with ranked parameters.
+            top_k: Number of top parameters to keep.
+
+        Returns:
+            Reduced parameter space with only top-K parameters.
+        """
+        top_names = set(sensitivity.top_params[:top_k])
+        reduced = {k: v for k, v in param_space.items() if k in top_names}
+
+        logger.info(
+            "param_space_reduced",
+            original_params=list(param_space.keys()),
+            kept_params=list(reduced.keys()),
+            top_k=top_k,
+        )
+
+        return reduced
 
     def _get_strategy_class(self, strategy_name: str) -> type[BaseStrategy]:
         """Get strategy class from registry."""

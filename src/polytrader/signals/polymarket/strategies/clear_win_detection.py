@@ -429,6 +429,20 @@ class ClearWinDetection(BaseStrategy):
             signal_direction = SignalDirection.LONG  # LONG for low prices (expecting rise)
         else:
             signal_direction = SignalDirection.LONG  # LONG for high prices
+
+        # Guard: no upside for LONG when estimated_true_prob <= current price
+        if estimated_true_prob <= top_price:
+            return StrategyResult(
+                strategy_name=self.name,
+                signals=[],
+                confidence=0.0,
+                market_conditions={"edge": "no_upside_for_long"},
+                metadata={
+                    "estimated_prob": str(estimated_true_prob),
+                    "current_price": str(top_price),
+                },
+                timestamp=datetime.now(timezone.utc),
+            )
         
         logger.debug(
             "calculating_edge",

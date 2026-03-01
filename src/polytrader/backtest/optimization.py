@@ -56,6 +56,7 @@ class ParameterOptimizer:
         initial_capital: Decimal = Decimal("10000"),
         objective: str = "sharpe_ratio",
         method: str = "grid_search",
+        max_markets: Optional[int] = None,
         **kwargs,
     ) -> OptimizationResult:
         """Optimize strategy parameters.
@@ -90,6 +91,7 @@ class ParameterOptimizer:
                 end_date=end_date,
                 initial_capital=initial_capital,
                 objective=objective,
+                max_markets=max_markets,
                 **kwargs,
             )
         elif method == "bayesian":
@@ -100,6 +102,7 @@ class ParameterOptimizer:
                 end_date=end_date,
                 initial_capital=initial_capital,
                 objective=objective,
+                max_markets=max_markets,
                 **kwargs,
             )
         else:
@@ -114,6 +117,7 @@ class ParameterOptimizer:
         initial_capital: Decimal = Decimal("10000"),
         objective: str = "sharpe_ratio",
         max_combinations: Optional[int] = None,
+        max_markets: Optional[int] = None,
     ) -> OptimizationResult:
         """Grid search optimization.
 
@@ -175,6 +179,7 @@ class ParameterOptimizer:
                         end_date,
                         initial_capital,
                         objective,
+                        max_markets,
                     )
                     futures[future] = (i, params)
 
@@ -208,6 +213,7 @@ class ParameterOptimizer:
                         start_date=start_date,
                         end_date=end_date,
                         initial_capital=initial_capital,
+                        max_markets=max_markets,
                     )
 
                     # Calculate objective score
@@ -257,6 +263,7 @@ class ParameterOptimizer:
         end_date: datetime,
         initial_capital: Decimal,
         objective: str,
+        max_markets: Optional[int] = None,
     ) -> tuple[BacktestResult, float]:
         """Evaluate a single parameter combination.
 
@@ -267,6 +274,7 @@ class ParameterOptimizer:
             end_date: Backtest end date.
             initial_capital: Starting capital.
             objective: Objective metric.
+            max_markets: Limit number of markets to process.
 
         Returns:
             Tuple of (result, score).
@@ -277,6 +285,7 @@ class ParameterOptimizer:
             start_date=start_date,
             end_date=end_date,
             initial_capital=initial_capital,
+            max_markets=max_markets,
         )
         score = self._calculate_objective(result, objective)
         return result, score
@@ -291,6 +300,7 @@ class ParameterOptimizer:
         objective: str = "sharpe_ratio",
         n_iterations: int = 50,
         random_state: Optional[int] = None,
+        max_markets: Optional[int] = None,
     ) -> OptimizationResult:
         """Bayesian optimization using Gaussian Process.
 
@@ -349,6 +359,7 @@ class ParameterOptimizer:
                     start_date=start_date,
                     end_date=end_date,
                     initial_capital=initial_capital,
+                    max_markets=max_markets,
                 )
 
                 score = self._calculate_objective(result, objective)
@@ -389,6 +400,7 @@ class ParameterOptimizer:
             start_date=start_date,
             end_date=end_date,
             initial_capital=initial_capital,
+            max_markets=max_markets,
         )
 
         logger.info(
@@ -486,6 +498,7 @@ class ParameterOptimizer:
         initial_capital: Decimal = Decimal("10000"),
         objective: str = "sharpe_ratio",
         perturbation: float = 0.20,
+        max_markets: Optional[int] = None,
     ) -> list[dict[str, Any]]:
         """One-at-a-time parameter sensitivity analysis.
 
@@ -524,6 +537,7 @@ class ParameterOptimizer:
                 start_date=start_date,
                 end_date=end_date,
                 initial_capital=initial_capital,
+                max_markets=max_markets,
             )
             baseline_score = self._calculate_objective(baseline_result, objective)
         except Exception as e:
@@ -569,6 +583,7 @@ class ParameterOptimizer:
                         start_date=start_date,
                         end_date=end_date,
                         initial_capital=initial_capital,
+                        max_markets=max_markets,
                     )
                     scores[label] = self._calculate_objective(result, objective)
                 except Exception as e:

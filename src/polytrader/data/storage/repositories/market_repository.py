@@ -825,6 +825,33 @@ class MarketRepository:
             query = query.filter(MarketModel.category == category)
         return query.order_by(desc(MarketModel.volume_24h)).limit(limit).all()
 
+    def list_open_excluding(
+        self, exclude_ids: list[str], limit: int = 10
+    ) -> list[MarketModel]:
+        """List open markets not in exclude_ids, ordered by updated_at DESC.
+
+        Used for market rotation: fetches recently-changed markets outside
+        the primary volume-ranked pool, ensuring the signal pipeline
+        eventually evaluates all open markets.
+
+        Args:
+            exclude_ids: Market IDs to exclude (already in primary pool).
+            limit: Maximum number of markets to return.
+
+        Returns:
+            List of open market models ordered by most recently updated.
+        """
+        now = datetime.now(timezone.utc)
+        query = self.session.query(MarketModel).filter(
+            and_(
+                MarketModel.status == "open",
+                (MarketModel.end_date.is_(None)) | (MarketModel.end_date > now),
+            )
+        )
+        if exclude_ids:
+            query = query.filter(~MarketModel.id.in_(exclude_ids))
+        return query.order_by(desc(MarketModel.updated_at)).limit(limit).all()
+
     def list_active_by_volume(
         self,
         min_volume_24h: Decimal = Decimal("0"),

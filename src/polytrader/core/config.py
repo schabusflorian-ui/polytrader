@@ -425,6 +425,10 @@ class Settings(BaseSettings):
         default=0.1,
         description="Minimum confidence for aggregated signals (0.1 for paper trading - lowered from 0.3 to allow statistical arbitrage signals through)",
     )
+    signal_aggregation_method: str = Field(
+        default="max_confidence",
+        description="Signal aggregation method: weighted_average, max_confidence, majority_vote, consensus. max_confidence picks the single highest-confidence strategy per (market, outcome) pair.",
+    )
     signal_dedup_bucket_minutes: int = Field(
         default=5,
         description="Time bucket size for signal deduplication in minutes. Signals are deduplicated within each bucket.",

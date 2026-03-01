@@ -851,6 +851,17 @@ class ExecutionValidator:
 
         gross_edge_pct = (gross_edge / exec_price_float * 100) if exec_price_float > 0 else 0
 
+        # Diagnostic: log when gross_edge is negative (direction/fair_value mismatch)
+        if gross_edge_pct < 0:
+            logger.info(
+                "negative_gross_edge",
+                market_id=getattr(signal, "market_id", None),
+                direction=direction.name,
+                fair_value=round(fair_value, 4),
+                exec_price=round(exec_price_float, 4),
+                gross_edge_pct=round(gross_edge_pct, 2),
+            )
+
         # Calculate costs
         spread_cost_pct = estimate.spread_cost_pct / 2  # Half-spread to cross
         # Polymarket charges fee on profits (1-price for LONG, price for SHORT),

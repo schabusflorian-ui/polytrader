@@ -672,10 +672,16 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
             min_edge_threshold=self.min_edge_threshold,
         )
         
+        # Determine direction: LONG if outcome undervalued, SHORT if overvalued
+        if estimated_prob > current_price:
+            direction = SignalDirection.LONG
+        else:
+            direction = SignalDirection.SHORT
+
         edge_calc = self.edge_calculator.calculate_edge(
             strategy_probability=estimated_prob,
             market_price=Decimal(str(current_price)),
-            direction=SignalDirection.LONG,
+            direction=direction,
             min_edge_threshold=self.min_edge_threshold,
         )
 
@@ -712,29 +718,30 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                 timestamp=datetime.now(timezone.utc),
             )
 
-        # Apply margin of safety: price must be < (true_prob * (1 - margin_of_safety))
-        # e.g., if margin_of_safety=0.2, price must be < 0.8 * true_prob
-        # FIX: For sparse data, use edge-based check instead of strict margin of safety
-        # If we have positive edge, allow signal even if margin of safety is slightly missed
-        safety_threshold = estimated_prob * (1.0 - self.margin_of_safety)
-        
+        # Apply margin of safety
+        # LONG: price must be < (true_prob * (1 - margin_of_safety))
+        # SHORT: price must be > (true_prob * (1 + margin_of_safety))
+        if direction == SignalDirection.LONG:
+            safety_threshold = estimated_prob * (1.0 - self.margin_of_safety)
+            margin_safety_passed = current_price < safety_threshold
+        else:
+            safety_threshold = estimated_prob * (1.0 + self.margin_of_safety)
+            margin_safety_passed = current_price > safety_threshold
+
         # Calculate edge for margin of safety decision
-        edge_for_safety = estimated_prob - current_price
+        edge_for_safety = abs(estimated_prob - current_price)
         edge_pct_for_safety = (edge_for_safety / current_price) * 100 if current_price > 0 else 0
-        
+
         logger.debug(
             "margin_of_safety_check",
             market_id=market.id,
             price=current_price,
             estimated_prob=estimated_prob,
+            direction=direction.value,
             margin_of_safety=self.margin_of_safety,
             safety_threshold=safety_threshold,
-            passes=current_price < safety_threshold,
+            passes=margin_safety_passed,
         )
-        
-        # FIX: Allow signal if edge is positive and above threshold, even if margin of safety is slightly missed
-        # This handles sparse data scenarios where we have positive edge but margin of safety is tight
-        margin_safety_passed = current_price < safety_threshold
         edge_above_threshold = edge_calc.edge_percentage >= (self.min_edge_threshold * 100)
         
         if not margin_safety_passed:
@@ -796,9 +803,10 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                 timestamp=datetime.now(timezone.utc),
             )
         
-        # Similarly, avoid betting on very high probability outcomes (price > 0.85)
+        # Avoid LONGing very high probability outcomes (price > 0.85)
         # The expected loss if the event doesn't happen outweighs the small gain
-        if current_price > 0.85 and estimated_prob > 0.75:
+        # SHORT at high prices is fine — that's the whole point of SHORT
+        if direction == SignalDirection.LONG and current_price > 0.85 and estimated_prob > 0.75:
             logger.debug(
                 "high_probability_trap_avoided",
                 market_id=market.id,
@@ -819,7 +827,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
                 timestamp=datetime.now(timezone.utc),
             )
         
-        # Generate LONG signal (buying undervalued outcome)
+        # Generate signal (LONG if undervalued, SHORT if overvalued)
         signal_strength = min(1.0, abs(edge_calc.edge_percentage) / 20.0)  # Scale to [0, 1]
         confidence = min(1.0, prob_confidence * signal_strength)
 
@@ -829,7 +837,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
         signal = Signal(
             market_id=market.id,
             outcome_id=primary_outcome.id,  # Use actual outcome ID!
-            direction=SignalDirection.LONG,
+            direction=direction,
             strength=signal_strength,
             source=self.name,
             metadata={
@@ -860,7 +868,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
             signals=signals,
             confidence=confidence,
             market_conditions={
-                "condition": "undervalued",
+                "condition": "undervalued" if direction == SignalDirection.LONG else "overvalued",
                 "edge_pct": edge_calc.edge_percentage,
                 "margin_of_safety": self.margin_of_safety,
             },

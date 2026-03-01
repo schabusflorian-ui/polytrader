@@ -624,8 +624,15 @@ class TradePlanner:
                 factor_service=self.factor_service,  # Pass factor service for context enrichment
             )
             # Lazy import to avoid circular dependency
-            from polytrader.signals.polymarket.signal_aggregator import SignalAggregator
+            from polytrader.signals.polymarket.signal_aggregator import SignalAggregator, AggregationMethod
+            settings = get_settings()
+            agg_method_str = getattr(settings, "signal_aggregation_method", "max_confidence")
+            try:
+                agg_method = AggregationMethod(agg_method_str)
+            except (ValueError, KeyError):
+                agg_method = AggregationMethod.MAX_CONFIDENCE
             self.signal_aggregator = SignalAggregator(
+                method=agg_method,
                 orderbook_weight=0.15,  # 15% weight for orderbook signals
             )
             
@@ -994,7 +1001,7 @@ class TradePlanner:
             filter_illiquid=False,           # Allow all tiers (even FILTER tier < $1)
             max_time_to_close_hours=8760,  # 1 year — strategies apply their own time filters
             min_time_to_close_hours=0.1,  # 6 minutes — strategies apply their own minimums
-            limit=50,
+            limit=100,
         )
 
         logger.debug("markets_filtered_basic", count=len(markets))
@@ -1020,6 +1027,31 @@ class TradePlanner:
                     )
         except Exception as e:
             logger.warning("statistical_arbitrage_scan_failed", error=str(e))
+
+        # Step 1c: Add rotation markets (recently-changed, not in primary pool)
+        # Ensures the pipeline eventually evaluates all open markets, not just
+        # the top-N by volume. Ordered by updated_at DESC so recently-synced
+        # markets (most likely to have actionable signals) come first.
+        try:
+            existing_ids = [m.id for m in markets]
+            rotation_markets = []
+            with self.market_filter.database.session() as session:
+                from polytrader.data.storage.repositories.market_repository import MarketRepository
+                repo = MarketRepository(session)
+                rotation_db = repo.list_open_excluding(
+                    exclude_ids=existing_ids, limit=10
+                )
+                rotation_markets = [
+                    self.market_filter._db_to_domain(m) for m in rotation_db
+                ]
+            if rotation_markets:
+                markets.extend(rotation_markets)
+                logger.debug(
+                    "rotation_markets_added",
+                    count=len(rotation_markets),
+                )
+        except Exception as e:
+            logger.warning("rotation_market_fetch_failed", error=str(e))
 
         # Remove near-resolved markets (all outcomes at extreme prices)
         pre_resolved_count = len(markets)
@@ -1181,6 +1213,38 @@ class TradePlanner:
             markets_processed_count=len(processed_markets),
         )
 
+    def _get_strategy_weights(self) -> Optional[dict[str, float]]:
+        """Derive strategy weight multipliers from performance history.
+
+        Returns weights normalized around 1.0:
+        - Strategies with a positive track record get >1.0
+        - Strategies with no data or a negative record get 1.0 (neutral, not penalized)
+        - Returns None if no performance data is available
+
+        Used by MAX_CONFIDENCE aggregation to break ties: when two strategies
+        are similarly confident, the one with a proven track record wins.
+        Weights only boost (floor at 1.0), never penalize — new strategies
+        are not starved.
+        """
+        if not hasattr(self, "performance_tracker") or not self.performance_tracker:
+            return None
+
+        performances = self.performance_tracker._performances
+        if not performances:
+            return None
+
+        weights: dict[str, float] = {}
+        for name, perf in performances.items():
+            if perf.total_trades == 0:
+                weights[name] = 1.0  # No data — neutral weight
+                continue
+            # Scale by win_rate relative to 0.5 baseline
+            # win_rate=0.6 → 1.2, win_rate=0.5 → 1.0, win_rate=0.3 → 1.0 (floor)
+            weights[name] = max(1.0, perf.win_rate * 2.0)
+
+        # Only return if at least one strategy has a non-default weight
+        return weights if any(w != 1.0 for w in weights.values()) else None
+
     async def _stage_aggregate_signals(
         self,
         generated: "GeneratedSignals",
@@ -1286,6 +1350,9 @@ class TradePlanner:
                     error=str(e),
                 )
 
+        # Compute performance-based strategy weights for aggregation ranking
+        strategy_weights = self._get_strategy_weights()
+
         if self.enable_unified_signals and self.signal_fusion_engine:
             # Generate unified signals for this market
             unified_signals_list = []
@@ -1319,12 +1386,14 @@ class TradePlanner:
                 aggregated_signals = self.signal_aggregator.aggregate(
                     results,
                     orderbook_signals=orderbook_signals if orderbook_signals else None,
+                    strategy_weights=strategy_weights,
                 )
         else:
             # Standard aggregation
             aggregated_signals = self.signal_aggregator.aggregate(
                 results,
                 orderbook_signals=orderbook_signals if orderbook_signals else None,
+                strategy_weights=strategy_weights,
             )
 
         # Add UMA signals to the aggregated signals

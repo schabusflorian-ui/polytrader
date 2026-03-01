@@ -133,6 +133,7 @@ class WalkForwardAnalyzer:
         initial_capital: Decimal = Decimal("10000"),
         anchored: bool = False,
         markets_override: Optional[list] = None,
+        max_markets: Optional[int] = None,
     ) -> WalkForwardResult:
         """Run walk-forward analysis.
 
@@ -215,6 +216,7 @@ class WalkForwardAnalyzer:
                     end_date=train_end,
                     initial_capital=initial_capital,
                     markets_override=markets_override,
+                    max_markets=max_markets,
                 )
                 window.train_result = train_result
                 train_results.append(train_result)
@@ -236,6 +238,7 @@ class WalkForwardAnalyzer:
                     end_date=test_end,
                     initial_capital=initial_capital,
                     markets_override=markets_override,
+                    max_markets=max_markets,
                 )
                 window.test_result = test_result
                 test_results.append(test_result)

@@ -677,8 +677,15 @@ def run_pipeline_full(
     iterations: int,
     max_markets: Optional[int] = None,
     end_date: Optional[datetime] = None,
+    train_days: int = 30,
+    test_days: int = 7,
 ) -> None:
-    """Run full optimization + validation pipeline."""
+    """Run full optimization + validation pipeline.
+
+    Flow: baseline -> sensitivity -> auto-reduce grid -> optimize -> validate -> report.
+    Sensitivity analysis ranks parameters by impact, then only the top 3
+    are used for grid search, reducing combinations from 3^N to 3^3 = 27.
+    """
     from polytrader.backtest.strategy_optimization_pipeline import (
         StrategyOptimizationPipeline,
     )
@@ -693,11 +700,14 @@ def run_pipeline_full(
     print(f"\n{'=' * 70}")
     print(f"FULL OPTIMIZATION: {strategy_name}")
     print(f"{'=' * 70}")
+    print(f"  Period: {start_date.date()} to {end_date.date()}")
+    if max_markets:
+        print(f"  Max markets: {max_markets}")
 
     pipeline = StrategyOptimizationPipeline(max_markets=max_markets)
 
     # Step 1: Baseline
-    print(f"\n--- Step 1: Baseline ---")
+    print(f"\n--- Step 1: Baseline (1 backtest) ---")
     baseline = pipeline.measure_baseline(
         strategy_name=strategy_name,
         start_date=start_date,
@@ -706,15 +716,45 @@ def run_pipeline_full(
     )
     print(f"  Sharpe: {baseline.sharpe_ratio:.3f}, Trades: {baseline.total_trades}")
 
-    # Step 2: Optimize on first 80%
-    print(f"\n--- Step 2: Optimize ---")
+    # Step 2: Sensitivity analysis
+    print(f"\n--- Step 2: Sensitivity Analysis ---")
+    full_param_space = PARAMETER_SPACES[strategy_name]["grid"]
+    n_sensitivity = 1 + 2 * len(full_param_space)  # baseline + 2 perturbations per param
+    print(f"  Params: {list(full_param_space.keys())}")
+    print(f"  Backtests: ~{n_sensitivity}")
+
+    sensitivity = pipeline.run_sensitivity(
+        strategy_name=strategy_name,
+        param_space=full_param_space,
+        start_date=start_date,
+        end_date=end_date,
+        initial_capital=Decimal(str(capital)),
+        objective=objective,
+    )
+
+    print(f"\n  Sensitivity Ranking:")
+    for r in sensitivity.rankings:
+        print(f"    {r['name']:<30} impact={r['impact']:.4f}  best={r['best_direction']}")
+
+    # Step 3: Auto-reduce grid to top 3 params
+    print(f"\n--- Step 3: Grid Reduction ---")
+    reduced_space = pipeline.reduce_param_space(full_param_space, sensitivity, top_k=3)
+    from itertools import product as _product
+    n_combos = 1
+    for v in reduced_space.values():
+        n_combos *= len(v)
+    print(f"  Reduced: {list(full_param_space.keys())} -> {list(reduced_space.keys())}")
+    print(f"  Grid combinations: {n_combos}")
+
+    # Step 4: Optimize on first 80%
+    print(f"\n--- Step 4: Grid Search ({n_combos} backtests) ---")
     opt_days = int(days * 0.8)
     opt_end = start_date + timedelta(days=opt_days)
-    param_space = PARAMETER_SPACES[strategy_name][method if method != "auto" else "bayesian"]
+    print(f"  Optimization period: {start_date.date()} to {opt_end.date()}")
 
     optimization = pipeline.optimize(
         strategy_name=strategy_name,
-        param_space=param_space,
+        param_space=reduced_space,
         start_date=start_date,
         end_date=opt_end,
         initial_capital=Decimal(str(capital)),
@@ -725,14 +765,16 @@ def run_pipeline_full(
     print(f"  Best params: {optimization.best_params}")
     print(f"  Best score:  {optimization.best_score:.3f}")
 
-    # Step 3: Validate
-    print(f"\n--- Step 3: Validate ---")
+    # Step 5: Validate
+    print(f"\n--- Step 5: Walk-Forward Validation ---")
     validation = pipeline.validate(
         strategy_name=strategy_name,
         best_params=optimization.best_params,
         start_date=start_date,
         end_date=end_date,
         initial_capital=Decimal(str(capital)),
+        train_days=train_days,
+        test_days=test_days,
     )
     print(f"  Passed:            {validation.passed}")
     print(f"  Holdout Sharpe:    {validation.holdout_sharpe:.3f}")
@@ -743,10 +785,11 @@ def run_pipeline_full(
         for reason in validation.rejection_reasons:
             print(f"    - {reason}")
 
-    # Generate report
+    # Step 6: Generate report
     report = pipeline.generate_report(
         strategy_name,
         baseline=baseline,
+        sensitivity=sensitivity,
         optimization=optimization,
         validation=validation,
     )
@@ -838,6 +881,18 @@ def main():
         default=None,
         help="Limit number of markets to process (for faster testing)",
     )
+    parser.add_argument(
+        "--train-days",
+        type=int,
+        default=30,
+        help="Walk-forward training window in days (default: 30)",
+    )
+    parser.add_argument(
+        "--test-days",
+        type=int,
+        default=7,
+        help="Walk-forward test window in days (default: 7)",
+    )
 
     args = parser.parse_args()
 
@@ -868,6 +923,7 @@ def main():
         run_pipeline_full(
             args.strategy, args.days, args.capital, args.objective,
             args.method, args.iterations, args.max_markets, end,
+            args.train_days, args.test_days,
         )
         return
 

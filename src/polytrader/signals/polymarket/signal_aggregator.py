@@ -205,7 +205,10 @@ class SignalAggregator:
         elif self.method == AggregationMethod.MAJORITY_VOTE:
             return self._majority_vote(market_id, outcome_id, signal_group, min_confidence)
         elif self.method == AggregationMethod.MAX_CONFIDENCE:
-            return self._max_confidence(market_id, outcome_id, signal_group, min_confidence)
+            return self._max_confidence(
+                market_id, outcome_id, signal_group, min_confidence,
+                strategy_weights=strategy_weights,
+            )
         elif self.method == AggregationMethod.CONSENSUS:
             return self._consensus(market_id, outcome_id, signal_group, min_confidence)
         else:
@@ -373,21 +376,35 @@ class SignalAggregator:
         outcome_id: str,
         signal_group: list[tuple[Signal, StrategyResult]],
         min_confidence: float,
+        strategy_weights: Optional[dict[str, float]] = None,
     ) -> Optional[AggregatedSignal]:
         """Max confidence aggregation.
-        
-        Takes the signal from the strategy with highest confidence.
+
+        Takes the signal from the strategy with the highest effective
+        confidence.  When ``strategy_weights`` is provided the effective
+        confidence is ``raw_confidence * weight``, so affinity-proven
+        strategies are preferred.  The min_confidence threshold still
+        applies to the *raw* confidence — weights influence ranking,
+        not filtering.
         """
         if not signal_group:
             return None
-        
-        # Find signal with max confidence
-        best_signal, best_result = max(
-            signal_group, key=lambda x: x[1].confidence
-        )
 
+        # Rank by effective confidence = raw confidence * affinity weight
+        def _effective_confidence(pair: tuple[Signal, StrategyResult]) -> float:
+            _, result = pair
+            mult = 1.0
+            if strategy_weights:
+                mult = strategy_weights.get(result.strategy_name, 1.0)
+            return result.confidence * mult
+
+        best_signal, best_result = max(signal_group, key=_effective_confidence)
+
+        # Threshold on RAW confidence (weights influence ranking, not filtering)
         if best_result.confidence < min_confidence:
             return None
+
+        eff_conf = _effective_confidence((best_signal, best_result))
 
         return AggregatedSignal(
             market_id=market_id,
@@ -396,7 +413,7 @@ class SignalAggregator:
             strength=best_signal.strength,
             confidence=best_result.confidence,
             contributing_strategies=[best_result.strategy_name],
-            strategy_weights={best_result.strategy_name: 1.0},
+            strategy_weights={best_result.strategy_name: eff_conf},
             fair_value=_extract_fair_value(best_signal),
         )
 

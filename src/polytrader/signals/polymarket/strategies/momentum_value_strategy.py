@@ -325,7 +325,32 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 features=features,
                 market_data=market_data,
             )
-            
+
+            # 4b. Determine direction from momentum
+            signal_direction = SignalDirection.LONG if features.momentum_strength > 0 else SignalDirection.SHORT
+
+            # 4c. Consistency: target must agree with momentum direction
+            # Bias adjustments in _estimate_momentum_target can push target
+            # to the wrong side of current_price, creating negative gross_edge
+            if signal_direction == SignalDirection.LONG and target_price <= current_price:
+                logger.debug(
+                    "target_below_price_for_long",
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                    target_price=target_price,
+                    current_price=current_price,
+                )
+                continue
+            if signal_direction == SignalDirection.SHORT and target_price >= current_price:
+                logger.debug(
+                    "target_above_price_for_short",
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                    target_price=target_price,
+                    current_price=current_price,
+                )
+                continue
+
             # 5. Calculate edge
             logger.debug(
                 "calculating_edge",
@@ -335,11 +360,11 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 current_price=current_price,
                 min_edge_threshold=self.min_edge_threshold,
             )
-            
+
             edge_calc = self.edge_calculator.calculate_edge(
                 strategy_probability=target_price,
                 market_price=Decimal(str(current_price)),
-                direction=SignalDirection.LONG if features.momentum_strength > 0 else SignalDirection.SHORT,
+                direction=signal_direction,
             )
             
             logger.debug(
@@ -363,10 +388,7 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             
             # 6. Calculate confidence
             confidence = self._calculate_confidence(features)
-            
-            # Generate signal direction first
-            signal_direction = SignalDirection.LONG if features.momentum_strength > 0 else SignalDirection.SHORT
-            
+
             # Adjust confidence based on orderbook
             confidence = self.adjust_confidence_by_orderbook(
                 confidence,
