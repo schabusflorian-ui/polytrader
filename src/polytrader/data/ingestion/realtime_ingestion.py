@@ -341,6 +341,23 @@ class RealtimeIngestionService:
         else:
             self.monitor.record_message("orderbook", sub_id)
 
+        # Diagnostic: log WS message keys once to verify bids/asks presence (remove after verification)
+        if not getattr(self, "_ws_keys_logged", False):
+            self._ws_keys_logged = True
+            bids_sample = data.get("bids", [])[:2] if isinstance(data.get("bids"), list) else None
+            asks_sample = data.get("asks", [])[:2] if isinstance(data.get("asks"), list) else None
+            logger.warning(
+                "ws_orderbook_message_keys_diagnostic",
+                keys=sorted(data.keys()),
+                has_bids="bids" in data,
+                has_asks="asks" in data,
+                bids_count=len(data.get("bids", [])) if isinstance(data.get("bids"), list) else 0,
+                asks_count=len(data.get("asks", [])) if isinstance(data.get("asks"), list) else 0,
+                bids_sample=bids_sample,
+                asks_sample=asks_sample,
+                event_type=data.get("event_type"),
+            )
+
         # Throttle: skip DB write if we wrote this outcome recently
         last_write = self._orderbook_write_timestamps.get(outcome_id, 0.0)
         if (t0 - last_write) < self._orderbook_write_interval_seconds:
