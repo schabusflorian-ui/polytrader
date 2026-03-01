@@ -71,7 +71,10 @@ class RealtimeIngestionService:
         self._orderbook_service = OrderbookIngestionService(
             database=self.database,
             clob_client=CLOBClient(),
-            gamma_client=GammaClient(),
+            gamma_client=GammaClient(
+                antibot_delay=(0.01, 0.03),
+                market_cache_ttl=120,
+            ),
         )
 
         # Per-outcome write throttle: outcome_id -> last write timestamp (monotonic).

@@ -56,7 +56,10 @@ class OrderbookIngestionService:
         """
         self.database = database or get_database()
         self.clob_client = clob_client or CLOBClient()
-        self.gamma_client = gamma_client or GammaClient()
+        self.gamma_client = gamma_client or GammaClient(
+            antibot_delay=(0.01, 0.03),
+            market_cache_ttl=120,
+        )
 
     def ingest_snapshot(
         self,
