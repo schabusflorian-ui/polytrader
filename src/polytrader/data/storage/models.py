@@ -248,6 +248,10 @@ class OHLCVBarModel(Base):
 
     # Constraints
     __table_args__ = (
+        UniqueConstraint(
+            "market_id", "outcome_id", "timestamp", "timeframe",
+            name="uq_ohlcv_bars_market_outcome_time",
+        ),
         CheckConstraint(
             "(symbol IS NOT NULL AND market_id IS NULL AND outcome_id IS NULL) OR "
             "(symbol IS NULL AND market_id IS NOT NULL AND outcome_id IS NOT NULL)",

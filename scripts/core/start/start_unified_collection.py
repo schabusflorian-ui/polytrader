@@ -963,10 +963,13 @@ class UnifiedCollectionService:
                         break
 
                     try:
+                        # startTs/endTs and interval are mutually exclusive per API docs.
+                        # Use startTs/endTs for precise lookback window.
                         history = await clob.get_price_history_async(
                             token_id=clob_token_id,
                             start_ts=lookback_ts,
-                            interval="1h",
+                            end_ts=int(cycle_start.timestamp()),
+                            fidelity=1,  # 1-minute resolution; we aggregate to 1h below
                         )
                         markets_fetched += 1
 
@@ -975,6 +978,9 @@ class UnifiedCollectionService:
                             await asyncio.sleep(sleep_between_calls)
                             continue
 
+                        # Aggregate minute-level snapshots into hourly bars.
+                        # Group by hour boundary, compute proper OHLC.
+                        hourly: dict[str, dict] = {}  # key: hour ISO string
                         for entry in history:
                             ts_value = entry.get("t") or entry.get("timestamp", 0)
                             price_value = entry.get("p") or entry.get("price", 0)
@@ -982,18 +988,37 @@ class UnifiedCollectionService:
                                 continue
 
                             timestamp = datetime.fromtimestamp(ts_value, tz=timezone.utc)
+                            hour_ts = timestamp.replace(minute=0, second=0, microsecond=0)
                             price = Decimal(str(price_value))
 
+                            key = hour_ts.isoformat()
+                            if key not in hourly:
+                                hourly[key] = {
+                                    "hour_ts": hour_ts,
+                                    "open": price,
+                                    "high": price,
+                                    "low": price,
+                                    "close": price,
+                                    "tick_count": 1,
+                                }
+                            else:
+                                bar = hourly[key]
+                                bar["high"] = max(bar["high"], price)
+                                bar["low"] = min(bar["low"], price)
+                                bar["close"] = price  # last tick = close
+                                bar["tick_count"] += 1
+
+                        for bar_data in hourly.values():
                             batch_bars.append(OHLCVBar(
                                 market_id=market_id,
                                 outcome_id=outcome_id,
-                                timestamp=timestamp,
+                                timestamp=bar_data["hour_ts"],
                                 timeframe=Timeframe.HOUR_1,
-                                open=price,
-                                high=price,
-                                low=price,
-                                close=price,
-                                volume=Decimal("0"),
+                                open=bar_data["open"],
+                                high=bar_data["high"],
+                                low=bar_data["low"],
+                                close=bar_data["close"],
+                                volume=Decimal(str(bar_data["tick_count"])),
                             ))
 
                     except Exception as e:
