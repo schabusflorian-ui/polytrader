@@ -136,8 +136,11 @@ class ValidationResult:
     market_quality: Optional[MarketQuality] = None
     """Market quality assessment."""
 
+    rejection_detail: Optional[dict] = None
+    """Extra detail for rejected signals (actual value, threshold, etc.)."""
+
     @classmethod
-    def reject(cls, reason: str) -> "ValidationResult":
+    def reject(cls, reason: str, detail: Optional[dict] = None) -> "ValidationResult":
         """Create a rejection result."""
         return cls(
             is_valid=False,
@@ -149,6 +152,7 @@ class ValidationResult:
             fee_cost_pct=None,
             slippage_cost_pct=None,
             market_quality=None,
+            rejection_detail=detail,
         )
 
     @classmethod
@@ -718,7 +722,11 @@ class ExecutionValidator:
                 max_spread_pct=self.max_spread_pct,
             )
             record_execution_validator_rejection("spread_too_wide", signal.market_id)
-            return ValidationResult.reject("spread_too_wide")
+            return ValidationResult.reject("spread_too_wide", detail={
+                "spread_cost_pct": round(estimate.spread_cost_pct, 2),
+                "max_spread_pct": self.max_spread_pct,
+                "execution_price": float(estimate.execution_price),
+            })
 
         # Check extreme prices
         exec_price_float = float(estimate.execution_price)
@@ -732,7 +740,10 @@ class ExecutionValidator:
                 min_execution_price=self.min_execution_price,
             )
             record_execution_validator_rejection("price_too_low", signal.market_id)
-            return ValidationResult.reject("price_too_low")
+            return ValidationResult.reject("price_too_low", detail={
+                "execution_price": exec_price_float,
+                "min_execution_price": self.min_execution_price,
+            })
 
         if exec_price_float > self.max_execution_price:
             logger.info(
@@ -744,7 +755,10 @@ class ExecutionValidator:
                 max_execution_price=self.max_execution_price,
             )
             record_execution_validator_rejection("price_too_high", signal.market_id)
-            return ValidationResult.reject("price_too_high")
+            return ValidationResult.reject("price_too_high", detail={
+                "execution_price": exec_price_float,
+                "max_execution_price": self.max_execution_price,
+            })
 
         # Check market quality
         if estimate.quality and estimate.quality.overall_score < self.min_market_quality:
@@ -861,7 +875,15 @@ class ExecutionValidator:
                 min_net_edge=self.min_net_edge_pct,
             )
             record_execution_validator_rejection("insufficient_net_edge", signal.market_id)
-            return ValidationResult.reject("insufficient_net_edge")
+            return ValidationResult.reject("insufficient_net_edge", detail={
+                "gross_edge_pct": round(gross_edge_pct, 3),
+                "net_edge_pct": round(net_edge_pct, 3),
+                "min_net_edge_pct": self.min_net_edge_pct,
+                "spread_cost_pct": round(spread_cost_pct, 3),
+                "fee_cost_pct": round(fee_cost_pct, 3),
+                "slippage_cost_pct": round(slippage_cost_pct, 3),
+                "execution_price": exec_price_float,
+            })
 
         # Log successful validation
         logger.info(

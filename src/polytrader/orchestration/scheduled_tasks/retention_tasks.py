@@ -183,9 +183,12 @@ class RetentionTasks:
             logger.warning(
                 "retention_cleanup_all_task_completed",
                 total_deleted=total_deleted,
-                orderbook_deleted=results["orderbook_snapshots"]["deleted"],
-                ohlcv_deleted=results["ohlcv_bars"]["deleted"],
-                trades_deleted=results["trades"]["deleted"],
+                factor_scores_deleted=results.get("market_factor_scores", {}).get("deleted", 0),
+                strategy_results_deleted=results.get("strategy_results", {}).get("deleted", 0),
+                flow_metrics_deleted=results.get("market_flow_metrics", {}).get("deleted", 0),
+                orderbook_deleted=results.get("orderbook_snapshots", {}).get("deleted", 0),
+                ohlcv_deleted=results.get("ohlcv_bars", {}).get("deleted", 0),
+                trades_deleted=results.get("trades", {}).get("deleted", 0),
                 duration_seconds=round(duration_seconds, 2),
             )
 

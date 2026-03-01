@@ -68,6 +68,9 @@ class PipelineAccumulators:
     # Tracks which execution_validator check killed each signal
     execution_rejection_reasons: dict[str, int] = field(default_factory=dict)
 
+    # Per-rejection detail: actual values vs thresholds (capped at 20 entries)
+    execution_rejection_details: list[dict[str, Any]] = field(default_factory=list)
+
     # Stage-level funnel: how many markets reached each stage
     stage_funnel: dict[str, int] = field(default_factory=lambda: {
         "markets_offered": 0,

@@ -139,6 +139,7 @@ def get_last_cycle_diagnostics() -> dict:
         "skip_counters": getattr(tp, "_last_plan_trades_skip_counters", {}),
         "timings_ms": getattr(tp, "_last_plan_trades_timings", {}),
         "rejection_reasons": getattr(tp, "_last_plan_trades_rejection_reasons", {}),
+        "rejection_details": getattr(tp, "_last_plan_trades_rejection_details", []),
     }
 
 
@@ -1794,11 +1795,18 @@ class TradePlanner:
                 reason = validation_result.rejection_reason or "unknown"
                 rejection_reasons = state.accumulators.execution_rejection_reasons
                 rejection_reasons[reason] = rejection_reasons.get(reason, 0) + 1
+                # Capture rejection detail (capped at 20 to avoid bloat)
+                if len(state.accumulators.execution_rejection_details) < 20:
+                    detail = {"reason": reason, "market_id": market.id}
+                    if validation_result.rejection_detail:
+                        detail.update(validation_result.rejection_detail)
+                    state.accumulators.execution_rejection_details.append(detail)
                 logger.info(
                     "signal_rejected_execution_validation",
                     market_id=market.id,
                     outcome_id=aggregated_signal.outcome_id,
                     rejection_reason=reason,
+                    **(validation_result.rejection_detail or {}),
                 )
                 continue
 
@@ -2237,6 +2245,7 @@ class TradePlanner:
         }
         self._last_plan_trades_funnel = dict(funnel)
         self._last_plan_trades_rejection_reasons = dict(rejection_reasons)
+        self._last_plan_trades_rejection_details = list(state.accumulators.execution_rejection_details)
 
         # Publish to database for cross-process visibility (API reads this)
         _store_diagnostics_cross_process({
@@ -2245,6 +2254,7 @@ class TradePlanner:
             "skip_counters": self._last_plan_trades_skip_counters,
             "timings_ms": self._last_plan_trades_timings,
             "rejection_reasons": self._last_plan_trades_rejection_reasons,
+            "rejection_details": self._last_plan_trades_rejection_details,
             "planned_orders": len(planned_orders),
             "markets_processed": markets_processed_count,
         })

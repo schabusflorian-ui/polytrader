@@ -2079,3 +2079,96 @@ async def check_migrations():
     except Exception as e:
         logger.error("migration_check_failed", error=str(e), exc_info=True)
         return {"ok": False, "error": str(e)}
+
+
+@router.get("/retention-stats")
+async def get_retention_stats():
+    """Get data retention statistics for all tables.
+
+    Shows row counts, stale rows, and retention policy for each managed table.
+    Use this to check if cleanup is keeping up with data growth.
+    """
+    try:
+        from polytrader.data.storage.retention_manager import RetentionManager
+
+        database = get_database()
+        manager = RetentionManager(database)
+        stats = await manager.get_retention_stats()
+
+        # Add health assessment
+        for table_name, table_stats in stats.items():
+            total = table_stats.get("total_rows", 0)
+            old = table_stats.get("old_rows", 0)
+            if total > 0 and old / total > 0.9:
+                table_stats["status"] = "NEEDS_CLEANUP"
+            elif total > 0 and old / total > 0.5:
+                table_stats["status"] = "AGING"
+            else:
+                table_stats["status"] = "OK"
+
+        return {"ok": True, "tables": stats}
+
+    except Exception as e:
+        logger.error("retention_stats_failed", error=str(e), exc_info=True)
+        return {"ok": False, "error": str(e)}
+
+
+@router.post("/retention-cleanup")
+async def trigger_retention_cleanup(table: Optional[str] = None):
+    """Trigger data retention cleanup.
+
+    Can target a specific table or run cleanup on all tables.
+    This is the manual fallback when the scheduled cleanup in the
+    trading loop isn't running.
+
+    Query params:
+        table: Optional table name (e.g., 'market_factor_scores').
+               If omitted, cleans all tables.
+    """
+    import time
+
+    try:
+        from polytrader.data.storage.retention_manager import RetentionManager
+
+        database = get_database()
+        manager = RetentionManager(database)
+
+        start = time.perf_counter()
+
+        valid_tables = {
+            "market_factor_scores": manager.cleanup_market_factor_scores,
+            "orderbook_snapshots": manager.cleanup_orderbook_snapshots,
+            "ohlcv_bars": manager.cleanup_ohlcv_bars,
+            "trades": manager.cleanup_trades,
+            "strategy_results": manager.cleanup_strategy_results,
+            "market_flow_metrics": manager.cleanup_market_flow_metrics,
+        }
+
+        if table:
+            if table not in valid_tables:
+                return {"ok": False, "error": f"Unknown table: {table}. Valid: {list(valid_tables.keys())}"}
+            result = await valid_tables[table]()
+            results = {table: result}
+        else:
+            results = await manager.cleanup_all()
+
+        duration = round(time.perf_counter() - start, 2)
+        total_deleted = sum(r["deleted"] for r in results.values())
+
+        logger.warning(
+            "manual_retention_cleanup_completed",
+            table=table or "all",
+            total_deleted=total_deleted,
+            duration_seconds=duration,
+        )
+
+        return {
+            "ok": True,
+            "total_deleted": total_deleted,
+            "duration_seconds": duration,
+            "tables": results,
+        }
+
+    except Exception as e:
+        logger.error("retention_cleanup_failed", error=str(e), exc_info=True)
+        return {"ok": False, "error": str(e)}
