@@ -853,7 +853,7 @@ class ExecutionValidator:
 
         # Diagnostic: log when gross_edge is negative (direction/fair_value mismatch)
         if gross_edge_pct < 0:
-            logger.info(
+            logger.warning(
                 "negative_gross_edge",
                 market_id=getattr(signal, "market_id", None),
                 direction=direction.name,
@@ -861,6 +861,7 @@ class ExecutionValidator:
                 exec_price=round(exec_price_float, 4),
                 gross_edge_pct=round(gross_edge_pct, 2),
             )
+            record_execution_validator_rejection("negative_gross_edge", signal.market_id)
 
         # Calculate costs
         spread_cost_pct = estimate.spread_cost_pct / 2  # Half-spread to cross
