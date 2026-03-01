@@ -779,7 +779,7 @@ class ExecutionValidator:
 
         # Check liquidity depth vs order size (Priority 2)
         if order_size is not None and order_size > 0:
-            liquidity_ratio = float(estimate.total_depth / order_size) if order_size > 0 else float('inf')
+            liquidity_ratio = float(estimate.total_depth) / float(order_size) if order_size > 0 else float('inf')
             if liquidity_ratio < self.min_liquidity_ratio:
                 logger.debug(
                     "insufficient_liquidity_depth",
