@@ -360,29 +360,19 @@ class ICMonitor:
         drift = {}
         for factor, recent_ic in recent_ics.items():
             baseline = self.baseline_ics.get(factor, 0)
-            
+
             if baseline != 0:
                 pct_change = (recent_ic - baseline) / abs(baseline)
                 drift[factor] = pct_change
-                
-                if abs(pct_change) > self.alert_threshold:
-                    logger.warning(
-                        "factor_ic_drift_detected",
-                        factor=factor,
-                        baseline=f"{baseline:.4f}",
-                        recent=f"{recent_ic:.4f}",
-                        drift_pct=f"{pct_change*100:.1f}%",
-                        alert="DEGRADATION" if pct_change < 0 else "IMPROVEMENT"
-                    )
-                else:
-                    logger.info(
-                        "factor_ic_stable",
-                        factor=factor,
-                        baseline=f"{baseline:.4f}",
-                        recent=f"{recent_ic:.4f}",
-                        drift_pct=f"{pct_change*100:.1f}%"
-                    )
-        
+
+        # Emit a single summary log instead of per-factor logs
+        drifted = {f: f"{d*100:.1f}%" for f, d in drift.items() if abs(d) > self.alert_threshold}
+        stable = {f: f"{d*100:.1f}%" for f, d in drift.items() if abs(d) <= self.alert_threshold}
+        if drifted:
+            logger.warning("ic_drift_summary", drifted_factors=drifted, stable_factors=stable)
+        else:
+            logger.info("ic_drift_summary", stable_factors=stable)
+
         return drift
     
     async def _calculate_recent_ics(self, lookback_days: int) -> Dict[str, float]:

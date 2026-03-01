@@ -166,7 +166,7 @@ class ContextCalculator:
 
                         # Progress logging every 100 markets
                         if (index + 1) % 100 == 0:
-                            self.logger.info(
+                            self.logger.debug(
                                 "batch_calculation_progress",
                                 completed=index + 1,
                                 total=len(markets),

@@ -384,14 +384,10 @@ class RecalibrationOrchestrator:
                         
                         details["new_weights"] = new_weights
                 
-                # Log degraded factors
-                for factor, status in alerts.items():
-                    if status == "DEGRADED":
-                        logger.warning(
-                            "factor_degraded",
-                            factor=factor,
-                            drift_pct=f"{drift.get(factor, 0)*100:.1f}%"
-                        )
+                # Log degraded factors (aggregated)
+                degraded = {f: f"{drift.get(f, 0)*100:.1f}%" for f, s in alerts.items() if s == "DEGRADED"}
+                if degraded:
+                    logger.warning("factors_degraded", factors=degraded)
             
             self.last_ic_check = datetime.now(timezone.utc)
             self.total_ic_checks += 1
@@ -568,23 +564,11 @@ class RecalibrationOrchestrator:
             if decay_metrics.decay_status in ("dead", "critical"):
                 # Severely penalize dying signals
                 decay_penalty = 0.1
-                logger.warning(
-                    "factor_decay_penalized",
-                    factor=factor,
-                    decay_status=decay_metrics.decay_status,
-                    penalty=decay_penalty,
-                )
             elif decay_metrics.half_life_days < decay_half_life_threshold_days:
                 # Proportional penalty for decaying signals
                 decay_penalty = min(
                     1.0,
                     decay_metrics.half_life_days / decay_half_life_threshold_days
-                )
-                logger.info(
-                    "factor_decay_adjustment",
-                    factor=factor,
-                    half_life_days=f"{decay_metrics.half_life_days:.1f}",
-                    decay_penalty=f"{decay_penalty:.2f}",
                 )
             else:
                 # Healthy signal - no penalty
@@ -656,12 +640,11 @@ class RecalibrationOrchestrator:
             decay_metrics = self.decay_tracker.calculate_decay_half_life(ic_timeseries)
             self.factor_decay_metrics[factor] = decay_metrics
 
+        if self.factor_decay_metrics:
             logger.info(
                 "factor_decay_metrics_updated",
-                factor=factor,
-                half_life_days=f"{decay_metrics.half_life_days:.1f}",
-                decay_status=decay_metrics.decay_status,
-                ic_decay_pct=f"{decay_metrics.ic_decay_pct:.1f}%",
+                factors_updated=len(self.factor_decay_metrics),
+                decay_statuses={f: m.decay_status for f, m in self.factor_decay_metrics.items()},
             )
 
         return self.factor_decay_metrics

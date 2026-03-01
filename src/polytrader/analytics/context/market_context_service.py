@@ -419,7 +419,7 @@ class MarketContextService:
                         cache_key = self._make_cache_key(ctx.market_id)
                         self._cache.set(cache_key, ctx, ttl=self.cache_ttl_seconds)
 
-                self.logger.info(
+                self.logger.debug(
                     "tier2_chunk_saved",
                     chunk=chunk_num,
                     markets_in_chunk=len(contexts),
