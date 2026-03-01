@@ -203,11 +203,16 @@ class PaperExecutionService:
                     available_liq = sum(
                         Decimal(str(ask.get("size", 0))) for ask in (orderbook.asks or [])
                     )
+                    # Fall back to best-level size when depth arrays are absent
+                    if available_liq <= 0 and orderbook.best_ask_size:
+                        available_liq = orderbook.best_ask_size
                     best_price = orderbook.best_ask_price
                 else:
                     available_liq = sum(
                         Decimal(str(bid.get("size", 0))) for bid in (orderbook.bids or [])
                     )
+                    if available_liq <= 0 and orderbook.best_bid_size:
+                        available_liq = orderbook.best_bid_size
                     best_price = orderbook.best_bid_price
 
                 logger.info(
@@ -521,7 +526,7 @@ class PaperExecutionService:
                 current_price=trade.price,
                 strategy_id=trade.strategy_id,  # Propagate strategy_id from trade
             )
-            position_repo.create(position)
+            position_repo.create_or_update(position)
 
     def _record_clv_entry(
         self,
