@@ -5,6 +5,7 @@ Tests that:
 - WS depth data is preferred over CLOB REST when available
 - Graceful fallback to CLOB REST when WS data is absent or unparseable
 - complement_orderbook works correctly with WS-sourced depth
+- GammaClient antibot_delay and market_cache_ttl are configurable
 """
 
 from decimal import Decimal
@@ -14,6 +15,7 @@ import pytest
 
 from polytrader.core.models_polymarket import OrderbookSnapshot
 from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
+from polytrader.data.polymarket import GammaClient
 
 
 @pytest.fixture
@@ -714,3 +716,96 @@ class TestWSDataPath:
         assert captured_snapshot.ask_depth == Decimal("125")
         assert captured_snapshot.total_depth == Decimal("425")
         assert captured_snapshot.imbalance_ratio == pytest.approx(2.4, rel=1e-3)
+
+
+class TestGammaClientOptimizations:
+    """Tests for GammaClient antibot_delay and market_cache_ttl (Phase 3)."""
+
+    def test_antibot_delay_configurable(self):
+        """GammaClient with reduced antibot_delay uses shorter sleep."""
+        client = GammaClient(antibot_delay=(0.01, 0.03), http2=False)
+
+        with patch("polytrader.data.polymarket.gamma_client.time.sleep") as mock_sleep, \
+             patch.object(client, "rate_limiter") as mock_rl, \
+             patch.object(client, "_get_market_from_api", return_value={"id": "123", "bestBid": "0.5"}):
+            mock_rl.acquire.return_value = True
+            client.get_market("123", use_cache=False)
+
+        # Verify sleep was called with value in the reduced range
+        mock_sleep.assert_called_once()
+        delay = mock_sleep.call_args[0][0]
+        assert 0.01 <= delay <= 0.03
+
+        client.close()
+
+    def test_antibot_delay_default(self):
+        """GammaClient with default antibot_delay uses standard sleep range."""
+        client = GammaClient(http2=False)
+
+        with patch("polytrader.data.polymarket.gamma_client.time.sleep") as mock_sleep, \
+             patch.object(client, "rate_limiter") as mock_rl, \
+             patch.object(client, "_get_market_from_api", return_value={"id": "123", "bestBid": "0.5"}):
+            mock_rl.acquire.return_value = True
+            client.get_market("123", use_cache=False)
+
+        mock_sleep.assert_called_once()
+        delay = mock_sleep.call_args[0][0]
+        assert 0.1 <= delay <= 0.3
+
+        client.close()
+
+    def test_market_cache_ttl_honored(self):
+        """Dedicated market cache uses the configured TTL."""
+        client = GammaClient(market_cache_ttl=120, http2=False)
+
+        # Cache should use the configured TTL (check internal TTLCache)
+        assert client._market_cache.ttl == 120
+
+        client.close()
+
+    def test_market_cache_stores_and_retrieves(self):
+        """get_market() caches in dedicated _market_cache, not global cache."""
+        client = GammaClient(market_cache_ttl=120, http2=False)
+
+        market_data = {"id": "42", "bestBid": "0.5", "bestAsk": "0.6"}
+
+        with patch("polytrader.data.polymarket.gamma_client.time.sleep"), \
+             patch.object(client, "rate_limiter") as mock_rl, \
+             patch.object(client, "_get_market_from_api", return_value=market_data) as mock_api:
+            mock_rl.acquire.return_value = True
+
+            # First call — cache miss, hits API
+            result1 = client.get_market("42")
+            assert mock_api.call_count == 1
+            assert result1 == market_data
+
+            # Second call — cache hit, no API call
+            result2 = client.get_market("42")
+            assert mock_api.call_count == 1  # Still 1 — cached
+            assert result2 == market_data
+
+            # Verify it's in the dedicated cache, not global
+            assert "42" in client._market_cache
+
+        client.close()
+
+    def test_market_cache_isolation_between_instances(self):
+        """Two GammaClient instances don't share _market_cache entries."""
+        client1 = GammaClient(market_cache_ttl=120, http2=False)
+        client2 = GammaClient(market_cache_ttl=60, http2=False)
+
+        market_data = {"id": "42", "bestBid": "0.5"}
+
+        with patch("polytrader.data.polymarket.gamma_client.time.sleep"), \
+             patch.object(client1, "rate_limiter") as mock_rl1, \
+             patch.object(client1, "_get_market_from_api", return_value=market_data):
+            mock_rl1.acquire.return_value = True
+            client1.get_market("42")
+
+        # client1 has it cached
+        assert "42" in client1._market_cache
+        # client2 does NOT
+        assert "42" not in client2._market_cache
+
+        client1.close()
+        client2.close()
