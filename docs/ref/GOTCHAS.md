@@ -45,6 +45,14 @@ Things that have bitten agents before. Read the relevant section before working 
 
 ---
 
+## Factors & Analytics
+
+- **G-044**: Whale/smart money factors work correctly but return defaults for most markets. Only 11 tracked whales populate `trader_market_activity` (8,881 records via `whale_trade_deriver.sync_to_trader_market_activity()`). `smart_money_factor` returns 0.2 (default) and `whale_activity_factor` returns 0.0 for markets without whale activity. To increase coverage: add whale addresses to `curated_whales.py` or expand leaderboard discovery.
+- **G-045**: Factor coverage health check denominator must use recently-calculated markets (4-hour window), NOT all open markets (~112K). Tier 2 incremental updates only recalculate ~8K markets with new data. Using all open markets as denominator guarantees a false-positive `low_factor_coverage` ERROR.
+- **G-046**: `StrategyContext.max_factor_age_minutes` must be >= Tier 2 interval (60 min) + buffer. If set too low (e.g. 30 min), signal engine nullifies factors for non-Tier-1 markets during the gap between Tier 2 runs. Config value is 75 min (in `config.py`); ensure it propagates to StrategyContext construction in `trade_planner.py`.
+
+---
+
 ## Research Pipeline
 
 - **G-040**: `BacktestConfig.min_confidence` default is `0.5`, but `research_runner` overrides it to `0.05`. If you're running backtests outside the research runner, set this explicitly or you'll filter out most signals.

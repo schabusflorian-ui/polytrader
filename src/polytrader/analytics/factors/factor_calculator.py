@@ -1420,7 +1420,7 @@ class FactorCalculator:
                 except Exception:
                     continue
 
-                if abs(rho) > threshold:
+                if abs(rho) > threshold and len(paired_a) >= 500:
                     self.logger.warning(
                         "factor_correlation_high",
                         factor_a=a_name,

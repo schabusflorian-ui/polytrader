@@ -929,23 +929,27 @@ class FactorCalculationService:
     async def _check_factor_health(self):
         """Monitor factor freshness with tier-aware coverage expectations.
 
-        Measures what fraction of *in-scope* markets (status='open', liquidity >= 100)
-        have at least one factor row in the last 2 hours. Uses tier-aware thresholds:
+        Measures what fraction of *recently-calculated* markets (calculated within
+        last 4 hours) still have fresh factors (within last 2 hours). This aligns
+        with incremental Tier 2 behavior where only ~8K markets with new data get
+        recalculated per cycle, not all ~112K open markets.
 
+        Uses tier-aware thresholds:
         - post_tier2: After Tier 2 has completed recently, expect 80% coverage
         - tier2_overdue: Tier 2 should have run but hasn't - real alert
         - warmup: Service just started, no Tier 2 yet - expect only Tier 1 coverage
-
-        This prevents false-positive errors between Tier 2 runs when only Tier 1
-        (~100 markets) is fresh.
         """
         try:
             async with self.database.async_session() as session:
                 min_liquidity = 100.0
-                # One query: total in-scope markets, fresh = markets with ≥1 row in last 2h, oldest/newest for context
+                # One query: total = recently-calculated markets (4h window, 2x Tier 2 interval),
+                # fresh = subset with factors in last 2h, oldest/newest for context
                 query = text("""
                     SELECT
-                        (SELECT COUNT(*) FROM markets WHERE status = 'open' AND liquidity >= :min_liq) AS total,
+                        (SELECT COUNT(DISTINCT mfs.market_id) FROM market_factor_scores mfs
+                         JOIN markets m ON mfs.market_id = m.id
+                         WHERE m.status = 'open' AND m.liquidity >= :min_liq
+                           AND mfs.score_date > NOW() - INTERVAL '4 hours') AS total,
                         (SELECT COUNT(DISTINCT mfs.market_id) FROM market_factor_scores mfs
                          JOIN markets m ON mfs.market_id = m.id
                          WHERE m.status = 'open' AND m.liquidity >= :min_liq

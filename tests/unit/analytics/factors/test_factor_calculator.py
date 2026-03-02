@@ -276,7 +276,52 @@ class TestFactorCalculatorAsync:
         mock_result = AsyncMock()
         mock_result.scalars.return_value.all.return_value = []
         mock_session.execute.return_value = mock_result
-        
+
         factors_dict = await calculator.calculate_all_factors()
-        
+
         assert len(factors_dict) == 0
+
+
+class TestFactorCorrelationMinSample:
+    """Test that factor correlation warnings require minimum sample size."""
+
+    @pytest.fixture
+    def calc(self):
+        return FactorCalculator(AsyncMock())
+
+    def test_correlation_suppressed_for_small_samples(self, calc):
+        """factor_correlation_high should NOT fire when n < 500."""
+        # Create small sample with high correlation (n=69, typical Tier 1)
+        np.random.seed(42)
+        base = np.random.randn(69)
+        factor_scores = {
+            "smart_money_factor": base.tolist(),
+            "whale_activity_factor": (base * 0.9 + np.random.randn(69) * 0.1).tolist(),
+        }
+
+        with patch.object(calc.logger, "warning") as mock_warn:
+            calc._check_factor_correlations(factor_scores, threshold=0.7)
+
+        # Should NOT have logged factor_correlation_high (n=69 < 500)
+        for call in mock_warn.call_args_list:
+            assert call[0][0] != "factor_correlation_high"
+
+    def test_correlation_fires_for_large_samples(self, calc):
+        """factor_correlation_high SHOULD fire when n >= 500 and rho > threshold."""
+        # Create large sample with high correlation (n=1000, typical Tier 2)
+        np.random.seed(42)
+        base = np.random.randn(1000)
+        factor_scores = {
+            "smart_money_factor": base.tolist(),
+            "whale_activity_factor": (base * 0.9 + np.random.randn(1000) * 0.1).tolist(),
+        }
+
+        with patch.object(calc.logger, "warning") as mock_warn:
+            calc._check_factor_correlations(factor_scores, threshold=0.7)
+
+        # SHOULD have logged factor_correlation_high (n=1000 >= 500)
+        correlation_calls = [
+            c for c in mock_warn.call_args_list
+            if c[0][0] == "factor_correlation_high"
+        ]
+        assert len(correlation_calls) >= 1

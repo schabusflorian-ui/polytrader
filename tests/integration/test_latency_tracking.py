@@ -111,14 +111,26 @@ class TestLatencyTracker:
         """Test global tracker instance."""
         tracker1 = get_latency_tracker()
         tracker2 = get_latency_tracker()
-        
+
         # Should be the same instance
         assert tracker1 is tracker2
-        
+
         # Record measurement
         with tracker1.measure("global_test"):
             time.sleep(0.01)
-        
+
         # Should be visible in tracker2
         measurements = tracker2.get_recent_measurements("global_test")
         assert len(measurements) > 0
+
+    def test_db_orderbook_get_latest_threshold(self):
+        """db_orderbook_get_latest should use 5000ms threshold, not default 1000ms."""
+        assert "db_orderbook_get_latest" in LatencyTracker.OPERATION_WARNING_THRESHOLDS
+        assert LatencyTracker.OPERATION_WARNING_THRESHOLDS["db_orderbook_get_latest"] == 5000.0
+
+    def test_existing_thresholds_unchanged(self):
+        """Existing latency thresholds should remain unchanged."""
+        thresholds = LatencyTracker.OPERATION_WARNING_THRESHOLDS
+        assert thresholds["tier1_single_market"] == 5000.0
+        assert thresholds["tier2_single_market"] == 5000.0
+        assert thresholds["websocket_db_update"] == 500.0

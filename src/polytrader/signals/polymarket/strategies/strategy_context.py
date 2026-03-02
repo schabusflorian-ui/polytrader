@@ -283,10 +283,10 @@ class StrategyContext:
     """
 
     # Maximum factor age before considered stale (minutes)
-    max_factor_age_minutes: float = 30.0
+    max_factor_age_minutes: float = 75.0
     """Maximum age of factor scores before they are considered stale.
 
-    Configurable per-context. Default: 30 minutes.
+    Configurable per-context. Default: 75 minutes (Tier 2 interval + 15 min buffer).
     If factor_scores.computed_at is older than this, factors_are_fresh() returns False.
     """
 

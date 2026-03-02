@@ -2132,6 +2132,7 @@ class TradePlanner:
             available_capital=account_equity,
             portfolio_state=portfolio_state,
             capacity_analyzer=self.capacity_analyzer,
+            max_factor_age_minutes=get_settings().max_factor_age_minutes,
         )
 
         # Optional cap on markets per cycle (0 = no cap)

@@ -264,6 +264,69 @@ class TestFactorCalculationServiceHealthCheck:
         mock_logger.error.assert_not_called()
 
 
+    @pytest.mark.asyncio
+    async def test_health_check_total_uses_recently_calculated_not_all_open(self, service, mock_database):
+        """Total should count recently-calculated markets (4h window), not ALL open markets.
+
+        This prevents false-positive low_factor_coverage errors when Tier 2 only
+        recalculates ~8K markets with new data out of ~112K total open markets.
+        """
+        session = mock_database.async_session.return_value.__aenter__.return_value
+        now = datetime.now(timezone.utc)
+
+        # Simulate: 8000 recently-calculated, 8000 fresh (all recently-calculated are fresh)
+        row = Mock()
+        row.total = 8000  # Recently-calculated markets (4h window)
+        row.fresh = 8000  # All of them are fresh (2h window)
+        row.oldest_score = now - timedelta(hours=1)
+        row.newest_score = now - timedelta(minutes=5)
+        result_mock = Mock()
+        result_mock.fetchone.return_value = row
+        session.execute = AsyncMock(return_value=result_mock)
+
+        # Tier 2 completed recently
+        service._last_tier2_completion = now - timedelta(minutes=10)
+
+        mock_alert_manager = Mock()
+        mock_alert_manager.get_active_alerts.return_value = []
+
+        with patch(
+            "polytrader.analytics.factors.factor_calculation_service.logger"
+        ) as mock_logger, patch(
+            "polytrader.analytics.factors.factor_calculation_service.get_alert_manager",
+            return_value=mock_alert_manager,
+        ):
+            await service._check_factor_health()
+
+        # fresh_pct = 8000/8000 = 1.0 → should be OK, NOT an error
+        mock_logger.info.assert_called_once()
+        call = mock_logger.info.call_args
+        assert call[0][0] == "factor_health_ok"
+        assert call[1]["fresh_pct"] == 1.0
+        mock_logger.error.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_health_check_sql_uses_4h_window_for_total(self, service, mock_database):
+        """Verify the SQL query uses '4 hours' interval for total denominator."""
+        session = mock_database.async_session.return_value.__aenter__.return_value
+        result_mock = Mock()
+        result_mock.fetchone.return_value = None
+        session.execute = AsyncMock(return_value=result_mock)
+
+        with patch(
+            "polytrader.analytics.factors.factor_calculation_service.logger"
+        ):
+            await service._check_factor_health()
+
+        # Check the SQL text passed to session.execute
+        call_args = session.execute.call_args
+        sql_text = str(call_args[0][0])
+        # Total subquery should use 4 hours window (recently-calculated markets)
+        assert "4 hours" in sql_text
+        # Fresh subquery should use 2 hours window
+        assert "2 hours" in sql_text
+
+
 class TestNeedsRecalculation:
     """Test _needs_recalculation() with OHLCV + TMA dual-source cache invalidation."""
 
