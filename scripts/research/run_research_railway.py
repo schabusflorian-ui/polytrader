@@ -90,20 +90,29 @@ class RailwayConfig:
             os.environ.get("RESEARCH_OUTPUT_DIR", "/app/reports/research")
         )
 
+        # Lean mode: skip expensive category/regime analysis (saves ~60% runtime)
+        self.skip_categories = os.environ.get("RESEARCH_SKIP_CATEGORIES", "false").lower() == "true"
+        self.skip_regimes = os.environ.get("RESEARCH_SKIP_REGIMES", "false").lower() == "true"
+
+        # Max markets per backtest chunk (lower = faster, less coverage)
+        self.max_markets = int(os.environ.get("RESEARCH_MAX_MARKETS", "200"))
+
         # Memory thresholds (for 8GB Railway instance)
         self.memory_warning_mb = 6000  # Warn at 6GB
         self.memory_critical_mb = 7000  # Force GC at 7GB
         self.gc_interval_strategies = 3  # GC every N strategies
 
     def log_config(self):
-        """Log configuration."""
-        logger.info(
+        """Log configuration at WARNING level for Railway visibility."""
+        logger.warning(
             "railway_research_config",
             strategies_spec=self.strategies_spec,
             start_date=self.start_date,
             end_date=self.end_date,
             capital=self.capital,
-            max_strategies_per_batch=self.max_strategies_per_batch,
+            max_markets=self.max_markets,
+            skip_categories=self.skip_categories,
+            skip_regimes=self.skip_regimes,
             output_dir=str(self.output_dir),
         )
 
@@ -414,7 +423,14 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
 
     # Resolve strategies
     strategy_names = resolve_strategies(config.strategies_spec)
-    logger.info("strategies_resolved", count=len(strategy_names))
+    logger.warning(
+        "strategies_resolved",
+        count=len(strategy_names),
+        names=strategy_names[:5],  # Log first 5 for visibility
+        max_markets=config.max_markets,
+        skip_categories=config.skip_categories,
+        skip_regimes=config.skip_regimes,
+    )
 
     if not strategy_names:
         logger.error("no_strategies_found", spec=config.strategies_spec)
@@ -450,7 +466,7 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
         wf_test_days=30,
         wf_step_days=30,
         gc_interval_markets=100,
-        max_markets_per_chunk=200,
+        max_markets_per_chunk=config.max_markets,
     )
 
     runner = StrategyResearchRunner(database=db, config=research_config)
@@ -468,6 +484,12 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
     print(f"Memory Limit: {config.memory_critical_mb}MB")
 
     for i, strategy_name in enumerate(remaining, 1):
+        logger.warning(
+            "strategy_research_starting",
+            strategy=strategy_name,
+            progress=f"{i}/{len(remaining)}",
+            memory_mb=round(get_memory_usage_mb(), 1),
+        )
         print(f"\n[{i}/{len(remaining)}] Researching: {strategy_name}")
         print("-" * 60)
 
@@ -487,6 +509,8 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
                 start_date=start_date,
                 end_date=end_date,
                 initial_capital=initial_capital,
+                categories_to_analyze=[] if config.skip_categories else None,
+                regimes_to_analyze=[] if config.skip_regimes else None,
             )
 
             results.append(result)
@@ -504,6 +528,15 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
             )
             print(f"  Config: {config_path}")
 
+            logger.warning(
+                "strategy_research_completed",
+                strategy=strategy_name,
+                oos_sharpe=result.oos_sharpe,
+                passed=result.passed_validation,
+                total_trades=result.oos_total_trades,
+                elapsed_min=round((time.time() - start_time) / 60, 1),
+            )
+
             # Update checkpoint
             checkpoint.mark_completed(
                 strategy_name,
@@ -511,14 +544,20 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
                     "name": strategy_name,
                     "oos_sharpe": result.oos_sharpe,
                     "passed": result.passed_validation,
+                    "oos_total_trades": result.oos_total_trades,
+                    "oos_win_rate": result.oos_win_rate,
+                    "cv_sharpe": result.cv_sharpe,
+                    "overfitting_score": result.overfitting_score,
+                    "confidence_level": result.confidence_level,
                 },
             )
 
         except Exception as e:
-            logger.error(
+            logger.warning(
                 "strategy_research_failed",
-                strategy_name=strategy_name,
+                strategy=strategy_name,
                 error=str(e),
+                elapsed_min=round((time.time() - start_time) / 60, 1),
             )
             print(f"\n  ERROR: {e}")
 
