@@ -1567,11 +1567,12 @@ async def trade_planning_debug():
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
         engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
-        result = {"ok": True}
+        try:
+            result = {"ok": True}
 
-        with engine.connect() as conn:
-            # 1. Check kill switch status
-            try:
+            with engine.connect() as conn:
+                # 1. Check kill switch status
+                try:
                 row = conn.execute(text("""
                     SELECT is_active, activated_at, activation_reason, activated_by
                     FROM kill_switch_state
@@ -1797,7 +1798,9 @@ async def trade_planning_debug():
                 "status": "BLOCKED" if blockers else "NO_BLOCKERS_DETECTED"
             }
 
-        return result
+            return result
+        finally:
+            engine.dispose()
 
     except Exception as e:
         logger.error("trade_planning_debug_failed", error=str(e), exc_info=True)
@@ -2032,15 +2035,16 @@ async def check_migrations():
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
         engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
-        result = {}
+        try:
+            result = {}
 
-        with engine.connect() as conn:
-            # Check if _migrations table exists (Railway migration tracking)
-            check = conn.execute(text("""
-                SELECT EXISTS (
-                    SELECT FROM information_schema.tables
-                    WHERE table_name = '_migrations'
-                )
+            with engine.connect() as conn:
+                # Check if _migrations table exists (Railway migration tracking)
+                check = conn.execute(text("""
+                    SELECT EXISTS (
+                        SELECT FROM information_schema.tables
+                        WHERE table_name = '_migrations'
+                    )
             """)).fetchone()
 
             migrations_table_exists = check[0] if check else False
@@ -2099,7 +2103,9 @@ async def check_migrations():
             """)).fetchone()
             result["timescaledb_installed"] = check[0] if check else False
 
-        return {"ok": True, **result}
+            return {"ok": True, **result}
+        finally:
+            engine.dispose()
     except Exception as e:
         logger.error("migration_check_failed", error=str(e), exc_info=True)
         return {"ok": False, "error": str(e)}

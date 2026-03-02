@@ -64,7 +64,10 @@ def mock_repositories(mock_database):
 @pytest.fixture
 def paper_execution(mock_database):
     """Create paper execution service."""
-    with patch('polytrader.execution.polymarket.paper_execution.AccountService'):
+    with patch('polytrader.execution.polymarket.paper_execution.AccountService') as MockAccountService:
+        mock_account_service = MockAccountService.return_value
+        mock_account_service.calculate_equity.return_value = Decimal("10000")
+        mock_account_service.get_account.return_value = MagicMock(cash_balance=Decimal("10000"))
         service = PaperExecutionService(
             database=mock_database,
             slippage_bps=10,  # 0.1% slippage
