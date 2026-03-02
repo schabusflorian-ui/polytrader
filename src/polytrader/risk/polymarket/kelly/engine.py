@@ -854,7 +854,7 @@ class KellyBetSizingEngine(BetSizingEngine):
                             original_kelly=f"{original_kelly:.4f}",
                             adjusted_kelly=f"{kelly_fraction:.4f}",
                             confidence=f"{edge_estimate.confidence_score:.2f}",
-                            reduction_pct=f"{(1 - kelly_fraction/original_kelly)*100:.1f}%",
+                            reduction_pct=f"{(1 - kelly_fraction/original_kelly)*100:.1f}%" if original_kelly > 0 else "N/A",
                         )
                     
                 except Exception as e:

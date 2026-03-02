@@ -2525,7 +2525,7 @@ class TradePlanner:
                 allowed, reason = self.safety_controls.check_pre_trade_safety(
                     signal_market_id=order.market_id or "",
                     signal_outcome_id=order.outcome_id or "",
-                    proposed_position_size=float(order.quantity) if order.quantity else 0.0,
+                    proposed_position_size=float(order.quantity * order.price) if order.quantity and order.price else 0.0,
                     current_positions=positions_for_safety,
                     portfolio_value=float(portfolio_value),
                 )
