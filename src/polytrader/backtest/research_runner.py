@@ -613,6 +613,7 @@ class StrategyResearchRunner:
                 test_period=timedelta(days=self.config.wf_test_days),
                 step_size=timedelta(days=self.config.wf_step_days),
                 initial_capital=initial_capital,
+                max_markets=self.config.max_markets_per_chunk,
             )
         except Exception as e:
             logger.error(
