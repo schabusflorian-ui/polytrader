@@ -1943,13 +1943,24 @@ class TradePlanner:
 
             if not order:
                 skip_counters["order_creation_failed"] += 1
+                rejection_reason = getattr(self.signal_to_order, "last_rejection_reason", "unknown")
                 logger.info(
                     "signal_rejected_order_creation",
                     market_id=market.id,
                     outcome_id=aggregated_signal.outcome_id,
                     strength=aggregated_signal.strength,
                     entry_price=entry_price,
+                    rejection_reason=rejection_reason,
                 )
+                # Track rejection reason in diagnostics
+                order_rejection_key = f"order_rejected:{rejection_reason}"
+                rejection_reasons[order_rejection_key] = rejection_reasons.get(order_rejection_key, 0) + 1
+                if len(state.accumulators.execution_rejection_details) < 20:
+                    state.accumulators.execution_rejection_details.append({
+                        "reason": order_rejection_key,
+                        "market_id": market.id,
+                        "contributing_strategies": list(aggregated_signal.contributing_strategies),
+                    })
                 continue
 
             if order:
