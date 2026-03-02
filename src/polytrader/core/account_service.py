@@ -364,13 +364,17 @@ class AccountService:
                         )
                         if not is_fresh:
                             logger.warning(
-                                "position_price_stale_skipping_equity",
+                                "position_price_stale_using_last_known",
                                 position_id=position.id,
                                 market_id=position.market_id,
                                 outcome_id=position.outcome_id,
-                                message="Skipping position in equity calculation due to stale price",
+                                current_price=str(position.current_price),
+                                updated_at=str(position.updated_at),
+                                message="Using last-known price for equity (stale but better than skipping)",
                             )
-                            continue
+                            # Continue with stale price — understating equity by
+                            # skipping positions entirely is worse than using a
+                            # slightly outdated price.
 
                     # Position value = current_price * quantity
                     position_value = position.current_price * position.outcome_token_quantity

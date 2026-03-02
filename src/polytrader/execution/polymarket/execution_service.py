@@ -164,8 +164,14 @@ class PolymarketExecutionService:
                             account = self.account_service.get_account("default")
                             current_equity = account.equity
                         except Exception as e:
-                            logger.warning("equity_retrieval_failed", error=str(e))
-                            current_equity = None
+                            logger.error(
+                                "equity_retrieval_failed_blocking_order",
+                                error=str(e),
+                                order_id=order.id,
+                            )
+                            raise RiskLimitExceededError(
+                                f"Cannot retrieve account equity for risk validation: {e}"
+                            ) from e
 
                     # Create risk enforcer with existing risk manager for drawdown checks
                     risk_enforcer = RiskEnforcer(
@@ -689,17 +695,19 @@ class PolymarketExecutionService:
         if order and not trade.strategy_id:
             trade.strategy_id = order.strategy_id
         
-        # Track slippage if order provided
+        # Track slippage if order provided — persist on Trade for DB durability
         if order:
             try:
-                self.slippage_tracker.record_trade(
+                measurement = self.slippage_tracker.record_trade(
                     order=order,
                     trade=trade,
                     expected_price=order.price,
                 )
+                trade.expected_price = measurement.expected_price
+                trade.slippage_bps = measurement.slippage_bps
             except Exception as e:
                 logger.warning("slippage_tracking_failed", trade_id=trade.id, error=str(e))
-        
+
         with self.database.session() as session:
             trade_repo = TradeRepository(session)
             trade_repo.create(trade)
@@ -1211,8 +1219,14 @@ class PolymarketExecutionService:
                     account = self.account_service.get_account("default")
                     current_equity = account.equity
                 except Exception as e:
-                    logger.warning("equity_retrieval_failed", error=str(e))
-                    current_equity = None
+                    logger.error(
+                        "equity_retrieval_failed_blocking_order",
+                        error=str(e),
+                        order_id=order.id,
+                    )
+                    raise RiskLimitExceededError(
+                        f"Cannot retrieve account equity for risk validation: {e}"
+                    ) from e
 
                 # Create risk enforcer
                 risk_enforcer = RiskEnforcer(
