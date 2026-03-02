@@ -151,8 +151,13 @@ class PaperExecutionService:
                         OrderRepository(session).create(order)
                     return order
             except Exception as e:
-                logger.warning("bankruptcy_check_failed", error=str(e))
-                # Continue execution if check fails - fail-open for this check
+                logger.error("bankruptcy_check_failed", error=str(e), exc_info=True)
+                # Fail CLOSED: reject order if we can't verify equity
+                order.status = OrderStatus.REJECTED
+                order.error_message = f"Bankruptcy check failed (equity unknown): {e}"
+                with self.database.session() as session:
+                    OrderRepository(session).create(order)
+                return order
 
             # 3. Pre-execution cash validation (BUY orders only)
             if order.side == OrderSide.BUY:
