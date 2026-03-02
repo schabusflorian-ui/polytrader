@@ -29,7 +29,7 @@ Things that have bitten agents before. Read the relevant section before working 
 - **G-020**: `LOG_LEVEL` defaults to `WARNING` on Railway (500 log/sec rate limit). Use `RAILWAY_LOG_LEVEL=INFO` only for short debugging sessions, then set it back.
 - **G-021**: Railway storage is **ephemeral**. Never persist state to local filesystem. Use PostgreSQL or Redis.
 - **G-022**: Push to `main` = auto-deploy for services with `watchPatterns`. The `backtest` service has NO watchPatterns (won't auto-deploy).
-- **G-023**: Service names in old docs are WRONG. Always verify against `railway.toml`. Common mistakes: "trading-loop" (correct: `paper-trading`), "analytics" (no such service), "whales" (correct: `polytrader-whales`), "intelligence" (correct: `polytrader-intelligence`).
+- **G-023**: Service names differ between `railway.toml` and Railway dashboard. The trading worker is `paper-trading` in `railway.toml` but `"trading loop"` (with space) in Railway CLI. Use `railway service "trading loop"` to link. Other mistakes: "analytics" (no such service), "whales" (correct: `polytrader-whales`), "intelligence" (correct: `polytrader-intelligence`).
 - **G-024**: Only `api` and `data-collection` have HTTP health checks. All other services are workers with NO HTTP endpoints. Don't try to curl them.
 - **G-025**: Railway DB proxy timeout is 5 minutes. Pool recycle is set to 280s to stay under this. If you see `Connection reset`, this is likely the cause.
 - **G-026**: Railway restart policy is `ON_FAILURE` with max 3 retries. After 3 crashes, the service stays down and requires manual intervention (redeploy or scale).
