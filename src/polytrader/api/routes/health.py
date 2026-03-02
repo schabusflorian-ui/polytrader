@@ -391,6 +391,7 @@ async def run_missing_migrations():
     """
     try:
         from sqlalchemy import create_engine, text
+        from sqlalchemy.pool import NullPool
         from polytrader.core.config import get_settings
         settings = get_settings()
         database_url = getattr(settings, "database_url", None) or ""
@@ -398,7 +399,7 @@ async def run_missing_migrations():
             return {"ok": False, "error": "DATABASE_URL not configured"}
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
-        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
+        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"}, poolclass=NullPool)
         try:
             with engine.connect() as conn:
                 conn.execute(text("""
@@ -468,6 +469,7 @@ async def migrate_signal_deduplication():
     """
     try:
         from sqlalchemy import create_engine, text
+        from sqlalchemy.pool import NullPool
         from polytrader.core.config import get_settings
         settings = get_settings()
         database_url = getattr(settings, "database_url", None) or ""
@@ -476,7 +478,7 @@ async def migrate_signal_deduplication():
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
-        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
+        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"}, poolclass=NullPool)
         try:
             with engine.connect() as conn:
                 # Step 1: Add bucket column if not exists
@@ -582,6 +584,7 @@ async def seed_agents():
     """
     try:
         from sqlalchemy import create_engine, text
+        from sqlalchemy.pool import NullPool
         from polytrader.core.config import get_settings
         settings = get_settings()
         database_url = getattr(settings, "database_url", None) or ""
@@ -590,7 +593,7 @@ async def seed_agents():
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
-        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
+        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"}, poolclass=NullPool)
         try:
             # Agent configurations: (name, strategies, regime_map)
             # Strategy names must match registry exactly (43 total strategies available)
@@ -1135,6 +1138,7 @@ async def trading_diagnostic():
     """
     try:
         from sqlalchemy import create_engine, text
+        from sqlalchemy.pool import NullPool
         from polytrader.core.config import get_settings
         settings = get_settings()
         database_url = getattr(settings, "database_url", None) or ""
@@ -1143,15 +1147,14 @@ async def trading_diagnostic():
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
-        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
-        try:
-            result = {}
+        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"}, poolclass=NullPool)
+        result = {}
 
-            with engine.connect() as conn:
-                # Signal generation (12h)
-                row = conn.execute(text("""
-                    SELECT COUNT(*) as total,
-                           COUNT(DISTINCT source) as sources,
+        with engine.connect() as conn:
+            # Signal generation (12h)
+            row = conn.execute(text("""
+                SELECT COUNT(*) as total,
+                       COUNT(DISTINCT source) as sources,
                            COUNT(DISTINCT market_id) as markets
                     FROM signals
                     WHERE timestamp > NOW() - INTERVAL '12 hours'
@@ -1536,9 +1539,7 @@ async def trading_diagnostic():
                 "avg_edge": f"{row[4]:.2%}" if row[4] else None,
             }
 
-            return {"ok": True, **result}
-        finally:
-            engine.dispose()
+        return {"ok": True, **result}
     except Exception as e:
         logger.error("diagnostic_failed", error=str(e), exc_info=True)
         return {"ok": False, "error": str(e)}
@@ -1557,6 +1558,7 @@ async def trade_planning_debug():
     """
     try:
         from sqlalchemy import create_engine, text
+        from sqlalchemy.pool import NullPool
         from polytrader.core.config import get_settings
 
         settings = get_settings()
@@ -1566,13 +1568,12 @@ async def trade_planning_debug():
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
-        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
-        try:
-            result = {"ok": True}
+        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"}, poolclass=NullPool)
+        result = {"ok": True}
 
-            with engine.connect() as conn:
-                # 1. Check kill switch status
-                try:
+        with engine.connect() as conn:
+            # 1. Check kill switch status
+            try:
                 row = conn.execute(text("""
                     SELECT is_active, activated_at, activation_reason, activated_by
                     FROM kill_switch_state
@@ -1798,9 +1799,7 @@ async def trade_planning_debug():
                 "status": "BLOCKED" if blockers else "NO_BLOCKERS_DETECTED"
             }
 
-            return result
-        finally:
-            engine.dispose()
+        return result
 
     except Exception as e:
         logger.error("trade_planning_debug_failed", error=str(e), exc_info=True)
@@ -2026,6 +2025,7 @@ async def check_migrations():
     """
     try:
         from sqlalchemy import create_engine, text
+        from sqlalchemy.pool import NullPool
         from polytrader.core.config import get_settings
         settings = get_settings()
         database_url = getattr(settings, "database_url", None) or ""
@@ -2034,17 +2034,16 @@ async def check_migrations():
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
-        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
-        try:
-            result = {}
+        engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"}, poolclass=NullPool)
+        result = {}
 
-            with engine.connect() as conn:
-                # Check if _migrations table exists (Railway migration tracking)
-                check = conn.execute(text("""
-                    SELECT EXISTS (
-                        SELECT FROM information_schema.tables
-                        WHERE table_name = '_migrations'
-                    )
+        with engine.connect() as conn:
+            # Check if _migrations table exists (Railway migration tracking)
+            check = conn.execute(text("""
+                SELECT EXISTS (
+                    SELECT FROM information_schema.tables
+                    WHERE table_name = '_migrations'
+                )
             """)).fetchone()
 
             migrations_table_exists = check[0] if check else False
@@ -2103,9 +2102,7 @@ async def check_migrations():
             """)).fetchone()
             result["timescaledb_installed"] = check[0] if check else False
 
-            return {"ok": True, **result}
-        finally:
-            engine.dispose()
+        return {"ok": True, **result}
     except Exception as e:
         logger.error("migration_check_failed", error=str(e), exc_info=True)
         return {"ok": False, "error": str(e)}
