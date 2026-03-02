@@ -705,10 +705,13 @@ class PolymarketExecutionService:
         Returns:
             Recorded trade.
         """
+        # Build update dict for frozen Trade model
+        trade_updates: dict = {}
+
         # Propagate strategy_id from order if not already set
         if order and not trade.strategy_id:
-            trade.strategy_id = order.strategy_id
-        
+            trade_updates["strategy_id"] = order.strategy_id
+
         # Track slippage if order provided — persist on Trade for DB durability
         if order:
             try:
@@ -717,10 +720,13 @@ class PolymarketExecutionService:
                     trade=trade,
                     expected_price=order.price,
                 )
-                trade.expected_price = measurement.expected_price
-                trade.slippage_bps = measurement.slippage_bps
+                trade_updates["expected_price"] = measurement.expected_price
+                trade_updates["slippage_bps"] = measurement.slippage_bps
             except Exception as e:
                 logger.warning("slippage_tracking_failed", trade_id=trade.id, error=str(e))
+
+        if trade_updates:
+            trade = trade.model_copy(update=trade_updates)
 
         with self.database.session() as session:
             trade_repo = TradeRepository(session)

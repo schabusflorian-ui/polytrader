@@ -312,25 +312,30 @@ class PaperExecutionService:
             else:
                 # Order filled successfully
                 trade = fill_result.trade
-                # Propagate strategy_id from order to trade
+
+                # Build trade update dict (Trade is frozen, use model_copy)
+                trade_updates: dict = {}
                 if order.strategy_id and not trade.strategy_id:
-                    trade.strategy_id = order.strategy_id
-                
-                order.broker_order_id = f"PAPER-{uuid.uuid4().hex[:16]}"
-                order.status = OrderStatus.FILLED
-                order.filled_price = trade.price
-                order.filled_quantity = trade.quantity
-                order.filled_at = datetime.now(timezone.utc)
+                    trade_updates["strategy_id"] = order.strategy_id
 
                 # Compute slippage telemetry for persistence
                 expected_price = order.price or current_price
                 if expected_price and expected_price > 0:
                     slippage_abs = trade.price - expected_price
                     if order.side == OrderSide.BUY:
-                        trade.slippage_bps = float(slippage_abs / expected_price * 10000)
+                        trade_updates["slippage_bps"] = float(slippage_abs / expected_price * 10000)
                     else:
-                        trade.slippage_bps = float(-slippage_abs / expected_price * 10000)
-                    trade.expected_price = expected_price
+                        trade_updates["slippage_bps"] = float(-slippage_abs / expected_price * 10000)
+                    trade_updates["expected_price"] = expected_price
+
+                if trade_updates:
+                    trade = trade.model_copy(update=trade_updates)
+
+                order.broker_order_id = f"PAPER-{uuid.uuid4().hex[:16]}"
+                order.status = OrderStatus.FILLED
+                order.filled_price = trade.price
+                order.filled_quantity = trade.quantity
+                order.filled_at = datetime.now(timezone.utc)
 
                 # Save order and trade to database
                 with self.database.session() as session:
