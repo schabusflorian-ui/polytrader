@@ -1954,7 +1954,8 @@ class TradePlanner:
                 )
                 # Track rejection reason in diagnostics
                 order_rejection_key = f"order_rejected:{rejection_reason}"
-                rejection_reasons[order_rejection_key] = rejection_reasons.get(order_rejection_key, 0) + 1
+                rej_reasons = state.accumulators.execution_rejection_reasons
+                rej_reasons[order_rejection_key] = rej_reasons.get(order_rejection_key, 0) + 1
                 if len(state.accumulators.execution_rejection_details) < 20:
                     state.accumulators.execution_rejection_details.append({
                         "reason": order_rejection_key,
