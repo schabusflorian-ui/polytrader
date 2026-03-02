@@ -390,21 +390,6 @@ class SignalEngine:
             # Generate signal (latency tracked by caller)
             result = strategy.analyze(market, market_data, enriched_context)
 
-            # Handle async strategies (e.g., Agent05Enhanced)
-            # TODO: Refactor Agent05Enhanced to be sync like all other strategies
-            if inspect.iscoroutine(result):
-                try:
-                    # Try to get existing event loop
-                    loop = asyncio.get_running_loop()
-                    # We're in an async context - run in thread pool to avoid blocking
-                    import concurrent.futures
-                    with concurrent.futures.ThreadPoolExecutor() as pool:
-                        future = pool.submit(asyncio.run, result)
-                        result = future.result(timeout=30.0)
-                except RuntimeError:
-                    # No running loop - safe to use asyncio.run
-                    result = asyncio.run(result)
-
             # Calculate latency
             latency_ms = (time.time() - start_time) * 1000
             result.execution_latency_ms = latency_ms

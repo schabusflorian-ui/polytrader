@@ -3,21 +3,20 @@ from __future__ import annotations
 """
 Enhanced Agent 5 Strategy with Phase 1 Improvements.
 
-Integrates all Phase 1 enhancements:
-1. Smart Money Validation
-2. Market Quality Filtering
-3. Ensemble Signal Combination
-4. Confidence Calibration
+Integrates all Phase 1 enhancements using pre-loaded factor data:
+1. Smart Money Validation (via context.factor_scores)
+2. Market Quality Filtering (via context.factor_scores)
+3. Ensemble Signal Combination (Agent05Ensemble)
+4. Confidence Calibration (agreement-based scaling)
 
-This is the main entry point for Agent 5's enhanced timing strategies.
+All steps are synchronous — no async DB queries needed.
 """
 
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from polytrader.core.logging import get_logger
+from polytrader.core.models import Signal
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
@@ -28,258 +27,148 @@ from polytrader.signals.polymarket.strategies.time_decay_strategy import TimeDec
 from polytrader.signals.polymarket.strategies.temporal_pattern_strategy import TemporalPatternStrategy
 from polytrader.signals.polymarket.strategies.optimal_timing_strategy import OptimalTimingStrategy
 
-# Import Phase 1 components
-from polytrader.signals.polymarket.validators.smart_money_validator import SmartMoneyValidator
-from polytrader.signals.polymarket.filters.market_quality_filter import MarketQualityFilter
+# Ensemble (already sync)
 from polytrader.signals.polymarket.ensembles.agent_05_ensemble import Agent05Ensemble
-from polytrader.signals.polymarket.calibration.confidence_calibrator import ConfidenceCalibrator
 
 logger = get_logger(__name__)
+
+
+def _signal_aligns_with_flow(signal: Signal, flow_imbalance: float) -> bool:
+    """Check if signal direction aligns with whale flow.
+
+    Neutral flow (|imbalance| < 0.1) allows all signals.
+    """
+    if abs(flow_imbalance) < 0.1:
+        return True  # Neutral flow — allow all signals
+    flow_direction = 1 if flow_imbalance > 0 else -1
+    return signal.direction == flow_direction or signal.direction == 0
 
 
 class Agent05Enhanced(BaseStrategy):
     """
     Enhanced Agent 5 meta-strategy with Phase 1 improvements.
-    
+
     This strategy:
-    1. Runs all 3 Agent 5 sub-strategies
-    2. Filters out low-quality markets
-    3. Validates signals against smart money activity
-    4. Combines signals with ensemble logic
-    5. Calibrates confidence based on historical accuracy
-    
-    Expected Performance:
-    - Sharpe Ratio: 2.5-3.0 (vs 1.0 baseline)
-    - Win Rate: 58-60% (vs 53% baseline)
-    - Max Drawdown: -12% (vs -18% baseline)
-    
-    Impact Breakdown:
-    - Smart Money Validation: +0.4 Sharpe
-    - Market Quality Filter: +0.5 Sharpe
-    - Ensemble Combination: +0.5 Sharpe
-    - Confidence Calibration: +0.6 Sharpe
-    - Total: +2.0 Sharpe improvement
+    1. Runs all 3 Agent 5 sub-strategies (sync)
+    2. Filters out low-quality markets (via pre-loaded factors)
+    3. Validates signals against smart money activity (via pre-loaded factors)
+    4. Combines signals with ensemble logic (sync)
+    5. Calibrates confidence based on sub-strategy agreement (sync)
     """
-    
+
     def __init__(
         self,
-        session: Optional[AsyncSession] = None,
         enable_smart_money: bool = True,
         enable_quality_filter: bool = True,
         enable_ensemble: bool = True,
         enable_calibration: bool = True,
         min_quality_score: float = 0.4,
+        # Accept and ignore session for backwards compatibility with registry
+        session=None,
+        **kwargs,
     ):
-        """
-        Initialize the enhanced Agent 5 strategy.
-
-        When session is None (e.g. registry instantiation), Phase 1 components
-        that require a DB session are not created; analyze() skips those steps.
-        """
         super().__init__()
-        self.session = session
         self.logger = logger
 
-        # Feature flags; session-dependent features disabled when session is None
-        self.enable_smart_money = enable_smart_money and session is not None
-        self.enable_quality_filter = enable_quality_filter and session is not None
+        # Feature flags
+        self.enable_smart_money = enable_smart_money
+        self.enable_quality_filter = enable_quality_filter
         self.enable_ensemble = enable_ensemble
-        self.enable_calibration = enable_calibration and session is not None
+        self.enable_calibration = enable_calibration
+        self.min_quality_score = min_quality_score
 
         # Initialize sub-strategies
         self.time_decay = TimeDecayStrategy()
         self.temporal_pattern = TemporalPatternStrategy()
         self.optimal_timing = OptimalTimingStrategy()
 
-        # Phase 1 components (only when session is provided)
-        self.smart_money_validator = SmartMoneyValidator(session) if (self.enable_smart_money and session) else None
-        self.quality_filter = MarketQualityFilter(session, min_quality_score=min_quality_score) if (self.enable_quality_filter and session) else None
+        # Ensemble (sync — pure Python logic)
         self.ensemble = Agent05Ensemble() if self.enable_ensemble else None
-        self.calibrator = ConfidenceCalibrator(session) if (self.enable_calibration and session) else None
-    
+
     @property
     def name(self) -> str:
-        """Strategy name."""
         return "agent_05_enhanced"
-    
+
     @property
     def version(self) -> str:
-        """Strategy version."""
-        return "2.0.0"
-    
-    async def analyze(
+        return "3.0.0"
+
+    def analyze(
         self,
         market,
         market_data: MarketData,
         context: StrategyContext,
     ) -> StrategyResult:
         """
-        Analyze market with enhanced Agent 5 pipeline.
+        Analyze market with enhanced Agent 5 pipeline (fully synchronous).
 
-        Pipeline:
-        1. Check market quality → Skip if low quality
-        2. Run all 3 sub-strategies
-        3. Validate signals with smart money
-        4. Combine signals with ensemble
-        5. Calibrate final confidence
-        6. Return enhanced signal
-
-        Args:
-            market: Market being analyzed
-            market_data: Market data
-            context: Strategy context
-
-        Returns:
-            Enhanced strategy result with high-quality signals
+        Uses pre-loaded factor_scores from context instead of async DB queries.
+        Gracefully degrades when factors are unavailable.
         """
-        data = market_data
-        market_id = data.market.id
-        
-        # Step 1: Market Quality Filter
+        market_id = market_data.market.id
+
+        # Step 1: Market Quality Filter (sync — uses pre-loaded factors)
         if self.enable_quality_filter:
-            quality_score = await self.quality_filter.score_market(data.market)
-            
-            if not quality_score.is_tradeable:
-                self.logger.info(
-                    "market_filtered_out",
-                    market_id=market_id,
-                    reason=quality_score.rejection_reason
-                )
-                return StrategyResult(
+            quality = self._get_quality_score(context, market_data)
+            if quality is not None and quality < self.min_quality_score:
+                return StrategyResult.no_signal(
+                    "low_quality",
                     strategy_name=self.name,
-                    signals=[],
-                    confidence=0.0,
-                    market_conditions={"quality_filtered": True},
-                    metadata={
-                        "rejection_reason": quality_score.rejection_reason,
-                        "quality_score": quality_score.overall_score,
-                    },
-                    timestamp=datetime.now(timezone.utc),
+                    metadata={"quality_score": quality},
                 )
-        
-        # Step 2: Run all sub-strategies
+
+        # Step 2: Run all sub-strategies (all sync)
         results = {}
-        
-        try:
-            # Note: sub-strategies are synchronous, no await needed
-            time_decay_result = self.time_decay.analyze(market, market_data, context)
-            if time_decay_result.signals:
-                results["time_decay_strategy"] = time_decay_result
-        except Exception as e:
-            self.logger.error(
-                "time_decay_strategy_failed",
-                market_id=market_id,
-                error=str(e)
-            )
 
-        try:
-            # Note: sub-strategies are synchronous, no await needed
-            temporal_result = self.temporal_pattern.analyze(market, market_data, context)
-            if temporal_result.signals:
-                results["temporal_pattern_strategy"] = temporal_result
-        except Exception as e:
-            self.logger.error(
-                "temporal_pattern_strategy_failed",
-                market_id=market_id,
-                error=str(e)
-            )
+        for strategy_name, strategy in [
+            ("time_decay_strategy", self.time_decay),
+            ("temporal_pattern_strategy", self.temporal_pattern),
+            ("optimal_timing_strategy", self.optimal_timing),
+        ]:
+            try:
+                result = strategy.analyze(market, market_data, context)
+                if result.signals:
+                    results[strategy_name] = result
+            except Exception as e:
+                self.logger.error(
+                    f"{strategy_name}_failed",
+                    market_id=market_id,
+                    error=str(e),
+                )
 
-        try:
-            # Note: sub-strategies are synchronous, no await needed
-            optimal_result = self.optimal_timing.analyze(market, market_data, context)
-            if optimal_result.signals:
-                results["optimal_timing_strategy"] = optimal_result
-        except Exception as e:
-            self.logger.error(
-                "optimal_timing_strategy_failed",
-                market_id=market_id,
-                error=str(e)
-            )
-        
-        # Check if we have any signals
         if not results:
-            return StrategyResult(
+            return StrategyResult.no_signal(
+                "no_signals_generated",
                 strategy_name=self.name,
-                signals=[],
-                confidence=0.0,
-                market_conditions={},
-                metadata={"reason": "no_signals_generated"},
-                timestamp=datetime.now(timezone.utc),
             )
-        
-        # Step 3: Smart Money Validation
+
+        # Step 3: Smart Money Validation (sync — uses pre-loaded factors)
         if self.enable_smart_money:
-            validated_results = {}
-            for strategy_name, result in results.items():
-                validated_result = await self.smart_money_validator.validate_result(
-                    result,
-                    market_id
-                )
-                # Only keep signals that weren't rejected
-                if validated_result.signals:
-                    validated_results[strategy_name] = validated_result
-            results = validated_results
-        
-        # Check again after validation
-        if not results:
-            return StrategyResult(
-                strategy_name=self.name,
-                signals=[],
-                confidence=0.0,
-                market_conditions={},
-                metadata={"reason": "all_signals_rejected_by_smart_money"},
-                timestamp=datetime.now(timezone.utc),
-            )
-        
-        # Step 4: Ensemble Combination
-        if self.enable_ensemble and len(results) >= 2:
-            ensemble_result = self.ensemble.combine_results(results, market_id)
-            
-            if ensemble_result.combined_signal is None:
-                # Conflicting signals
-                return StrategyResult(
+            results = self._validate_with_smart_money(results, context, market_id)
+            if not results:
+                return StrategyResult.no_signal(
+                    "all_signals_rejected_by_smart_money",
                     strategy_name=self.name,
-                    signals=[],
-                    confidence=0.0,
-                    market_conditions={},
-                    metadata={
-                        "reason": "conflicting_signals",
-                        "agreement_score": ensemble_result.agreement_score,
-                    },
-                    timestamp=datetime.now(timezone.utc),
                 )
-            
-            # Use combined signal
+
+        # Step 4: Ensemble Combination (sync)
+        if self.enable_ensemble and self.ensemble and len(results) >= 2:
+            ensemble_result = self.ensemble.combine_results(results, market_id)
+
+            if ensemble_result.combined_signal is None:
+                return StrategyResult.no_signal(
+                    "conflicting_signals",
+                    strategy_name=self.name,
+                    metadata={"agreement_score": ensemble_result.agreement_score},
+                )
+
             combined_signal = ensemble_result.combined_signal
         else:
-            # Use single strategy result
             combined_signal = list(results.values())[0].signals[0]
-        
-        # Step 5: Confidence Calibration
-        if self.enable_calibration:
-            calibration_result = await self.calibrator.calibrate_signal(
-                combined_signal,
-                self.name
-            )
-            
-            # Update signal with calibrated confidence
-            from polytrader.core.models import Signal
-            final_signal = Signal(
-                market_id=combined_signal.market_id,
-                direction=combined_signal.direction,
-                strength=calibration_result.calibrated_confidence,
-                reason=f"{combined_signal.reason} | Calibrated: {calibration_result.reasoning}",
-                metadata={
-                    **combined_signal.metadata,
-                    "calibrated": True,
-                    "original_confidence": calibration_result.original_confidence,
-                    "calibration_factor": calibration_result.adjustment_factor,
-                }
-            )
-        else:
-            final_signal = combined_signal
-        
-        # Return enhanced result
+
+        # Step 5: Confidence Calibration (sync — agreement-based scaling)
+        final_signal = self._calibrate_confidence(combined_signal, len(results))
+
         return StrategyResult(
             strategy_name=self.name,
             signals=[final_signal],
@@ -293,12 +182,82 @@ class Agent05Enhanced(BaseStrategy):
             metadata={
                 "num_contributing_strategies": len(results),
                 "strategy_names": list(results.keys()),
-                "enhancements_applied": {
-                    "smart_money": self.enable_smart_money,
-                    "quality_filter": self.enable_quality_filter,
-                    "ensemble": self.enable_ensemble,
-                    "calibration": self.enable_calibration,
-                }
             },
             timestamp=datetime.now(timezone.utc),
+        )
+
+    def _get_quality_score(
+        self, context: StrategyContext, market_data: MarketData
+    ) -> Optional[float]:
+        """Extract quality score from pre-loaded factors or market_data."""
+        if context.factor_scores and getattr(context.factor_scores, "quality_factor", None) is not None:
+            return float(context.factor_scores.quality_factor)
+        if market_data.market_quality and hasattr(market_data.market_quality, "overall_score"):
+            return float(market_data.market_quality.overall_score)
+        return None  # No quality data — skip filter (graceful degradation)
+
+    def _validate_with_smart_money(
+        self,
+        results: dict[str, StrategyResult],
+        context: StrategyContext,
+        market_id: str,
+    ) -> dict[str, StrategyResult]:
+        """Filter signals that conflict with whale flow direction."""
+        if not context.factor_scores:
+            return results  # No factors — skip validation
+
+        smart_money = getattr(context.factor_scores, "smart_money_factor", None)
+        flow_imbalance = getattr(context.factor_scores, "flow_imbalance_factor", None)
+
+        # Reject if smart money presence is very low
+        if smart_money is not None and smart_money < 0.3:
+            self.logger.debug(
+                "low_smart_money_presence",
+                market_id=market_id,
+                smart_money_factor=smart_money,
+            )
+            return {}
+
+        # Filter signals conflicting with whale flow
+        if flow_imbalance is not None:
+            validated = {}
+            for strategy_name, result in results.items():
+                aligned_signals = [
+                    s for s in result.signals
+                    if _signal_aligns_with_flow(s, flow_imbalance)
+                ]
+                if aligned_signals:
+                    validated[strategy_name] = StrategyResult(
+                        strategy_name=result.strategy_name,
+                        signals=aligned_signals,
+                        confidence=result.confidence,
+                        market_conditions=result.market_conditions,
+                        metadata=result.metadata,
+                        timestamp=result.timestamp,
+                    )
+            return validated
+
+        return results  # No flow data — keep all (graceful degradation)
+
+    def _calibrate_confidence(self, signal: Signal, num_strategies: int) -> Signal:
+        """Scale confidence by sub-strategy agreement."""
+        if not self.enable_calibration:
+            return signal
+
+        # More agreeing strategies = higher confidence
+        agreement_bonus = min(0.15, (num_strategies - 1) * 0.075)
+        calibrated_strength = min(0.95, signal.strength + agreement_bonus)
+
+        return Signal(
+            market_id=signal.market_id,
+            outcome_id=signal.outcome_id,
+            direction=signal.direction,
+            strength=calibrated_strength,
+            source=signal.source,
+            metadata={
+                **(signal.metadata or {}),
+                "calibrated": True,
+                "original_confidence": signal.strength,
+                "num_contributing": num_strategies,
+            },
         )
