@@ -591,11 +591,11 @@ class IntelligenceAnalyzer:
             return None
     
     async def _detect_whale_opportunities(self, market_id: str) -> list[TradingOpportunity]:
-        """Detect opportunities based on whale consensus positions.
+        """Detect opportunities based on whale positions.
 
-        Queries whale_position_snapshots (active table) instead of the
-        archived copytrading_signals table. Detects markets where multiple
-        high-performing whales hold positions on the same outcome.
+        Queries whale_position_snapshots (active table) for markets where
+        high-performing whales hold positions. A single whale with strong
+        win rate is sufficient; multi-whale consensus increases confidence.
 
         Args:
             market_id: Market ID
@@ -608,8 +608,8 @@ class IntelligenceAnalyzer:
         try:
             from sqlalchemy import text
 
-            # Find whale consensus: >= 2 high-performing whales positioned
-            # on the same outcome in this market within 24h.
+            # Find whale positions: >= 1 whale with win_rate > 55%
+            # positioned on the same outcome in this market within 24h.
             # Uses idx_whale_snapshots_factor_calc(trader_tier, market_id, ...).
             query = text("""
                 SELECT
@@ -624,10 +624,10 @@ class IntelligenceAnalyzer:
                 WHERE wps.market_id = :market_id
                   AND wps.snapshot_timestamp > NOW() - INTERVAL '24 hours'
                   AND tp.trader_tier = 'whale'
-                  AND tp.win_rate > 0.6
+                  AND tp.win_rate > 0.55
                   AND wps.position_value_usd > 5000
                 GROUP BY wps.outcome_id
-                HAVING COUNT(DISTINCT wps.whale_address) >= 2
+                HAVING COUNT(DISTINCT wps.whale_address) >= 1
                 ORDER BY COUNT(DISTINCT wps.whale_address) DESC
                 LIMIT 3
             """)
@@ -642,8 +642,8 @@ class IntelligenceAnalyzer:
                     avg_score = float(row.avg_score or 0) if row.avg_score else None
                     whale_count = int(row.whale_count)
 
-                    # Confidence scales with whale count and avg win rate
-                    confidence = min(avg_wr * (1 + 0.1 * (whale_count - 2)), 0.95)
+                    # Confidence: base on win rate, bonus for multi-whale consensus
+                    confidence = min(avg_wr * (1 + 0.1 * max(whale_count - 1, 0)), 0.95)
                     # Edge from win rate above breakeven
                     expected_edge = max(avg_wr - 0.5, 0.01)
 
@@ -657,7 +657,7 @@ class IntelligenceAnalyzer:
                         recommended_side="buy",
                         current_price=None,
                         reasons=[
-                            f"{whale_count} whales positioned (avg WR {avg_wr:.0%})",
+                            f"{whale_count} whale{'s' if whale_count != 1 else ''} positioned (avg WR {avg_wr:.0%})",
                             f"Total position: ${float(row.total_position_usd):,.0f}",
                             f"Avg composite score: {avg_score:.2f}" if avg_score else "No composite scores",
                         ],

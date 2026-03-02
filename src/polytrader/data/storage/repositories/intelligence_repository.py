@@ -59,8 +59,33 @@ class IntelligenceRepository:
             else str(intel.price_trend)
         )
 
+        # Build structural_features with whale/insider data for cross-service persistence.
+        # The intelligence service and API service run in separate containers —
+        # DB is the only data path between them, so we pack whale_activity and
+        # insider_risk into the existing JSONB column (no migration needed).
+        sf = dict(intel.structural_features or {})
+        if intel.whale_activity:
+            wa = intel.whale_activity
+            sf["whale_activity"] = {
+                "active_whale_count": wa.active_whale_count,
+                "total_whale_volume": str(wa.total_whale_volume),
+                "net_whale_flow_24h": str(wa.net_whale_flow_24h),
+                "whale_direction": wa.whale_direction,
+                "top_whale_conviction": wa.top_whale_conviction,
+                "timestamp": wa.timestamp.isoformat(),
+            }
+        if intel.insider_risk:
+            ir = intel.insider_risk
+            sf["insider_risk"] = {
+                "risk_level": ir.risk_level,
+                "suspicious_trader_count": ir.suspicious_trader_count,
+                "recent_prenews_positioning": ir.recent_prenews_positioning,
+                "confidence": ir.confidence,
+                "details": ir.details,
+                "timestamp": ir.timestamp.isoformat(),
+            }
+
         # Build values - excluding 'metadata' to avoid SQLAlchemy reserved name conflict
-        # We'll handle metadata separately with raw SQL if needed
         values = {
             "market_id": intel.market_id,
             "quality_score": intel.quality_score,
@@ -71,7 +96,7 @@ class IntelligenceRepository:
             "volume_24h": intel.volume_24h,
             "liquidity": intel.liquidity,
             "price_trend": price_trend_value,
-            "structural_features": intel.structural_features or {},
+            "structural_features": sf,
             "last_updated": datetime.now(timezone.utc),
         }
 

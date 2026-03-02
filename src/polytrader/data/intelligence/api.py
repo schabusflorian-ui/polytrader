@@ -9,11 +9,13 @@ from typing import Optional
 from polytrader.core.logging import get_logger
 from polytrader.data.intelligence.cache import IntelligenceCache, get_intelligence_cache
 from polytrader.data.intelligence.models import (
+    InsiderRisk,
     MarketIntelligence,
     MarketQualityScore,
     MarketQuery,
     PriceTrend,
     TradingOpportunity,
+    WhaleActivity,
 )
 from polytrader.data.storage import Database, MarketRepository, get_database
 
@@ -471,17 +473,51 @@ class IntelligenceAPI:
     def _model_to_intelligence(self, model) -> MarketIntelligence:
         """Convert SQLAlchemy model to domain object.
 
+        Reconstructs whale_activity and insider_risk from the
+        structural_features JSONB (packed by IntelligenceRepository.upsert).
+
         Args:
             model: MarketIntelligenceModel from database.
 
         Returns:
             MarketIntelligence domain object.
         """
+        from datetime import datetime
+        from decimal import Decimal
+
         # Handle price_trend conversion
         try:
             price_trend = PriceTrend(model.price_trend)
         except (ValueError, KeyError):
             price_trend = PriceTrend.NEUTRAL
+
+        sf = model.structural_features or {}
+
+        # Reconstruct whale_activity from structural_features
+        whale_activity = None
+        wa_data = sf.get("whale_activity")
+        if wa_data:
+            whale_activity = WhaleActivity(
+                active_whale_count=wa_data["active_whale_count"],
+                total_whale_volume=Decimal(wa_data["total_whale_volume"]),
+                net_whale_flow_24h=Decimal(wa_data["net_whale_flow_24h"]),
+                whale_direction=wa_data.get("whale_direction"),
+                top_whale_conviction=wa_data.get("top_whale_conviction"),
+                timestamp=datetime.fromisoformat(wa_data["timestamp"]),
+            )
+
+        # Reconstruct insider_risk from structural_features
+        insider_risk = None
+        ir_data = sf.get("insider_risk")
+        if ir_data:
+            insider_risk = InsiderRisk(
+                risk_level=ir_data["risk_level"],
+                suspicious_trader_count=ir_data["suspicious_trader_count"],
+                recent_prenews_positioning=ir_data["recent_prenews_positioning"],
+                confidence=ir_data["confidence"],
+                details=ir_data.get("details", {}),
+                timestamp=datetime.fromisoformat(ir_data["timestamp"]),
+            )
 
         return MarketIntelligence(
             market_id=model.market_id,
@@ -494,7 +530,9 @@ class IntelligenceAPI:
             liquidity=model.liquidity,
             price_trend=price_trend,
             last_updated=model.last_updated,
-            structural_features=model.structural_features or {},
+            structural_features=sf,
+            whale_activity=whale_activity,
+            insider_risk=insider_risk,
         )
 
 
