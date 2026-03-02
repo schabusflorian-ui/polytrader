@@ -77,32 +77,34 @@ class ActiveBet:
     
     def calculate_kelly_fraction(self, transaction_cost_rate: float = 0.0) -> float:
         """Calculate the full Kelly fraction for this bet.
-        
-        For binary bets: f* = (p * b - q) / b
-        With transaction costs: f* = (p * b - q - c) / b
-        Simplified: f* = (p - entry_price - fee) / entry_price
-        
+
+        For binary bets (pay c, receive 1 on win, 0 on loss):
+            b = (1-c)/c  (payoff ratio)
+            f* = (p*b - q) / b = (p - c) / (1 - c)
+
+        With transaction costs subtracted from edge:
+            f* = (p - c - fee) / (1 - c)
+
         Args:
             transaction_cost_rate: Transaction cost rate [0.0, 1.0].
-        
+
         Returns:
             Kelly fraction [0.0, 1.0]. Returns 0.0 if no edge after fees.
         """
         edge = self.calculate_edge()
-        
+
         # Adjust edge for transaction costs
         edge_after_fees = edge - transaction_cost_rate
-        
+
         if edge_after_fees <= 0:
             return 0.0  # No edge after fees
-        
-        # For binary bets, Kelly fraction is the edge after fees
-        # normalized by the entry price
+
         price = float(self.entry_price)
-        if price <= 0:
-            return 0.0
-        
-        return max(0.0, min(1.0, edge_after_fees / price))
+        if price <= 0 or price >= 1.0:
+            return 0.0  # No valid bet at price 0 or >= 1
+
+        # Kelly fraction = edge / (1 - price) for binary prediction market bets
+        return max(0.0, min(1.0, edge_after_fees / (1.0 - price)))
     
     def calculate_edge_after_fees(self, transaction_cost_rate: float) -> float:
         """Calculate edge after transaction costs.

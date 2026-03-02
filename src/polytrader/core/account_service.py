@@ -321,9 +321,9 @@ class AccountService:
             )
 
     def calculate_equity(self, account_id: str) -> Decimal:
-        """Calculate account equity from cash, positions, and unrealized P&L.
+        """Calculate account equity from cash and position market values.
 
-        Equity = cash + sum(position_value for all positions) + unrealized_pnl
+        Equity = cash + sum(current_price * qty for all positions)
 
         Args:
             account_id: Account identifier.
@@ -381,7 +381,10 @@ class AccountService:
                         position_pnl = (position.current_price - position.entry_price) * position.outcome_token_quantity
                         unrealized_pnl += position_pnl
 
-            equity = cash + positions_value + unrealized_pnl
+            # Equity = cash + market value of positions
+            # positions_value (current_price * qty) already includes unrealized P&L,
+            # so we must NOT add unrealized_pnl separately (that would double-count).
+            equity = cash + positions_value
 
             # Update account unrealized_pnl field
             db_account.unrealized_pnl = unrealized_pnl

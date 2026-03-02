@@ -259,6 +259,19 @@ class KellyBetSizingEngine(BetSizingEngine):
             effective_entry_price = entry_price + liquidity_analysis.slippage
             if signal.direction.value < 0:  # SHORT
                 effective_entry_price = entry_price - liquidity_analysis.slippage
+
+            # Transform SHORT to equivalent LONG-NO for Kelly sizing.
+            # SHORT on YES at price c is economically identical to LONG on NO at price (1-c).
+            # All Kelly math (edge, expected return, uncertainty) expects LONG semantics,
+            # so we convert here. The order's actual execution price is unaffected.
+            if signal.direction.value < 0:  # SHORT
+                effective_entry_price = Decimal("1") - effective_entry_price
+                logger.debug(
+                    "short_to_long_no_transform",
+                    market_id=signal.market_id,
+                    original_yes_price=str(entry_price),
+                    effective_no_price=str(effective_entry_price),
+                )
             
             # Get maximum safe size from liquidity analysis
             max_safe_size = liquidity_analysis.max_safe_size

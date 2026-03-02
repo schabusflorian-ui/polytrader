@@ -80,11 +80,95 @@ class TestActiveBet:
             current_fraction=0.0,
             entry_time=datetime.now(timezone.utc),
         )
-        
+
         kelly = bet.calculate_kelly_fraction()
-        # For binary bets: f* = (p - price) / price = 0.05 / 0.6 ≈ 0.083
-        assert kelly > 0
-        assert kelly <= 1.0
+        # For binary bets: f* = (p - c) / (1 - c) = 0.05 / 0.4 = 0.125
+        assert kelly == pytest.approx(0.125)
+
+    def test_kelly_fraction_at_various_prices(self):
+        """Verify Kelly fraction matches analytical f* = (p-c)/(1-c) at different price points."""
+        cases = [
+            # (price, prob, expected_kelly)
+            (Decimal("0.20"), 0.25, 0.05 / 0.80),   # low price
+            (Decimal("0.50"), 0.55, 0.05 / 0.50),   # mid price
+            (Decimal("0.80"), 0.85, 0.05 / 0.20),   # high price
+            (Decimal("0.50"), 0.60, 0.10 / 0.50),   # larger edge
+            (Decimal("0.30"), 0.40, 0.10 / 0.70),   # moderate
+        ]
+        for price, prob, expected in cases:
+            bet = ActiveBet(
+                bet_id="test",
+                market_id="m1",
+                outcome_id="o1",
+                entry_price=price,
+                calibrated_probability=prob,
+                uncertainty=0.1,
+                expected_payoff=0.5,
+                current_fraction=0.0,
+                entry_time=datetime.now(timezone.utc),
+            )
+            kelly = bet.calculate_kelly_fraction()
+            assert kelly == pytest.approx(expected, abs=1e-9), (
+                f"price={price}, prob={prob}: got {kelly}, expected {expected}"
+            )
+
+    def test_kelly_fraction_edge_cases(self):
+        """Test Kelly at boundary prices."""
+        now = datetime.now(timezone.utc)
+
+        # Price = 0 → no valid bet
+        bet_zero = ActiveBet(
+            bet_id="t", market_id="m", outcome_id="o",
+            entry_price=Decimal("0"), calibrated_probability=0.5,
+            uncertainty=0.1, expected_payoff=0.5, current_fraction=0.0,
+            entry_time=now,
+        )
+        assert bet_zero.calculate_kelly_fraction() == 0.0
+
+        # Price = 1.0 → no profit possible
+        bet_one = ActiveBet(
+            bet_id="t", market_id="m", outcome_id="o",
+            entry_price=Decimal("1.0"), calibrated_probability=0.99,
+            uncertainty=0.1, expected_payoff=0.5, current_fraction=0.0,
+            entry_time=now,
+        )
+        assert bet_one.calculate_kelly_fraction() == 0.0
+
+        # Price very close to 1 → large Kelly (but capped at 1.0)
+        bet_high = ActiveBet(
+            bet_id="t", market_id="m", outcome_id="o",
+            entry_price=Decimal("0.95"), calibrated_probability=0.98,
+            uncertainty=0.1, expected_payoff=0.5, current_fraction=0.0,
+            entry_time=now,
+        )
+        kelly = bet_high.calculate_kelly_fraction()
+        # f* = (0.98 - 0.95) / (1 - 0.95) = 0.03 / 0.05 = 0.60
+        assert kelly == pytest.approx(0.60, abs=1e-9)
+
+    def test_kelly_short_long_no_equivalence(self):
+        """A SHORT on YES at price c should give same Kelly as LONG-NO at price (1-c).
+
+        The Kelly engine transforms SHORT to LONG-NO before calling calculate_kelly_fraction,
+        so both should use the same entry_price = (1-c) and produce identical results.
+        """
+        now = datetime.now(timezone.utc)
+        yes_price = Decimal("0.70")
+        no_price = Decimal("1") - yes_price  # 0.30
+
+        # Estimated P(NO) = 0.38 (we think YES is overpriced)
+        p_no = 0.38
+
+        # LONG-NO bet (what the Kelly engine should transform SHORT into)
+        bet_long_no = ActiveBet(
+            bet_id="no", market_id="m", outcome_id="o",
+            entry_price=no_price,
+            calibrated_probability=p_no,
+            uncertainty=0.1, expected_payoff=0.5, current_fraction=0.0,
+            entry_time=now,
+        )
+        kelly = bet_long_no.calculate_kelly_fraction()
+        # f* = (0.38 - 0.30) / (1 - 0.30) = 0.08 / 0.70 ≈ 0.1143
+        assert kelly == pytest.approx(0.08 / 0.70, abs=1e-9)
 
     def test_calculate_kelly_fraction_no_edge(self):
         """Test Kelly fraction with no edge."""

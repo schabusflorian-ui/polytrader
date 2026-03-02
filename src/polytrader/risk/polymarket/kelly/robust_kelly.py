@@ -211,29 +211,29 @@ class RobustKellyCalculator:
         self, bet: ActiveBet, probability_uncertainty: float
     ) -> float:
         """Propagate probability uncertainty to Kelly fraction uncertainty.
-        
+
         Uses first-order Taylor expansion:
         σ_f ≈ |df/dp| * σ_p
-        
-        For Kelly: f = (p - price - fee) / price
-        df/dp = 1 / price
-        
-        So: σ_f ≈ σ_p / price
-        
+
+        For Kelly on binary bets: f = (p - c) / (1 - c)
+        df/dp = 1 / (1 - c)
+
+        So: σ_f ≈ σ_p / (1 - c)
+
         Args:
             bet: Active bet.
             probability_uncertainty: Uncertainty in probability estimate.
-        
+
         Returns:
             Uncertainty in Kelly fraction.
         """
         price = float(bet.entry_price)
-        if price <= 0:
+        if price <= 0 or price >= 1.0:
             return 1.0  # Maximum uncertainty
-        
-        # First-order propagation
-        kelly_uncertainty = probability_uncertainty / price
-        
+
+        # First-order propagation: df/dp = 1/(1-price)
+        kelly_uncertainty = probability_uncertainty / (1.0 - price)
+
         # Clamp to reasonable range
         return min(1.0, kelly_uncertainty)
     
