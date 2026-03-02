@@ -1714,6 +1714,8 @@ async def trade_planning_debug():
                         FROM market_factor_scores mfs
                         JOIN markets m ON m.id = mfs.market_id
                         WHERE m.status = 'open'
+                          AND m.liquidity >= 100
+                          AND mfs.score_date > NOW() - INTERVAL '4 hours'
                         ORDER BY mfs.market_id, mfs.score_date DESC
                     )
                     SELECT
@@ -1736,7 +1738,7 @@ async def trade_planning_debug():
                         "newest": row[3].isoformat() if row[3] else None,
                         "oldest": row[4].isoformat() if row[4] else None,
                         "staleness_threshold_minutes": max_age,
-                        "status": "OK" if total > 0 and fresh / total > 0.5 else "STALE",
+                        "status": "OK" if total > 0 and fresh / total > 0.8 else "STALE",
                     }
                 else:
                     result["factor_freshness"] = {"status": "NO_DATA"}
@@ -1872,7 +1874,9 @@ async def get_latency_metrics():
         dict: Latency metrics with budget compliance status
     """
     try:
-        from tests.performance.latency_targets import LATENCY_TARGETS
+        from polytrader.monitoring.latency_budget_monitor import LATENCY_BUDGETS
+
+        LATENCY_TARGETS = LATENCY_BUDGETS
 
         latency_tracker = get_latency_tracker()
         e2e_tracker = get_e2e_latency_tracker()
