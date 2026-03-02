@@ -320,6 +320,17 @@ class PaperExecutionService:
                 order.status = OrderStatus.FILLED
                 order.filled_price = trade.price
                 order.filled_quantity = trade.quantity
+                order.filled_at = datetime.now(timezone.utc)
+
+                # Compute slippage telemetry for persistence
+                expected_price = order.price or current_price
+                if expected_price and expected_price > 0:
+                    slippage_abs = trade.price - expected_price
+                    if order.side == OrderSide.BUY:
+                        trade.slippage_bps = float(slippage_abs / expected_price * 10000)
+                    else:
+                        trade.slippage_bps = float(-slippage_abs / expected_price * 10000)
+                    trade.expected_price = expected_price
 
                 # Save order and trade to database
                 with self.database.session() as session:

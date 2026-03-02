@@ -67,6 +67,7 @@ class OrderRepository:
             filled_price=order.filled_price,
             broker_order_id=order.broker_order_id,
             error_message=order.error_message,
+            filled_at=getattr(order, "filled_at", None),
         )
         self.session.add(db_order)
         return db_order
@@ -112,6 +113,9 @@ class OrderRepository:
             db_order.filled_quantity = filled_quantity
         if filled_price is not None:
             db_order.filled_price = filled_price
+        # Record fill timestamp for execution telemetry
+        if status in ("FILLED", "PARTIALLY_FILLED") and db_order.filled_at is None:
+            db_order.filled_at = datetime.now(timezone.utc)
 
         return db_order
 

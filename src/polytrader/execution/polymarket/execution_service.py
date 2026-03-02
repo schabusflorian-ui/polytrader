@@ -110,6 +110,20 @@ class PolymarketExecutionService:
         # Order queue for CLOB outage resilience
         self.order_queue: OrderQueue = get_order_queue()
 
+        # Warm up in-memory trackers from DB (survives restarts)
+        self._warm_up_trackers()
+
+    def _warm_up_trackers(self) -> None:
+        """Load recent telemetry from DB into in-memory trackers."""
+        try:
+            self.slippage_tracker.warm_up_from_db(self.database)
+        except Exception as e:
+            logger.warning("slippage_tracker_warm_up_error", error=str(e))
+        try:
+            self.execution_quality_tracker.warm_up_from_db(self.database)
+        except Exception as e:
+            logger.warning("execution_quality_warm_up_error", error=str(e))
+
     def execute_order(
         self,
         order: Order,

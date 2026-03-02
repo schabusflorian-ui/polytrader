@@ -104,12 +104,56 @@ class SlippageTracker:
 
     def __init__(self, max_history: int = 10000):
         """Initialize slippage tracker.
-        
+
         Args:
             max_history: Maximum number of measurements to keep.
         """
         self.max_history = max_history
         self._measurements: list[SlippageMeasurement] = []
+
+    def warm_up_from_db(self, database: "Database") -> int:
+        """Load recent trades with slippage data from DB to populate in-memory cache.
+
+        Args:
+            database: Database instance.
+
+        Returns:
+            Number of measurements loaded.
+        """
+        from polytrader.data.storage.models import TradeModel
+
+        try:
+            with database.session() as session:
+                rows = (
+                    session.query(TradeModel)
+                    .filter(TradeModel.slippage_bps.isnot(None))
+                    .order_by(TradeModel.timestamp.desc())
+                    .limit(self.max_history)
+                    .all()
+                )
+
+                for row in reversed(rows):  # oldest first
+                    m = SlippageMeasurement(
+                        order_id=row.order_id,
+                        market_id=row.market_id or "",
+                        outcome_id=row.outcome_id or "",
+                        expected_price=row.expected_price or Decimal("0"),
+                        actual_price=row.price,
+                        slippage_bps=row.slippage_bps or 0.0,
+                        slippage_absolute=row.price - (row.expected_price or row.price),
+                        order_side=OrderSide[row.side],
+                        order_size=row.quantity,
+                        timestamp=row.timestamp,
+                    )
+                    self._measurements.append(m)
+
+                loaded = len(rows)
+                if loaded:
+                    logger.info("slippage_tracker_warmed_up", measurements_loaded=loaded)
+                return loaded
+        except Exception as e:
+            logger.warning("slippage_tracker_warm_up_failed", error=str(e))
+            return 0
 
     def record_trade(
         self,

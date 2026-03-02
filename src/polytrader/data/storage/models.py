@@ -288,6 +288,7 @@ class OrderModel(Base):
     broker_order_id = Column(String(255), nullable=True)
     error_message = Column(Text, nullable=True)
     strategy_id = Column(String(255), nullable=True, index=True)  # Strategy/agent that created order
+    filled_at = Column(DateTime(timezone=True), nullable=True)  # Execution telemetry: time of fill
 
     # Constraints
     __table_args__ = (
@@ -348,6 +349,9 @@ class TradeModel(Base):
     timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     broker_trade_id = Column(String(255), nullable=True)
     strategy_id = Column(String(255), nullable=True, index=True)  # Strategy/agent that executed trade
+    # Execution telemetry (nullable — populated when slippage tracker is active)
+    expected_price = Column(Numeric(20, 8), nullable=True)
+    slippage_bps = Column(Float, nullable=True)
 
     # Constraints
     __table_args__ = (

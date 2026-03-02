@@ -125,6 +125,7 @@ class Order(BaseModel):
     idempotency_key: Optional[str] = Field(None, description="Idempotency key for safe retries")
     strategy_id: Optional[str] = Field(None, description="Strategy/agent that created this order")
     metadata: dict = Field(default_factory=dict, description="Order metadata (e.g. recommend_exit_time for time-decay)")
+    filled_at: Optional[datetime] = Field(None, description="Time of fill (execution telemetry)")
 
     @model_validator(mode="after")
     def validate_order(self) -> "Order":
@@ -317,6 +318,9 @@ class Trade(BaseModel):
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Fill time (UTC)")
     broker_trade_id: Optional[str] = Field(None, description="Trade ID from broker")
     strategy_id: Optional[str] = Field(None, description="Strategy/agent that executed this trade")
+    # Execution telemetry (set by slippage tracker)
+    expected_price: Optional[Decimal] = Field(None, description="Expected fill price before slippage")
+    slippage_bps: Optional[float] = Field(None, description="Slippage in basis points")
 
     def gross_value(self) -> Decimal:
         """Calculate gross trade value (before fees).

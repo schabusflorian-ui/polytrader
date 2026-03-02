@@ -126,12 +126,66 @@ class ExecutionQualityTracker:
 
     def __init__(self, max_history: int = 10000):
         """Initialize execution quality tracker.
-        
+
         Args:
             max_history: Maximum number of executions to keep in history.
         """
         self.max_history = max_history
         self._executions: list[OrderExecution] = []
+
+    def warm_up_from_db(self, database: "Database") -> int:
+        """Load recent orders from DB to populate in-memory cache.
+
+        Args:
+            database: Database instance.
+
+        Returns:
+            Number of executions loaded.
+        """
+        from polytrader.data.storage.models import OrderModel
+
+        try:
+            with database.session() as session:
+                rows = (
+                    session.query(OrderModel)
+                    .order_by(OrderModel.created_at.desc())
+                    .limit(self.max_history)
+                    .all()
+                )
+
+                for row in reversed(rows):  # oldest first
+                    filled_at = getattr(row, "filled_at", None)
+                    time_to_fill_ms = None
+                    if filled_at and row.created_at:
+                        delta = filled_at - row.created_at
+                        time_to_fill_ms = delta.total_seconds() * 1000.0
+
+                    fill_pct = 0.0
+                    if row.quantity and row.quantity > 0 and row.filled_quantity:
+                        fill_pct = float(row.filled_quantity / row.quantity)
+
+                    execution = OrderExecution(
+                        order_id=row.id,
+                        market_id=row.market_id or "",
+                        outcome_id=row.outcome_id or "",
+                        order_status=OrderStatus(row.status),
+                        ordered_quantity=row.quantity,
+                        filled_quantity=row.filled_quantity or Decimal("0"),
+                        fill_percentage=fill_pct,
+                        time_to_fill_ms=time_to_fill_ms,
+                        submission_time=row.created_at,
+                        fill_time=filled_at,
+                        rejection_reason=row.error_message,
+                    )
+                    self._executions.append(execution)
+
+                loaded = len(rows)
+                if loaded:
+                    logger.info("execution_quality_tracker_warmed_up", executions_loaded=loaded)
+                return loaded
+        except Exception as e:
+            logger.warning("execution_quality_tracker_warm_up_failed", error=str(e))
+            return 0
 
     def record_order_submission(
         self,

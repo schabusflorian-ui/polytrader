@@ -48,6 +48,8 @@ class TradeRepository:
             fee=trade.fee,
             timestamp=trade.timestamp,
             broker_trade_id=trade.broker_trade_id,
+            expected_price=trade.expected_price,
+            slippage_bps=trade.slippage_bps,
         )
         self.session.add(db_trade)
         return db_trade
