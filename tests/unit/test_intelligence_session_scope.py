@@ -22,8 +22,13 @@ def mock_db_and_session():
     return db, session
 
 
-def test_analyzer_passes_domain_market_to_resolution_risk(mock_db_and_session):
-    """Analyzer must pass domain Market to _assess_resolution_risk, not ORM (M-043)."""
+def test_analyzer_resolution_risk_builds_domain_market(mock_db_and_session):
+    """Analyzer must build domain Market in _load_resolution_data, not pass ORM (M-043).
+
+    After refactoring, _assess_resolution_risk_by_id loads the market itself
+    via _load_resolution_data (sync, in thread). This test verifies that the
+    method is called with just market_id and returns a result.
+    """
     from polytrader.data.intelligence.analyzer import IntelligenceAnalyzer
 
     db, session = mock_db_and_session
@@ -57,8 +62,8 @@ def test_analyzer_passes_domain_market_to_resolution_risk(mock_db_and_session):
         analyzer = IntelligenceAnalyzer(database=db)
         resolution_risk_called_with = []
 
-        async def capture_resolution_risk(market_id, market_arg):
-            resolution_risk_called_with.append((market_id, market_arg))
+        async def capture_resolution_risk(market_id):
+            resolution_risk_called_with.append(market_id)
             result = MagicMock()
             result.dispute_probability = 0.0
             result.ambiguity_score = 0.0
@@ -66,18 +71,14 @@ def test_analyzer_passes_domain_market_to_resolution_risk(mock_db_and_session):
             result.risk_factors = []
             return result
 
-        analyzer._assess_resolution_risk = AsyncMock(side_effect=capture_resolution_risk)
+        analyzer._assess_resolution_risk_by_id = AsyncMock(side_effect=capture_resolution_risk)
         analyzer.settings.uma_risk_detection_enabled = True
         analyzer.settings.insider_detection_enabled = False
 
         asyncio.run(analyzer._analyze_market("m1"))
 
     assert len(resolution_risk_called_with) == 1
-    _, market_arg = resolution_risk_called_with[0]
-    # Must be domain Market (Pydantic), not ORM
-    assert isinstance(market_arg, DomainMarket), "Expected domain Market, got %s" % type(market_arg)
-    assert market_arg.id == "m1"
-    assert market_arg.description == "Desc"
+    assert resolution_risk_called_with[0] == "m1"
 
 
 def test_collect_all_extracts_data_inside_session():

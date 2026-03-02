@@ -24,7 +24,7 @@ from polytrader.data.intelligence.models import (
     WhaleActivity,
 )
 from polytrader.core.models_polymarket import Market as DomainMarket, MarketStatus as DomainMarketStatus, MarketType as DomainMarketType
-from polytrader.data.storage import Database, MarketRepository, OHLCVBarRepository, get_database
+from polytrader.data.storage import Database, MarketRepository, OHLCVBarRepository, OrderbookSnapshotRepository, get_database
 from polytrader.orchestration.events import Event, EventBus, EventType
 
 logger = get_logger(__name__)
@@ -84,11 +84,10 @@ class IntelligenceAnalyzer:
         }
 
         try:
-            # Get all open market IDs (extract inside session to avoid DetachedInstanceError)
-            with self.database.session() as session:
-                market_repo = MarketRepository(session)
-                markets = market_repo.list_open(limit=1000)
-                market_ids = [market.id for market in markets]
+            # Get all open market IDs in thread to avoid blocking event loop
+            import asyncio
+
+            market_ids = await asyncio.to_thread(self._list_open_market_ids)
 
             # Analyze each market by ID
             for market_id in market_ids:
@@ -182,144 +181,210 @@ class IntelligenceAnalyzer:
             MarketIntelligence or None if analysis failed.
         """
         try:
-            with self.database.session() as session:
-                market_repo = MarketRepository(session)
-                ohlcv_repo = OHLCVBarRepository(session)
+            # Phase 1: Sync DB reads in thread to avoid blocking event loop.
+            # All ORM access must happen inside _load_market_data; we extract
+            # plain Python values so the session can close before async work.
+            import asyncio
 
-                market = market_repo.get(market_id)
-                if not market:
-                    return None
+            market_data = await asyncio.to_thread(
+                self._load_market_data, market_id
+            )
+            if market_data is None:
+                return None
 
-                # Get primary outcome ID for the market
-                outcome_id = None
-                if market.outcomes and len(market.outcomes) > 0:
-                    outcome_id = market.outcomes[0].id
+            (
+                outcome_id, liquidity, volume_24h, volatility,
+                spread, efficiency_score, latest_price,
+                price_trend, price_change,
+                liquidity_score, volume_score, volatility_score,
+                spread_score, quality_score,
+                category, status, days_to_close,
+            ) = market_data
 
-                # Get recent OHLCV data (last 7 days)
-                since_date = datetime.now(timezone.utc) - timedelta(days=7)
-                bars = []
-                if outcome_id:
-                    bars = ohlcv_repo.get_recent(
-                        market_id=market_id,
-                        outcome_id=outcome_id,
-                        timeframe=Timeframe.HOUR_1,
-                        limit=168,  # 7 days * 24 hours
-                        since=since_date,
-                    )
+            # Phase 2: Async operations (use async sessions independently)
+            insider_risk = None
+            if self.settings.insider_detection_enabled:
+                insider_risk = await self._assess_insider_risk(market_id)
 
-                # Calculate basic metrics
-                liquidity = float(market.liquidity) if market.liquidity else 0.0
-                volume_24h = float(market.volume_24h) if market.volume_24h else 0.0
+            resolution_risk = None
+            if hasattr(self.settings, 'uma_risk_detection_enabled') and self.settings.uma_risk_detection_enabled:
+                resolution_risk = await self._assess_resolution_risk_by_id(market_id)
 
-                # Calculate volatility
-                volatility = 0.0
-                if bars and len(bars) > 1:
-                    closes = [float(bar.close) for bar in bars]
-                    returns = [
-                        (closes[i] - closes[i - 1]) / closes[i - 1]
-                        for i in range(1, len(closes))
-                        if closes[i - 1] != 0
-                    ]
-                    if returns:
-                        import statistics
+            whale_activity = None
+            if self.settings.whale_tracking_enabled:
+                whale_activity = await self._get_whale_activity(market_id)
 
-                        volatility = statistics.stdev(returns) if len(returns) > 1 else 0.0
+            # Phase 3: Assemble intelligence (pure computation, no DB)
+            intelligence = MarketIntelligence(
+                market_id=market_id,
+                quality_score=quality_score,
+                liquidity_score=liquidity_score,
+                efficiency_score=efficiency_score,
+                volatility=volatility,
+                spread=spread,
+                volume_24h=volume_24h,
+                liquidity=liquidity,
+                price_trend=price_trend,
+                last_updated=datetime.now(timezone.utc),
+                structural_features={
+                    "category": category,
+                    "status": status,
+                    "days_to_close": days_to_close,
+                },
+                whale_activity=whale_activity,
+                insider_risk=insider_risk,
+                metadata={
+                    "outcome_id": outcome_id,
+                    "latest_price": latest_price,
+                    "price_change": price_change,
+                    "resolution_risk": {
+                        "dispute_probability": resolution_risk.dispute_probability,
+                        "ambiguity_score": resolution_risk.ambiguity_score,
+                        "controversy_level": resolution_risk.controversy_level,
+                        "risk_factors": resolution_risk.risk_factors,
+                    } if resolution_risk else None,
+                },
+            )
 
-                # Calculate spread (simplified)
-                spread = 0.02  # Default 2%
-
-                # Determine price trend
-                price_trend = PriceTrend.NEUTRAL
-                if bars and len(bars) >= 10:
-                    recent_close = float(bars[-1].close)
-                    older_close = float(bars[-10].close)
-                    change = (recent_close - older_close) / older_close if older_close != 0 else 0
-
-                    if change > 0.05:
-                        price_trend = PriceTrend.BULLISH
-                    elif change < -0.05:
-                        price_trend = PriceTrend.BEARISH
-
-                # Calculate scores
-                liquidity_score = min(liquidity / 100000.0, 1.0)
-                volume_score = min(volume_24h / 50000.0, 1.0)
-                volatility_score = min(max(1.0 - volatility * 10, 0.0), 1.0)
-                spread_score = max(1.0 - spread / 0.05, 0.0)
-
-                quality_score = (
-                    liquidity_score * 0.4
-                    + volume_score * 0.3
-                    + volatility_score * 0.2
-                    + spread_score * 0.1
-                )
-                
-                # Assess insider risk (if enabled)
-                insider_risk = None
-                if self.settings.insider_detection_enabled:
-                    insider_risk = await self._assess_insider_risk(market_id)
-                
-                # Assess UMA resolution risk (if enabled)
-                # Build domain market from ORM inside session to avoid DetachedInstance (M-043)
-                resolution_risk = None
-                if hasattr(self.settings, 'uma_risk_detection_enabled') and self.settings.uma_risk_detection_enabled:
-                    try:
-                        status_val = getattr(market, "status", None)
-                        domain_status = DomainMarketStatus(status_val) if status_val else DomainMarketStatus.OPEN
-                    except (ValueError, TypeError):
-                        domain_status = DomainMarketStatus.OPEN
-                    domain_market = DomainMarket(
-                        id=str(market.id),
-                        question=market.question or "",
-                        description=getattr(market, "description", None) or "",
-                        category=getattr(market, "category", None),
-                        status=domain_status,
-                        market_type=DomainMarketType.BINARY,
-                        end_date=getattr(market, "end_date", None),
-                    )
-                    resolution_risk = await self._assess_resolution_risk(market_id, domain_market)
-                
-                # Collect whale activity (from cache if available)
-                whale_activity = None
-                if self.cache and self.settings.whale_tracking_enabled:
-                    # Get from collector cache - this would be populated by collector
-                    pass  # Whale activity will be added by collector
-
-                # Create intelligence
-                intelligence = MarketIntelligence(
-                    market_id=market_id,
-                    quality_score=quality_score,
-                    liquidity_score=liquidity_score,
-                    efficiency_score=0.5,  # Placeholder
-                    volatility=volatility,
-                    spread=spread,
-                    volume_24h=volume_24h,
-                    liquidity=liquidity,
-                    price_trend=price_trend,
-                    last_updated=datetime.now(timezone.utc),
-                    structural_features={
-                        "category": market.category,
-                        "status": market.status,
-                        "days_to_close": (market.end_date - datetime.now(timezone.utc)).days
-                        if market.end_date
-                        else None,
-                    },
-                    whale_activity=whale_activity,
-                    insider_risk=insider_risk,
-                    metadata={
-                        "resolution_risk": {
-                            "dispute_probability": resolution_risk.dispute_probability,
-                            "ambiguity_score": resolution_risk.ambiguity_score,
-                            "controversy_level": resolution_risk.controversy_level,
-                            "risk_factors": resolution_risk.risk_factors,
-                        } if resolution_risk else None
-                    },
-                )
-
-                return intelligence
+            return intelligence
 
         except Exception as e:
             logger.warning("market_analysis_failed", market_id=market_id, error=str(e))
             return None
+
+    def _load_market_data(self, market_id: str) -> Optional[tuple]:
+        """Load all market data from sync DB session.
+
+        Runs in a thread via asyncio.to_thread() to avoid blocking
+        the event loop. Extracts all values from ORM objects before
+        the session closes (avoids DetachedInstanceError M-043).
+
+        Args:
+            market_id: Market ID.
+
+        Returns:
+            Tuple of extracted values, or None if market not found.
+        """
+        import statistics as stats_module
+
+        with self.database.session() as session:
+            market_repo = MarketRepository(session)
+            ohlcv_repo = OHLCVBarRepository(session)
+
+            market = market_repo.get(market_id)
+            if not market:
+                return None
+
+            # Get primary outcome ID
+            outcome_id = None
+            if market.outcomes and len(market.outcomes) > 0:
+                outcome_id = market.outcomes[0].id
+
+            # Get recent OHLCV data (last 7 days)
+            since_date = datetime.now(timezone.utc) - timedelta(days=7)
+            bars = []
+            if outcome_id:
+                bars = ohlcv_repo.get_recent(
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    timeframe=Timeframe.HOUR_1,
+                    limit=168,
+                    since=since_date,
+                )
+
+            # Extract scalar metrics from ORM
+            liquidity = float(market.liquidity) if market.liquidity else 0.0
+            volume_24h = float(market.volume_24h) if market.volume_24h else 0.0
+            category = market.category
+            status = market.status
+            days_to_close = (
+                (market.end_date - datetime.now(timezone.utc)).days
+                if market.end_date
+                else None
+            )
+
+            # Calculate volatility from OHLCV closes
+            volatility = 0.0
+            closes = [float(bar.close) for bar in bars] if bars else []
+            if len(closes) > 1:
+                returns = [
+                    (closes[i] - closes[i - 1]) / closes[i - 1]
+                    for i in range(1, len(closes))
+                    if closes[i - 1] != 0
+                ]
+                if len(returns) > 1:
+                    volatility = stats_module.stdev(returns)
+
+            # Calculate spread from orderbook data (fallback to 2% estimate)
+            spread = 0.02
+            efficiency_score = 0.5
+            latest_price = None
+
+            if outcome_id:
+                ob_repo = OrderbookSnapshotRepository(session)
+                latest_ob = ob_repo.get_latest(
+                    market_id=market_id, outcome_id=outcome_id
+                )
+                if latest_ob:
+                    bid = float(latest_ob.best_bid_price) if latest_ob.best_bid_price else 0
+                    ask = float(latest_ob.best_ask_price) if latest_ob.best_ask_price else 0
+                    if bid > 0 and ask > bid:
+                        mid = (bid + ask) / 2
+                        spread = (ask - bid) / mid
+                        latest_price = mid
+
+                    imbalance = getattr(latest_ob, "imbalance_ratio", None)
+                    if imbalance is not None:
+                        efficiency_score = max(0.0, 1.0 - abs(1.0 - float(imbalance)))
+
+            # Get latest price from OHLCV if orderbook didn't provide one
+            if latest_price is None and closes:
+                latest_price = closes[-1]
+
+            # Determine price trend
+            price_trend = PriceTrend.NEUTRAL
+            price_change = 0.0
+            if len(closes) >= 10:
+                recent_close = closes[-1]
+                older_close = closes[-10]
+                price_change = (recent_close - older_close) / older_close if older_close != 0 else 0
+                if price_change > 0.05:
+                    price_trend = PriceTrend.BULLISH
+                elif price_change < -0.05:
+                    price_trend = PriceTrend.BEARISH
+
+            # Calculate scores
+            liquidity_score = min(liquidity / 100000.0, 1.0)
+            volume_score = min(volume_24h / 50000.0, 1.0)
+            volatility_score = min(max(1.0 - volatility * 10, 0.0), 1.0)
+            spread_score = max(1.0 - spread / 0.05, 0.0)
+
+            quality_score = (
+                liquidity_score * 0.4
+                + volume_score * 0.3
+                + volatility_score * 0.2
+                + spread_score * 0.1
+            )
+
+            return (
+                outcome_id, liquidity, volume_24h, volatility,
+                spread, efficiency_score, latest_price,
+                price_trend, price_change,
+                liquidity_score, volume_score, volatility_score,
+                spread_score, quality_score,
+                category, status, days_to_close,
+            )
+
+    def _list_open_market_ids(self) -> list[str]:
+        """Load open market IDs from DB (sync, runs in thread).
+
+        Returns:
+            List of market ID strings.
+        """
+        with self.database.session() as session:
+            market_repo = MarketRepository(session)
+            markets = market_repo.list_open(limit=1000)
+            return [market.id for market in markets]
 
     def _calculate_quality_score(
         self, intelligence: MarketIntelligence
@@ -363,41 +428,51 @@ class IntelligenceAnalyzer:
             List of trading opportunities.
         """
         opportunities = []
+        now = datetime.now(timezone.utc)
+
+        # Extract context from intelligence metadata
+        outcome_id = intelligence.metadata.get("outcome_id") or ""
+        latest_price = intelligence.metadata.get("latest_price")
+        price_change = intelligence.metadata.get("price_change", 0.0)
 
         # Detect liquidity opportunities (high liquidity markets)
         if intelligence.liquidity > 50000:
+            # Edge from half-spread (maker captures half the bid-ask spread)
+            edge = intelligence.spread / 2 if intelligence.spread > 0 else 0.01
             opportunities.append(
                 TradingOpportunity(
-                    opportunity_id=f"{market_id}_liquidity_{int(datetime.now(timezone.utc).timestamp())}",
+                    opportunity_id=f"{market_id}_liquidity_{int(now.timestamp())}",
                     type=OpportunityType.LIQUIDITY,
                     market_id=market_id,
-                    outcome_id="",  # Would need actual outcome ID
+                    outcome_id=outcome_id,
                     confidence=min(intelligence.liquidity_score, 0.9),
-                    expected_edge=0.02,
+                    expected_edge=edge,
                     recommended_side="buy" if intelligence.price_trend == PriceTrend.BULLISH else "sell",
-                    current_price=0.5,  # Placeholder
+                    current_price=latest_price,
                     reasons=["High liquidity market", f"Liquidity: ${intelligence.liquidity:,.0f}"],
-                    detected_at=datetime.now(timezone.utc),
+                    detected_at=now,
                 )
             )
 
         # Detect momentum opportunities
         if intelligence.price_trend != PriceTrend.NEUTRAL and intelligence.quality_score > 0.5:
+            # Edge from price change magnitude (capped at 10%)
+            edge = min(abs(price_change), 0.10) if price_change else 0.01
             opportunities.append(
                 TradingOpportunity(
-                    opportunity_id=f"{market_id}_momentum_{int(datetime.now(timezone.utc).timestamp())}",
+                    opportunity_id=f"{market_id}_momentum_{int(now.timestamp())}",
                     type=OpportunityType.MOMENTUM,
                     market_id=market_id,
-                    outcome_id="",
+                    outcome_id=outcome_id,
                     confidence=intelligence.quality_score * 0.7,
-                    expected_edge=0.03,
+                    expected_edge=edge,
                     recommended_side="buy" if intelligence.price_trend == PriceTrend.BULLISH else "sell",
-                    current_price=0.5,
+                    current_price=latest_price,
                     reasons=[
                         f"Price trend: {intelligence.price_trend.value}",
                         f"Quality score: {intelligence.quality_score:.2f}",
                     ],
-                    detected_at=datetime.now(timezone.utc),
+                    detected_at=now,
                 )
             )
 
@@ -407,7 +482,32 @@ class IntelligenceAnalyzer:
             opportunities.extend(whale_opps)
 
         return opportunities
-    
+
+    async def _get_whale_activity(self, market_id: str) -> Optional[WhaleActivity]:
+        """Get whale activity for a specific market.
+
+        Delegates to shared whale query helper to keep logic DRY
+        with the collector.
+
+        Args:
+            market_id: Market ID.
+
+        Returns:
+            WhaleActivity or None if no whale positions found.
+        """
+        try:
+            from polytrader.data.intelligence.whale_queries import get_whale_activity_for_market
+
+            async with self.database.async_session() as session:
+                return await get_whale_activity_for_market(session, market_id)
+        except Exception as e:
+            logger.debug(
+                "whale_activity_query_failed",
+                market_id=market_id,
+                error=str(e),
+            )
+            return None
+
     async def _assess_insider_risk(self, market_id: str) -> Optional[InsiderRisk]:
         """Assess insider trading risk for a market.
         
@@ -420,18 +520,25 @@ class IntelligenceAnalyzer:
         try:
             from sqlalchemy import text
             
-            # Query insider scores for traders active in this market
+            # Query insider scores for traders flagged in this specific market.
+            # insider_scores has no market_id column (trader-level scores),
+            # so we join through insider_alerts which links traders to markets.
+            # Use 7-day window instead of CURRENT_DATE to avoid gaps between
+            # daily insider-detection runs.
             query = text("""
-                SELECT COUNT(*) as suspicious_traders
+                SELECT COUNT(DISTINCT ins.trader_id) as suspicious_traders
                 FROM insider_scores ins
+                JOIN insider_alerts ia ON ins.trader_id = ia.trader_id
                 WHERE ins.insider_score > :threshold
                   AND ins.flagged_for_review = TRUE
-                  AND ins.calculated_date = CURRENT_DATE
+                  AND ins.calculated_date >= CURRENT_DATE - INTERVAL '7 days'
+                  AND ia.market_id = :market_id
             """)
-            
+
             async with self.database.async_session() as session:
                 result = await session.execute(query, {
-                    "threshold": self.settings.insider_score_threshold
+                    "threshold": self.settings.insider_score_threshold,
+                    "market_id": market_id,
                 })
                 row = result.fetchone()
 
@@ -451,15 +558,19 @@ class IntelligenceAnalyzer:
                     risk_level = "medium"
                     confidence = 0.7
 
-                # Check for recent pre-news positioning
+                # Check for recent pre-news positioning in this market
                 prenews_query = text("""
-                    SELECT COUNT(*) as prenews_count
-                    FROM insider_scores
-                    WHERE prenews_positioning_score > 0.6
-                      AND calculated_date >= CURRENT_DATE - INTERVAL '2 days'
+                    SELECT COUNT(DISTINCT ins.trader_id) as prenews_count
+                    FROM insider_scores ins
+                    JOIN insider_alerts ia ON ins.trader_id = ia.trader_id
+                    WHERE ins.prenews_positioning_score > 0.6
+                      AND ins.calculated_date >= CURRENT_DATE - INTERVAL '7 days'
+                      AND ia.market_id = :market_id
                 """)
 
-                prenews_result = await session.execute(prenews_query)
+                prenews_result = await session.execute(
+                    prenews_query, {"market_id": market_id}
+                )
                 prenews_row = prenews_result.fetchone()
                 recent_prenews = (prenews_row.prenews_count or 0) > 0
 
@@ -480,131 +591,113 @@ class IntelligenceAnalyzer:
             return None
     
     async def _detect_whale_opportunities(self, market_id: str) -> list[TradingOpportunity]:
-        """Detect opportunities based on whale activity.
-        
+        """Detect opportunities based on whale consensus positions.
+
+        Queries whale_position_snapshots (active table) instead of the
+        archived copytrading_signals table. Detects markets where multiple
+        high-performing whales hold positions on the same outcome.
+
         Args:
             market_id: Market ID
-            
+
         Returns:
             List of whale-following opportunities
         """
         opportunities = []
-        
+
         try:
             from sqlalchemy import text
-            
-            # Get active copy-trading signals for this market
+
+            # Find whale consensus: >= 2 high-performing whales positioned
+            # on the same outcome in this market within 24h.
+            # Uses idx_whale_snapshots_factor_calc(trader_tier, market_id, ...).
             query = text("""
-                SELECT 
-                    cs.market_id,
-                    cs.outcome_id,
-                    cs.direction,
-                    cs.source_trader_id,
-                    cs.source_trader_score,
-                    cs.source_trader_win_rate,
-                    cs.position_size_suggestion,
-                    cs.confidence,
-                    cs.generated_at,
-                    tp.trader_tier,
-                    m.question as market_title,
-                    o.name as outcome_name
-                FROM copytrading_signals cs
-                JOIN trader_profiles tp ON cs.source_trader_id = tp.trader_id
-                JOIN markets m ON cs.market_id = m.id
-                JOIN outcomes o ON cs.outcome_id = o.id
-                WHERE cs.market_id = :market_id
-                  AND cs.executed = FALSE
-                  AND cs.confidence >= 0.7
-                  AND (cs.expires_at IS NULL OR cs.expires_at > NOW())
-                ORDER BY cs.confidence DESC
-                LIMIT 5
+                SELECT
+                    wps.outcome_id,
+                    COUNT(DISTINCT wps.whale_address) as whale_count,
+                    AVG(tp.win_rate) as avg_win_rate,
+                    AVG(tcs.composite_score) as avg_score,
+                    SUM(wps.position_value_usd) as total_position_usd
+                FROM whale_position_snapshots wps
+                JOIN trader_profiles tp ON tp.trader_id = wps.whale_address
+                LEFT JOIN trader_composite_scores tcs ON tp.trader_id = tcs.trader_id
+                WHERE wps.market_id = :market_id
+                  AND wps.snapshot_timestamp > NOW() - INTERVAL '24 hours'
+                  AND tp.trader_tier = 'whale'
+                  AND tp.win_rate > 0.6
+                  AND wps.position_value_usd > 5000
+                GROUP BY wps.outcome_id
+                HAVING COUNT(DISTINCT wps.whale_address) >= 2
+                ORDER BY COUNT(DISTINCT wps.whale_address) DESC
+                LIMIT 3
             """)
-            
+
             async with self.database.async_session() as session:
                 result = await session.execute(query, {"market_id": market_id})
                 rows = result.fetchall()
 
+                now = datetime.now(timezone.utc)
                 for row in rows:
+                    avg_wr = float(row.avg_win_rate or 0.5)
+                    avg_score = float(row.avg_score or 0) if row.avg_score else None
+                    whale_count = int(row.whale_count)
+
+                    # Confidence scales with whale count and avg win rate
+                    confidence = min(avg_wr * (1 + 0.1 * (whale_count - 2)), 0.95)
+                    # Edge from win rate above breakeven
+                    expected_edge = max(avg_wr - 0.5, 0.01)
+
                     opportunities.append(TradingOpportunity(
-                        opportunity_id=f"{market_id}_whale_{int(datetime.now(timezone.utc).timestamp())}",
+                        opportunity_id=f"{market_id}_whale_{row.outcome_id}_{int(now.timestamp())}",
                         type=OpportunityType.WHALE_FOLLOWING,
                         market_id=market_id,
                         outcome_id=row.outcome_id,
-                        confidence=float(row.confidence),
-                        expected_edge=float(row.source_trader_win_rate) - 0.5,  # Win rate above 50%
-                        recommended_side=row.direction.lower(),
-                        current_price=0.5,  # Would need to fetch actual price
+                        confidence=confidence,
+                        expected_edge=expected_edge,
+                        recommended_side="buy",
+                        current_price=None,
                         reasons=[
-                            f"Whale {row.trader_tier} ({row.source_trader_win_rate:.1%} WR)",
-                            f"{row.direction}ing position",
-                            f"Confidence: {row.confidence:.1%}",
+                            f"{whale_count} whales positioned (avg WR {avg_wr:.0%})",
+                            f"Total position: ${float(row.total_position_usd):,.0f}",
+                            f"Avg composite score: {avg_score:.2f}" if avg_score else "No composite scores",
                         ],
-                        detected_at=datetime.now(timezone.utc),
+                        detected_at=now,
                         metadata={
-                            "whale_address": row.source_trader_id[:10],
-                            "whale_score": float(row.source_trader_score),
-                            "position_size": float(row.position_size_suggestion),
-                        }
+                            "whale_count": whale_count,
+                            "avg_win_rate": avg_wr,
+                            "avg_composite_score": avg_score,
+                            "total_position_usd": float(row.total_position_usd),
+                        },
                     ))
-                    
+
         except Exception as e:
             logger.debug("whale_opportunity_detection_failed", market_id=market_id, error=str(e))
-        
+
         return opportunities
 
-    async def _assess_resolution_risk(
-        self,
-        market_id: str,
-        market: Any,
-    ) -> Optional[Any]:
-        """Assess UMA resolution risk for a market.
+    async def _assess_resolution_risk_by_id(self, market_id: str) -> Optional[Any]:
+        """Assess UMA resolution risk for a market by ID.
+
+        Loads the market from DB in a thread, then runs the risk detector.
 
         Args:
             market_id: Market ID.
-            market: Market object.
 
         Returns:
             ResolutionRiskAssessment or None if assessment fails.
         """
         try:
+            import asyncio
+
             from polytrader.data.uma.resolution_risk_detector import ResolutionRiskDetector
             from polytrader.data.storage import ResolutionRiskRepository
 
-            # Use shared dispute monitor from monitoring service if available
-            if self.uma_monitoring_service:
-                dispute_monitor = self.uma_monitoring_service.get_dispute_monitor()
-            else:
-                # Fallback: Load from database
-                from polytrader.data.uma.dispute_monitor import DisputeMonitor
-                from polytrader.data.storage import UMADisputeRepository
-
-                dispute_monitor = DisputeMonitor()
-                # Load disputes for this market from database
-                with self.database.session() as session:
-                    dispute_repo = UMADisputeRepository(session)
-                    db_disputes = dispute_repo.get_by_market(market_id)
-                    for db_dispute in db_disputes:
-                        # Convert to domain model and add to monitor
-                        from polytrader.data.uma.models import UMADispute
-                        dispute = UMADispute(
-                            dispute_id=db_dispute.dispute_id,
-                            market_id=db_dispute.market_id,
-                            disputed_at=db_dispute.disputed_at,
-                            disputer_address=db_dispute.disputer_address or "",
-                            original_outcome=db_dispute.original_outcome or "",
-                            disputed_outcome=db_dispute.disputed_outcome or "",
-                            bond_amount=db_dispute.bond_amount or 0,
-                            status=db_dispute.status,
-                            voting_ends_at=db_dispute.voting_ends_at,
-                            resolved_at=db_dispute.resolved_at,
-                            final_outcome=db_dispute.final_outcome,
-                            total_votes_for=db_dispute.total_votes_for or 0,
-                            total_votes_against=db_dispute.total_votes_against or 0,
-                            votes_revealed=db_dispute.votes_revealed or 0,
-                            votes_unrevealed=db_dispute.votes_unrevealed or 0,
-                            metadata=db_dispute.metadata or {},
-                        )
-                        dispute_monitor.add_dispute(dispute)
+            # Load market and disputes in thread (sync DB access)
+            domain_market, dispute_monitor = await asyncio.to_thread(
+                self._load_resolution_data, market_id
+            )
+            if domain_market is None:
+                return None
 
             risk_detector = ResolutionRiskDetector(dispute_monitor)
 
@@ -616,14 +709,11 @@ class IntelligenceAnalyzer:
                     active_dispute = dispute
                     break
 
-            # Assess resolution risk
-            assessment = risk_detector.assess_resolution_risk(market, active_dispute)
+            # Assess resolution risk (CPU-bound, no DB)
+            assessment = risk_detector.assess_resolution_risk(domain_market, active_dispute)
 
-            # Save assessment to database
-            with self.database.session() as session:
-                risk_repo = ResolutionRiskRepository(session)
-                risk_repo.create(assessment)
-                session.commit()
+            # Save assessment in thread (sync DB write)
+            await asyncio.to_thread(self._save_resolution_assessment, assessment)
 
             logger.debug(
                 "resolution_risk_assessed",
@@ -643,6 +733,84 @@ class IntelligenceAnalyzer:
             )
             return None
 
+    def _load_resolution_data(self, market_id: str) -> tuple:
+        """Load market and UMA dispute data for resolution risk (sync, runs in thread).
+
+        Args:
+            market_id: Market ID.
+
+        Returns:
+            Tuple of (DomainMarket, DisputeMonitor).
+        """
+        # Build domain market
+        domain_market = None
+        with self.database.session() as session:
+            market_repo = MarketRepository(session)
+            market = market_repo.get(market_id)
+            if market:
+                try:
+                    status_val = getattr(market, "status", None)
+                    domain_status = DomainMarketStatus(status_val) if status_val else DomainMarketStatus.OPEN
+                except (ValueError, TypeError):
+                    domain_status = DomainMarketStatus.OPEN
+                domain_market = DomainMarket(
+                    id=str(market.id),
+                    question=market.question or "",
+                    description=getattr(market, "description", None) or "",
+                    category=getattr(market, "category", None),
+                    status=domain_status,
+                    market_type=DomainMarketType.BINARY,
+                    end_date=getattr(market, "end_date", None),
+                )
+
+        # Load disputes
+        if self.uma_monitoring_service:
+            dispute_monitor = self.uma_monitoring_service.get_dispute_monitor()
+        else:
+            from polytrader.data.uma.dispute_monitor import DisputeMonitor
+            from polytrader.data.storage import UMADisputeRepository
+
+            dispute_monitor = DisputeMonitor()
+            with self.database.session() as session:
+                dispute_repo = UMADisputeRepository(session)
+                db_disputes = dispute_repo.get_by_market(market_id)
+                for db_dispute in db_disputes:
+                    from polytrader.data.uma.models import UMADispute
+                    dispute = UMADispute(
+                        dispute_id=db_dispute.dispute_id,
+                        market_id=db_dispute.market_id,
+                        disputed_at=db_dispute.disputed_at,
+                        disputer_address=db_dispute.disputer_address or "",
+                        original_outcome=db_dispute.original_outcome or "",
+                        disputed_outcome=db_dispute.disputed_outcome or "",
+                        bond_amount=db_dispute.bond_amount or 0,
+                        status=db_dispute.status,
+                        voting_ends_at=db_dispute.voting_ends_at,
+                        resolved_at=db_dispute.resolved_at,
+                        final_outcome=db_dispute.final_outcome,
+                        total_votes_for=db_dispute.total_votes_for or 0,
+                        total_votes_against=db_dispute.total_votes_against or 0,
+                        votes_revealed=db_dispute.votes_revealed or 0,
+                        votes_unrevealed=db_dispute.votes_unrevealed or 0,
+                        metadata=db_dispute.metadata or {},
+                    )
+                    dispute_monitor.add_dispute(dispute)
+
+        return domain_market, dispute_monitor
+
+    def _save_resolution_assessment(self, assessment: Any) -> None:
+        """Persist resolution risk assessment (sync, runs in thread).
+
+        Args:
+            assessment: ResolutionRiskAssessment to save.
+        """
+        from polytrader.data.storage import ResolutionRiskRepository
+
+        with self.database.session() as session:
+            risk_repo = ResolutionRiskRepository(session)
+            risk_repo.create(assessment)
+            session.commit()
+
     async def _persist_to_database(
         self,
         intelligence: MarketIntelligence,
@@ -661,37 +829,51 @@ class IntelligenceAnalyzer:
             quality_score: Quality score to persist.
             opportunities: Trading opportunities to persist.
         """
+        import asyncio
+
         try:
-            from polytrader.data.storage.repositories import (
-                IntelligenceRepository,
-                TradingOpportunityRepository,
+            await asyncio.to_thread(
+                self._persist_sync, intelligence, opportunities
             )
-
-            with self.database.session() as session:
-                # Persist intelligence (upsert by market_id)
-                intel_repo = IntelligenceRepository(session)
-                intel_repo.upsert_intelligence(intelligence)
-
-                # Persist opportunities (upsert by opportunity_id)
-                opp_repo = TradingOpportunityRepository(session)
-                for opp in opportunities:
-                    opp_repo.upsert(opp)
-
-                session.commit()
-
-                logger.debug(
-                    "intelligence_persisted_to_db",
-                    market_id=intelligence.market_id,
-                    quality_score=intelligence.quality_score,
-                    opportunities_count=len(opportunities),
-                )
-
         except Exception as e:
             # Log but don't fail - cache is primary, DB is backup
             logger.warning(
                 "intelligence_db_persist_failed",
                 market_id=intelligence.market_id,
                 error=str(e),
+            )
+
+    def _persist_sync(
+        self,
+        intelligence: MarketIntelligence,
+        opportunities: list[TradingOpportunity],
+    ) -> None:
+        """Sync persistence helper (runs in thread).
+
+        Args:
+            intelligence: Market intelligence to persist.
+            opportunities: Trading opportunities to persist.
+        """
+        from polytrader.data.storage.repositories import (
+            IntelligenceRepository,
+            TradingOpportunityRepository,
+        )
+
+        with self.database.session() as session:
+            intel_repo = IntelligenceRepository(session)
+            intel_repo.upsert_intelligence(intelligence)
+
+            opp_repo = TradingOpportunityRepository(session)
+            for opp in opportunities:
+                opp_repo.upsert(opp)
+
+            session.commit()
+
+            logger.debug(
+                "intelligence_persisted_to_db",
+                market_id=intelligence.market_id,
+                quality_score=intelligence.quality_score,
+                opportunities_count=len(opportunities),
             )
 
     def get_stats(self) -> dict:

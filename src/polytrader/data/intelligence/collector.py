@@ -5,7 +5,6 @@ Intelligence Collector - Continuous data collection for all markets.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 from typing import Any, Optional
 
 from polytrader.core.config import get_settings
@@ -299,74 +298,23 @@ class IntelligenceCollector:
             raise
     
     async def _collect_whale_activity(self, market_id: str) -> Optional[WhaleActivity]:
-        """Collect whale activity data for a market.
-        
+        """Collect whale activity data for a specific market.
+
+        Delegates to shared whale query helper (whale_queries.py) to keep
+        query logic DRY between collector and analyzer.
+
         Args:
             market_id: Market ID
-            
+
         Returns:
             WhaleActivity data or None if no whale activity found
         """
         try:
-            from sqlalchemy import text
-            
-            # Query whale positions for this market from snapshots (per-row schema from migration 026d)
-            query = text("""
-                SELECT
-                    COUNT(DISTINCT wps.whale_address) as whale_count,
-                    SUM(wps.position_value_usd) as total_volume,
-                    AVG(wps.position_value_usd / NULLIF(tp.total_volume_traded, 0)) as avg_conviction
-                FROM whale_position_snapshots wps
-                JOIN trader_profiles tp ON tp.trader_id = wps.whale_address
-                WHERE tp.trader_tier = 'whale'
-                  AND wps.snapshot_timestamp > NOW() - INTERVAL '24 hours'
-                  AND wps.position_value_usd > 1000
-            """)
-            
+            from polytrader.data.intelligence.whale_queries import get_whale_activity_for_market
+
             async with self.database.async_session() as session:
-                result = await session.execute(query)
-                row = result.fetchone()
+                return await get_whale_activity_for_market(session, market_id)
 
-                if not row or row.whale_count == 0:
-                    return None
-
-                # Determine whale direction from flow
-                # This is simplified - would need more sophisticated analysis
-                flow_query = text("""
-                    SELECT
-                        SUM(CASE WHEN wps.unrealized_pnl > 0 THEN wps.position_value_usd ELSE 0 END) as buy_volume,
-                        SUM(CASE WHEN wps.unrealized_pnl < 0 THEN wps.position_value_usd ELSE 0 END) as sell_volume
-                    FROM whale_position_snapshots wps
-                    JOIN trader_profiles tp ON tp.trader_id = wps.whale_address
-                    WHERE tp.trader_tier = 'whale'
-                      AND wps.snapshot_timestamp > NOW() - INTERVAL '24 hours'
-                """)
-
-                flow_result = await session.execute(flow_query)
-                flow_row = flow_result.fetchone()
-                
-                buy_vol = float(flow_row.buy_volume or 0)
-                sell_vol = float(flow_row.sell_volume or 0)
-                net_flow = Decimal(str(buy_vol - sell_vol))
-                
-                # Determine direction
-                whale_direction = None
-                if buy_vol > sell_vol * 1.5:
-                    whale_direction = "BUY"
-                elif sell_vol > buy_vol * 1.5:
-                    whale_direction = "SELL"
-                elif abs(buy_vol - sell_vol) > 1000:
-                    whale_direction = "MIXED"
-                
-                return WhaleActivity(
-                    active_whale_count=int(row.whale_count),
-                    total_whale_volume=Decimal(str(row.total_volume or 0)),
-                    net_whale_flow_24h=net_flow,
-                    whale_direction=whale_direction,
-                    top_whale_conviction=float(row.avg_conviction or 0) if row.avg_conviction else None,
-                    timestamp=datetime.now(timezone.utc)
-                )
-                
         except Exception as e:
             logger.debug("whale_activity_collection_failed", market_id=market_id, error=str(e))
             return None
