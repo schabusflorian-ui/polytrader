@@ -25,6 +25,30 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/signals", tags=["signal-evaluation"])
 
 
+def _extract_probability_from_metadata(
+    metadata: dict, fallback: float
+) -> float:
+    """Extract actual probability estimate from persisted strategy metadata.
+
+    Strategy metadata may contain ``estimated_prob`` or ``fair_value`` —
+    both represent the strategy's estimate of the true outcome probability.
+    We must NOT use ``confidence`` (signal certainty) as a probability.
+
+    Falls back to *fallback* only when no probability field is present
+    (backward compat with old records).
+    """
+    for key in ("estimated_prob", "fair_value"):
+        val = metadata.get(key)
+        if val is not None:
+            try:
+                prob = float(val)
+                if 0.0 < prob < 1.0:
+                    return prob
+            except (TypeError, ValueError):
+                continue
+    return fallback
+
+
 @router.get("/recent-evaluations", response_model=SignalEvaluationSummaryResponse)
 async def get_recent_evaluations(
     limit: int = Query(50, ge=1, le=200, description="Maximum number of evaluations to return"),
@@ -79,16 +103,20 @@ async def get_recent_evaluations(
                 
                 true_edge = edge_data.get("true_edge", 0.0)
                 confidence = float(result.confidence) if result.confidence else 0.5
-                
+
+                # Extract actual probability estimate from metadata
+                # (confidence != probability — see _resolve_estimated_prob)
+                strategy_prob = _extract_probability_from_metadata(metadata, confidence)
+
                 total_edge += true_edge
                 total_confidence += confidence
-                
+
                 evaluations.append(SignalEvaluationResponse(
                     signal_id=result.id,
                     strategy_name=result.strategy_name,
                     market_id=result.market_id,
                     timestamp=result.timestamp,
-                    strategy_probability=confidence,
+                    strategy_probability=strategy_prob,
                     market_price=edge_data.get("market_price", 0.5),
                     true_edge=true_edge,
                     is_value_bet=edge_data.get("is_value_bet", False),
@@ -152,13 +180,14 @@ async def get_evaluation_detail(signal_id: str):
             kelly_data = metadata.get("kelly_sizing", {})
             action = metadata.get("recommended_action", "UNKNOWN")
             confidence = float(result.confidence) if result.confidence else 0.5
-            
+            strategy_prob = _extract_probability_from_metadata(metadata, confidence)
+
             return SignalEvaluationResponse(
                 signal_id=result.id,
                 strategy_name=result.strategy_name,
                 market_id=result.market_id,
                 timestamp=result.timestamp,
-                strategy_probability=confidence,
+                strategy_probability=strategy_prob,
                 market_price=edge_data.get("market_price", 0.5),
                 true_edge=edge_data.get("true_edge", 0.0),
                 is_value_bet=edge_data.get("is_value_bet", False),

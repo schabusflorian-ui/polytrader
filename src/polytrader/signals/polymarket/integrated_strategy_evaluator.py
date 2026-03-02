@@ -396,6 +396,8 @@ class IntegratedStrategyEvaluator:
             "expected_value": edge_calc.expected_value,
             "kelly_fraction": kelly_fraction,
             "tail_risk_impact": tail_risk_impact,
+            "estimated_prob": estimated_prob,
+            "estimated_prob_source": prob_source,
         }
         if calibrated_prob is not None:
             evaluation_metadata["calibration_uncertainty"] = calibrated_prob.uncertainty

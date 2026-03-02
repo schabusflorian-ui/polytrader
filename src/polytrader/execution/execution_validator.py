@@ -535,6 +535,14 @@ class ExecutionValidator:
         if orderbook.ask_depth:
             total_depth += float(orderbook.ask_depth)
 
+        # Fallback: when depth arrays are None (e.g. complemented No outcomes),
+        # use best-level sizes as liquidity proxy
+        if total_depth == 0.0:
+            if orderbook.best_bid_size:
+                total_depth += float(orderbook.best_bid_size)
+            if orderbook.best_ask_size:
+                total_depth += float(orderbook.best_ask_size)
+
         # Scale: $0 = 0, $1000+ = 1.0
         liquidity_score = min(1.0, total_depth / 1000.0)
 
@@ -553,6 +561,14 @@ class ExecutionValidator:
         num_bid_levels = len(orderbook.bids or [])
         num_ask_levels = len(orderbook.asks or [])
         total_levels = num_bid_levels + num_ask_levels
+
+        # Fallback: when depth arrays are None but best prices exist,
+        # count each side as 1 level (we know at least top-of-book)
+        if total_levels == 0:
+            if orderbook.best_bid_price:
+                total_levels += 1
+            if orderbook.best_ask_price:
+                total_levels += 1
 
         # Scale: 0 levels = 0, 20+ levels = 1.0
         depth_score = min(1.0, total_levels / 20.0)

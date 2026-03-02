@@ -2483,8 +2483,8 @@ class TradePlanner:
         try:
             from polytrader.core.account_service import AccountService
             account_service = AccountService(self.database)
-            current_positions = account_service.get_positions()
-            portfolio_value = account_service.get_portfolio_value()
+            current_positions = account_service.get_all_positions("default")
+            portfolio_value = account_service.calculate_equity("default")
 
             # Convert positions to safety check format
             positions_for_safety = [
