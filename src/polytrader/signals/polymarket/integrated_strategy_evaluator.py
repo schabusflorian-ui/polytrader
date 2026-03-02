@@ -207,13 +207,16 @@ class IntegratedStrategyEvaluator:
         if use_config_thresholds:
             threshold_config = get_threshold_config()
             if min_edge_threshold is None:
-                min_edge_threshold = threshold_config.get_edge_calculation("min_edge_threshold")
+                raw = threshold_config.get_edge_calculation("min_edge_threshold")
+                # Config stores decimal (0.01 = 1%), EdgeCalculator expects percent (1.0 = 1%)
+                min_edge_threshold = raw * 100.0 if raw < 1.0 else raw
             if min_confidence_score is None:
                 min_confidence_score = threshold_config.get_global("min_confidence")
         else:
             # Use defaults if config not used
+            # EdgeCalculator expects percent form (5.0 = 5%)
             if min_edge_threshold is None:
-                min_edge_threshold = 0.05
+                min_edge_threshold = 5.0
             if min_confidence_score is None:
                 min_confidence_score = 0.6
         

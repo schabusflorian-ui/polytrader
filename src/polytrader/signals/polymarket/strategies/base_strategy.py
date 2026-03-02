@@ -245,20 +245,27 @@ class BaseStrategy(ABC):
         Returns:
             Estimated fair value clamped to [0.01, 0.99].
         """
+        # Cap displacement both in absolute terms (15 cents) and relative to price
+        # (100% of price). For cheap options (3-10 cents), the relative cap prevents
+        # unreasonable edge percentages (was 210%+, now max ~100%).
+        max_abs = 0.15
+        max_rel = max(price, 0.01) * 1.0  # at most double the price
+
         if edge_estimate is not None:
+            capped_edge = min(abs(edge_estimate), max_abs, max_rel)
             if direction == SignalDirection.LONG:
-                fv = price + abs(edge_estimate)
+                fv = price + capped_edge
             else:
-                fv = price - abs(edge_estimate)
+                fv = price - capped_edge
             return max(0.01, min(0.99, fv))
 
         if direction == SignalDirection.LONG:
             headroom = 1.0 - price
-            displacement = strength * min(0.15, headroom * 0.3)
+            displacement = strength * min(max_abs, max_rel, headroom * 0.3)
             fv = price + displacement
         elif direction == SignalDirection.SHORT:
             headroom = price
-            displacement = strength * min(0.15, headroom * 0.3)
+            displacement = strength * min(max_abs, max_rel, headroom * 0.3)
             fv = price - displacement
         else:
             fv = price

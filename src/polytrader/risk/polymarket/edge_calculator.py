@@ -138,6 +138,15 @@ class EdgeCalculator:
                 warning="Strategy probability equals market price - no edge detected. This may indicate insufficient data for probability estimation.",
             )
 
+        if abs(edge_percentage) > 100.0:
+            logger.warning(
+                "extreme_edge_detected",
+                strategy_prob=strategy_probability,
+                market_price=price_float,
+                edge_pct=edge_percentage,
+                direction=direction.value,
+            )
+
         logger.debug(
             "edge_calculated",
             strategy_prob=strategy_probability,
