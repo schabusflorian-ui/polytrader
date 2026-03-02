@@ -399,56 +399,59 @@ async def run_missing_migrations():
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
         engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
-        with engine.connect() as conn:
-            conn.execute(text("""
-                CREATE TABLE IF NOT EXISTS trader_composite_scores (
-                    trader_id VARCHAR(255) PRIMARY KEY REFERENCES trader_profiles(trader_id) ON DELETE CASCADE,
-                    composite_score DECIMAL(10,4) NOT NULL,
-                    pnl_score DECIMAL(5,2),
-                    winrate_score DECIMAL(5,2),
-                    roi_score DECIMAL(5,2),
-                    sharpe_score DECIMAL(5,2),
-                    consistency_score DECIMAL(5,2),
-                    volume_score DECIMAL(5,2),
-                    updated_at TIMESTAMP DEFAULT NOW()
-                )
-            """))
-            conn.execute(text(
-                "CREATE INDEX IF NOT EXISTS idx_composite_scores_score "
-                "ON trader_composite_scores(composite_score DESC)"
-            ))
-            # Add trader_profiles columns expected by API (bootstrap uses different names)
-            for stmt in [
-                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS first_seen_timestamp TIMESTAMP DEFAULT NOW()",
-                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS api_last_updated TIMESTAMP DEFAULT NOW()",
-                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS is_fresh_wallet BOOLEAN DEFAULT FALSE",
-                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS wallet_age_hours DECIMAL(10,2)",
-                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS total_volume_traded NUMERIC(20,8)",
-                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS total_trades INTEGER DEFAULT 0",
-                "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS trader_tier VARCHAR(50)",
-            ]:
-                try:
-                    conn.execute(text(stmt))
-                except Exception as e:
-                    # Column may exist with different type - this is expected during migrations
-                    logger.debug("alter_table_column_skipped", stmt=stmt[:50], error=str(e))
-            # Backfill from bootstrap column names (first_seen_at, last_active_at, total_volume, trade_count, tier)
-            try:
+        try:
+            with engine.connect() as conn:
                 conn.execute(text("""
-                    UPDATE trader_profiles SET
-                        first_seen_timestamp = COALESCE(first_seen_timestamp, first_seen_at),
-                        api_last_updated = COALESCE(api_last_updated, last_active_at),
-                        total_volume_traded = COALESCE(total_volume_traded, total_volume),
-                        total_trades = COALESCE(total_trades, trade_count),
-                        trader_tier = COALESCE(trader_tier, tier)
-                    WHERE (first_seen_at IS NOT NULL OR last_active_at IS NOT NULL OR total_volume IS NOT NULL OR trade_count IS NOT NULL OR tier IS NOT NULL)
+                    CREATE TABLE IF NOT EXISTS trader_composite_scores (
+                        trader_id VARCHAR(255) PRIMARY KEY REFERENCES trader_profiles(trader_id) ON DELETE CASCADE,
+                        composite_score DECIMAL(10,4) NOT NULL,
+                        pnl_score DECIMAL(5,2),
+                        winrate_score DECIMAL(5,2),
+                        roi_score DECIMAL(5,2),
+                        sharpe_score DECIMAL(5,2),
+                        consistency_score DECIMAL(5,2),
+                        volume_score DECIMAL(5,2),
+                        updated_at TIMESTAMP DEFAULT NOW()
+                    )
                 """))
-            except Exception as e:
-                # Schema may not have bootstrap column names - this is expected for newer schemas
-                logger.debug("backfill_bootstrap_columns_skipped", error=str(e))
-            conn.commit()
-        logger.info("migration_run", table="trader_composite_scores", status="ok")
-        return {"ok": True, "message": "trader_composite_scores and trader_profiles columns created or updated"}
+                conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS idx_composite_scores_score "
+                    "ON trader_composite_scores(composite_score DESC)"
+                ))
+                # Add trader_profiles columns expected by API (bootstrap uses different names)
+                for stmt in [
+                    "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS first_seen_timestamp TIMESTAMP DEFAULT NOW()",
+                    "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS api_last_updated TIMESTAMP DEFAULT NOW()",
+                    "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS is_fresh_wallet BOOLEAN DEFAULT FALSE",
+                    "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS wallet_age_hours DECIMAL(10,2)",
+                    "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS total_volume_traded NUMERIC(20,8)",
+                    "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS total_trades INTEGER DEFAULT 0",
+                    "ALTER TABLE trader_profiles ADD COLUMN IF NOT EXISTS trader_tier VARCHAR(50)",
+                ]:
+                    try:
+                        conn.execute(text(stmt))
+                    except Exception as e:
+                        # Column may exist with different type - this is expected during migrations
+                        logger.debug("alter_table_column_skipped", stmt=stmt[:50], error=str(e))
+                # Backfill from bootstrap column names (first_seen_at, last_active_at, total_volume, trade_count, tier)
+                try:
+                    conn.execute(text("""
+                        UPDATE trader_profiles SET
+                            first_seen_timestamp = COALESCE(first_seen_timestamp, first_seen_at),
+                            api_last_updated = COALESCE(api_last_updated, last_active_at),
+                            total_volume_traded = COALESCE(total_volume_traded, total_volume),
+                            total_trades = COALESCE(total_trades, trade_count),
+                            trader_tier = COALESCE(trader_tier, tier)
+                        WHERE (first_seen_at IS NOT NULL OR last_active_at IS NOT NULL OR total_volume IS NOT NULL OR trade_count IS NOT NULL OR tier IS NOT NULL)
+                    """))
+                except Exception as e:
+                    # Schema may not have bootstrap column names - this is expected for newer schemas
+                    logger.debug("backfill_bootstrap_columns_skipped", error=str(e))
+                conn.commit()
+            logger.info("migration_run", table="trader_composite_scores", status="ok")
+            return {"ok": True, "message": "trader_composite_scores and trader_profiles columns created or updated"}
+        finally:
+            engine.dispose()
     except Exception as e:
         logger.error("migration_failed", error=str(e), exc_info=True)
         return {"ok": False, "error": str(e)}
@@ -474,92 +477,94 @@ async def migrate_signal_deduplication():
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
         engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
-
-        with engine.connect() as conn:
-            # Step 1: Add bucket column if not exists
-            conn.execute(text("""
-                ALTER TABLE signals
-                ADD COLUMN IF NOT EXISTS signal_bucket TIMESTAMP WITH TIME ZONE
-            """))
-            conn.commit()
-            logger.info("migration_073_step1", status="column_added")
-
-            # Step 2: Backfill existing signals (compute 5-minute bucket from timestamp)
-            result = conn.execute(text("""
-                UPDATE signals
-                SET signal_bucket = date_trunc('minute', timestamp) -
-                    (EXTRACT(MINUTE FROM timestamp)::int % 5) * INTERVAL '1 minute'
-                WHERE signal_bucket IS NULL
-            """))
-            conn.commit()
-            backfilled = result.rowcount
-            logger.info("migration_073_step2", status="backfilled", rows=backfilled)
-
-            # Step 3: Remove duplicates before adding constraint (keep latest per bucket)
-            result = conn.execute(text("""
-                WITH ranked AS (
-                    SELECT id,
-                           ROW_NUMBER() OVER (
-                               PARTITION BY market_id, outcome_id, source, signal_bucket
-                               ORDER BY timestamp DESC
-                           ) as rn
-                    FROM signals
-                    WHERE market_id IS NOT NULL
-                )
-                DELETE FROM signals WHERE id IN (
-                    SELECT id FROM ranked WHERE rn > 1
-                )
-            """))
-            conn.commit()
-            deleted = result.rowcount
-            logger.info("migration_073_step3", status="duplicates_removed", rows=deleted)
-
-            # Step 4: Make column NOT NULL
-            conn.execute(text("""
-                ALTER TABLE signals
-                ALTER COLUMN signal_bucket SET NOT NULL
-            """))
-            conn.commit()
-            logger.info("migration_073_step4", status="not_null_set")
-
-            # Step 5: Add unique constraint (if not exists)
-            try:
+        try:
+            with engine.connect() as conn:
+                # Step 1: Add bucket column if not exists
                 conn.execute(text("""
                     ALTER TABLE signals
-                    ADD CONSTRAINT uq_signals_market_outcome_source_bucket
-                    UNIQUE (market_id, outcome_id, source, signal_bucket)
+                    ADD COLUMN IF NOT EXISTS signal_bucket TIMESTAMP WITH TIME ZONE
                 """))
                 conn.commit()
-                logger.info("migration_073_step5", status="constraint_added")
-            except Exception as e:
-                conn.rollback()  # Rollback failed transaction to allow subsequent operations
-                if "already exists" in str(e).lower():
-                    logger.info("migration_073_step5", status="constraint_exists")
-                else:
-                    raise
+                logger.info("migration_073_step1", status="column_added")
 
-            # Step 6: Add indexes
-            for idx_name, idx_sql in [
-                ("idx_signals_bucket", "CREATE INDEX IF NOT EXISTS idx_signals_bucket ON signals(signal_bucket DESC)"),
-                ("idx_signals_market_source_bucket", "CREATE INDEX IF NOT EXISTS idx_signals_market_source_bucket ON signals(market_id, source, signal_bucket DESC)"),
-            ]:
+                # Step 2: Backfill existing signals (compute 5-minute bucket from timestamp)
+                result = conn.execute(text("""
+                    UPDATE signals
+                    SET signal_bucket = date_trunc('minute', timestamp) -
+                        (EXTRACT(MINUTE FROM timestamp)::int % 5) * INTERVAL '1 minute'
+                    WHERE signal_bucket IS NULL
+                """))
+                conn.commit()
+                backfilled = result.rowcount
+                logger.info("migration_073_step2", status="backfilled", rows=backfilled)
+
+                # Step 3: Remove duplicates before adding constraint (keep latest per bucket)
+                result = conn.execute(text("""
+                    WITH ranked AS (
+                        SELECT id,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY market_id, outcome_id, source, signal_bucket
+                                   ORDER BY timestamp DESC
+                               ) as rn
+                        FROM signals
+                        WHERE market_id IS NOT NULL
+                    )
+                    DELETE FROM signals WHERE id IN (
+                        SELECT id FROM ranked WHERE rn > 1
+                    )
+                """))
+                conn.commit()
+                deleted = result.rowcount
+                logger.info("migration_073_step3", status="duplicates_removed", rows=deleted)
+
+                # Step 4: Make column NOT NULL
+                conn.execute(text("""
+                    ALTER TABLE signals
+                    ALTER COLUMN signal_bucket SET NOT NULL
+                """))
+                conn.commit()
+                logger.info("migration_073_step4", status="not_null_set")
+
+                # Step 5: Add unique constraint (if not exists)
                 try:
-                    conn.execute(text(idx_sql))
+                    conn.execute(text("""
+                        ALTER TABLE signals
+                        ADD CONSTRAINT uq_signals_market_outcome_source_bucket
+                        UNIQUE (market_id, outcome_id, source, signal_bucket)
+                    """))
                     conn.commit()
-                    logger.info("migration_073_step6", status="index_created", index=idx_name)
+                    logger.info("migration_073_step5", status="constraint_added")
                 except Exception as e:
                     conn.rollback()  # Rollback failed transaction to allow subsequent operations
                     if "already exists" in str(e).lower():
-                        logger.info("migration_073_step6", status="index_exists", index=idx_name)
+                        logger.info("migration_073_step5", status="constraint_exists")
                     else:
                         raise
 
-        return {
-            "ok": True,
-            "message": "Migration 073 complete: signal deduplication enabled",
-            "backfilled": backfilled,
-            "duplicates_removed": deleted
-        }
+                # Step 6: Add indexes
+                for idx_name, idx_sql in [
+                    ("idx_signals_bucket", "CREATE INDEX IF NOT EXISTS idx_signals_bucket ON signals(signal_bucket DESC)"),
+                    ("idx_signals_market_source_bucket", "CREATE INDEX IF NOT EXISTS idx_signals_market_source_bucket ON signals(market_id, source, signal_bucket DESC)"),
+                ]:
+                    try:
+                        conn.execute(text(idx_sql))
+                        conn.commit()
+                        logger.info("migration_073_step6", status="index_created", index=idx_name)
+                    except Exception as e:
+                        conn.rollback()  # Rollback failed transaction to allow subsequent operations
+                        if "already exists" in str(e).lower():
+                            logger.info("migration_073_step6", status="index_exists", index=idx_name)
+                        else:
+                            raise
+
+            return {
+                "ok": True,
+                "message": "Migration 073 complete: signal deduplication enabled",
+                "backfilled": backfilled,
+                "duplicates_removed": deleted
+            }
+        finally:
+            engine.dispose()
     except Exception as e:
         logger.error("migration_073_failed", error=str(e), exc_info=True)
         return {"ok": False, "error": str(e)}
@@ -586,88 +591,90 @@ async def seed_agents():
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
         engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
+        try:
+            # Agent configurations: (name, strategies, regime_map)
+            # Strategy names must match registry exactly (43 total strategies available)
+            agents = [
+                # Agent 01: Value Hunter (5 strategies)
+                ('agent_01', ['value_based_market_selection', 'clear_win_detection', 'mean_reversion_value_strategy', 'momentum_value_strategy', 'time_decay_value_strategy'],
+                 '{"QUIET": ["value_based_market_selection", "mean_reversion_value_strategy"], "HIGH_VOLATILITY": ["clear_win_detection", "momentum_value_strategy"], "MEAN_REVERTING": ["mean_reversion_value_strategy"], "TRENDING": ["momentum_value_strategy"]}'),
+                # Agent 02: Sentiment Trader (6 strategies)
+                ('agent_02', ['sentiment_mean_reversion_enhanced', 'contrarian_enhanced', 'whale_following_enhanced', 'sentiment_divergence', 'contrarian_reversal', 'volatility_sentiment'],
+                 '{"QUIET": ["sentiment_mean_reversion_enhanced", "sentiment_divergence"], "HIGH_VOLATILITY": ["contrarian_enhanced", "contrarian_reversal"], "TRENDING": ["whale_following_enhanced"], "MEAN_REVERTING": ["sentiment_mean_reversion_enhanced", "volatility_sentiment"]}'),
+                # Agent 03: Arbitrage Specialist (4 strategies)
+                ('agent_03', ['statistical_arbitrage', 'correlation_arbitrage', 'cross_platform_arbitrage', 'triangular_arbitrage'],
+                 '{"QUIET": ["statistical_arbitrage", "correlation_arbitrage"], "HIGH_VOLATILITY": ["statistical_arbitrage", "triangular_arbitrage"], "TRENDING": ["correlation_arbitrage", "cross_platform_arbitrage"], "MEAN_REVERTING": ["statistical_arbitrage"]}'),
+                # Agent 04: Information Edge (6 strategies)
+                ('agent_04', ['information_asymmetry', 'whale_following', 'information_flow', 'predictive_orderflow', 'whale_following_enhanced', 'insider_signal'],
+                 '{"QUIET": ["information_flow", "predictive_orderflow"], "HIGH_VOLATILITY": ["information_asymmetry", "insider_signal"], "TRENDING": ["whale_following", "whale_following_enhanced"], "MEAN_REVERTING": ["information_flow"]}'),
+                # Agent 05: Timing Master (4 strategies)
+                ('agent_05', ['temporal_pattern_strategy', 'optimal_timing_strategy', 'time_decay_strategy', 'agent_05_enhanced'],
+                 '{"QUIET": ["temporal_pattern_strategy", "time_decay_strategy"], "HIGH_VOLATILITY": ["optimal_timing_strategy", "agent_05_enhanced"], "TRENDING": ["optimal_timing_strategy"], "MEAN_REVERTING": ["temporal_pattern_strategy"]}'),
+                # Agent 06: Market Maker (4 strategies)
+                ('agent_06', ['orderflow_strategy', 'spread_capture_strategy', 'liquidity_farming_strategy', 'bonding_strategy'],
+                 '{"HIGH_VOLATILITY": ["orderflow_strategy"], "QUIET": ["spread_capture_strategy", "liquidity_farming_strategy", "bonding_strategy"], "TRENDING": ["orderflow_strategy"], "MEAN_REVERTING": ["spread_capture_strategy"]}'),
+                # Agent 07: Market Efficiency (1 strategy)
+                ('agent_07', ['market_efficiency_strategy'],
+                 '{"QUIET": ["market_efficiency_strategy"], "HIGH_VOLATILITY": ["market_efficiency_strategy"], "TRENDING": ["market_efficiency_strategy"], "MEAN_REVERTING": ["market_efficiency_strategy"]}'),
+                # Agent 08: Tail Risk / Time Decay (5 strategies)
+                ('agent_08', ['tail_risk_optionality', 'tail_risk_taleb_style', 'tail_risk_vol_scaled', 'tail_risk_financed', 'favorite_overpricing'],
+                 '{"QUIET": ["tail_risk_optionality", "favorite_overpricing"], "HIGH_VOLATILITY": ["tail_risk_taleb_style", "tail_risk_vol_scaled"], "TRENDING": ["tail_risk_financed"], "MEAN_REVERTING": ["tail_risk_optionality"]}'),
+                # Agent 09: Systematic Portfolio (3 strategies)
+                ('agent_09', ['systematic_risk_parity', 'regime_adaptive_systematic', 'thorp_quantitative'],
+                 '{"QUIET": ["systematic_risk_parity", "thorp_quantitative"], "HIGH_VOLATILITY": ["regime_adaptive_systematic"], "TRENDING": ["systematic_risk_parity"], "MEAN_REVERTING": ["systematic_risk_parity"]}'),
+                # Agent 10: Technical Execution (1 strategy)
+                ('agent_10', ['technical_pattern_recognition'],
+                 '{"QUIET": ["technical_pattern_recognition"], "HIGH_VOLATILITY": ["technical_pattern_recognition"], "TRENDING": ["technical_pattern_recognition"], "MEAN_REVERTING": ["technical_pattern_recognition"]}'),
+                # Agent 15: Microstructure (2 strategies)
+                ('agent_15', ['imbalance_reversion', 'informed_flow_following'],
+                 '{"HIGH_VOLATILITY": ["informed_flow_following"], "QUIET": ["imbalance_reversion"], "TRENDING": ["informed_flow_following"], "MEAN_REVERTING": ["imbalance_reversion"]}'),
+            ]
 
-        # Agent configurations: (name, strategies, regime_map)
-        # Strategy names must match registry exactly (43 total strategies available)
-        agents = [
-            # Agent 01: Value Hunter (5 strategies)
-            ('agent_01', ['value_based_market_selection', 'clear_win_detection', 'mean_reversion_value_strategy', 'momentum_value_strategy', 'time_decay_value_strategy'],
-             '{"QUIET": ["value_based_market_selection", "mean_reversion_value_strategy"], "HIGH_VOLATILITY": ["clear_win_detection", "momentum_value_strategy"], "MEAN_REVERTING": ["mean_reversion_value_strategy"], "TRENDING": ["momentum_value_strategy"]}'),
-            # Agent 02: Sentiment Trader (6 strategies)
-            ('agent_02', ['sentiment_mean_reversion_enhanced', 'contrarian_enhanced', 'whale_following_enhanced', 'sentiment_divergence', 'contrarian_reversal', 'volatility_sentiment'],
-             '{"QUIET": ["sentiment_mean_reversion_enhanced", "sentiment_divergence"], "HIGH_VOLATILITY": ["contrarian_enhanced", "contrarian_reversal"], "TRENDING": ["whale_following_enhanced"], "MEAN_REVERTING": ["sentiment_mean_reversion_enhanced", "volatility_sentiment"]}'),
-            # Agent 03: Arbitrage Specialist (4 strategies)
-            ('agent_03', ['statistical_arbitrage', 'correlation_arbitrage', 'cross_platform_arbitrage', 'triangular_arbitrage'],
-             '{"QUIET": ["statistical_arbitrage", "correlation_arbitrage"], "HIGH_VOLATILITY": ["statistical_arbitrage", "triangular_arbitrage"], "TRENDING": ["correlation_arbitrage", "cross_platform_arbitrage"], "MEAN_REVERTING": ["statistical_arbitrage"]}'),
-            # Agent 04: Information Edge (6 strategies)
-            ('agent_04', ['information_asymmetry', 'whale_following', 'information_flow', 'predictive_orderflow', 'whale_following_enhanced', 'insider_signal'],
-             '{"QUIET": ["information_flow", "predictive_orderflow"], "HIGH_VOLATILITY": ["information_asymmetry", "insider_signal"], "TRENDING": ["whale_following", "whale_following_enhanced"], "MEAN_REVERTING": ["information_flow"]}'),
-            # Agent 05: Timing Master (4 strategies)
-            ('agent_05', ['temporal_pattern_strategy', 'optimal_timing_strategy', 'time_decay_strategy', 'agent_05_enhanced'],
-             '{"QUIET": ["temporal_pattern_strategy", "time_decay_strategy"], "HIGH_VOLATILITY": ["optimal_timing_strategy", "agent_05_enhanced"], "TRENDING": ["optimal_timing_strategy"], "MEAN_REVERTING": ["temporal_pattern_strategy"]}'),
-            # Agent 06: Market Maker (4 strategies)
-            ('agent_06', ['orderflow_strategy', 'spread_capture_strategy', 'liquidity_farming_strategy', 'bonding_strategy'],
-             '{"HIGH_VOLATILITY": ["orderflow_strategy"], "QUIET": ["spread_capture_strategy", "liquidity_farming_strategy", "bonding_strategy"], "TRENDING": ["orderflow_strategy"], "MEAN_REVERTING": ["spread_capture_strategy"]}'),
-            # Agent 07: Market Efficiency (1 strategy)
-            ('agent_07', ['market_efficiency_strategy'],
-             '{"QUIET": ["market_efficiency_strategy"], "HIGH_VOLATILITY": ["market_efficiency_strategy"], "TRENDING": ["market_efficiency_strategy"], "MEAN_REVERTING": ["market_efficiency_strategy"]}'),
-            # Agent 08: Tail Risk / Time Decay (5 strategies)
-            ('agent_08', ['tail_risk_optionality', 'tail_risk_taleb_style', 'tail_risk_vol_scaled', 'tail_risk_financed', 'favorite_overpricing'],
-             '{"QUIET": ["tail_risk_optionality", "favorite_overpricing"], "HIGH_VOLATILITY": ["tail_risk_taleb_style", "tail_risk_vol_scaled"], "TRENDING": ["tail_risk_financed"], "MEAN_REVERTING": ["tail_risk_optionality"]}'),
-            # Agent 09: Systematic Portfolio (3 strategies)
-            ('agent_09', ['systematic_risk_parity', 'regime_adaptive_systematic', 'thorp_quantitative'],
-             '{"QUIET": ["systematic_risk_parity", "thorp_quantitative"], "HIGH_VOLATILITY": ["regime_adaptive_systematic"], "TRENDING": ["systematic_risk_parity"], "MEAN_REVERTING": ["systematic_risk_parity"]}'),
-            # Agent 10: Technical Execution (1 strategy)
-            ('agent_10', ['technical_pattern_recognition'],
-             '{"QUIET": ["technical_pattern_recognition"], "HIGH_VOLATILITY": ["technical_pattern_recognition"], "TRENDING": ["technical_pattern_recognition"], "MEAN_REVERTING": ["technical_pattern_recognition"]}'),
-            # Agent 15: Microstructure (2 strategies)
-            ('agent_15', ['imbalance_reversion', 'informed_flow_following'],
-             '{"HIGH_VOLATILITY": ["informed_flow_following"], "QUIET": ["imbalance_reversion"], "TRENDING": ["informed_flow_following"], "MEAN_REVERTING": ["imbalance_reversion"]}'),
-        ]
+            deployed = 0
+            with engine.connect() as conn:
+                for agent_name, strategies, regime_map in agents:
+                    # Convert Python list to PostgreSQL array literal
+                    strategies_array = "{" + ",".join(f'"{s}"' for s in strategies) + "}"
+                    conn.execute(text("""
+                        INSERT INTO agent_deployment_state (
+                            agent_name, agent_version, deployment_mode, lifecycle_stage,
+                            active_strategy_names, current_regime, regime_strategy_map,
+                            allocated_capital, initial_capital,
+                            max_drawdown_trigger, current_drawdown_pct,
+                            created_at, updated_at
+                        ) VALUES (
+                            :name, '1.0.0', 'paper', 'PAPER',
+                            CAST(:strategies AS text[]), 'QUIET', CAST(:regime_map AS jsonb),
+                            10000, 10000,
+                            20.0, 0.0,
+                            NOW(), NOW()
+                        ) ON CONFLICT (agent_name) DO UPDATE SET
+                            active_strategy_names = EXCLUDED.active_strategy_names,
+                            regime_strategy_map = EXCLUDED.regime_strategy_map,
+                            lifecycle_stage = EXCLUDED.lifecycle_stage,
+                            deployment_mode = EXCLUDED.deployment_mode,
+                            updated_at = NOW()
+                    """), {"name": agent_name, "strategies": strategies_array, "regime_map": regime_map})
+                    deployed += 1
+                conn.commit()
 
-        deployed = 0
-        with engine.connect() as conn:
-            for agent_name, strategies, regime_map in agents:
-                # Convert Python list to PostgreSQL array literal
-                strategies_array = "{" + ",".join(f'"{s}"' for s in strategies) + "}"
-                conn.execute(text("""
-                    INSERT INTO agent_deployment_state (
-                        agent_name, agent_version, deployment_mode, lifecycle_stage,
-                        active_strategy_names, current_regime, regime_strategy_map,
-                        allocated_capital, initial_capital,
-                        max_drawdown_trigger, current_drawdown_pct,
-                        created_at, updated_at
-                    ) VALUES (
-                        :name, '1.0.0', 'paper', 'PAPER',
-                        CAST(:strategies AS text[]), 'QUIET', CAST(:regime_map AS jsonb),
-                        10000, 10000,
-                        20.0, 0.0,
-                        NOW(), NOW()
-                    ) ON CONFLICT (agent_name) DO UPDATE SET
-                        active_strategy_names = EXCLUDED.active_strategy_names,
-                        regime_strategy_map = EXCLUDED.regime_strategy_map,
-                        lifecycle_stage = EXCLUDED.lifecycle_stage,
-                        deployment_mode = EXCLUDED.deployment_mode,
-                        updated_at = NOW()
-                """), {"name": agent_name, "strategies": strategies_array, "regime_map": regime_map})
-                deployed += 1
-            conn.commit()
+            # Verify deployment
+            with engine.connect() as conn:
+                result = conn.execute(text("""
+                    SELECT agent_name, lifecycle_stage, array_length(active_strategy_names, 1) as strategies
+                    FROM agent_deployment_state
+                    ORDER BY agent_name
+                """))
+                agents_in_db = [{"agent": row[0], "stage": row[1], "strategies": row[2]} for row in result]
 
-        # Verify deployment
-        with engine.connect() as conn:
-            result = conn.execute(text("""
-                SELECT agent_name, lifecycle_stage, array_length(active_strategy_names, 1) as strategies
-                FROM agent_deployment_state
-                ORDER BY agent_name
-            """))
-            agents_in_db = [{"agent": row[0], "stage": row[1], "strategies": row[2]} for row in result]
-
-        logger.info("agents_seeded", count=deployed)
-        return {
-            "ok": True,
-            "message": f"Seeded {deployed} agents",
-            "agents": agents_in_db
-        }
+            logger.info("agents_seeded", count=deployed)
+            return {
+                "ok": True,
+                "message": f"Seeded {deployed} agents",
+                "agents": agents_in_db
+            }
+        finally:
+            engine.dispose()
     except Exception as e:
         logger.error("seed_agents_failed", error=str(e), exc_info=True)
         return {"ok": False, "error": str(e)}
@@ -1137,17 +1144,18 @@ async def trading_diagnostic():
             database_url = database_url.replace("postgres://", "postgresql://", 1)
 
         engine = create_engine(database_url, connect_args={"application_name": "polytrader-health"})
-        result = {}
+        try:
+            result = {}
 
-        with engine.connect() as conn:
-            # Signal generation (12h)
-            row = conn.execute(text("""
-                SELECT COUNT(*) as total,
-                       COUNT(DISTINCT source) as sources,
-                       COUNT(DISTINCT market_id) as markets
-                FROM signals
-                WHERE timestamp > NOW() - INTERVAL '12 hours'
-            """)).fetchone()
+            with engine.connect() as conn:
+                # Signal generation (12h)
+                row = conn.execute(text("""
+                    SELECT COUNT(*) as total,
+                           COUNT(DISTINCT source) as sources,
+                           COUNT(DISTINCT market_id) as markets
+                    FROM signals
+                    WHERE timestamp > NOW() - INTERVAL '12 hours'
+                """)).fetchone()
             result["signals_12h"] = {
                 "total": row[0],
                 "sources": row[1],
@@ -1528,7 +1536,9 @@ async def trading_diagnostic():
                 "avg_edge": f"{row[4]:.2%}" if row[4] else None,
             }
 
-        return {"ok": True, **result}
+            return {"ok": True, **result}
+        finally:
+            engine.dispose()
     except Exception as e:
         logger.error("diagnostic_failed", error=str(e), exc_info=True)
         return {"ok": False, "error": str(e)}
