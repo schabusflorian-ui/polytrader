@@ -822,21 +822,24 @@ class SignalCollector:
                     }
                 
                 # If no active signal, check recent alerts
+                # Alerts store token_ids (outcome.id), not market condition_ids.
+                # Join through outcomes to match by market condition_id.
                 alert_result = await session.execute(
                     text("""
-                        SELECT 
-                            id,
-                            suspicion_score,
-                            confidence,
-                            trade_size_usd,
-                            trade_price,
-                            alert_type,
-                            created_at
-                        FROM fresh_wallet_alerts
-                        WHERE market_id = :market_id
-                          AND created_at > NOW() - INTERVAL '24 hours'
-                          AND suspicion_score >= 0.5
-                        ORDER BY suspicion_score DESC, created_at DESC
+                        SELECT
+                            fwa.id,
+                            fwa.suspicion_score,
+                            fwa.confidence,
+                            fwa.trade_size_usd,
+                            fwa.trade_price,
+                            fwa.alert_type,
+                            fwa.created_at
+                        FROM fresh_wallet_alerts fwa
+                        JOIN outcomes o ON fwa.market_id = o.id
+                        WHERE o.market_id = :market_id
+                          AND fwa.created_at > NOW() - INTERVAL '24 hours'
+                          AND fwa.suspicion_score >= 0.5
+                        ORDER BY fwa.suspicion_score DESC, fwa.created_at DESC
                         LIMIT 1
                     """),
                     {"market_id": market_id}

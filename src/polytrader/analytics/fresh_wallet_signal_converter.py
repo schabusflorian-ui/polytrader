@@ -214,8 +214,9 @@ class FreshWalletSignalConverter:
     async def _should_convert(self, alert: Dict) -> bool:
         """
         Determine if an alert should be converted to a signal.
-        
+
         Additional filtering beyond the SQL query.
+        Also resolves token_id → condition_id and attaches to alert dict.
         """
         # Skip if alert is too old
         if alert["created_at"]:
@@ -228,19 +229,28 @@ class FreshWalletSignalConverter:
             age = now - created_at
             if age > timedelta(hours=self.config.signal_ttl_hours):
                 return False
-        
+
         # Skip if market_id is missing or invalid
         if not alert.get("market_id"):
             return False
-        
+
+        # Resolve token_id → condition_id early (used by dedup and signal creation)
+        token_id = alert["market_id"]
+        resolved_market_id = await self._resolve_market_id(token_id)
+        if resolved_market_id:
+            alert["_resolved_market_id"] = resolved_market_id
+        else:
+            alert["_resolved_market_id"] = token_id  # fallback
+
         # Check if we already have an active signal for this market
+        # Use resolved condition_id for dedup (matches what we store in signals)
         existing = await self._check_existing_signal(
-            alert["market_id"],
-            alert.get("outcome_id"),
+            alert["_resolved_market_id"],
+            token_id,  # outcome_id = original token_id
         )
         if existing:
             return False
-        
+
         return True
     
     async def _check_existing_signal(
@@ -276,13 +286,39 @@ class FreshWalletSignalConverter:
 
         return result.fetchone() is not None
     
+    async def _resolve_market_id(self, token_id: str) -> Optional[str]:
+        """Resolve a token ID (outcome.id) to its market condition ID (markets.id).
+
+        The subgraph provides raw CTF token IDs (77-char numbers), but downstream
+        consumers (InsiderSignalStrategy, SignalCollector) look up by market
+        condition ID (short numeric IDs like '1276976'). This resolution bridges
+        the two ID spaces via the outcomes table.
+
+        Returns:
+            Market condition ID if found, None otherwise.
+        """
+        try:
+            result = await self.session.execute(
+                text("SELECT market_id FROM outcomes WHERE id = :token_id LIMIT 1"),
+                {"token_id": token_id},
+            )
+            row = result.fetchone()
+            return row.market_id if row else None
+        except Exception as e:
+            self.logger.debug("resolve_market_id_failed", token_id=token_id[:20], error=str(e))
+            return None
+
     async def _create_trading_signal(self, alert: Dict) -> Optional[int]:
         """
         Create an insider_trading_signal from a fresh wallet alert.
-        
+
         Returns:
             Signal ID if created, None otherwise
         """
+        # Use pre-resolved market condition_id from _should_convert()
+        token_id = alert["market_id"]
+        resolved_market_id = alert.get("_resolved_market_id", token_id)
+
         # Determine direction from trade price
         # Price > 0.5 = buying YES = LONG
         # Price < 0.5 = buying NO = SHORT
@@ -404,8 +440,8 @@ class FreshWalletSignalConverter:
         
         result = await self.session.execute(query, {
             "source_id": alert["id"],
-            "market_id": alert["market_id"],
-            "outcome_id": alert.get("outcome_id"),
+            "market_id": resolved_market_id,
+            "outcome_id": token_id,  # Keep original token_id as outcome reference
             "market_question": alert.get("market_question"),
             "direction": direction,
             "strength": strength,
