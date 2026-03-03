@@ -79,16 +79,15 @@ restartPolicyMaxRetries = 3
 [[services]]
 name = "backtest"
 source = "."
-# IMPORTANT: No watchPatterns - backtest is a long-running batch job that should
-# NOT auto-redeploy on code changes. Deploy manually via Railway dashboard or CLI
-# when you want to run research. This prevents losing hours of progress on redeploys.
+# TEMPORARY: watchPatterns added for diagnostic deploy. Remove after debugging.
+watchPatterns = ["src/**", "scripts/**"]
 
 [services.build]
 builder = "dockerfile"
 dockerfilePath = "Dockerfile"
 
 [services.deploy]
-numReplicas = 0  # Off by default - scale up via Railway dashboard when needed
+numReplicas = 1  # Temporarily enabled for diagnostic run
 restartPolicyType = "NEVER"  # Research should complete, not restart
 startCommand = "python scripts/research/run_research_railway.py"
 
