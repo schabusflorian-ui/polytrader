@@ -3,6 +3,9 @@ Unit tests for centralized market guards in SignalEngine._should_skip_market().
 
 Verifies that untradeable markets (resolved, near-resolved, zero liquidity,
 stale OHLCV) are correctly filtered before strategy analysis.
+
+Also verifies that guards are bypassed in backtest mode (reference_time set)
+to prevent filtering historical markets using current DB state (G-047).
 """
 
 from datetime import datetime, timedelta, timezone
@@ -205,3 +208,85 @@ class TestShouldSkipMarket:
             ohlcv=_make_ohlcv(hours_ago=1.0),
         )
         assert engine._should_skip_market(market, market_data) is None
+
+
+class TestShouldSkipMarketBacktestMode:
+    """Tests for backtest bypass: all guards skipped when reference_time is set (G-047).
+
+    In backtest mode, DB fields (status, liquidity, outcome.price) reflect CURRENT
+    state, not historical. The backtest engine handles market lifecycle itself, so
+    the centralized guards must be bypassed to avoid filtering all historical markets.
+    """
+
+    def test_resolved_market_passes_in_backtest(self):
+        """Resolved markets should NOT be skipped in backtest mode."""
+        engine = _make_engine()
+        market = _make_market(status=MarketStatus.RESOLVED)
+        market_data = MarketData(market=market)
+        backtest_time = datetime(2024, 10, 15, tzinfo=timezone.utc)
+        assert engine._should_skip_market(market, market_data, reference_time=backtest_time) is None
+
+    def test_extreme_outcomes_pass_in_backtest(self):
+        """Extreme outcome prices should NOT be skipped in backtest mode."""
+        engine = _make_engine()
+        market = _make_market()
+        market_data = MarketData(
+            market=market,
+            all_outcomes=_make_outcomes([0.01, 0.99]),
+        )
+        backtest_time = datetime(2024, 10, 15, tzinfo=timezone.utc)
+        assert engine._should_skip_market(market, market_data, reference_time=backtest_time) is None
+
+    def test_zero_liquidity_passes_in_backtest(self):
+        """Zero liquidity markets should NOT be skipped in backtest mode."""
+        engine = _make_engine()
+        market = _make_market(liquidity=Decimal("0"))
+        market_data = MarketData(
+            market=market,
+            all_outcomes=_make_outcomes([0.5, 0.5]),
+        )
+        backtest_time = datetime(2024, 10, 15, tzinfo=timezone.utc)
+        assert engine._should_skip_market(market, market_data, reference_time=backtest_time) is None
+
+    def test_stale_ohlcv_passes_in_backtest(self):
+        """Stale OHLCV (relative to wall-clock) should NOT be skipped in backtest mode."""
+        engine = _make_engine()
+        market = _make_market()
+        # OHLCV from 2024 — >1 year stale vs wall-clock, but fine for backtest
+        ohlcv = _make_ohlcv(hours_ago=48.0)
+        market_data = MarketData(
+            market=market,
+            all_outcomes=_make_outcomes([0.5, 0.5]),
+            ohlcv=ohlcv,
+        )
+        backtest_time = datetime(2024, 10, 15, tzinfo=timezone.utc)
+        assert engine._should_skip_market(market, market_data, reference_time=backtest_time) is None
+
+    def test_all_guards_bypassed_simultaneously(self):
+        """A market hitting ALL live guards should still pass in backtest mode."""
+        engine = _make_engine()
+        market = _make_market(status=MarketStatus.RESOLVED, liquidity=Decimal("0"))
+        market_data = MarketData(
+            market=market,
+            all_outcomes=_make_outcomes([0.001, 0.999]),
+            ohlcv=_make_ohlcv(hours_ago=720.0),  # 30 days stale
+        )
+        backtest_time = datetime(2024, 10, 15, tzinfo=timezone.utc)
+        assert engine._should_skip_market(market, market_data, reference_time=backtest_time) is None
+
+    def test_naive_reference_time_works(self):
+        """Naive datetime (no tzinfo) as reference_time should also bypass guards."""
+        engine = _make_engine()
+        market = _make_market(status=MarketStatus.RESOLVED)
+        market_data = MarketData(market=market)
+        # Optimization pipeline uses naive datetimes
+        backtest_time = datetime(2024, 10, 15)
+        assert engine._should_skip_market(market, market_data, reference_time=backtest_time) is None
+
+    def test_no_reference_time_applies_guards(self):
+        """Without reference_time (live mode), guards should still apply."""
+        engine = _make_engine()
+        market = _make_market(status=MarketStatus.RESOLVED)
+        market_data = MarketData(market=market)
+        # Explicit None = live mode
+        assert engine._should_skip_market(market, market_data, reference_time=None) == "market_resolved"

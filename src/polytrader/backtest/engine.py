@@ -499,7 +499,7 @@ class BacktestEngine:
                 if market_data.orderbook_is_proxy:
                     funnel.proxy_orderbook_activations += 1
 
-                # Diagnostic: log first 3 market data samples (WARNING for Railway visibility)
+                # Log first 3 market data samples for debugging signal generation
                 if funnel.strategy_calls < 3:
                     outcome_prices = []
                     if market_data.all_outcomes:
@@ -508,7 +508,7 @@ class BacktestEngine:
                             for o in market_data.all_outcomes[:4]
                         ]
                     ohlcv_len = len(market_data.ohlcv) if market_data.ohlcv is not None else 0
-                    logger.warning(
+                    logger.debug(
                         "backtest_market_data_sample",
                         market_id=market.id,
                         current_time=current_time.isoformat(),

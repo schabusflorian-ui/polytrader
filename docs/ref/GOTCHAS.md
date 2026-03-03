@@ -59,3 +59,4 @@ Things that have bitten agents before. Read the relevant section before working 
 - **G-041**: Walk-forward split: 60% train, 5% purge, 15% validation, 20% OOS. The purge gap prevents information leakage between train and validation.
 - **G-042**: Set `RESEARCH_RUN_ID` env var to bypass checkpoint and force a fresh research run.
 - **G-043**: `SignalFunnelTracer` fields for debugging signal flow: `raw_signals_generated`, `signals_after_aggregation`, `orders_created`, `fills_executed`.
+- **G-047**: `SignalEngine._should_skip_market()` guards (resolved, extreme prices, zero liquidity, stale OHLCV) use CURRENT DB state, not point-in-time. In backtest mode these guards must be bypassed via `reference_time` parameter — otherwise all historical markets are skipped as `market_resolved` or `ohlcv_stale`. Fixed in `signal_engine.py`: when `reference_time` is set (backtest), all guards are skipped.

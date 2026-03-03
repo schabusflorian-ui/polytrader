@@ -145,6 +145,18 @@ class DataProvider:
                 if db_market.id and str(db_market.id).strip().lower().startswith("0x"):
                     skipped_condition_id += 1
                     continue
+
+                # FIX: market.liquidity is a CURRENT snapshot — resolved markets = 0.
+                # Use volume_total / 1000 as a proxy for historical liquidity so
+                # strategies don't reject every resolved market.  This matches the
+                # GREATEST() logic already used in load_markets() (line ~936).
+                raw_liq = db_market.liquidity
+                vol_total = db_market.volume_total
+                if (not raw_liq or float(raw_liq) == 0) and vol_total and float(vol_total) > 0:
+                    backtest_liquidity = Decimal(str(float(vol_total) / 1000))
+                else:
+                    backtest_liquidity = raw_liq
+
                 self._prefetch_markets[db_market.id] = Market(
                     id=db_market.id,
                     slug=db_market.slug,
@@ -159,7 +171,7 @@ class DataProvider:
                     resolved_outcome_id=db_market.resolved_outcome_id,
                     volume_total=db_market.volume_total,
                     volume_24h=db_market.volume_24h,
-                    liquidity=db_market.liquidity,
+                    liquidity=backtest_liquidity,
                 )
 
             if skipped_condition_id:

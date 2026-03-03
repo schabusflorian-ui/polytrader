@@ -862,6 +862,7 @@ class KellyBetSizingEngine(BetSizingEngine):
                         "enhanced_edge_estimation_failed",
                         error=str(e),
                         strategy=strategy_name,
+                        exc_info=True,
                     )
                     edge_estimate = None
             else:

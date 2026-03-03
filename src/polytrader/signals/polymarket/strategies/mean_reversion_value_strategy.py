@@ -441,7 +441,15 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             fair_value = sum(v * w for v, w in zip(fair_values, weights)) / total_weight
         else:
             fair_value = features.current_price  # Fallback
-        
+
+        # Cap displacement: fair_value can't be more than 100% away from current price.
+        # Prevents extreme estimated_prob for low-price markets (e.g. price=0.115 → max fv=0.23).
+        max_displacement = max(features.current_price, 0.01) * 1.0
+        if fair_value > features.current_price + max_displacement:
+            fair_value = features.current_price + max_displacement
+        elif fair_value < features.current_price - max_displacement:
+            fair_value = features.current_price - max_displacement
+
         return max(0.01, min(0.99, fair_value))
     
     def _is_noise_driven(self, features) -> bool:

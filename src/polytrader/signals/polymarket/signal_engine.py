@@ -373,7 +373,12 @@ class SignalEngine:
                 market_data = self._get_market_data(market)
 
             # Centralized market guard — skip untradeable markets before strategy analysis
-            skip_reason = self._should_skip_market(market, market_data)
+            # Pass context.current_time as reference for staleness checks (backtest mode
+            # uses simulated time; live mode uses wall-clock time via default).
+            skip_reason = self._should_skip_market(
+                market, market_data,
+                reference_time=getattr(context, "current_time", None),
+            )
             if skip_reason:
                 sampled_debug(
                     logger,
@@ -478,7 +483,10 @@ class SignalEngine:
 
         try:
             # Centralized market guard — skip untradeable markets before strategy analysis
-            skip_reason = self._should_skip_market(market, market_data)
+            skip_reason = self._should_skip_market(
+                market, market_data,
+                reference_time=getattr(context, "current_time", None),
+            )
             if skip_reason:
                 sampled_debug(
                     logger,
@@ -535,6 +543,7 @@ class SignalEngine:
         self,
         market: Market,
         market_data: MarketData,
+        reference_time: Optional[datetime] = None,
     ) -> Optional[str]:
         """Check if market should be skipped by ALL strategies.
 
@@ -543,9 +552,27 @@ class SignalEngine:
         zero liquidity, stale data). This protects all 49 strategies without
         requiring per-strategy patches.
 
+        In backtest mode (reference_time is set), these guards are skipped
+        because all DB fields (status, liquidity, outcome.price) reflect
+        CURRENT state, not point-in-time historical state. The backtest engine
+        handles market activity via its own bar_ts_index and resolution logic.
+
+        Args:
+            market: Market to check.
+            market_data: Market data.
+            reference_time: Simulated time in backtest mode. When set, guards
+                that rely on current DB state are skipped. None = live trading.
+
         Returns:
             Skip reason string, or None if market is tradeable.
         """
+        # In backtest mode, skip all guards — DB fields reflect current state,
+        # not point-in-time. The backtest engine handles market lifecycle itself.
+        if reference_time is not None:
+            return None
+
+        # === Live trading guards below ===
+
         # 1. Resolved market — no edge possible
         if market.is_resolved():
             return "market_resolved"
@@ -568,7 +595,6 @@ class SignalEngine:
             latest_ts = market_data.ohlcv.index.max()
             if hasattr(latest_ts, "to_pydatetime"):
                 latest_dt = latest_ts.to_pydatetime()
-                # Normalize both to aware UTC for safe subtraction
                 now = datetime.now(timezone.utc)
                 if latest_dt.tzinfo is None:
                     latest_dt = latest_dt.replace(tzinfo=timezone.utc)

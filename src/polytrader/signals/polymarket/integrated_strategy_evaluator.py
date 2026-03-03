@@ -339,9 +339,9 @@ class IntegratedStrategyEvaluator:
                 bet_result = self.kelly_engine.calculate_position_size(bet_request)
                 recommended_size = bet_result.recommended_size
                 
-                # Extract Kelly fraction
+                # Extract Kelly fraction (bankroll fraction = shares * price / equity)
                 if account_equity and account_equity > 0:
-                    kelly_fraction = float(recommended_size / account_equity)
+                    kelly_fraction = float(recommended_size * entry_price / account_equity)
                 
                 # Kelly engine handles calibration internally, we don't have direct access
                 # but we can use the recommended size as indication

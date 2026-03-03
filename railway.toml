@@ -79,7 +79,6 @@ restartPolicyMaxRetries = 3
 [[services]]
 name = "backtest"
 source = "."
-# TEMPORARY: watchPatterns added for diagnostic deploy. Remove after debugging.
 watchPatterns = ["src/**", "scripts/**"]
 
 [services.build]
@@ -87,7 +86,7 @@ builder = "dockerfile"
 dockerfilePath = "Dockerfile"
 
 [services.deploy]
-numReplicas = 1  # Temporarily enabled for diagnostic run
+numReplicas = 1  # Set to 0 after research run completes
 restartPolicyType = "NEVER"  # Research should complete, not restart
 startCommand = "python scripts/research/run_research_railway.py"
 
