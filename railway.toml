@@ -358,8 +358,10 @@ name = "polytrader-whales"
 source = "."
 # Only redeploy when whale tracking code changes
 watchPatterns = [
-  "src/polytrader/analytics/whale*.py",
-  "src/polytrader/analytics/trader*.py",
+  "src/polytrader/analytics/factors/whale_*.py",
+  "src/polytrader/analytics/factors/trader_profiler.py",
+  "scripts/analysis/calculate_flow_metrics_from_ohlcv.py",
+  "scripts/core/start/start_whale_tracking.py",
   "deployment/railway/start-whales.sh",
   "deployment/railway/run-migrations.py",
   "Dockerfile",
