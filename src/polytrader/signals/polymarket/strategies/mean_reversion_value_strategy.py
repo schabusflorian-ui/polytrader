@@ -53,12 +53,12 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
     
     def __init__(
         self,
-        min_deviation_zscore: float = 1.5,  # Lowered from 2.0 to catch more signals
+        min_deviation_zscore: float = 2.0,
         max_volume_spike: float = 2.5,
         mean_reversion_pct: float = 0.8,
         min_edge_threshold: float = 0.03,  # Lowered from 0.05 for paper trading
-        min_confidence: float = 0.60,  # Lowered from 0.65 for paper trading
-        min_liquidity: Decimal = Decimal("500"),  # Lowered from 1000 for more coverage
+        min_confidence: float = 0.65,
+        min_liquidity: Decimal = Decimal("1000"),
         lookback_period: int = 10,  # Increased from 5 for more stable estimates
     ):
         """Initialize mean reversion value strategy.
@@ -222,7 +222,12 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             
             if current_price is None or current_price <= 0 or current_price >= 1:
                 continue
-            
+
+            # Price range guard — extreme prices are high-conviction zones
+            # where mean reversion is dangerous (longshot trap / near-certain outcome)
+            if current_price < 0.15 or current_price > 0.85:
+                continue
+
             # Extract features
             try:
                 features = self.feature_extractor.extract(
@@ -324,7 +329,18 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             
             if not edge_calc.is_value_bet:
                 continue
-            
+
+            # Max edge cap — edges >15% don't exist for mean reversion strategies
+            if abs(edge_calc.edge_percentage) > 15.0:
+                logger.debug(
+                    "edge_too_large_for_mean_reversion",
+                    market_id=market.id,
+                    outcome_id=outcome.id,
+                    edge_pct=edge_calc.edge_percentage,
+                    max_edge_pct=15.0,
+                )
+                continue
+
             # 6. Calculate confidence
             confidence = self._calculate_confidence(features, fair_value, current_price)
             
@@ -442,9 +458,10 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         else:
             fair_value = features.current_price  # Fallback
 
-        # Cap displacement: fair_value can't be more than 100% away from current price.
-        # Prevents extreme estimated_prob for low-price markets (e.g. price=0.115 → max fv=0.23).
-        max_displacement = max(features.current_price, 0.01) * 1.0
+        # Cap displacement: fair_value can't be more than 30% away from current price.
+        # Mean reversion signals should live close to current price, not claim
+        # massive mispricings (e.g. price=0.35 → max fair_value=0.455).
+        max_displacement = max(features.current_price, 0.01) * 0.30
         if fair_value > features.current_price + max_displacement:
             fair_value = features.current_price + max_displacement
         elif fair_value < features.current_price - max_displacement:
@@ -454,30 +471,32 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
     
     def _is_noise_driven(self, features) -> bool:
         """Check if price move is noise (not information).
-        
+
+        Requires positive evidence of noise before allowing trade.
+        Default is to assume information (don't trade).
+
         Args:
             features: Extracted features.
-        
+
         Returns:
             True if likely noise-driven.
         """
-        # Check 1: Low/normal volume (not information-driven)
+        # BLOCK: High volume = information, not noise
         if features.volume_spike is not None:
             if features.volume_spike > self.max_volume_spike:
-                return False  # High volume = likely information
-        
-        # Check 2: No strong momentum (erratic moves)
+                return False
+
+        # BLOCK: Consistent trend = information, not noise
         if features.momentum_consistency is not None:
-            if features.momentum_consistency > 0.8:
-                return False  # Consistent trend = likely information
-        
-        # Check 3: High volatility (panic/noise)
-        if features.price_volatility is not None:
-            if features.price_volatility > 0.10:
-                return True  # High volatility = noise
-        
-        # Default: assume noise if no strong signals
-        return True
+            if features.momentum_consistency > 0.65:
+                return False
+
+        # PASS: Low volume + no strong trend = likely noise
+        if features.volume_spike is not None and features.volume_spike < 1.5:
+            return True
+
+        # Default: assume information, don't trade
+        return False
     
     def _estimate_reversion_target(
         self,
@@ -485,11 +504,11 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         fair_value: float,
     ) -> float:
         """Estimate where price will revert to.
-        
+
         Args:
             current_price: Current market price.
             fair_value: Estimated fair value.
-        
+
         Returns:
             Expected reversion target (0-1).
         """
@@ -497,41 +516,7 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         deviation = current_price - fair_value
         expected_move = deviation * self.mean_reversion_pct
         target = current_price - expected_move
-        
-        # FIX 2: Apply market fundamentals adjustments
-        # Very low prices tend to regress upward, very high prices downward
-        if current_price < 0.2:
-            # Very low price - add upward bias (stronger reversion)
-            target = max(target, current_price * 1.12)  # At least 12% upward
-            logger.debug(
-                "reversion_low_price_adjustment",
-                current_price=current_price,
-                fair_value=fair_value,
-                reversion_target=target,
-                adjustment="upward_bias",
-            )
-        elif current_price > 0.8:
-            # Very high price - add downward bias (stronger reversion)
-            target = min(target, current_price * 0.93)  # At least 7% downward
-            logger.debug(
-                "reversion_high_price_adjustment",
-                current_price=current_price,
-                fair_value=fair_value,
-                reversion_target=target,
-                adjustment="downward_bias",
-            )
-        elif 0.4 < current_price < 0.6:
-            # Near 50/50 - add mean reversion component
-            mean_reversion = (0.5 - current_price) * 0.04  # 4% pull toward 0.5
-            target = target + mean_reversion
-            logger.debug(
-                "reversion_mean_reversion_adjustment",
-                current_price=current_price,
-                fair_value=fair_value,
-                reversion_target=target,
-                adjustment=mean_reversion,
-            )
-        
+
         return max(0.01, min(0.99, target))
     
     def _calculate_confidence(
