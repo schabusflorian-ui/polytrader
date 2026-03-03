@@ -843,14 +843,23 @@ class KellyBetSizingEngine(BetSizingEngine):
                         kelly_fraction = self.edge_integration.adjust_kelly_for_edge_uncertainty(
                             kelly_fraction, edge_estimate
                         )
-                        
-                        # Recalculate scaled and final fractions with adjusted Kelly
-                        scaled_fraction = kelly_fraction * self.config.base_fraction
-                        final_fraction = min(
-                            scaled_fraction,
-                            self.config.max_bet_fraction,
-                        )
-                        
+
+                        # Proportionally scale all downstream values to preserve
+                        # confidence, regime, and liquidity adjustments from earlier stages.
+                        if original_kelly > 0:
+                            reduction_ratio = kelly_fraction / original_kelly
+                            scaled_fraction *= reduction_ratio
+                            final_fraction *= reduction_ratio
+
+                        # Recalculate position_size with adjusted fraction
+                        # (old position_size was computed from pre-adjustment final_fraction)
+                        position_size = Decimal(str(final_fraction)) * account_equity / effective_entry_price
+                        min_bet_size = account_equity * Decimal("0.001")
+                        if position_size < min_bet_size:
+                            position_size = Decimal("0")
+                        else:
+                            position_size = position_size.quantize(Decimal("0.01"))
+
                         logger.info(
                             "kelly_reduced_for_edge_uncertainty",
                             strategy=strategy_name,
@@ -859,7 +868,7 @@ class KellyBetSizingEngine(BetSizingEngine):
                             confidence=f"{edge_estimate.confidence_score:.2f}",
                             reduction_pct=f"{(1 - kelly_fraction/original_kelly)*100:.1f}%" if original_kelly > 0 else "N/A",
                         )
-                    
+
                 except Exception as e:
                     logger.warning(
                         "enhanced_edge_estimation_failed",
