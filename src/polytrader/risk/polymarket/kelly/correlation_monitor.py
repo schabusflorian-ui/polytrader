@@ -146,7 +146,7 @@ class CorrelationMonitorService:
                 prices_by_market = repo.get_recent_prices_for_markets(
                     market_ids=market_ids,
                     hours=self.config.correlation_lookback_hours,
-                    timeframe="1h",
+                    timeframe="5m",
                 )
 
             # Filter to markets that actually have price data
