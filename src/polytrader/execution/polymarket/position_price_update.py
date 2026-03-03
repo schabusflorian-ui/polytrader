@@ -146,25 +146,16 @@ class PositionPriceUpdateService:
                             )
                             continue
 
-                        # Validate price freshness
+                        # Validate price freshness (warn but NEVER skip —
+                        # a stale price is better than an infinitely-stale
+                        # position that triggers false drawdown breaches)
                         if self.validate_freshness and self.freshness_validator:
-                            is_fresh = self.freshness_validator.validate_outcome_price(
+                            self.freshness_validator.validate_outcome_price(
                                 outcome_id=position.outcome_id,
                                 outcome_price=outcome.price,
                                 outcome_updated_at=outcome.updated_at,
-                                raise_on_stale=False,  # Log warnings but don't fail
+                                raise_on_stale=False,
                             )
-                            if not is_fresh:
-                                # Price is stale, skip update
-                                skipped_count += 1
-                                _position_price_updates_skipped.inc()
-                                logger.warning(
-                                    "position_skipped_stale_price",
-                                    position_id=position.id,
-                                    outcome_id=position.outcome_id,
-                                    reason="outcome_price_stale",
-                                )
-                                continue
 
                         # Only update if price changed (avoid unnecessary writes)
                         if position.current_price != outcome.price:
