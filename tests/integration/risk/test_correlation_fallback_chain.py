@@ -448,15 +448,15 @@ class TestCorrelationFallbackChain:
         market2 = Market(id="m2", question="Will Trump win popular vote?", status=MarketStatus.OPEN, category="politics")
         market3 = Market(id="m3", question="Will Trump win Georgia?", status=MarketStatus.OPEN, category="politics")
 
-        # Get category-based correlation (no OHLCV data, will use category default)
-        corr_12 = estimator._category_correlation(bet1, bet2, {"m1": market1, "m2": market2})
-        corr_13 = estimator._category_correlation(bet1, bet3, {"m1": market1, "m3": market3})
-        corr_23 = estimator._category_correlation(bet2, bet3, {"m2": market2, "m3": market3})
+        # Get category-based correlation via category defaults (no OHLCV data)
+        corr_12 = estimator.category_defaults.estimate_correlation(market1, market2)
+        corr_13 = estimator.category_defaults.estimate_correlation(market1, market3)
+        corr_23 = estimator.category_defaults.estimate_correlation(market2, market3)
 
-        # CRITICAL ASSERTION: Document same-category default (calibrated 2026-02-28)
-        assert corr_12 == 0.25, "Same category default should be 0.25"
-        assert corr_13 == 0.25, "Same category default should be 0.25"
-        assert corr_23 == 0.25, "Same category default should be 0.25"
+        # These are Trump politics markets — keyword override ("trump","trump")=0.8
+        assert corr_12 == 0.8, f"Trump-Trump keyword override should be 0.8, got {corr_12}"
+        assert corr_13 == 0.8, f"Trump-Trump keyword override should be 0.8, got {corr_13}"
+        assert corr_23 == 0.8, f"Trump-Trump keyword override should be 0.8, got {corr_23}"
 
         # Calculate what position sizes would be with 0.3 vs 0.8 correlation
         account_equity = Decimal("10000")
@@ -508,24 +508,17 @@ class TestCorrelationValidation:
         print("PERFORMANCE NOTE: Correlation cache is in-memory only, lost on restart")
 
     def test_correlation_matrix_validation(self):
-        """Test that correlation matrices are validated for correctness."""
-        config = KellyConfig()
-
+        """Test that asymmetric correlation matrices are rejected."""
         # Create invalid correlation matrix (not symmetric)
         invalid_matrix = np.array([
             [1.0, 0.5],
             [0.3, 1.0],  # Should be 0.5 (symmetric)
         ])
 
-        correlation_matrix = CorrelationMatrix(
-            bet_ids=["bet1", "bet2"],
-            matrix=invalid_matrix,
-            last_updated=datetime.now(timezone.utc),
-            decay_factor=0.95,
-        )
-
-        # Check if validation catches asymmetry
-        # (Current implementation may not validate - this test documents the gap)
-        if not np.allclose(correlation_matrix.matrix, correlation_matrix.matrix.T):
-            print("WARNING: Correlation matrix is not symmetric!")
-            print(f"Matrix:\n{correlation_matrix.matrix}")
+        with pytest.raises(ValueError, match="symmetric"):
+            CorrelationMatrix(
+                bet_ids=["bet1", "bet2"],
+                matrix=invalid_matrix,
+                last_updated=datetime.now(timezone.utc),
+                decay_factor=0.95,
+            )

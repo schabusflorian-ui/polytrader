@@ -265,86 +265,33 @@ class TestBinaryMarketConstraints:
 
 
 class TestCategoryBasedCorrelation:
-    """Test category-based correlation estimation."""
+    """Test category-based correlation estimation via CategoryCorrelationDefaults."""
 
-    def test_category_correlation_crypto(
-        self, correlation_estimator, sample_crypto_market
-    ):
+    def test_category_correlation_crypto(self, correlation_estimator):
         """Two crypto markets should have moderate correlation."""
-        bet1 = ActiveBet(
-            bet_id="bet1",
-            market_id="market1",
-            outcome_id="out1",
-            entry_price=Decimal("0.60"),
-            calibrated_probability=0.65,
-            uncertainty=0.1,
-            expected_payoff=0.05,
-            current_fraction=0.05,
-            entry_time=datetime.now(timezone.utc),
-            strategy_confidence=0.8,
-            category="crypto",
+        from polytrader.core.models_polymarket import Market
+
+        market1 = Market(id="m1", question="Bitcoin price?", category="crypto")
+        market2 = Market(id="m2", question="Ethereum price?", category="crypto")
+
+        correlation = correlation_estimator.category_defaults.estimate_correlation(
+            market1, market2
         )
 
-        bet2 = ActiveBet(
-            bet_id="bet2",
-            market_id="market2",
-            outcome_id="out2",
-            entry_price=Decimal("0.55"),
-            calibrated_probability=0.60,
-            uncertainty=0.1,
-            expected_payoff=0.04,
-            current_fraction=0.04,
-            entry_time=datetime.now(timezone.utc),
-            strategy_confidence=0.75,
-            category="crypto",
-        )
-
-        # Use internal method directly (takes ActiveBet objects, not strings)
-        correlation = correlation_estimator._category_correlation(
-            bet1, bet2, {}
-        )
-
-        # Same category should have positive correlation
         assert correlation > 0, "Same category should have positive correlation"
         assert correlation <= 1.0, "Correlation should not exceed 1.0"
 
-    def test_category_correlation_different_categories(
-        self, correlation_estimator
-    ):
+    def test_category_correlation_different_categories(self, correlation_estimator):
         """Different categories should have low correlation."""
-        bet1 = ActiveBet(
-            bet_id="bet1",
-            market_id="market1",
-            outcome_id="out1",
-            entry_price=Decimal("0.60"),
-            calibrated_probability=0.65,
-            uncertainty=0.1,
-            expected_payoff=0.05,
-            current_fraction=0.05,
-            entry_time=datetime.now(timezone.utc),
-            strategy_confidence=0.8,
-            category="crypto",
+        from polytrader.core.models_polymarket import Market
+
+        market1 = Market(id="m1", question="Bitcoin price?", category="crypto")
+        market2 = Market(id="m2", question="Who wins election?", category="politics")
+
+        correlation = correlation_estimator.category_defaults.estimate_correlation(
+            market1, market2
         )
 
-        bet2 = ActiveBet(
-            bet_id="bet2",
-            market_id="market2",
-            outcome_id="out2",
-            entry_price=Decimal("0.55"),
-            calibrated_probability=0.60,
-            uncertainty=0.1,
-            expected_payoff=0.04,
-            current_fraction=0.04,
-            entry_time=datetime.now(timezone.utc),
-            strategy_confidence=0.75,
-            category="politics",
-        )
-
-        correlation = correlation_estimator._category_correlation(
-            bet1, bet2, {}
-        )
-
-        # Different categories should have low to moderate correlation
         assert 0 <= correlation < 0.5, \
             f"Different categories correlation {correlation} should be low"
 

@@ -1,30 +1,25 @@
 """
-CONSOLIDATED Correlation and variance estimation for Kelly bet sizing.
+Correlation and variance estimation for Kelly bet sizing.
 
-This module consolidates correlation estimation from multiple sources:
-- Linear correlation (Pearson)
-- Non-linear correlation (Mutual Information) - from nonlinear_correlation.py
-- Tail dependency (Crisis correlation) - from tail_dependency.py
-- Historical correlation tracking
-- Category-based priors
+Estimates pairwise correlations using:
+- Price-based Pearson correlation from OHLCV data
+- Category/keyword-based priors (when price data is insufficient)
+- Regime-dependent adjustments (volatile/crisis shift toward +1.0)
 
-Provides comprehensive correlation analysis for portfolio optimization and risk management.
+Used by KellyBettingEngine (tier 3 fallback) and CorrelationMonitorService
+(batch path via estimate_correlation_matrix_from_prices).
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 import math
 
 import numpy as np
 from scipy import stats
-
-# NOTE: sklearn is lazy-loaded in compute_mutual_information() to reduce startup memory
-# This defers the ~400-600MB sklearn import until actually needed
-# See: docs/deployment/OPTIMIZATION_FINDINGS_AND_FIXES.md
 
 from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models_polymarket import Market
@@ -61,22 +56,15 @@ class CorrelationEstimator:
         """Historical returns by bet_id for dynamic correlation updates."""
         self._regime: str = "calm"  # Current market regime: calm, volatile, crisis
         self.category_defaults = CategoryCorrelationDefaults()
-        """Category and keyword-based correlation defaults."""
-        
-        # NON-LINEAR CORRELATION settings (consolidated from nonlinear_correlation.py)
-        self.mi_n_neighbors: int = 3
-        self.mi_min_observations: int = 20
-        
-        # TAIL DEPENDENCY settings (consolidated from tail_dependency.py)
-        self.crisis_quantile: float = 0.05  # Bottom 5% = crisis
-        self.min_crisis_observations: int = 5
 
     def estimate_correlation_matrix(
         self, active_bets: list[ActiveBet], markets: dict[str, Market]
     ) -> CorrelationMatrix:
         """Estimate correlation matrix for active bets.
 
-        NOW WITH AUTOMATIC REGIME DETECTION to prevent stuck-in-crisis bug.
+        This is the engine's fallback path (tier 3) when the monitor cache
+        is unavailable. Computes pairwise correlations from OHLCV prices
+        with category defaults as fallback.
 
         Args:
             active_bets: List of active bets.
@@ -86,7 +74,6 @@ class CorrelationEstimator:
             Correlation matrix for all active bets.
         """
         if not active_bets:
-            # Empty matrix - use 0x0 shape
             return CorrelationMatrix(
                 bet_ids=[],
                 matrix=np.array([]).reshape(0, 0),
@@ -94,122 +81,29 @@ class CorrelationEstimator:
                 decay_factor=self.config.correlation_decay_rate,
             )
 
-        # AUTOMATIC REGIME DETECTION (prevents stuck-in-crisis bug)
-        # Check if we have sufficient return history to detect regime
+        # Automatic regime detection from accumulated return history
         if len(self._return_history) > 0:
-            # Collect all returns from history
             all_returns = []
             for bet_id, returns in self._return_history.items():
-                all_returns.extend(returns[-50:])  # Last 50 returns per bet
-
+                all_returns.extend(returns[-50:])
             if len(all_returns) >= 50:
-                # Sufficient data for regime detection
-                returns_arr = np.array(all_returns)
-                self.update_regime_automatically(returns_arr)
+                self.update_regime_automatically(np.array(all_returns))
 
         bet_ids = [bet.bet_id for bet in active_bets]
         n = len(bet_ids)
-        
-        # NEW: Try to get pre-calculated correlations from expert metrics database
-        if self.database:
-            try:
-                from polytrader.data.storage.repositories.expert_repositories import (
-                    PortfolioCorrelationRepository
-                )
-                
-                with self.database.session() as session:
-                    corr_repo = PortfolioCorrelationRepository(session)
-                    
-                    # Get recent correlations (last 24 hours)
-                    recent_correlations = corr_repo.get_recent_correlations(hours=24)
-                    
-                    if recent_correlations and len(recent_correlations) > 0:
-                        # Build matrix from database correlations
-                        logger.info("using_db_correlations", count=len(recent_correlations))
-                        
-                        # Initialize with identity
-                        corr_matrix = np.eye(n)
-                        
-                        # Fill from database
-                        corr_map = {}
-                        for corr in recent_correlations:
-                            key = (corr.position_id_1, corr.position_id_2)
-                            corr_map[key] = float(corr.correlation)
-                        
-                        # Apply to matrix
-                        for i, bet1_id in enumerate(bet_ids):
-                            for j, bet2_id in enumerate(bet_ids):
-                                if i != j:
-                                    key = (min(bet1_id, bet2_id), max(bet1_id, bet2_id))
-                                    if key in corr_map:
-                                        corr_matrix[i, j] = corr_map[key]
-                        
-                        logger.info("correlation_matrix_from_db", shape=corr_matrix.shape)
-                        
-                        return CorrelationMatrix(
-                            bet_ids=bet_ids,
-                            matrix=corr_matrix,
-                            last_updated=datetime.now(timezone.utc),
-                            decay_factor=self.config.correlation_decay_rate,
-                        )
-            except Exception as e:
-                logger.warning("db_correlation_fallback", error=str(e))
-        
-        # FALLBACK: Calculate correlations using existing logic
-        # Initialize correlation matrix
-        corr_matrix = np.eye(n)  # Start with identity (uncorrelated)
-        
-        # Fill in correlations
+        corr_matrix = np.eye(n)
+
         for i, bet1 in enumerate(active_bets):
             for j, bet2 in enumerate(active_bets):
-                if i == j:
-                    continue  # Diagonal is already 1.0
-                
-                if i < j:  # Only compute upper triangle
+                if i < j:
                     correlation = self._estimate_pairwise_correlation(
                         bet1, bet2, markets
                     )
                     corr_matrix[i, j] = correlation
-                    corr_matrix[j, i] = correlation  # Symmetric
-        
-        # Apply regime-dependent adjustments
+                    corr_matrix[j, i] = correlation
+
         corr_matrix = self._apply_regime_adjustments(corr_matrix)
-        
-        # Store calculated correlations in expert metrics database using bulk insert
-        # (Previously used O(n²) individual INSERTs which caused ~122K writes/hour)
-        if self.database:
-            try:
-                from polytrader.data.storage.repositories.expert_repositories import (
-                    PortfolioCorrelationRepository
-                )
 
-                with self.database.session() as session:
-                    corr_repo = PortfolioCorrelationRepository(session)
-
-                    # Build list of all correlations for bulk insert
-                    calc_timestamp = datetime.now(timezone.utc)
-                    lookback_hours = getattr(self.config, 'correlation_lookback_hours', 168)
-
-                    correlations_to_store = []
-                    for i, bet1_id in enumerate(bet_ids):
-                        for j, bet2_id in enumerate(bet_ids):
-                            if i < j:  # Only store upper triangle
-                                correlations_to_store.append({
-                                    'position_id_1': bet1_id,
-                                    'position_id_2': bet2_id,
-                                    'correlation': float(corr_matrix[i, j]),
-                                    'calculation_timestamp': calc_timestamp,
-                                    'lookback_hours': lookback_hours,
-                                    'n_observations': 100,  # Default estimate
-                                })
-
-                    # Single bulk insert instead of N² individual inserts
-                    stored_count = corr_repo.create_correlations_bulk(correlations_to_store)
-                    session.commit()
-                    logger.info("correlations_stored_to_db", pairs=stored_count)
-            except Exception as e:
-                logger.warning("db_correlation_storage_failed", error=str(e))
-        
         return CorrelationMatrix(
             bet_ids=bet_ids,
             matrix=corr_matrix,
@@ -456,19 +350,66 @@ class CorrelationEstimator:
         Returns:
             Adjusted correlation matrix.
         """
-        if self._regime == "calm":
+        if self._regime != "calm":
+            mask = ~np.eye(len(corr_matrix), dtype=bool)
+
+            if self._regime == "volatile":
+                # 20% shift toward +1.0
+                corr_matrix[mask] = corr_matrix[mask] + 0.2 * (1.0 - corr_matrix[mask])
+            elif self._regime == "crisis":
+                # 50% shift toward +1.0
+                corr_matrix[mask] = corr_matrix[mask] + 0.5 * (1.0 - corr_matrix[mask])
+
+            corr_matrix = np.clip(corr_matrix, -1.0, 1.0)
+
+        # PSD is not guaranteed after pairwise assembly (mixed price-based
+        # and category defaults) or regime shifts.  Always enforce it.
+        corr_matrix = self._ensure_psd(corr_matrix)
+        return corr_matrix
+
+    @staticmethod
+    def _ensure_psd(corr_matrix: np.ndarray, epsilon: float = 1e-8) -> np.ndarray:
+        """Ensure correlation matrix is positive semi-definite.
+
+        After regime adjustments and mixed fallbacks (some price-based, some
+        category defaults), PSD is not guaranteed. This applies eigenvalue
+        clamping: any eigenvalue < epsilon is set to epsilon, then the matrix
+        is reconstructed and re-normalized to have unit diagonal.
+
+        Args:
+            corr_matrix: Correlation matrix (may not be PSD).
+            epsilon: Minimum eigenvalue threshold.
+
+        Returns:
+            Nearest PSD correlation matrix.
+        """
+        if corr_matrix.size == 0:
             return corr_matrix
 
-        mask = ~np.eye(len(corr_matrix), dtype=bool)
+        # Check PSD via Cholesky — fast path for already-valid matrices
+        try:
+            np.linalg.cholesky(corr_matrix)
+            return corr_matrix
+        except np.linalg.LinAlgError:
+            pass
 
-        if self._regime == "volatile":
-            # 20% shift toward +1.0
-            corr_matrix[mask] = corr_matrix[mask] + 0.2 * (1.0 - corr_matrix[mask])
-        elif self._regime == "crisis":
-            # 50% shift toward +1.0
-            corr_matrix[mask] = corr_matrix[mask] + 0.5 * (1.0 - corr_matrix[mask])
+        # Eigenvalue clamping
+        eigenvalues, eigenvectors = np.linalg.eigh(corr_matrix)
+        eigenvalues = np.maximum(eigenvalues, epsilon)
+        corr_matrix = eigenvectors @ np.diag(eigenvalues) @ eigenvectors.T
 
-        corr_matrix = np.clip(corr_matrix, -1.0, 1.0)
+        # Re-normalize diagonal to 1.0 (eigenvalue clamping can shift it)
+        d = np.sqrt(np.diag(corr_matrix))
+        corr_matrix = corr_matrix / np.outer(d, d)
+
+        # Ensure exact unit diagonal (avoid floating point drift)
+        np.fill_diagonal(corr_matrix, 1.0)
+
+        logger.debug(
+            "correlation_matrix_psd_fixed",
+            original_min_eigenvalue=float(min(eigenvalues)),
+        )
+
         return corr_matrix
 
     def estimate_variance(
@@ -555,7 +496,7 @@ class CorrelationEstimator:
                 prices_by_market = repo.get_recent_prices_for_markets(
                     market_ids=[market1_id, market2_id],
                     hours=self.config.correlation_lookback_hours,
-                    timeframe="1h",
+                    timeframe="5m",
                 )
 
                 prices1 = prices_by_market.get(market1_id, [])
@@ -665,6 +606,32 @@ class CorrelationEstimator:
 
         if len(common_keys) < min_observations:
             return None
+
+        # Gap regularity check: reject pairs where common timestamps are
+        # too sparse/irregular, which creates artificial correlations between
+        # illiquid markets that happen to trade at the same rare times.
+        # Uses 3x median gap threshold (lenient enough for sparse prediction
+        # market data, strict enough to catch genuinely bursty patterns).
+        if len(common_keys) >= 3 and hasattr(common_keys[0], '__sub__'):
+            gaps = []
+            for i in range(1, len(common_keys)):
+                gap = common_keys[i] - common_keys[i - 1]
+                gap_seconds = gap.total_seconds() if hasattr(gap, 'total_seconds') else float(gap) * 86400
+                gaps.append(gap_seconds)
+            if gaps:
+                median_gap = float(np.median(gaps))
+                if median_gap > 0:
+                    irregular_count = sum(1 for g in gaps if g > 3.0 * median_gap)
+                    irregular_fraction = irregular_count / len(gaps)
+                    if irregular_fraction > 0.4:
+                        sampled_debug(
+                            logger,
+                            "irregular_gaps_rejected",
+                            common_keys_count=len(common_keys),
+                            irregular_fraction=round(irregular_fraction, 3),
+                            median_gap_hours=round(median_gap / 3600, 2),
+                        )
+                        return None
 
         # Compute aligned log returns for consecutive common keys
         returns1 = []
@@ -790,111 +757,18 @@ class CorrelationEstimator:
                 self._correlation_cache[cache_key] = (price_corr, datetime.now(timezone.utc))
                 return price_corr
         
-        # Fallback to category/keyword defaults (Agent 11)
+        # Fallback to category/keyword defaults
         if market1 and market2:
             category_corr = self.category_defaults.estimate_correlation(
                 market1, market2
             )
-            
-            # Cache and return
             self._correlation_cache[cache_key] = (category_corr, datetime.now(timezone.utc))
             return category_corr
-        
-        # Legacy fallbacks
-        # Category-based correlation
-        category_corr = self._category_correlation(bet1, bet2, markets)
-        
-        # Market overlap detection (same underlying event)
-        overlap_corr = self._market_overlap_correlation(bet1, bet2, markets)
-        
-        # Combine heuristics (take maximum as conservative estimate)
-        correlation = max(category_corr, overlap_corr)
-        
-        # Cache the result
-        self._correlation_cache[cache_key] = (correlation, datetime.now(timezone.utc))
-        
-        return correlation
 
-    def _category_correlation(
-        self, bet1: ActiveBet, bet2: ActiveBet, markets: dict[str, Market]
-    ) -> float:
-        """Estimate correlation based on market categories.
-        
-        Bets in the same category are more likely to be correlated
-        (e.g., politics, sports, economics).
-        
-        Args:
-            bet1: First bet.
-            bet2: Second bet.
-            markets: Dictionary of markets.
-        
-        Returns:
-            Category-based correlation [0.0, 1.0].
-        """
-        # Get categories
-        cat1 = bet1.category or self._get_category(bet1.market_id, markets)
-        cat2 = bet2.category or self._get_category(bet2.market_id, markets)
-        
-        if cat1 and cat2:
-            if cat1 == cat2:
-                return 0.25  # Moderate correlation within category
-            else:
-                return 0.0  # Uncorrelated across categories
-
-        return 0.0  # Default to uncorrelated
-
-    def _market_overlap_correlation(
-        self, bet1: ActiveBet, bet2: ActiveBet, markets: dict[str, Market]
-    ) -> float:
-        """Detect market overlap (same underlying event).
-        
-        If markets are about the same event (e.g., "Will X win?" and
-        "Will X get >50% votes?"), they are highly correlated.
-        
-        Args:
-            bet1: First bet.
-            bet2: Second bet.
-            markets: Dictionary of markets.
-        
-        Returns:
-            Overlap-based correlation [0.0, 1.0].
-        """
-        market1 = markets.get(bet1.market_id)
-        market2 = markets.get(bet2.market_id)
-        
-        if not market1 or not market2:
-            return 0.0
-        
-        # Simple heuristic: check if questions are similar
-        # (In production, could use NLP similarity)
-        question1 = market1.question.lower()
-        question2 = market2.question.lower()
-        
-        # Check for common keywords (simple heuristic)
-        words1 = set(question1.split())
-        words2 = set(question2.split())
-        
-        if len(words1) > 0 and len(words2) > 0:
-            overlap = len(words1 & words2) / max(len(words1), len(words2))
-            if overlap > 0.5:  # >50% word overlap
-                return 0.6  # High correlation
-            elif overlap > 0.3:  # >30% word overlap
-                return 0.3  # Moderate correlation
-        
-        return 0.0
-
-    def _get_category(self, market_id: str, markets: dict[str, Market]) -> Optional[str]:
-        """Get category for a market.
-        
-        Args:
-            market_id: Market ID.
-            markets: Dictionary of markets.
-        
-        Returns:
-            Category or None.
-        """
-        market = markets.get(market_id)
-        return market.category if market else None
+        # Market(s) not found in markets dict — use conservative default
+        default_corr = self.category_defaults.DEFAULT_CORRELATION
+        self._correlation_cache[cache_key] = (default_corr, datetime.now(timezone.utc))
+        return default_corr
 
     def apply_time_decay(
         self, correlation_matrix: CorrelationMatrix, hours_elapsed: float
@@ -1009,259 +883,6 @@ class CorrelationEstimator:
                     old_regime=old_regime,
                     new_regime=detected_regime,
                 )
-
-    # ============================================================================
-    # NON-LINEAR CORRELATION METHODS (consolidated from nonlinear_correlation.py)
-    # ============================================================================
-    
-    def compute_mutual_information(
-        self,
-        returns1: np.ndarray,
-        returns2: np.ndarray,
-    ) -> Optional[float]:
-        """Compute mutual information between two return series.
-
-        CONSOLIDATED from nonlinear_correlation.py
-
-        MI measures non-linear dependencies that Pearson correlation misses.
-        Useful for threshold effects, regime changes, and non-monotonic relationships.
-
-        Args:
-            returns1: First return series.
-            returns2: Second return series.
-
-        Returns:
-            MI score [0, 1] where 0 = independent, 1 = perfect dependency.
-            Returns None if insufficient data or sklearn not available.
-        """
-        # Lazy-load sklearn to reduce startup memory (defers ~400-600MB import)
-        try:
-            from sklearn.feature_selection import mutual_info_regression
-        except ImportError:
-            logger.debug("sklearn_not_available_for_mi")
-            return None
-
-        if len(returns1) < self.mi_min_observations or len(returns2) < self.mi_min_observations:
-            return None
-
-        # Align series
-        min_len = min(len(returns1), len(returns2))
-        returns1_aligned = returns1[-min_len:].reshape(-1, 1)
-        returns2_aligned = returns2[-min_len:]
-
-        try:
-            # Compute MI
-            mi_score = mutual_info_regression(
-                returns1_aligned,
-                returns2_aligned,
-                n_neighbors=self.mi_n_neighbors,
-                random_state=42,
-            )[0]
-
-            # Normalize to [0, 1] range (MI is unbounded, but typically < 1 for normalized returns)
-            normalized_mi = min(1.0, mi_score)
-
-            return float(normalized_mi)
-
-        except Exception as e:
-            logger.warning("mi_calculation_failed", error=str(e))
-            return None
-    
-    def detect_regime_change_correlation(
-        self,
-        returns1: np.ndarray,
-        returns2: np.ndarray,
-        window_size: int = 30,
-    ) -> dict:
-        """Detect if correlation changes across different regimes.
-        
-        CONSOLIDATED from nonlinear_correlation.py
-        
-        Splits data into high/low volatility regimes and compares correlations.
-        
-        Args:
-            returns1: First return series.
-            returns2: Second return series.
-            window_size: Rolling window for volatility calculation.
-        
-        Returns:
-            Dict with regime correlations and change detection.
-        """
-        if len(returns1) < window_size * 2 or len(returns2) < window_size * 2:
-            return {"regime_change_detected": False}
-        
-        # Align series
-        min_len = min(len(returns1), len(returns2))
-        r1 = returns1[-min_len:]
-        r2 = returns2[-min_len:]
-        
-        # Calculate rolling volatility for regime detection
-        vol1 = np.array([np.std(r1[max(0, i-window_size):i+1]) 
-                        for i in range(len(r1))])
-        
-        # Split into high/low volatility regimes
-        median_vol = np.median(vol1)
-        high_vol_mask = vol1 > median_vol
-        low_vol_mask = ~high_vol_mask
-        
-        if np.sum(high_vol_mask) < 10 or np.sum(low_vol_mask) < 10:
-            return {"regime_change_detected": False}
-        
-        # Correlation in each regime
-        corr_high = np.corrcoef(r1[high_vol_mask], r2[high_vol_mask])[0, 1]
-        corr_low = np.corrcoef(r1[low_vol_mask], r2[low_vol_mask])[0, 1]
-        
-        # Detect significant regime change
-        regime_change = abs(corr_high - corr_low) > 0.3
-        
-        return {
-            "regime_change_detected": regime_change,
-            "high_vol_correlation": float(corr_high),
-            "low_vol_correlation": float(corr_low),
-            "correlation_difference": float(abs(corr_high - corr_low)),
-        }
-    
-    # ============================================================================
-    # TAIL DEPENDENCY METHODS (consolidated from tail_dependency.py)
-    # ============================================================================
-    
-    def calculate_crisis_correlation(
-        self,
-        returns1: np.ndarray,
-        returns2: np.ndarray,
-        quantile: Optional[float] = None,
-    ) -> Optional[float]:
-        """Calculate correlation during crisis periods (tail dependency).
-        
-        CONSOLIDATED from tail_dependency.py
-        
-        Crisis correlation is typically higher than normal correlation.
-        Critical for proper risk management during market crashes.
-        
-        Args:
-            returns1: First return series.
-            returns2: Second return series.
-            quantile: Crisis quantile (bottom X%, uses default if None).
-        
-        Returns:
-            Crisis correlation, or None if insufficient data.
-        """
-        if quantile is None:
-            quantile = self.crisis_quantile
-        
-        if len(returns1) < 20 or len(returns2) < 20:
-            return None
-        
-        # Align series
-        min_len = min(len(returns1), len(returns2))
-        r1 = returns1[-min_len:]
-        r2 = returns2[-min_len:]
-        
-        # Define crisis as bottom quantile for either series
-        threshold1 = np.quantile(r1, quantile)
-        threshold2 = np.quantile(r2, quantile)
-        
-        crisis_mask = (r1 <= threshold1) | (r2 <= threshold2)
-        
-        if np.sum(crisis_mask) < self.min_crisis_observations:
-            return None
-        
-        # Crisis correlation
-        crisis_returns1 = r1[crisis_mask]
-        crisis_returns2 = r2[crisis_mask]
-        
-        if len(crisis_returns1) < 2:
-            return None
-        
-        crisis_corr = np.corrcoef(crisis_returns1, crisis_returns2)[0, 1]
-        
-        return float(crisis_corr)
-    
-    def calculate_tail_beta(
-        self,
-        returns1: np.ndarray,
-        returns2: np.ndarray,
-        quantile: float = 0.05,
-    ) -> Optional[float]:
-        """Calculate tail beta (sensitivity in crisis).
-        
-        CONSOLIDATED from tail_dependency.py
-        
-        Tail beta = regression slope during crisis periods.
-        Measures how much returns1 moves when returns2 crashes.
-        
-        Args:
-            returns1: Dependent variable (portfolio/position).
-            returns2: Independent variable (market/benchmark).
-            quantile: Crisis quantile.
-        
-        Returns:
-            Tail beta, or None if insufficient data.
-        """
-        if len(returns1) < 20 or len(returns2) < 20:
-            return None
-        
-        # Align series
-        min_len = min(len(returns1), len(returns2))
-        r1 = returns1[-min_len:]
-        r2 = returns2[-min_len:]
-        
-        # Define crisis as bottom quantile of r2 (market crashes)
-        threshold = np.quantile(r2, quantile)
-        crisis_mask = r2 <= threshold
-        
-        if np.sum(crisis_mask) < self.min_crisis_observations:
-            return None
-        
-        # Linear regression in crisis
-        crisis_r1 = r1[crisis_mask]
-        crisis_r2 = r2[crisis_mask]
-        
-        if len(crisis_r1) < 2:
-            return None
-        
-        # Calculate beta using OLS
-        slope, _, _, _, _ = stats.linregress(crisis_r2, crisis_r1)
-        
-        return float(slope)
-    
-    def estimate_stress_correlation(
-        self,
-        returns1: np.ndarray,
-        returns2: np.ndarray,
-        stress_multiplier: float = 1.5,
-    ) -> float:
-        """Estimate correlation under stress (conservative adjustment).
-        
-        CONSOLIDATED from tail_dependency.py
-        
-        Increases correlation estimate for risk management purposes.
-        Based on empirical observation that correlations increase during crises.
-        
-        Args:
-            returns1: First return series.
-            returns2: Second return series.
-            stress_multiplier: How much to increase correlation (1.0 = no change).
-        
-        Returns:
-            Stress-adjusted correlation (capped at 1.0).
-        """
-        if len(returns1) < 10 or len(returns2) < 10:
-            # Not enough data - use conservative default
-            return 0.5
-        
-        # Normal correlation
-        min_len = min(len(returns1), len(returns2))
-        normal_corr = np.corrcoef(
-            returns1[-min_len:],
-            returns2[-min_len:],
-        )[0, 1]
-        
-        # Stress adjustment: move toward +1 (positive correlation)
-        stress_corr = normal_corr * stress_multiplier
-        
-        # Cap at 1.0
-        return min(1.0, max(-1.0, stress_corr))
 
     def clear_cache(self) -> None:
         """Clear correlation cache."""

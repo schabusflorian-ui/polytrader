@@ -618,6 +618,114 @@ class TestRegimeAdjustments:
             assert adjusted[i, i] == 1.0
 
 
+class TestPSDValidation:
+    """Tests for positive semi-definiteness enforcement (C4)."""
+
+    def test_already_psd_matrix_unchanged(self):
+        """Valid PSD matrix should pass through unchanged."""
+        config = KellyConfig()
+        estimator = CorrelationEstimator(config)
+
+        matrix = np.array([[1.0, 0.5], [0.5, 1.0]])
+        result = CorrelationEstimator._ensure_psd(matrix.copy())
+
+        assert np.allclose(result, matrix, atol=1e-10)
+
+    def test_non_psd_matrix_fixed(self):
+        """Non-PSD matrix should be clamped to nearest PSD."""
+        # Create a non-PSD matrix (has negative eigenvalue)
+        matrix = np.array([
+            [1.0, 0.9, 0.9],
+            [0.9, 1.0, -0.5],
+            [0.9, -0.5, 1.0],
+        ])
+        # Verify it's not PSD
+        eigenvalues = np.linalg.eigvalsh(matrix)
+        assert min(eigenvalues) < 0, "Test matrix should be non-PSD"
+
+        result = CorrelationEstimator._ensure_psd(matrix)
+
+        # Result should be PSD (Cholesky should succeed)
+        np.linalg.cholesky(result)  # Would raise if not PSD
+
+        # Diagonal should be 1.0
+        for i in range(3):
+            assert result[i, i] == pytest.approx(1.0, abs=1e-10)
+
+        # Should be symmetric
+        assert np.allclose(result, result.T, atol=1e-10)
+
+    def test_psd_applied_after_regime_adjustment(self):
+        """Regime adjustment + PSD should produce valid matrix."""
+        config = KellyConfig()
+        estimator = CorrelationEstimator(config)
+        estimator.set_regime("crisis")
+
+        # Build a matrix that becomes borderline after crisis shift
+        matrix = np.array([
+            [1.0, 0.3, -0.8],
+            [0.3, 1.0, -0.6],
+            [-0.8, -0.6, 1.0],
+        ])
+        adjusted = estimator._apply_regime_adjustments(matrix.copy())
+
+        # Should be PSD (Cholesky succeeds)
+        np.linalg.cholesky(adjusted)
+
+        # Diagonal should be 1.0
+        for i in range(3):
+            assert adjusted[i, i] == pytest.approx(1.0, abs=1e-10)
+
+    def test_empty_matrix_passes_through(self):
+        """Empty matrix should pass through without error."""
+        result = CorrelationEstimator._ensure_psd(np.array([]).reshape(0, 0))
+        assert result.size == 0
+
+
+class TestGapRegularity:
+    """Tests for sparse market gap regularity check (C2)."""
+
+    def test_regular_hourly_data_accepted(self):
+        """Regularly spaced hourly data should be accepted."""
+        config = KellyConfig()
+        config.correlation_min_observations = 5
+        estimator = CorrelationEstimator(config)
+
+        base = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        # Regular hourly data (both markets)
+        prices1 = [(base + timedelta(hours=i), Decimal(str(0.5 + i * 0.01))) for i in range(30)]
+        prices2 = [(base + timedelta(hours=i), Decimal(str(0.3 + i * 0.02))) for i in range(30)]
+
+        result = estimator._correlate_by_key(
+            prices1, prices2, min_observations=5,
+            key_fn=lambda ts: ts.replace(minute=0, second=0, microsecond=0),
+        )
+        assert result is not None, "Regular hourly data should produce a correlation"
+
+    def test_very_sparse_data_rejected(self):
+        """Two illiquid markets with bursty trading should be rejected.
+
+        Pattern: bursts of two consecutive hours separated by huge jumps.
+        Gaps: [1,9, 1,29, 1,49, 1,59, 1] — median=1, but 4/9 gaps > 3x median
+        (= 44% > 40% threshold).  Signature of illiquid markets that only trade
+        around events, creating artificial correlation.
+        """
+        config = KellyConfig()
+        config.correlation_min_observations = 5
+        estimator = CorrelationEstimator(config)
+
+        base = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        sparse_hours = [0, 1, 10, 11, 40, 41, 90, 91, 150, 151]
+        prices1 = [(base + timedelta(hours=h), Decimal(str(0.5 + h * 0.001))) for h in sparse_hours]
+        prices2 = [(base + timedelta(hours=h), Decimal(str(0.3 + h * 0.002))) for h in sparse_hours]
+
+        result = estimator._correlate_by_key(
+            prices1, prices2, min_observations=5,
+            key_fn=lambda ts: ts.replace(minute=0, second=0, microsecond=0),
+        )
+        assert result is None, "Bursty/irregular data should be rejected"
+
+
 class TestKeywordMatching:
     """Regression tests for keyword substring matching fix (D2)."""
 
