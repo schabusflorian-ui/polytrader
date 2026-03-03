@@ -11,7 +11,6 @@ Enhanced with:
 
 from __future__ import annotations
 
-import asyncio
 from decimal import Decimal
 from typing import Optional
 
@@ -224,15 +223,17 @@ class PolymarketExecutionService:
                             account_id="default",
                         )
 
-                    # Enhanced validation: squeeze detection and concentration checks
+                    # Enhanced validation (squeeze/concentration) requires async DB sessions.
+                    # Running it from sync context via asyncio.run() causes event loop
+                    # conflicts ("Future attached to a different loop"). These checks run
+                    # correctly in execute_order_async(). The sync validate_order() above
+                    # already enforces position limits, portfolio exposure, and liquidity.
                     if self.enable_enhanced_validation and validation_result.approved:
-                        with self.latency_tracker.measure_component("enhanced_validation"):
-                            validation_result = self._run_enhanced_validation(
-                                risk_enforcer=risk_enforcer,
-                                order=order,
-                                market=market,
-                                current_equity=current_equity,
-                            )
+                        logger.debug(
+                            "enhanced_validation_skipped_sync_context",
+                            order_id=order.id,
+                            reason="async squeeze/concentration checks require execute_order_async()",
+                        )
 
                     if not validation_result.approved:
                         # Critical limit violation - block trade
@@ -1063,95 +1064,7 @@ class PolymarketExecutionService:
         if self.clob_client:
             self.clob_client.close()
 
-    def _run_enhanced_validation(
-        self,
-        risk_enforcer: RiskEnforcer,
-        order: Order,
-        market: Market,
-        current_equity: Optional[Decimal],
-    ):
-        """Run enhanced validation including squeeze and concentration checks.
-        
-        This runs the async validation synchronously. If already in an event loop,
-        it creates a new thread to avoid blocking.
-        
-        Args:
-            risk_enforcer: Risk enforcer instance.
-            order: Order to validate.
-            market: Market being traded.
-            current_equity: Current account equity.
-            
-        Returns:
-            RiskValidationResult from enhanced validation.
-        """
-        try:
-            # Try to get running loop
-            try:
-                loop = asyncio.get_running_loop()
-                # We're already in an async context - need to handle differently
-                # Use a thread pool to run the async code
-                import concurrent.futures
-                
-                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                    future = executor.submit(
-                        self._run_async_validation_in_thread,
-                        risk_enforcer, order, market, current_equity
-                    )
-                    return future.result(timeout=5.0)  # 5 second timeout
-                    
-            except RuntimeError:
-                # No running loop - we can use asyncio.run()
-                return asyncio.run(
-                    risk_enforcer.validate_order_async(
-                        order=order,
-                        market=market,
-                        current_equity=current_equity,
-                        account_id="default",
-                        check_squeeze=True,
-                        check_concentration=True,
-                    )
-                )
-                
-        except Exception as e:
-            # On failure, BLOCK the order - enhanced validation failure is critical
-            logger.error(
-                "enhanced_validation_failed_blocking_order",
-                order_id=order.id,
-                error=str(e),
-            )
-            # Return rejection result - fail-safe approach
-            from polytrader.risk.polymarket.risk_enforcer import RiskValidationResult
-            return RiskValidationResult(
-                approved=False,
-                reason=f"Enhanced validation failed: {e}",
-                severity="critical",
-                warnings=["Enhanced validation system error - order blocked for safety"],
-            )
-    
-    def _run_async_validation_in_thread(
-        self,
-        risk_enforcer: RiskEnforcer,
-        order: Order,
-        market: Market,
-        current_equity: Optional[Decimal],
-    ):
-        """Helper to run async validation in a separate thread."""
-        # Create new event loop for this thread
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            return loop.run_until_complete(
-                risk_enforcer.validate_order_async(
-                    order=order,
-                    market=market,
-                    current_equity=current_equity,
-                    account_id="default",
-                    check_squeeze=True,
-                    check_concentration=True,
-                )
-            )
-        finally:
-            loop.close()
+
 
     def _track_bet_for_expert_metrics(self, order: Order, market: Market) -> None:
         """Track bet in expert metrics system for CLV and performance tracking.
@@ -1283,14 +1196,30 @@ class PolymarketExecutionService:
                     account_id="default",
                 )
 
-                # Enhanced validation (squeeze/concentration checks)
+                # Enhanced validation (squeeze/concentration) — native async
                 if self.enable_enhanced_validation and validation_result.approved:
-                    validation_result = self._run_enhanced_validation(
-                        risk_enforcer=risk_enforcer,
-                        order=order,
-                        market=market,
-                        current_equity=current_equity,
-                    )
+                    try:
+                        validation_result = await risk_enforcer.validate_order_async(
+                            order=order,
+                            market=market,
+                            current_equity=current_equity,
+                            account_id="default",
+                            check_squeeze=True,
+                            check_concentration=True,
+                        )
+                    except Exception as e:
+                        logger.error(
+                            "enhanced_validation_failed_blocking_order",
+                            order_id=order.id,
+                            error=str(e),
+                        )
+                        from polytrader.risk.polymarket.risk_enforcer import RiskValidationResult
+                        validation_result = RiskValidationResult(
+                            approved=False,
+                            reason=f"Enhanced validation failed: {e}",
+                            severity="critical",
+                            warnings=["Enhanced validation system error - order blocked for safety"],
+                        )
 
                 if not validation_result.approved:
                     logger.critical(

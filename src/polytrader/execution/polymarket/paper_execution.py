@@ -567,7 +567,7 @@ class PaperExecutionService:
             logger.warning("risk_controls_no_position", market_id=market_id, outcome_id=outcome_id)
             return
 
-        position_id = db_position.id
+        position_id = str(db_position.id)
         risk_repo = RiskControlRepository(session)
 
         # --- 1. Strategy-specific risk controls ---
