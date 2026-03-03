@@ -610,7 +610,8 @@ class IntelligenceAnalyzer:
 
             # Find whale positions: >= 1 whale with win_rate > 55%
             # positioned on the same outcome in this market within 24h.
-            # Uses idx_whale_snapshots_factor_calc(trader_tier, market_id, ...).
+            # whale_position_snapshots.market_id stores condition_id (hex),
+            # so JOIN through markets table to translate to numeric market_id.
             query = text("""
                 SELECT
                     wps.outcome_id,
@@ -619,9 +620,10 @@ class IntelligenceAnalyzer:
                     AVG(tcs.composite_score) as avg_score,
                     SUM(wps.position_value_usd) as total_position_usd
                 FROM whale_position_snapshots wps
+                JOIN markets m ON m.condition_id = wps.market_id
                 JOIN trader_profiles tp ON tp.trader_id = wps.whale_address
                 LEFT JOIN trader_composite_scores tcs ON tp.trader_id = tcs.trader_id
-                WHERE wps.market_id = :market_id
+                WHERE m.id = :market_id
                   AND wps.snapshot_timestamp > NOW() - INTERVAL '24 hours'
                   AND tp.trader_tier = 'whale'
                   AND tp.win_rate > 0.55

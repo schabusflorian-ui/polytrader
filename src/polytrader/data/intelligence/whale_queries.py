@@ -37,15 +37,19 @@ async def get_whale_activity_for_market(
     Returns:
         WhaleActivity for the market, or None if no whale positions found.
     """
-    # Count distinct whales and aggregate position data for this market
+    # Count distinct whales and aggregate position data for this market.
+    # whale_position_snapshots.market_id stores condition_id (hex),
+    # while the intelligence service uses numeric market_id.
+    # JOIN through markets table to translate.
     query = text("""
         SELECT
             COUNT(DISTINCT wps.whale_address) as whale_count,
             SUM(wps.position_value_usd) as total_volume,
             AVG(wps.position_value_usd / NULLIF(tp.total_volume_traded, 0)) as avg_conviction
         FROM whale_position_snapshots wps
+        JOIN markets m ON m.condition_id = wps.market_id
         JOIN trader_profiles tp ON tp.trader_id = wps.whale_address
-        WHERE wps.market_id = :market_id
+        WHERE m.id = :market_id
           AND tp.trader_tier = 'whale'
           AND wps.snapshot_timestamp > NOW() - INTERVAL '24 hours'
           AND wps.position_value_usd > 1000
@@ -63,8 +67,9 @@ async def get_whale_activity_for_market(
             SUM(CASE WHEN wps.unrealized_pnl > 0 THEN wps.position_value_usd ELSE 0 END) as buy_volume,
             SUM(CASE WHEN wps.unrealized_pnl < 0 THEN wps.position_value_usd ELSE 0 END) as sell_volume
         FROM whale_position_snapshots wps
+        JOIN markets m ON m.condition_id = wps.market_id
         JOIN trader_profiles tp ON tp.trader_id = wps.whale_address
-        WHERE wps.market_id = :market_id
+        WHERE m.id = :market_id
           AND tp.trader_tier = 'whale'
           AND wps.snapshot_timestamp > NOW() - INTERVAL '24 hours'
     """)
