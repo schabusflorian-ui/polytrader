@@ -390,11 +390,38 @@ class MaximumDrawdownProtector:
 
         # All positions closed successfully — handle paper trading auto-reset
         if self.paper_trading and total_positions > 0:
+            # Reset cash to initial capital ($10k) for clean restart
+            reset_capital = Decimal("10000")
+            try:
+                account = self.account_service.get_account(self.account_id)
+                cash_delta = reset_capital - account.cash
+                if cash_delta != Decimal("0"):
+                    self.account_service.update_cash(
+                        account_id=self.account_id,
+                        delta=cash_delta,
+                        reason="Paper trading bankruptcy reset to initial capital",
+                        transaction_type="BANKRUPTCY_RESET",
+                    )
+                logger.warning(
+                    "paper_trading_capital_reset",
+                    previous_cash=str(account.cash),
+                    previous_equity=str(account.equity),
+                    reset_to=str(reset_capital),
+                    positions_closed=closed_successfully,
+                    message="Paper trading: reset cash to $10,000 after bankruptcy.",
+                )
+            except Exception as e:
+                logger.error(
+                    "paper_trading_capital_reset_failed",
+                    error=str(e),
+                    message="Failed to reset capital — trading will continue from current balance.",
+                )
+
             logger.info(
                 "paper_trading_auto_reset_after_bankruptcy",
                 positions_closed=closed_successfully,
                 message="Paper trading: all positions closed. Resetting drawdown state "
-                        "to continue trading from new equity baseline.",
+                        "to continue trading from $10,000 baseline.",
             )
             # Reset drawdown protection (peak_equity=None → next equity update sets new baseline)
             self.drawdown_protection.reset()
