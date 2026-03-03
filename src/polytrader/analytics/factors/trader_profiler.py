@@ -576,7 +576,7 @@ class TraderProfiler:
             )
             
             # Save to database
-            await self.save_profile(profile)
+            await self._save_profile(profile)
             
             return profile
             

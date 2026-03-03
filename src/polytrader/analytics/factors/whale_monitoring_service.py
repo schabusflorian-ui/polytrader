@@ -24,6 +24,7 @@ from decimal import Decimal
 from typing import Dict, List, Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from sqlalchemy import text
 
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import Database, get_database
@@ -620,26 +621,39 @@ class WhaleMonitoringService:
             self._stats["errors"] += 1
 
     async def _sync_whale_profiles(self):
-        """Daily catch-up: sync whale derived trades to trader_profiles.
+        """Daily catch-up: refresh whale profiles from Polymarket API.
 
-        This ensures whale win_rate/profitable_trades are recalculated from
-        whale_derived_trades even when the 5-minute derivation has no new events.
+        Fetches real cashPnl data from the Polymarket API for all whales
+        in whale_derived_trades, giving authoritative win_rate values
+        instead of estimating from (unreliable) derived trade closures.
         """
         try:
-            from polytrader.analytics.factors.whale_trade_deriver import (
-                WhaleTradeDeriver,
-            )
+            from polytrader.analytics.factors.trader_profiler import TraderProfiler
 
             logger.info("whale_profile_sync_starting")
 
             async with self.database.async_session() as session:
-                deriver = WhaleTradeDeriver(session)
-                stats = await deriver.sync_to_trader_profiles()
+                # Get whale addresses that have derived trades
+                result = await session.execute(
+                    text("SELECT DISTINCT whale_address FROM whale_derived_trades")
+                )
+                whale_addresses = [row.whale_address for row in result.fetchall()]
 
+                if not whale_addresses:
+                    logger.info("whale_profile_sync_no_whales")
+                    return
+
+                profiler = TraderProfiler(session)
+                profiles = await profiler.batch_profile_from_api(
+                    whale_addresses, max_concurrent=3
+                )
+
+                successful = len([p for p in profiles.values() if p is not None])
                 logger.info(
                     "whale_profile_sync_completed",
-                    synced=stats["synced"],
-                    errors=stats["errors"],
+                    total=len(whale_addresses),
+                    successful=successful,
+                    failed=len(whale_addresses) - successful,
                 )
 
         except Exception as e:

@@ -780,16 +780,13 @@ class WhaleTradeDeriver:
         stats = {"synced": 0, "errors": 0}
 
         try:
-            # Calculate metrics from derived trades and sync to trader_profiles
+            # Sync position-related metrics from derived trades to trader_profiles.
+            # Win rate, profitable_trades, total_trades, and total_pnl are NOT
+            # set here — those come from profile_trader_from_api() which fetches
+            # authoritative cashPnl data from the Polymarket API.
             sync_query = text("""
                 INSERT INTO trader_profiles (
                     trader_id,
-                    total_trades,
-                    profitable_trades,
-                    losing_trades,
-                    win_rate,
-                    total_pnl,
-                    realized_pnl,
                     unrealized_pnl,
                     avg_position_size,
                     max_position_size,
@@ -798,22 +795,10 @@ class WhaleTradeDeriver:
                     trader_tier,
                     first_trade_date,
                     last_trade_date,
-                    updated_at,
-                    api_last_updated
+                    updated_at
                 )
                 SELECT
                     whale_address as trader_id,
-                    COUNT(*) FILTER (WHERE trade_status = 'closed') as total_trades,
-                    COUNT(*) FILTER (WHERE trade_status = 'closed' AND realized_pnl > 0) as profitable_trades,
-                    COUNT(*) FILTER (WHERE trade_status = 'closed' AND realized_pnl <= 0) as losing_trades,
-                    CASE
-                        WHEN COUNT(*) FILTER (WHERE trade_status = 'closed') >= 5
-                        THEN COUNT(*) FILTER (WHERE trade_status = 'closed' AND realized_pnl > 0)::numeric /
-                             COUNT(*) FILTER (WHERE trade_status = 'closed')
-                        ELSE NULL
-                    END as win_rate,
-                    COALESCE(SUM(realized_pnl), 0) as total_pnl,
-                    COALESCE(SUM(realized_pnl) FILTER (WHERE trade_status = 'closed'), 0) as realized_pnl,
                     COALESCE(SUM(peak_unrealized_pnl) FILTER (WHERE trade_status = 'open'), 0) as unrealized_pnl,
                     AVG(entry_value_usd) as avg_position_size,
                     MAX(entry_value_usd) as max_position_size,
@@ -822,17 +807,10 @@ class WhaleTradeDeriver:
                     'whale' as trader_tier,
                     MIN(entry_timestamp) as first_trade_date,
                     MAX(COALESCE(exit_timestamp, entry_timestamp)) as last_trade_date,
-                    NOW() as updated_at,
-                    NOW() as api_last_updated
+                    NOW() as updated_at
                 FROM whale_derived_trades
                 GROUP BY whale_address
                 ON CONFLICT (trader_id) DO UPDATE SET
-                    total_trades = EXCLUDED.total_trades,
-                    profitable_trades = EXCLUDED.profitable_trades,
-                    losing_trades = EXCLUDED.losing_trades,
-                    win_rate = COALESCE(EXCLUDED.win_rate, trader_profiles.win_rate),
-                    total_pnl = EXCLUDED.total_pnl,
-                    realized_pnl = EXCLUDED.realized_pnl,
                     unrealized_pnl = EXCLUDED.unrealized_pnl,
                     avg_position_size = EXCLUDED.avg_position_size,
                     max_position_size = EXCLUDED.max_position_size,
@@ -840,8 +818,7 @@ class WhaleTradeDeriver:
                     avg_hold_duration_hours = EXCLUDED.avg_hold_duration_hours,
                     trader_tier = 'whale',
                     last_trade_date = EXCLUDED.last_trade_date,
-                    updated_at = NOW(),
-                    api_last_updated = NOW()
+                    updated_at = NOW()
             """)
 
             result = await self.session.execute(sync_query)
