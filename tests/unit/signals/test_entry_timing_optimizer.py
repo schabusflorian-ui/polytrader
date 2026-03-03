@@ -81,8 +81,8 @@ class TestEntryTimingOptimizerShouldEnterNow:
         assert decision.action == "SKIP"
         assert "weak" in decision.reason.lower() or "expiry" in decision.reason.lower() or "insufficient" in decision.reason.lower()
 
-    def test_wait_before_optimal_window(self):
-        """Before optimal entry window (e.g. 12h for sports) -> WAIT with recommended_time."""
+    def test_enter_before_optimal_window_decent_signal(self):
+        """Before optimal window but signal >= in_window_min -> ENTER (WAIT=DROP, no re-queue)."""
         optimizer = EntryTimingOptimizer()
         # Sports: earliest 4h, latest 1h. So 12h to close = before window
         market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=12))
@@ -93,11 +93,24 @@ class TestEntryTimingOptimizerShouldEnterNow:
             current_positions={},
             account_equity=Decimal("10000"),
         )
-        assert decision.action == "WAIT"
-        assert decision.recommended_time is not None
+        assert decision.action == "ENTER"
+        assert "early_entry" in decision.reason
+
+    def test_skip_before_optimal_window_weak_signal(self):
+        """Before optimal window and signal < in_window_min -> SKIP."""
+        optimizer = EntryTimingOptimizer()
+        market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=12))
+        signal = _aggregated_signal(strength=0.2, confidence=0.2)
+        decision = optimizer.should_enter_now(
+            signal=signal,
+            market=market,
+            current_positions={},
+            account_equity=Decimal("10000"),
+        )
+        assert decision.action == "SKIP"
 
     def test_strong_signal_early_entry_before_window(self):
-        """Very strong signal (>=0.65) before optimal window -> ENTER (own-money enhancement)."""
+        """Very strong signal before optimal window -> ENTER."""
         optimizer = EntryTimingOptimizer()
         # Sports: 12h to close = before optimal window (4h–1h)
         market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=12))
@@ -109,22 +122,23 @@ class TestEntryTimingOptimizerShouldEnterNow:
             account_equity=Decimal("10000"),
         )
         assert decision.action == "ENTER"
-        assert "strong_signal_early_entry" in decision.reason
+        assert "early_entry" in decision.reason
 
-    def test_strong_signal_early_entry_custom_threshold(self):
-        """Custom strong_signal_early_enter_threshold is respected."""
-        optimizer = EntryTimingOptimizer(strong_signal_early_enter_threshold=0.95)
+    def test_custom_in_window_min_controls_early_entry(self):
+        """Custom in_window_min_signal controls early entry threshold too."""
+        # High bar: signal 0.5 < in_window_min 0.6 → SKIP
+        optimizer = EntryTimingOptimizer(in_window_min_signal=0.6)
         market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=12))
-        signal = _aggregated_signal(strength=0.9, confidence=0.9)  # 0.9 < 0.95
+        signal = _aggregated_signal(strength=0.5, confidence=0.5)
         decision = optimizer.should_enter_now(
             signal=signal,
             market=market,
             current_positions={},
             account_equity=Decimal("10000"),
         )
-        assert decision.action == "WAIT"
-        # With 0.95 threshold, 0.9 signal still waits
-        optimizer2 = EntryTimingOptimizer(strong_signal_early_enter_threshold=0.85)
+        assert decision.action == "SKIP"
+        # Lower bar: signal 0.5 >= in_window_min 0.3 → ENTER
+        optimizer2 = EntryTimingOptimizer(in_window_min_signal=0.3)
         decision2 = optimizer2.should_enter_now(
             signal=signal,
             market=market,
@@ -320,8 +334,8 @@ class TestEntryTimingOptimizerEdgeCases:
         )
         assert decision.action == "ENTER"
 
-    def test_politics_category_far_out_waits(self):
-        """Politics: earliest 7d, latest 1d; 10 days to close is before window -> WAIT."""
+    def test_politics_category_far_out_enters_decent_signal(self):
+        """Politics: 10 days to close, decent signal -> ENTER (WAIT=DROP, no re-queue)."""
         optimizer = EntryTimingOptimizer()
         market = Market(
             id="p1",
@@ -342,8 +356,7 @@ class TestEntryTimingOptimizerEdgeCases:
             current_positions={},
             account_equity=Decimal("10000"),
         )
-        assert decision.action == "WAIT"
-        assert decision.recommended_time is not None
+        assert decision.action == "ENTER"
 
     def test_boundary_signal_strength_0_5_in_window(self):
         """Exactly 0.5 signal in window -> ENTER."""

@@ -189,20 +189,23 @@ class StrategySelector:
         fit_score = 0.5  # Base score
         
         # Evaluate based on market regime
+        # NOTE: Tags use hyphens (e.g. "mean-reversion") while some legacy
+        # checks used underscores. Normalize by checking both forms.
+        tags = set(strategy_tags or [])
         if market_conditions.market_regime == MarketRegime.TRENDING:
-            if "trend" in (strategy_tags or []):
+            if "trend" in tags:
                 fit_score += 0.3
-            elif "momentum" in (strategy_tags or []):
+            elif "momentum" in tags:
                 fit_score += 0.2
         elif market_conditions.market_regime == MarketRegime.RANGING:
-            if "mean_reversion" in (strategy_tags or []):
+            if "mean_reversion" in tags or "mean-reversion" in tags:
                 fit_score += 0.3
-            elif "arbitrage" in (strategy_tags or []):
+            elif "arbitrage" in tags:
                 fit_score += 0.2
         elif market_conditions.market_regime == MarketRegime.VOLATILE:
-            if "volatility" in (strategy_tags or []):
+            if "volatility" in tags:
                 fit_score += 0.3
-            elif "arbitrage" in (strategy_tags or []):
+            elif "arbitrage" in tags:
                 fit_score += 0.2
         
         # Evaluate based on volatility

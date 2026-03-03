@@ -239,28 +239,22 @@ class EntryTimingOptimizer:
         window_start = market.end_date - earliest_entry if market.end_date else now + timedelta(hours=1)
 
         if time_to_close > earliest_entry:
-            # We are before the optimal window (too early)
-            # Own-money enhancement: very strong signal → ENTER now to not miss the move
-            if signal_score >= self.strong_signal_early_enter_threshold:
+            # We are before the optimal window (too early).
+            # NOTE: WAIT = DROP because no re-queue mechanism exists.
+            # Until re-queue is implemented, enter on any signal that meets
+            # the in-window threshold, skip otherwise.
+            if signal_score >= self.in_window_min_signal:
                 return TimingDecision(
                     action="ENTER",
                     confidence=float(optimal.confidence),
-                    reason="strong_signal_early_entry",
+                    reason="early_entry_signal_sufficient",
                     recommended_time=None,
                 )
-            if signal_score >= self.strong_wait_threshold:
-                # Strong but not exceptional: wait to avoid tying capital too long
-                return TimingDecision(
-                    action="WAIT",
-                    confidence=0.75,
-                    reason="before_optimal_window_strong_signal",
-                    recommended_time=window_start,
-                )
             return TimingDecision(
-                action="WAIT",
-                confidence=0.8,
-                reason="before_optimal_window",
-                recommended_time=window_start,
+                action="SKIP",
+                confidence=0.6,
+                reason="signal_insufficient_before_window",
+                recommended_time=None,
             )
 
         # In optimal window or past it (little time left): ENTER if signal sufficient
