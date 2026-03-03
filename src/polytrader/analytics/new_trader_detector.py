@@ -87,8 +87,9 @@ class NewTraderDetector:
         min_trade_size_usd: Minimum trade size to consider (default: 1000)
         high_value_threshold_usd: Threshold for immediate profiling (default: 10000)
         min_trades_for_profiling: Trades before profiling (default: 2)
-        lookback_minutes: How far back to look on each poll (default: 5)
-    
+        lookback_minutes: How far back to look on each poll (default: 30).
+            Must exceed Goldsky subgraph indexing delay (~23 min).
+
     Example:
         ```python
         detector = NewTraderDetector(session)
@@ -108,7 +109,7 @@ class NewTraderDetector:
         min_trade_size_usd: Decimal = Decimal("500"),  # Top ~0.5% of trades
         high_value_threshold_usd: Decimal = Decimal("1000"),  # Immediate profiling for $1k+
         min_trades_for_profiling: int = 2,
-        lookback_minutes: int = 5,
+        lookback_minutes: int = 30,
         database: Optional[Any] = None,  # Database object for session-per-operation
     ):
         """

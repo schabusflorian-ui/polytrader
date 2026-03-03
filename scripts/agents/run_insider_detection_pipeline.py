@@ -70,6 +70,7 @@ class InsiderDetectionPipeline:
         wss_url: str = None,
         enable_signal_conversion: bool = True,
         enable_cache_refresh: bool = True,
+        lookback_minutes: int = 30,
     ):
         """Initialize the pipeline.
 
@@ -78,12 +79,14 @@ class InsiderDetectionPipeline:
             wss_url: WebSocket URL for realtime mode
             enable_signal_conversion: Enable FreshWalletSignalConverter
             enable_cache_refresh: Enable InsiderSignalStrategy cache refresh
+            lookback_minutes: How far back to look on each poll (must exceed subgraph delay)
         """
         self._initial_mode = mode  # What we want to run
         self._current_mode = mode  # What we're actually running
         self.wss_url = wss_url
         self.enable_signal_conversion = enable_signal_conversion
         self.enable_cache_refresh = enable_cache_refresh
+        self.lookback_minutes = lookback_minutes
 
         self._running = False
         self._shutdown_event = asyncio.Event()
@@ -199,7 +202,11 @@ class InsiderDetectionPipeline:
         async with self.database.async_session() as session:
             print("[DETECTOR] Database session acquired", flush=True)
             # Pass database for session-per-operation writes (prevents concurrency issues)
-            detector = NewTraderDetector(session, database=self.database)
+            detector = NewTraderDetector(
+                session,
+                database=self.database,
+                lookback_minutes=self.lookback_minutes,
+            )
 
             # Initialize with timeout to prevent indefinite hang on slow DB queries
             try:
@@ -244,7 +251,7 @@ class InsiderDetectionPipeline:
                     logger.info(
                         "starting_polling_detector",
                         mode="polling",
-                        note="5+ minute latency due to subgraph indexing delay",
+                        note="~25 minute latency due to Goldsky subgraph indexing delay (~23 min)",
                         is_fallback=self._fallback_count > 0,
                     )
 
@@ -414,6 +421,7 @@ def main():
         wss_url=args.wss_url,
         enable_signal_conversion=not args.no_conversion,
         enable_cache_refresh=not args.no_cache,
+        lookback_minutes=settings.trader_detection_lookback_minutes,
     )
     
     # Handle shutdown signals
