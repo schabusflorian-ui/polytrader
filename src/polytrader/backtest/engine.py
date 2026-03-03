@@ -492,6 +492,20 @@ class BacktestEngine:
                             if bar_close is not None and float(bar_close) > 0:
                                 pos.current_price = Decimal(str(bar_close))
 
+                # Point-in-time liquidity proxy from OHLCV volume.
+                # market.liquidity in the DB is a CURRENT snapshot (0 for resolved
+                # markets).  Strategies use it for filtering and sizing, so we
+                # derive a dynamic estimate: sum of OHLCV volume over the last 7
+                # days of bars.  This is look-ahead-free and tracks actual market
+                # activity at each simulated timestamp.
+                if ohlcv_bars:
+                    _LIQUIDITY_WINDOW = 168  # 7 days × 24 hours (hourly bars)
+                    recent_bars = ohlcv_bars[-_LIQUIDITY_WINDOW:]
+                    rolling_volume = sum(
+                        float(getattr(b, "volume", 0) or 0) for b in recent_bars
+                    )
+                    market.liquidity = Decimal(str(round(rolling_volume, 2)))
+
                 # Build MarketData (only data up to current time)
                 market_data = self._build_market_data(
                     market, outcomes, ohlcv_bars, orderbook, current_time
