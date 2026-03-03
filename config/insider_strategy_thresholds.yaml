@@ -24,7 +24,7 @@ fresh_wallet:
   # Higher requirements for fresh wallets since we're less certain
   min_signal_strength: 0.65
   min_confidence: 0.55
-  max_false_positive_probability: 0.20
+  max_false_positive_probability: 0.25  # Aligned with default tier
   
   # Tighter position sizing
   base_position_pct: 0.01  # 1% base

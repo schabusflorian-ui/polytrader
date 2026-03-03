@@ -151,7 +151,7 @@ class FreshWalletSignalConverter:
     async def _fetch_pending_alerts(self) -> List[Dict]:
         """Fetch unprocessed high-suspicion alerts."""
         query = text("""
-            SELECT 
+            SELECT
                 id,
                 trader_address,
                 market_id,
@@ -159,6 +159,7 @@ class FreshWalletSignalConverter:
                 alert_type,
                 trade_size_usd,
                 trade_price,
+                trade_side,
                 wallet_age_hours,
                 market_question,
                 market_category,
@@ -197,6 +198,7 @@ class FreshWalletSignalConverter:
                 "alert_type": row.alert_type,
                 "trade_size_usd": Decimal(str(row.trade_size_usd)) if row.trade_size_usd else Decimal("0"),
                 "trade_price": float(row.trade_price) if row.trade_price else None,
+                "trade_side": row.trade_side,
                 "wallet_age_hours": float(row.wallet_age_hours) if row.wallet_age_hours else None,
                 "market_question": row.market_question,
                 "market_category": row.market_category,
@@ -319,11 +321,13 @@ class FreshWalletSignalConverter:
         token_id = alert["market_id"]
         resolved_market_id = alert.get("_resolved_market_id", token_id)
 
-        # Determine direction from trade price
-        # Price > 0.5 = buying YES = LONG
-        # Price < 0.5 = buying NO = SHORT
-        trade_price = alert.get("trade_price") or 0.5
-        direction = "BUY" if trade_price > 0.5 else "SELL"
+        # Use actual trade side if available (new alerts), fall back to BUY
+        # Fresh wallets' first trade is almost always a buy (they have no existing positions)
+        trade_side = alert.get("trade_side")
+        if trade_side:
+            direction = "BUY" if trade_side.upper() == "BUY" else "SELL"
+        else:
+            direction = "BUY"  # Safe default for legacy alerts without side
         
         # Calculate strength and confidence
         strength = alert["suspicion_score"]

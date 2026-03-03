@@ -270,9 +270,9 @@ class SpreadCaptureStrategy(BaseStrategy):
                 rebate_value = self.rebate_tracker.calculate_rebate_value(estimated_size, market)
                 effective_spread = self.rebate_tracker.get_effective_spread_with_rebates(spread_pct, market)
 
-            # Create signal (we'll place on both sides, but signal indicates opportunity)
-            # Direction is based on which side has more depth/better opportunity
-            direction = SignalDirection.LONG if float(mid_price) < 0.5 else SignalDirection.SHORT
+            # Place on the thinner side of the book (less competition, better fill)
+            # LONG (bid) when ask side is deeper; SHORT (ask) when bid side is deeper
+            direction = SignalDirection.LONG if ask_depth >= bid_depth else SignalDirection.SHORT
 
             signal = Signal(
                 symbol=None,

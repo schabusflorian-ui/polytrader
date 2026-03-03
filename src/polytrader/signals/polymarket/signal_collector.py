@@ -832,6 +832,7 @@ class SignalCollector:
                             fwa.confidence,
                             fwa.trade_size_usd,
                             fwa.trade_price,
+                            fwa.trade_side,
                             fwa.alert_type,
                             fwa.created_at
                         FROM fresh_wallet_alerts fwa
@@ -851,9 +852,13 @@ class SignalCollector:
                     # Calculate age
                     age_seconds = (datetime.now(timezone.utc) - alert_row.created_at).total_seconds()
                     
-                    # Determine direction from price (>0.5 = bullish)
-                    trade_price = float(alert_row.trade_price) if alert_row.trade_price else 0.5
-                    direction = "BUY" if trade_price > 0.5 else "SELL"
+                    # Use actual trade side if available, default to BUY
+                    # (fresh wallets' first trade is almost always a buy)
+                    trade_side = alert_row.trade_side
+                    if trade_side:
+                        direction = "BUY" if trade_side.upper() == "BUY" else "SELL"
+                    else:
+                        direction = "BUY"
                     
                     # Score is positive for BUY, negative for SELL
                     score = float(alert_row.suspicion_score or 0.5)

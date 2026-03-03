@@ -51,6 +51,7 @@ class FreshWalletAlert:
     alert_type: str  # 'fresh_large_bet', 'niche_market_entry', 'high_conviction', 'cluster_member'
     trade_size_usd: Decimal
     trade_price: Optional[float]
+    trade_side: Optional[str]  # "BUY" or "SELL" — actual side from on-chain data
     wallet_age_hours: Optional[float]
     
     # Context
@@ -139,6 +140,7 @@ class FreshWalletAlerter:
         market_id: Optional[str] = None,
         outcome_id: Optional[str] = None,
         trade_price: Optional[float] = None,
+        trade_side: Optional[str] = None,
         trade_timestamp: Optional[datetime] = None,
         cached_wallet_age_hours: Optional[float] = None,
     ) -> Optional[FreshWalletAlert]:
@@ -151,6 +153,7 @@ class FreshWalletAlerter:
             market_id: Market ID (token ID)
             outcome_id: Outcome ID
             trade_price: Trade price
+            trade_side: Actual trade side ("BUY" or "SELL") from on-chain data
             trade_timestamp: When the trade occurred
             cached_wallet_age_hours: Pre-cached wallet age (avoids API call)
 
@@ -241,8 +244,12 @@ class FreshWalletAlerter:
             for factor, weight in self.WEIGHTS.items()
         )
         
-        # Confidence based on available data
-        confidence = 0.7 if market_id else 0.5
+        # Confidence scales with suspicion score — higher suspicion = lower false positive probability
+        # Base: 0.5 (no market context), boosted by market_id presence and score quality
+        if market_id:
+            confidence = min(0.90, 0.55 + suspicion_score * 0.40)
+        else:
+            confidence = min(0.75, 0.40 + suspicion_score * 0.35)
         
         # Determine alert type
         if first_trade_size >= self.VERY_LARGE_TRADE_USD:
@@ -269,6 +276,7 @@ class FreshWalletAlerter:
             alert_type=alert_type,
             trade_size_usd=first_trade_size,
             trade_price=trade_price,
+            trade_side=trade_side.upper() if trade_side else None,
             wallet_age_hours=wallet_age_hours,
             market_question=market_question,
             market_category=market_category,
@@ -479,6 +487,7 @@ class FreshWalletAlerter:
                 alert_type,
                 trade_size_usd,
                 trade_price,
+                trade_side,
                 wallet_age_hours,
                 market_question,
                 market_category,
@@ -496,6 +505,7 @@ class FreshWalletAlerter:
                 :alert_type,
                 :trade_size_usd,
                 :trade_price,
+                :trade_side,
                 :wallet_age_hours,
                 :market_question,
                 :market_category,
@@ -521,6 +531,7 @@ class FreshWalletAlerter:
             "alert_type": alert.alert_type,
             "trade_size_usd": float(alert.trade_size_usd),
             "trade_price": alert.trade_price,
+            "trade_side": alert.trade_side,
             "wallet_age_hours": alert.wallet_age_hours,
             "market_question": alert.market_question,
             "market_category": alert.market_category,
@@ -571,7 +582,7 @@ class FreshWalletAlerter:
                     address=alert.trader_address,
                     trade_size=float(alert.trade_size_usd),
                     market_question=alert.market_question,
-                    side="buy" if alert.trade_price and alert.trade_price > 0.5 else "sell",
+                    side=alert.trade_side.lower() if alert.trade_side else "buy",
                 )
                 
         except Exception as e:

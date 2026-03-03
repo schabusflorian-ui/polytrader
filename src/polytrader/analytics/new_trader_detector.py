@@ -343,6 +343,7 @@ class NewTraderDetector:
                     market_id=trade.market_id,
                     outcome_id=trade.outcome_id,
                     trade_price=trade.price,
+                    trade_side=trade.side,
                     trade_timestamp=trade.timestamp,
                 )
 
@@ -458,7 +459,7 @@ class NewTraderDetector:
                             self.logger.error("callback_error", error=str(e))
                     
                     new_candidate = candidate
-                    
+
                     # Generate fresh wallet alert for all significant new trades
                     # (downstream FreshWalletAlerter and SignalConverter apply their own filtering)
                     await self._generate_alert(
@@ -467,6 +468,7 @@ class NewTraderDetector:
                         market_id=trade.market_id,
                         outcome_id=trade.outcome_id,
                         trade_price=trade.price,
+                        trade_side=trade.side,
                         trade_timestamp=trade.timestamp,
                     )
 
@@ -1122,6 +1124,7 @@ class NewTraderDetector:
         market_id: Optional[str] = None,
         outcome_id: Optional[str] = None,
         trade_price: Optional[float] = None,
+        trade_side: Optional[str] = None,
         trade_timestamp: Optional[datetime] = None,
     ) -> None:
         """Generate a fresh wallet alert for a new trader.
@@ -1140,6 +1143,7 @@ class NewTraderDetector:
                     market_id=market_id,
                     outcome_id=outcome_id,
                     trade_price=trade_price,
+                    trade_side=trade_side,
                     trade_timestamp=trade_timestamp,
                     cached_wallet_age_hours=cached_wallet_age,
                 )

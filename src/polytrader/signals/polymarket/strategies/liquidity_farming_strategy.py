@@ -298,8 +298,10 @@ class LiquidityFarmingStrategy(BaseStrategy):
                     timestamp=datetime.now(timezone.utc),
                 )
 
-            # Direction based on mid price (provide liquidity on underpriced side)
-            direction = SignalDirection.LONG if float(mid_price) < 0.5 else SignalDirection.SHORT
+            # Place on the thinner side of the book (less competition, better fill)
+            bid_depth = orderbook.bid_depth or Decimal("0")
+            ask_depth = orderbook.ask_depth or Decimal("0")
+            direction = SignalDirection.LONG if ask_depth >= bid_depth else SignalDirection.SHORT
 
             signal = Signal(
                 symbol=None,
