@@ -229,6 +229,25 @@ class WhaleTradeDeriver:
                     # But if this is the first snapshot, create an open trade
                     if len(snapshots) == 1:
                         await self._handle_first_snapshot(snapshots[0])
+                        # Track for stats so trades_opened count is accurate
+                        if snapshots[0]["shares"] > Decimal("0"):
+                            events.append(TradeEvent(
+                                event_type="opened",
+                                timestamp=snapshots[0]["snapshot_timestamp"],
+                                whale_address=snapshots[0]["whale_address"],
+                                market_id=snapshots[0]["market_id"],
+                                outcome_id=snapshots[0]["outcome_id"],
+                                previous_shares=Decimal("0"),
+                                current_shares=snapshots[0]["shares"],
+                                shares_delta=snapshots[0]["shares"],
+                                price_at_event=snapshots[0]["current_price"],
+                                value_at_event=snapshots[0]["position_value_usd"],
+                                pnl_at_event=snapshots[0]["unrealized_pnl"],
+                                previous_snapshot_id=None,
+                                current_snapshot_id=snapshots[0]["id"],
+                                market_title=snapshots[0].get("market_title"),
+                                outcome_title=snapshots[0].get("outcome_title"),
+                            ))
                         # Save derivation state for single-snapshot positions too
                         await self._update_derivation_state(
                             whale_address,
@@ -795,6 +814,10 @@ class WhaleTradeDeriver:
                     trader_tier,
                     first_trade_date,
                     last_trade_date,
+                    total_trades,
+                    profitable_trades,
+                    losing_trades,
+                    win_rate,
                     updated_at
                 )
                 SELECT
@@ -807,6 +830,10 @@ class WhaleTradeDeriver:
                     'whale' as trader_tier,
                     MIN(entry_timestamp) as first_trade_date,
                     MAX(COALESCE(exit_timestamp, entry_timestamp)) as last_trade_date,
+                    NULL as total_trades,       -- API profiler is source of truth
+                    NULL as profitable_trades,  -- API profiler is source of truth
+                    NULL as losing_trades,      -- API profiler is source of truth
+                    NULL as win_rate,           -- API profiler is source of truth
                     NOW() as updated_at
                 FROM whale_derived_trades
                 GROUP BY whale_address

@@ -252,7 +252,7 @@ async def calculate_flow_metrics_for_all(
         # Collect all metrics first, then batch-insert
         all_metrics = []
         for row in market_outcomes:
-            market_id, outcome_id = row
+            market_id, outcome_id, _volume = row
 
             try:
                 metrics = await calculate_flow_from_ohlcv(
