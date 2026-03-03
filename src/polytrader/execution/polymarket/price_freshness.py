@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Optional
 
 from polytrader.core.exceptions import DataError
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_error, sampled_warning
 
 logger = get_logger(__name__)
 
@@ -87,7 +87,8 @@ class PriceFreshnessValidator:
 
         # Check freshness thresholds
         if age_seconds > self.critical_seconds:
-            logger.error(
+            sampled_error(
+                logger,
                 "price_critically_stale",
                 context=context,
                 age_seconds=age_seconds,
@@ -103,7 +104,8 @@ class PriceFreshnessValidator:
             return False, age_seconds
 
         elif age_seconds > self.error_seconds:
-            logger.error(
+            sampled_error(
+                logger,
                 "price_stale",
                 context=context,
                 age_seconds=age_seconds,
@@ -119,7 +121,8 @@ class PriceFreshnessValidator:
             return False, age_seconds
 
         elif age_seconds > self.warning_seconds:
-            logger.warning(
+            sampled_warning(
+                logger,
                 "price_aging",
                 context=context,
                 age_seconds=age_seconds,

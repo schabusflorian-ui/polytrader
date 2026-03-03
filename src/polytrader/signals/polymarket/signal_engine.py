@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from polytrader.core.logging import get_logger, sampled_debug
+from polytrader.core.logging import get_logger, sampled_debug, sampled_warning
 from polytrader.core.latency_tracker import get_latency_tracker
 from polytrader.core.models_polymarket import Market, Outcome, OrderbookSnapshot
 from polytrader.data.storage import Database, get_database
@@ -400,8 +400,9 @@ class SignalEngine:
             result.execution_latency_ms = latency_ms
 
             # Per-strategy signal generation latency
-            if latency_ms > 500:
-                logger.warning(
+            if latency_ms > 2000:
+                sampled_warning(
+                    logger,
                     "signal_gen_slow",
                     strategy=strategy.name,
                     market_id=market.id,
@@ -508,8 +509,9 @@ class SignalEngine:
             result.execution_latency_ms = latency_ms
 
             # Per-strategy signal generation latency
-            if latency_ms > 500:
-                logger.warning(
+            if latency_ms > 2000:
+                sampled_warning(
+                    logger,
                     "signal_gen_slow",
                     strategy=strategy.name,
                     market_id=market.id,

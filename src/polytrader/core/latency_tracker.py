@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_warning
 
 logger = get_logger(__name__)
 
@@ -254,7 +254,8 @@ class LatencyTracker:
             ),
         )
         if measurement.latency_ms > threshold:
-            logger.warning(
+            sampled_warning(
+                logger,
                 "high_latency_detected",
                 operation=measurement.operation_name,
                 component=measurement.component,
