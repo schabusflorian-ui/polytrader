@@ -130,7 +130,7 @@ class Checkpoint:
 def resolve_strategies(spec: str) -> list[str]:
     """Resolve strategy spec to list of names."""
     registry = get_default_registry()
-    all_names = registry.list_strategies()
+    all_names = registry.list_all()
 
     if spec.lower() == "all":
         names = [n for n in all_names if n not in STRATEGIES_EXCLUDED_FROM_BACKTEST]
