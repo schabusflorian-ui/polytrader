@@ -165,27 +165,25 @@ class CategoryCorrelationDefaults:
 
     def _extract_keywords(self, question: str) -> set[str]:
         """Extract relevant keywords from market question.
-        
+
+        Uses exact word matching to avoid false positives from substring
+        containment (e.g., "eth" matching "method", "trump" matching "trumpet").
+
         Args:
             question: Market question text.
-        
+
         Returns:
             Set of lowercase keywords.
         """
-        # Convert to lowercase and split
         words = question.lower().split()
-        
-        # Extract known keywords
+
         known_keywords = set()
+        all_keywords = self._get_all_keywords()
         for word in words:
-            # Remove punctuation
             word = word.strip(".,?!:;\"'()")
-            
-            # Check if it's a keyword we track
-            for keyword in self._get_all_keywords():
-                if keyword in word or word in keyword:
-                    known_keywords.add(keyword)
-        
+            if word in all_keywords:
+                known_keywords.add(word)
+
         return known_keywords
 
     def _get_all_keywords(self) -> set[str]:

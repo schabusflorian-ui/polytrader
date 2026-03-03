@@ -439,31 +439,36 @@ class CorrelationEstimator:
 
     def _apply_regime_adjustments(self, corr_matrix: np.ndarray) -> np.ndarray:
         """Apply regime-dependent adjustments to correlation matrix.
-        
-        In volatile/crisis regimes, correlations increase as markets
-        move together more.
-        
+
+        In volatile/crisis regimes, correlations shift toward +1.0 as
+        markets move together more (empirical: Longin & Solnik 2001).
+
+        The shift factor controls what fraction of the gap to +1.0 is closed:
+        - Volatile: 20% shift toward +1.0
+        - Crisis: 50% shift toward +1.0
+
+        Example (crisis): corr=-0.3 → -0.3 + 0.5*(1.0-(-0.3)) = +0.35
+        Diversification benefit disappears in crisis — correct behavior.
+
         Args:
             corr_matrix: Base correlation matrix.
-        
+
         Returns:
             Adjusted correlation matrix.
         """
         if self._regime == "calm":
-            # No adjustment
             return corr_matrix
-        elif self._regime == "volatile":
-            # Increase correlations by 20%
-            # Off-diagonal elements move towards 1.0
-            mask = ~np.eye(len(corr_matrix), dtype=bool)
-            corr_matrix[mask] = corr_matrix[mask] * 0.8 + 0.2 * np.sign(corr_matrix[mask])
-            corr_matrix = np.clip(corr_matrix, -1.0, 1.0)
+
+        mask = ~np.eye(len(corr_matrix), dtype=bool)
+
+        if self._regime == "volatile":
+            # 20% shift toward +1.0
+            corr_matrix[mask] = corr_matrix[mask] + 0.2 * (1.0 - corr_matrix[mask])
         elif self._regime == "crisis":
-            # Strong increase in correlations (everything correlated)
-            mask = ~np.eye(len(corr_matrix), dtype=bool)
-            corr_matrix[mask] = corr_matrix[mask] * 0.5 + 0.5 * np.sign(corr_matrix[mask])
-            corr_matrix = np.clip(corr_matrix, -1.0, 1.0)
-        
+            # 50% shift toward +1.0
+            corr_matrix[mask] = corr_matrix[mask] + 0.5 * (1.0 - corr_matrix[mask])
+
+        corr_matrix = np.clip(corr_matrix, -1.0, 1.0)
         return corr_matrix
 
     def estimate_variance(
@@ -690,8 +695,11 @@ class CorrelationEstimator:
         if np.isnan(corr_coeff):
             return None
 
-        # Reject if not significant at alpha=0.10
-        if p_value > 0.10:
+        # Reject if not significant at alpha=0.01
+        # Tightened from 0.10 to reduce false positives in large-scale
+        # pairwise testing (404K pairs → ~4K expected false positives at 0.01
+        # vs ~40K at 0.10). Weak correlations fall to category defaults.
+        if p_value > 0.01:
             sampled_debug(
                 logger,
                 "price_correlation_not_significant",

@@ -231,7 +231,7 @@ class TestTimestampAlignment:
         corr, n_obs, p_value = result
         assert corr > 0.5  # Strongly positive
         assert n_obs >= 5
-        assert p_value < 0.10
+        assert p_value < 0.01
 
     def test_aligned_correlation_with_mismatched_timestamps(self):
         """Markets with different bar timestamps should align by common hours."""
@@ -309,7 +309,7 @@ class TestTimestampAlignment:
         # Result may be None (rejected) or have high p-value
         if result is not None:
             _, _, p_value = result
-            assert p_value <= 0.10  # If it passed, p-value must be under threshold
+            assert p_value <= 0.01  # If it passed, p-value must be under threshold
 
 
 class TestCorrelationCaching:
@@ -544,6 +544,123 @@ class TestBatchCorrelationFromPrices:
         )
 
         assert result.bet_ids == ids
+
+
+class TestRegimeAdjustments:
+    """Regression tests for regime adjustment formula (D1 fix)."""
+
+    def test_crisis_shifts_positive_correlation_toward_one(self):
+        """Positive correlation should increase in crisis."""
+        config = KellyConfig()
+        estimator = CorrelationEstimator(config)
+        estimator.set_regime("crisis")
+
+        matrix = np.array([[1.0, 0.3], [0.3, 1.0]])
+        adjusted = estimator._apply_regime_adjustments(matrix.copy())
+
+        # 0.3 + 0.5 * (1.0 - 0.3) = 0.65
+        assert adjusted[0, 1] == pytest.approx(0.65, abs=0.01)
+        assert adjusted[1, 0] == pytest.approx(0.65, abs=0.01)
+
+    def test_crisis_shifts_negative_correlation_toward_plus_one(self):
+        """Negative correlations should move toward +1.0 in crisis, NOT toward -1.0.
+
+        This is the key regression test: the old formula used np.sign() which
+        pushed -0.3 toward -1.0 (wrong). Empirically, crisis correlations
+        converge toward +1.0 as all assets sell off together.
+        """
+        config = KellyConfig()
+        estimator = CorrelationEstimator(config)
+        estimator.set_regime("crisis")
+
+        matrix = np.array([[1.0, -0.3], [-0.3, 1.0]])
+        adjusted = estimator._apply_regime_adjustments(matrix.copy())
+
+        # -0.3 + 0.5 * (1.0 - (-0.3)) = -0.3 + 0.65 = 0.35
+        assert adjusted[0, 1] > 0.0, (
+            f"Crisis should flip negative correlation positive, got {adjusted[0, 1]}"
+        )
+        assert adjusted[0, 1] == pytest.approx(0.35, abs=0.01)
+
+    def test_volatile_shifts_correlation_toward_one(self):
+        """Volatile regime should shift 20% toward +1.0."""
+        config = KellyConfig()
+        estimator = CorrelationEstimator(config)
+        estimator.set_regime("volatile")
+
+        matrix = np.array([[1.0, 0.4], [0.4, 1.0]])
+        adjusted = estimator._apply_regime_adjustments(matrix.copy())
+
+        # 0.4 + 0.2 * (1.0 - 0.4) = 0.52
+        assert adjusted[0, 1] == pytest.approx(0.52, abs=0.01)
+
+    def test_calm_no_adjustment(self):
+        """Calm regime should not change correlations."""
+        config = KellyConfig()
+        estimator = CorrelationEstimator(config)
+        estimator.set_regime("calm")
+
+        matrix = np.array([[1.0, 0.3], [0.3, 1.0]])
+        adjusted = estimator._apply_regime_adjustments(matrix.copy())
+
+        assert np.allclose(adjusted, matrix)
+
+    def test_diagonal_unchanged(self):
+        """Diagonal should always remain 1.0."""
+        config = KellyConfig()
+        estimator = CorrelationEstimator(config)
+        estimator.set_regime("crisis")
+
+        matrix = np.array([[1.0, 0.5, -0.2], [0.5, 1.0, 0.1], [-0.2, 0.1, 1.0]])
+        adjusted = estimator._apply_regime_adjustments(matrix.copy())
+
+        for i in range(3):
+            assert adjusted[i, i] == 1.0
+
+
+class TestKeywordMatching:
+    """Regression tests for keyword substring matching fix (D2)."""
+
+    def test_eth_does_not_match_method(self):
+        """'eth' keyword should NOT match the word 'method'."""
+        from polytrader.risk.polymarket.kelly.category_defaults import CategoryCorrelationDefaults
+
+        defaults = CategoryCorrelationDefaults()
+        keywords = defaults._extract_keywords("What method will be used?")
+        assert "eth" not in keywords
+
+    def test_trump_does_not_match_trumpet(self):
+        """'trump' keyword should NOT match the word 'trumpet'."""
+        from polytrader.risk.polymarket.kelly.category_defaults import CategoryCorrelationDefaults
+
+        defaults = CategoryCorrelationDefaults()
+        keywords = defaults._extract_keywords("Will the trumpet sound?")
+        assert "trump" not in keywords
+
+    def test_exact_keyword_match_works(self):
+        """Exact keyword matches should still work."""
+        from polytrader.risk.polymarket.kelly.category_defaults import CategoryCorrelationDefaults
+
+        defaults = CategoryCorrelationDefaults()
+        keywords = defaults._extract_keywords("Will Trump win the election?")
+        assert "trump" in keywords
+        assert "election" in keywords
+
+    def test_bitcoin_exact_match(self):
+        """'bitcoin' keyword should match the word 'bitcoin' exactly."""
+        from polytrader.risk.polymarket.kelly.category_defaults import CategoryCorrelationDefaults
+
+        defaults = CategoryCorrelationDefaults()
+        keywords = defaults._extract_keywords("Will Bitcoin reach 100k?")
+        assert "bitcoin" in keywords
+
+    def test_punctuation_stripped_before_matching(self):
+        """Punctuation should be stripped so 'trump?' matches 'trump'."""
+        from polytrader.risk.polymarket.kelly.category_defaults import CategoryCorrelationDefaults
+
+        defaults = CategoryCorrelationDefaults()
+        keywords = defaults._extract_keywords("Will Trump? win the election!")
+        assert "trump" in keywords
 
 
 if __name__ == "__main__":
