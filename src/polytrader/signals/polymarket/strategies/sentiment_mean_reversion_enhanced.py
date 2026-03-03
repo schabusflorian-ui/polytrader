@@ -16,6 +16,8 @@ from typing import Optional
 import uuid
 import statistics
 
+from types import SimpleNamespace
+
 from polytrader.core.logging import get_logger
 from polytrader.core.models import RiskControl, Signal
 from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
@@ -27,6 +29,23 @@ from polytrader.signals.polymarket.strategies.adaptive_parameters import (
     AdaptiveParameterOptimizer,
     MarketRegime
 )
+
+
+def _df_to_bars(df) -> list:
+    """Convert OHLCV DataFrame to list of bar objects with .open/.high/.low/.close/.volume."""
+    import pandas as pd
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+        return []
+    bars = []
+    for _, row in df.iterrows():
+        bars.append(SimpleNamespace(
+            open=float(row.get("open", 0)),
+            high=float(row.get("high", 0)),
+            low=float(row.get("low", 0)),
+            close=float(row.get("close", 0)),
+            volume=float(row.get("volume", 0)),
+        ))
+    return bars
 
 logger = get_logger(__name__)
 
@@ -135,8 +154,9 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 timestamp=datetime.now(timezone.utc),
             )
         
-        # Require OHLCV data
-        if not market_data.ohlcv or len(market_data.ohlcv) < self.lookback_period + 10:
+        # Require OHLCV data — convert DataFrame to bar objects
+        ohlcv_bars = market_data.ohlcv_bars or _df_to_bars(market_data.ohlcv)
+        if not ohlcv_bars or len(ohlcv_bars) < self.lookback_period + 10:
             return StrategyResult(
                 strategy_name=self.name,
                 signals=[],
@@ -145,12 +165,12 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 metadata={"reason": "insufficient_data"},
                 timestamp=datetime.now(timezone.utc),
             )
-        
+
         # Get adaptive parameters if enabled
         if self.param_optimizer:
             params = self.param_optimizer.get_optimal_parameters(
                 self.name,
-                market_data.ohlcv,
+                ohlcv_bars,
                 market
             )
             std_multiplier = params.std_multiplier
@@ -163,7 +183,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
         
         # Apply regime filter
         if self.require_regime_filter:
-            is_range_bound = self._is_range_bound(market_data.ohlcv)
+            is_range_bound = self._is_range_bound(ohlcv_bars)
             if not is_range_bound:
                 return StrategyResult(
                     strategy_name=self.name,
@@ -175,7 +195,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 )
         
         # Calculate Bollinger Bands
-        recent_bars = market_data.ohlcv[-lookback:]
+        recent_bars = ohlcv_bars[-lookback:]
         prices = [float(bar.close) for bar in recent_bars]
         
         mean_val = statistics.mean(prices)
@@ -184,7 +204,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
         # Dynamic band adjustment
         if self.use_dynamic_bands:
             std_multiplier = self._calculate_dynamic_multiplier(
-                market_data.ohlcv,
+                ohlcv_bars,
                 std_multiplier
             )
         
@@ -270,7 +290,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 logger.debug("sentiment_alignment_check_failed", error=str(e))
         
         # Multi-timeframe validation
-        mtf_boost = self._multi_timeframe_validation(market_data.ohlcv, signal_direction)
+        mtf_boost = self._multi_timeframe_validation(ohlcv_bars, signal_direction)
         
         # Calculate final confidence
         final_confidence = base_confidence * mtf_boost

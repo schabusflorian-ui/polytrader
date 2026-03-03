@@ -16,6 +16,8 @@ from typing import Optional, Sequence
 import uuid
 import statistics
 
+from types import SimpleNamespace
+
 from polytrader.core.logging import get_logger
 from polytrader.core.models import RiskControl, Signal
 from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
@@ -27,6 +29,23 @@ from polytrader.signals.polymarket.strategies.adaptive_parameters import (
     AdaptiveParameterOptimizer,
     MarketRegime,
 )
+
+
+def _df_to_bars(df) -> list:
+    """Convert OHLCV DataFrame to list of bar objects with .open/.high/.low/.close/.volume."""
+    import pandas as pd
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+        return []
+    bars = []
+    for _, row in df.iterrows():
+        bars.append(SimpleNamespace(
+            open=float(row.get("open", 0)),
+            high=float(row.get("high", 0)),
+            low=float(row.get("low", 0)),
+            close=float(row.get("close", 0)),
+            volume=float(row.get("volume", 0)),
+        ))
+    return bars
 
 logger = get_logger(__name__)
 
@@ -139,6 +158,9 @@ class ContrarianStrategyEnhanced(BaseStrategy):
         if self.allowed_categories and category and category.lower() not in (c.lower() for c in self.allowed_categories):
             return StrategyResult(strategy_name=self.name, signals=[], confidence=0.0, market_conditions={}, metadata={"reason": "category_excluded", "category": str(category)}, timestamp=datetime.now(timezone.utc))
         
+        # Convert DataFrame to bar objects for helper methods
+        ohlcv_bars = market_data.ohlcv_bars or _df_to_bars(market_data.ohlcv)
+
         # Get adaptive parameters if enabled (use DataFrame-compatible method)
         regime = None
         regime_boost = 1.0
@@ -159,10 +181,10 @@ class ContrarianStrategyEnhanced(BaseStrategy):
                     timestamp=datetime.now(timezone.utc),
                 )
             regime_boost = 1.0 if regime in (MarketRegime.MEAN_REVERTING, MarketRegime.CHOPPY) else (0.5 if regime == MarketRegime.HIGH_VOLATILITY else 0.8)
-        elif self.use_dynamic_thresholds and market_data.ohlcv is not None and len(market_data.ohlcv) >= 10:
+        elif self.use_dynamic_thresholds and ohlcv_bars and len(ohlcv_bars) >= 10:
             # Calculate dynamic thresholds
             extreme_high, extreme_low = self._calculate_dynamic_thresholds(
-                market_data.ohlcv
+                ohlcv_bars
             )
         else:
             extreme_high = self.base_extreme_threshold_high
@@ -221,8 +243,8 @@ class ContrarianStrategyEnhanced(BaseStrategy):
         # RSI confirmation
         rsi_confirms = True
         rsi = None
-        if self.require_rsi_confirmation and market_data.ohlcv is not None and len(market_data.ohlcv) > 0:
-            rsi = self._calculate_rsi(market_data.ohlcv, self.rsi_period)
+        if self.require_rsi_confirmation and ohlcv_bars and len(ohlcv_bars) > 0:
+            rsi = self._calculate_rsi(ohlcv_bars, self.rsi_period)
             if rsi is not None:
                 if signal_direction == SignalDirection.SHORT:
                     rsi_confirms = rsi > 70
@@ -241,8 +263,8 @@ class ContrarianStrategyEnhanced(BaseStrategy):
         
         # Volume confirmation
         volume_boost = 1.0
-        if self.require_volume_confirmation and market_data.ohlcv is not None and len(market_data.ohlcv) > 0:
-            volume_boost = self._calculate_volume_boost(market_data.ohlcv)
+        if self.require_volume_confirmation and ohlcv_bars and len(ohlcv_bars) > 0:
+            volume_boost = self._calculate_volume_boost(ohlcv_bars)
             if volume_boost < 0.8:
                 # Insufficient volume
                 return StrategyResult(
