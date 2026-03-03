@@ -469,12 +469,12 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         if features.momentum_strength > 0:
             # Upward momentum
             distance_to_top = 1.0 - current_price
-            projection = features.momentum_strength * 10  # Scale up
+            projection = features.momentum_strength * 5  # Reduced from 10 to avoid unreachable targets
             target += min(distance_to_top * 0.5, projection)
         else:
             # Downward momentum
             distance_to_bottom = current_price
-            projection = abs(features.momentum_strength) * 10
+            projection = abs(features.momentum_strength) * 5
             target -= min(distance_to_bottom * 0.5, projection)
         
         # Apply category prior if available
@@ -488,38 +488,10 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             except (ValueError, TypeError, KeyError, AttributeError):
                 pass
         
-        # FIX 2: Apply market fundamentals adjustments
-        # Very low prices tend to regress upward, very high prices downward
-        # This helps momentum estimates be more realistic
-        if current_price < 0.2:
-            # Very low price - add upward bias to momentum target
-            target = max(target, current_price * 1.10)  # At least 10% upward
-            logger.debug(
-                "momentum_low_price_adjustment",
-                current_price=current_price,
-                momentum_target=target,
-                adjustment="upward_bias",
-            )
-        elif current_price > 0.8:
-            # Very high price - add downward bias to momentum target
-            target = min(target, current_price * 0.95)  # At least 5% downward
-            logger.debug(
-                "momentum_high_price_adjustment",
-                current_price=current_price,
-                momentum_target=target,
-                adjustment="downward_bias",
-            )
-        elif 0.4 < current_price < 0.6:
-            # Near 50/50 - add small mean reversion component
-            mean_reversion = (0.5 - current_price) * 0.03  # 3% pull toward 0.5
-            target = target + mean_reversion
-            logger.debug(
-                "momentum_mean_reversion_adjustment",
-                current_price=current_price,
-                momentum_target=target,
-                adjustment=mean_reversion,
-            )
-        
+        # NOTE: Removed fundamentals biases (low-price upward, high-price downward,
+        # near-50/50 mean reversion) — they contradict momentum direction and the
+        # category prior adjustment above already provides soft mean reversion.
+
         # Clamp to valid range
         return max(0.01, min(0.99, target))
     
@@ -550,8 +522,13 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         if features.price_volatility is not None and features.price_volatility < 0.05:
             confidence += 0.1
         
-        # Penalty for close to expiry (less time for momentum to play out)
-        if features.time_to_close_hours is not None and features.time_to_close_hours < 12:
-            confidence *= 0.9
+        # Graduated penalty for close to expiry (less time for momentum to play out)
+        if features.time_to_close_hours is not None:
+            if features.time_to_close_hours < 6:
+                confidence *= 0.5   # Very little time — halve confidence
+            elif features.time_to_close_hours < 24:
+                confidence *= 0.7   # Less than a day — significant penalty
+            elif features.time_to_close_hours < 48:
+                confidence *= 0.85  # Less than 2 days — moderate penalty
         
         return min(1.0, confidence)

@@ -9,3 +9,67 @@ parameter_insights:
     markets_failing_liquidity_check: 236319
   recommendation: Either lower min_liquidity for backtesting or pre-filter to markets
     with complete data
+
+- date: '2026-03-03'
+  strategy: MomentumValueStrategy
+  parameter: full_optimization_run
+  insight: |
+    90-day optimization (Sep 2 - Dec 1, 2024) with 200 markets produced REJECT
+    recommendation. Default parameters are near-optimal for this data window.
+    Loosening filters adds noise trades without improving risk-adjusted returns.
+  evidence:
+    baseline_trades: 31
+    baseline_return_pct: 28.19
+    baseline_win_rate: 0.258
+    baseline_profit_factor: 1.26
+    baseline_sharpe: -4.06
+    optimized_params: {min_momentum_consistency: 0.5, lookback_period: 5}
+    optimized_trades: 74
+    optimized_profit_factor: 0.55
+    overfitting_score: 2.95
+    validation: REJECT
+  recommendation: Keep default parameters. Focus on strategy logic fixes instead
+    of parameter tuning.
+
+- date: '2026-03-03'
+  strategy: MomentumValueStrategy
+  parameter: min_momentum_consistency
+  insight: |
+    Most impactful parameter by far (impact score 3.29, next highest 0.56).
+    Raising from 0.6 to ~0.8 destroys performance. Lowering to 0.5 increases
+    trade count but reduces quality. Default 0.6 is the sweet spot.
+  evidence:
+    impact_score: 3.29
+    default_value: 0.6
+    best_direction: lower
+    score_at_lower: -2.24
+    score_at_upper: -5.53
+  recommendation: Keep at 0.6. Do not raise above 0.7.
+
+- date: '2026-03-03'
+  strategy: MomentumValueStrategy
+  parameter: min_edge_threshold
+  insight: |
+    Zero impact in sensitivity analysis because of a units bug. Strategy passes
+    0.03 (decimal form) to EdgeCalculator which expects percent form (3.0).
+    Effective threshold was 0.03% — no filtering at all.
+  evidence:
+    impact_score: 0.0
+    passed_value: 0.03
+    expected_value: 3.0
+    effective_threshold_pct: 0.03
+    edge_calculator_default: 5.0
+  recommendation: Fix units bug in EdgeCalculator (auto-normalize decimal to percent).
+
+- date: '2026-03-03'
+  strategy: MomentumValueStrategy
+  parameter: max_markets
+  insight: |
+    max_markets=50 excludes signal-producing markets in 90-day windows because
+    higher-volume markets crowd them out. Need max_markets=200 to capture all
+    markets that generate signals.
+  evidence:
+    max_markets_50_trades: 7
+    max_markets_200_trades: 31
+    max_markets_200_signals: 76
+  recommendation: Always use max_markets=200 for optimization runs.

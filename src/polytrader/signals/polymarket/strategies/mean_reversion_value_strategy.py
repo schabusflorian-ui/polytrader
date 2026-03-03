@@ -309,10 +309,11 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 )
                 continue  # Likely information-driven move
             
-            # 4. Estimate reversion target
+            # 4. Estimate reversion target (zscore-scaled: larger deviations = less expected reversion)
             reversion_target = self._estimate_reversion_target(
                 current_price=current_price,
                 fair_value=fair_value,
+                zscore=features.price_zscore,
             )
             
             # 5. Calculate edge (betting on reversion)
@@ -328,17 +329,6 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             )
             
             if not edge_calc.is_value_bet:
-                continue
-
-            # Max edge cap — edges >15% don't exist for mean reversion strategies
-            if abs(edge_calc.edge_percentage) > 15.0:
-                logger.debug(
-                    "edge_too_large_for_mean_reversion",
-                    market_id=market.id,
-                    outcome_id=outcome.id,
-                    edge_pct=edge_calc.edge_percentage,
-                    max_edge_pct=15.0,
-                )
                 continue
 
             # 6. Calculate confidence
@@ -502,19 +492,31 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         self,
         current_price: float,
         fair_value: float,
+        zscore: float | None = None,
     ) -> float:
         """Estimate where price will revert to.
+
+        Scales reversion expectation by deviation magnitude: a z=2 move
+        is more likely noise (80% reversion reasonable), but a z=4 move
+        is more likely information (only ~50% reversion expected).
 
         Args:
             current_price: Current market price.
             fair_value: Estimated fair value.
+            zscore: Price z-score (deviation magnitude).
 
         Returns:
             Expected reversion target (0-1).
         """
-        # Revert X% of the way back to fair value
+        # Scale reversion % by zscore magnitude
+        # z=2: 80%, z=3: 62%, z=4: 50%, z=6: 36%
+        if zscore is not None and abs(zscore) > 2.0:
+            effective_pct = self.mean_reversion_pct / (1.0 + (abs(zscore) - 2.0) * 0.3)
+        else:
+            effective_pct = self.mean_reversion_pct
+
         deviation = current_price - fair_value
-        expected_move = deviation * self.mean_reversion_pct
+        expected_move = deviation * effective_pct
         target = current_price - expected_move
 
         return max(0.01, min(0.99, target))

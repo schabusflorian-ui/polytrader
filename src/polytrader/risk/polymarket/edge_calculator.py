@@ -63,11 +63,22 @@ class EdgeCalculator:
 
     def __init__(self, min_edge_threshold: float = 5.0):
         """Initialize edge calculator.
-        
+
         Args:
             min_edge_threshold: Minimum edge percentage to consider a value bet.
-                Pass as percent (5.0 = 5%, not 0.05). Default is 5%.
+                Accepts both decimal form (0.05 = 5%) and percent form (5.0 = 5%).
+                Values < 1.0 are auto-normalized to percent form. Default is 5%.
         """
+        # Auto-normalize: config files and strategies use decimal form (0.05 = 5%),
+        # but edge_percentage comparison is in percent form (5.0 = 5%).
+        # Matches the conversion in integrated_strategy_evaluator.py.
+        if min_edge_threshold < 1.0:
+            logger.debug(
+                "edge_threshold_auto_normalized",
+                raw=min_edge_threshold,
+                normalized=min_edge_threshold * 100.0,
+            )
+            min_edge_threshold = min_edge_threshold * 100.0
         self.min_edge_threshold = min_edge_threshold
 
     def calculate_edge(

@@ -2,56 +2,71 @@
 # Aggregates PROVEN learnings across all agents
 # Only add findings with high confidence and replication
 
-last_updated: "2026-01-21"
+last_updated: "2026-03-03"
 
 # =============================================================================
 # Agent 01: Value Hunter
 # =============================================================================
 agent_01_value:
   status: "active"
-  last_session: null
-  
+  last_session: "2026-03-03"
+
   proven_edges: []
-  # Example format:
-  # - edge: "Politics category mispricing"
-  #   confidence: "high"
-  #   sharpe_contribution: 0.3
-  #   validated_on: "2026-01-21"
-  
+
+  proven_insights:
+    - insight: "Default MomentumValueStrategy params outperform optimized params"
+      confidence: "high"
+      evidence: "90-day optimization REJECT — overfitting score 2.95, edge degradation"
+      validated_on: "2026-03-03"
+    - insight: "Edge threshold units bug means no edge filtering in strategy"
+      confidence: "high"
+      evidence: "0.03 passed to EdgeCalculator expecting 3.0 — effective 0.03%"
+      validated_on: "2026-03-03"
+
   recommended_parameters:
     ValueBasedMarketSelection:
-      margin_of_safety: 0.15  # Default, update after optimization
+      margin_of_safety: 0.15
       min_edge_threshold: 0.02
       min_confidence: 0.2
       min_liquidity: 500
+    MomentumValueStrategy:
+      # Validated via 90-day optimization (2026-03-03): defaults are near-optimal
+      min_momentum_strength: 0.015
+      min_momentum_consistency: 0.6  # Most impactful param — do not raise above 0.7
+      min_volume_confirmation: 1.2
+      min_edge_threshold: 0.03  # 3% (decimal form, EdgeCalculator auto-normalizes)
+      min_confidence: 0.60
+      lookback_period: 10
     MeanReversionValueStrategy:
       min_deviation_zscore: 2.0
       mean_reversion_pct: 0.8
-    MomentumValueStrategy:
-      lookback_period: 15
     TimeDecayValueStrategy:
       hours_before_close: 24
     ClearWinDetection:
       min_certainty: 0.75
-      
+
   category_insights:
     best_categories: []
     worst_categories: []
     category_specific_params: {}
-    
+
   regime_insights:
-    regime_sensitive: null  # true/false after testing
+    regime_sensitive: null
     regime_adjustments: {}
-    
+
   current_performance:
-    overall_sharpe: null
-    last_30_day_return: null
-    max_drawdown: null
-    last_updated: null
-    
+    # MomentumValueStrategy baseline (Sep 2 - Dec 1, 2024, 200 markets)
+    momentum_value_sharpe: -4.06
+    momentum_value_return_pct: 28.19
+    momentum_value_win_rate: 0.258
+    momentum_value_profit_factor: 1.26
+    momentum_value_trades: 31
+    last_updated: "2026-03-03"
+
   open_questions:
+    - "Will fixing edge threshold units (0.03% -> 3%) improve win rate?"
+    - "What is the impact of removing contradictory fundamentals biases?"
     - "What is optimal margin_of_safety by regime?"
-    - "Are there time-of-day patterns in mispricing?"
     - "Which categories have most exploitable edges?"
 
 # =============================================================================

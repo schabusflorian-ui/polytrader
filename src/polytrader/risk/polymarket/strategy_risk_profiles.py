@@ -130,10 +130,10 @@ class StrategyRiskProfileModel:
         StrategyType.MOMENTUM: StrategyRiskProfile(
             strategy_type=StrategyType.MOMENTUM,
             stop_loss_pct=Decimal("-0.07"),  # -7%
-            take_profit_pct=Decimal("0.15"),  # +15%
+            take_profit_pct=Decimal("0.20"),  # +20% (widened from 15% to let winners run)
             max_hold_hours=168,  # 7 days
             urgency="MEDIUM",
-            description="Trend-following with moderate stops and trailing profit",
+            description="Trend-following with moderate stops and wide trailing profit",
             trailing_stop_enabled=True,
         ),
         StrategyType.MEAN_REVERSION: StrategyRiskProfile(
@@ -313,10 +313,10 @@ class StrategyRiskProfileModel:
         if profile.max_hold_hours is not None:
             time_exit_at = datetime.now(timezone.utc) + timedelta(hours=profile.max_hold_hours)
 
-        # Trailing stop for momentum strategies
+        # Trailing stop for momentum strategies (wider to let trends breathe)
         trailing_stop = None
         if profile.trailing_stop_enabled:
-            trailing_stop = abs(stop_loss) * Decimal("0.8")  # 80% of stop loss
+            trailing_stop = abs(stop_loss) * Decimal("1.5")  # 150% of stop loss (~10.5%)
 
         controls = RiskControls(
             stop_loss_pct=stop_loss,

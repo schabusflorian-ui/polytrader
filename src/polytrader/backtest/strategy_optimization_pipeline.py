@@ -446,10 +446,12 @@ class StrategyOptimizationPipeline:
                     ),
                 },
                 "trials_count": len(optimization.all_results) if optimization.all_results else 0,
+                "all_trials": self._serialize_trials(optimization.all_results),
             }
 
         validation_dict = None
         if validation:
+            wf = validation.walk_forward
             validation_dict = {
                 "passed": validation.passed,
                 "holdout_sharpe": validation.holdout_sharpe,
@@ -459,8 +461,21 @@ class StrategyOptimizationPipeline:
                 "degradation_detected": validation.degradation_detected,
                 "rejection_reasons": validation.rejection_reasons,
                 "walk_forward_avg_oos_sharpe": (
-                    validation.walk_forward.avg_test_sharpe
-                    if validation.walk_forward else 0.0
+                    wf.avg_test_sharpe if wf else 0.0
+                ),
+                # Degradation trend details
+                "sharpe_trend_slope": wf.sharpe_trend_slope if wf else 0.0,
+                "sharpe_trend_r2": wf.sharpe_trend_r2 if wf else 0.0,
+                # Statistical significance
+                "train_test_pvalue": wf.train_test_pvalue if wf else 0.0,
+                "permutation_pvalue": wf.permutation_pvalue if wf else 0.0,
+                "confidence_intervals": (
+                    {k: list(v) for k, v in wf.confidence_intervals.items()}
+                    if wf and wf.confidence_intervals else None
+                ),
+                # Per-window metrics
+                "walk_forward_windows": (
+                    self._serialize_windows(wf.windows) if wf else []
                 ),
             }
 
@@ -491,6 +506,59 @@ class StrategyOptimizationPipeline:
             logger.info("report_saved", path=str(output_path))
 
         return report
+
+    @staticmethod
+    def _serialize_trials(
+        all_results: Optional[list[tuple[dict, BacktestResult, float]]],
+    ) -> list[dict[str, Any]]:
+        """Serialize all optimization trials for the report."""
+        if not all_results:
+            return []
+        trials = []
+        for params, result, score in all_results:
+            trials.append({
+                "params": params,
+                "score": score,
+                "sharpe_ratio": result.sharpe_ratio if result else 0.0,
+                "total_return_pct": result.total_return_pct if result else 0.0,
+                "win_rate": result.win_rate if result else 0.0,
+                "profit_factor": result.profit_factor if result else 0.0,
+                "total_trades": result.total_trades if result else 0,
+            })
+        # Sort by score descending (best first)
+        trials.sort(key=lambda t: t["score"], reverse=True)
+        return trials
+
+    @staticmethod
+    def _serialize_windows(
+        windows: list,
+    ) -> list[dict[str, Any]]:
+        """Serialize walk-forward windows for the report."""
+        serialized = []
+        for i, window in enumerate(windows):
+            entry = {
+                "window": i,
+                "train_start": window.train_start.isoformat(),
+                "train_end": window.train_end.isoformat(),
+                "test_start": window.test_start.isoformat(),
+                "test_end": window.test_end.isoformat(),
+            }
+            if window.train_result:
+                entry["train_metrics"] = {
+                    "sharpe_ratio": window.train_result.sharpe_ratio,
+                    "total_return_pct": window.train_result.total_return_pct,
+                    "win_rate": window.train_result.win_rate,
+                    "total_trades": window.train_result.total_trades,
+                }
+            if window.test_result:
+                entry["test_metrics"] = {
+                    "sharpe_ratio": window.test_result.sharpe_ratio,
+                    "total_return_pct": window.test_result.total_return_pct,
+                    "win_rate": window.test_result.win_rate,
+                    "total_trades": window.test_result.total_trades,
+                }
+            serialized.append(entry)
+        return serialized
 
     def reduce_param_space(
         self,

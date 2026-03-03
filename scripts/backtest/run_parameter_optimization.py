@@ -315,9 +315,9 @@ def optimize_strategy(
     """
     # Use default date range if not provided
     if end_date is None:
-        end_date = datetime(2026, 1, 29)  # Latest data
+        end_date = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     if start_date is None:
-        start_date = end_date - timedelta(days=14)
+        start_date = end_date - timedelta(days=90)
     
     print(f"\n  Optimizing: {strategy_name}")
     print(f"    Method: {method}")
@@ -491,7 +491,7 @@ def run_optimization_campaign(
     Returns:
         OptimizationReport with all results.
     """
-    end_date = datetime(2026, 1, 29)
+    end_date = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     start_date = end_date - timedelta(days=days)
     
     print("\n" + "=" * 80)
@@ -579,7 +579,7 @@ def run_pipeline_baseline(
         StrategyOptimizationPipeline,
     )
 
-    end_date = end_date or datetime(2024, 12, 1)
+    end_date = end_date or datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     start_date = end_date - timedelta(days=days)
 
     print(f"\n{'=' * 70}")
@@ -619,7 +619,7 @@ def run_pipeline_sensitivity(
         StrategyOptimizationPipeline,
     )
 
-    end_date = end_date or datetime(2024, 12, 1)
+    end_date = end_date or datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     start_date = end_date - timedelta(days=days)
 
     if strategy_name not in PARAMETER_SPACES:
@@ -690,7 +690,7 @@ def run_pipeline_full(
         StrategyOptimizationPipeline,
     )
 
-    end_date = end_date or datetime(2024, 12, 1)
+    end_date = end_date or datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     start_date = end_date - timedelta(days=days)
 
     if strategy_name not in PARAMETER_SPACES:
@@ -831,14 +831,14 @@ def main():
     parser.add_argument(
         "--days",
         type=int,
-        default=14,
-        help="Days of data to use (default: 14)",
+        default=90,
+        help="Days of data to use (default: 90)",
     )
     parser.add_argument(
         "--end-date",
         type=str,
-        default="2024-12-01",
-        help="End date for backtest period YYYY-MM-DD (default: 2024-12-01)",
+        default=None,
+        help="End date for backtest period YYYY-MM-DD (default: today)",
     )
     parser.add_argument(
         "--capital",
@@ -897,11 +897,23 @@ def main():
     args = parser.parse_args()
 
     # Pipeline modes (require --strategy)
+    # Parse end date (default to today if not specified)
+    end = (
+        datetime.strptime(args.end_date, "%Y-%m-%d")
+        if args.end_date
+        else datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    )
+
+    # Validate train_days < total days
+    if hasattr(args, "train_days") and args.train_days >= args.days:
+        print(f"WARNING: train_days ({args.train_days}) >= total days ({args.days}), "
+              f"reducing train_days to {max(7, args.days // 3)}")
+        args.train_days = max(7, args.days // 3)
+
     if args.baseline:
         if not args.strategy:
             print("Error: --baseline requires --strategy")
             sys.exit(1)
-        end = datetime.strptime(args.end_date, "%Y-%m-%d")
         run_pipeline_baseline(args.strategy, args.days, args.capital, args.max_markets, end)
         return
 
@@ -909,7 +921,6 @@ def main():
         if not args.strategy:
             print("Error: --sensitivity requires --strategy")
             sys.exit(1)
-        end = datetime.strptime(args.end_date, "%Y-%m-%d")
         run_pipeline_sensitivity(
             args.strategy, args.days, args.capital, args.objective, args.max_markets, end
         )
@@ -919,7 +930,6 @@ def main():
         if not args.strategy:
             print("Error: --validate requires --strategy")
             sys.exit(1)
-        end = datetime.strptime(args.end_date, "%Y-%m-%d")
         run_pipeline_full(
             args.strategy, args.days, args.capital, args.objective,
             args.method, args.iterations, args.max_markets, end,

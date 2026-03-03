@@ -54,3 +54,50 @@ strategy_learnings:
   confidence: high
   action_taken: Performance optimization needed - consider market pre-filtering
     or caching
+
+- date: '2026-03-03'
+  strategy: MomentumValueStrategy
+  finding: |
+    Edge threshold units bug: strategy passes 0.03 (decimal form) to EdgeCalculator
+    which expects 3.0 (percent form). Effective threshold was 0.03% instead of 3%.
+    All trades pass the edge check regardless of actual edge size. This is a
+    codebase-wide inconsistency — config files and strategies use decimal form,
+    EdgeCalculator uses percent form. integrated_strategy_evaluator has a workaround
+    (raw * 100 if raw < 1.0) but direct callers do not.
+  evidence:
+    file: src/polytrader/signals/polymarket/strategies/momentum_value_strategy.py
+    line: 58
+    passed_value: 0.03
+    calculator_expects: 3.0
+    affected_callers: momentum_value_strategy, value_based_market_selection, all config files
+  confidence: high
+  action_taken: Planning auto-normalization in EdgeCalculator.__init__
+
+- date: '2026-03-03'
+  strategy: SignalEngine
+  finding: |
+    _should_skip_market() guards (resolved, extreme prices, zero liquidity, stale OHLCV)
+    use CURRENT DB state. In backtest mode all historical markets get filtered as
+    market_resolved or ohlcv_stale. Fixed by adding reference_time parameter — when
+    set (backtest mode), all guards are bypassed. Documented as G-047.
+  evidence:
+    file: src/polytrader/signals/polymarket/signal_engine.py
+    commit: 158e91d
+    symptom: 0 trades in all backtests after guard was added
+    fix: bypass all guards when reference_time is set
+  confidence: high
+  action_taken: Fixed in signal_engine.py, added 7 unit tests, documented as G-047
+
+- date: '2026-03-03'
+  strategy: MomentumValueStrategy
+  finding: |
+    Gap-filled OHLCV bars create zero price changes that dilute momentum_strength
+    and momentum_consistency calculations. Filtering to non-zero changes before
+    computing features increased raw signals from 7 to 15 in 16-day window.
+  evidence:
+    file: src/polytrader/ml/features.py
+    method: _extract_momentum_features
+    before_fix_signals: 7
+    after_fix_signals: 15
+  confidence: high
+  action_taken: Added nonzero_changes filtering in _extract_momentum_features
