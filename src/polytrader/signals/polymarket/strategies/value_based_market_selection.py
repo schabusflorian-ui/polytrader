@@ -162,6 +162,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
         self,
         market_data: MarketData,
         current_price: float,
+        context: Optional[StrategyContext] = None,
     ) -> tuple[float, float]:
         """Estimate true probability from available data.
         
@@ -212,10 +213,12 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
         
         # Extract features for enhanced estimation
         try:
+            reference_time = context.current_time if context else None
             features = self.feature_extractor.extract(
                 market=market_data.market,
                 market_data=market_data,
                 current_price=current_price,
+                reference_time=reference_time,
             )
         except Exception as e:
             logger.warning(
@@ -631,6 +634,7 @@ class ValueBasedMarketSelection(BaseStrategy, OrderbookIntegrationMixin):
         estimated_prob, prob_confidence = self._estimate_true_probability(
             market_data,
             current_price,
+            context=context,
         )
 
         logger.debug(

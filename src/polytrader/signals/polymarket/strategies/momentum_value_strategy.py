@@ -226,6 +226,7 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                     outcome=outcome,
                     market_data=market_data,
                     current_price=current_price,
+                    reference_time=context.current_time,
                 )
             except Exception as e:
                 logger.warning(
@@ -523,7 +524,8 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             confidence += 0.1
         
         # Graduated penalty for close to expiry (less time for momentum to play out)
-        if features.time_to_close_hours is not None:
+        # Guard: skip if negative (resolved market with stale now — see G-047/G-048)
+        if features.time_to_close_hours is not None and features.time_to_close_hours > 0:
             if features.time_to_close_hours < 6:
                 confidence *= 0.5   # Very little time — halve confidence
             elif features.time_to_close_hours < 24:

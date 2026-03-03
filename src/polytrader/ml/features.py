@@ -110,15 +110,19 @@ class FeatureExtractor:
         outcome: Optional[Outcome] = None,
         market_data: Optional[MarketData] = None,
         current_price: Optional[float] = None,
+        reference_time: Optional[datetime] = None,
     ) -> MarketFeatures:
         """Extract all available features from market data.
-        
+
         Args:
             market: Market instance.
             outcome: Optional outcome instance.
             market_data: Optional MarketData with OHLCV.
             current_price: Current price (required).
-        
+            reference_time: Reference time for time features. Defaults to now.
+                In backtesting, pass the simulated timestamp so time_to_close
+                is computed relative to the backtest time, not wall-clock time.
+
         Returns:
             MarketFeatures with extracted values.
         """
@@ -138,7 +142,7 @@ class FeatureExtractor:
             self._extract_volume_features(features, market_data.ohlcv, market)
         
         # Extract time features
-        self._extract_time_features(features, market)
+        self._extract_time_features(features, market, reference_time=reference_time)
         
         # Extract market features
         self._extract_market_features(features, market)
@@ -250,14 +254,20 @@ class FeatureExtractor:
         self,
         features: MarketFeatures,
         market: Market,
+        reference_time: Optional[datetime] = None,
     ) -> None:
         """Extract time-based features.
-        
+
         Args:
             features: MarketFeatures to populate.
             market: Market instance.
+            reference_time: Reference time for calculations. Defaults to now.
+                Pass the simulated timestamp in backtesting.
         """
-        now = datetime.now(timezone.utc)
+        now = reference_time or datetime.now(timezone.utc)
+        # Ensure now is timezone-aware (backtest may pass naive datetimes)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
         
         # Time to close
         if market.end_date:

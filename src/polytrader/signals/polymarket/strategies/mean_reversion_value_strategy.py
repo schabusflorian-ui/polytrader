@@ -235,6 +235,7 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                     outcome=outcome,
                     market_data=market_data,
                     current_price=current_price,
+                    reference_time=context.current_time,
                 )
             except Exception as e:
                 logger.warning(
