@@ -297,13 +297,13 @@ class MaximumDrawdownProtector:
         from polytrader.core.models import Order
         from polytrader.core.types import OrderSide, OrderType
         from polytrader.data.storage.repositories import MarketRepository
-        from polytrader.core.models_polymarket import Market as MarketModel
+        from polytrader.core.models_polymarket import Market, MarketStatus, MarketType
 
         # Get market first (this should be fast)
         market_repo = MarketRepository(session)
-        market = market_repo.get(position.market_id)
+        db_market = market_repo.get(position.market_id)
 
-        if not market:
+        if not db_market:
             error_msg = f"Market not found: {position.market_id}"
             logger.error(
                 "market_not_found_for_position",
@@ -313,7 +313,26 @@ class MaximumDrawdownProtector:
             failed_positions.append((position.id, error_msg))
             return False
 
-        market_model = MarketModel.from_db_model(market)
+        # Convert ORM MarketModel to Pydantic Market domain model
+        market_model = Market(
+            id=str(db_market.id),
+            slug=db_market.slug,
+            question=db_market.question or "",
+            description=db_market.description,
+            category=db_market.category,
+            status=MarketStatus(db_market.status) if db_market.status else MarketStatus.OPEN,
+            market_type=MarketType(db_market.market_type) if db_market.market_type else MarketType.BINARY,
+            start_date=db_market.start_date,
+            end_date=db_market.end_date,
+            resolution_date=db_market.resolution_date,
+            resolved_outcome_id=db_market.resolved_outcome_id,
+            volume_total=db_market.volume_total or Decimal("0"),
+            volume_24h=db_market.volume_24h or Decimal("0"),
+            liquidity=db_market.liquidity or Decimal("0"),
+            condition_id=db_market.condition_id,
+            created_at=db_market.created_at or datetime.now(timezone.utc),
+            updated_at=db_market.updated_at or datetime.now(timezone.utc),
+        )
 
         # Create close order
         close_side = OrderSide.SELL if position.quantity > 0 else OrderSide.BUY
