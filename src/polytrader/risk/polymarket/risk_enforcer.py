@@ -169,22 +169,26 @@ class RiskEnforcer:
             )
 
         # Get current positions for exposure calculation
+        # NOTE: Access all PositionModel attributes INSIDE the session context.
+        # SQLAlchemy expires instances on session close, causing DetachedInstanceError
+        # if attributes are accessed afterward.
         with self.database.session() as session:
             position_repo = PositionRepository(session)
             current_position = position_repo.get(
                 market_id=order.market_id,
                 outcome_id=order.outcome_id,
             )
+            current_quantity = current_position.quantity if current_position else None
 
         # Calculate new position size (accounting for order side)
         if order.side == OrderSide.BUY:
             new_position_size = order.quantity
-            if current_position:
-                new_position_size = current_position.quantity + order.quantity
+            if current_quantity is not None:
+                new_position_size = current_quantity + order.quantity
         else:  # SELL
             new_position_size = -order.quantity  # Short position
-            if current_position:
-                new_position_size = current_position.quantity - order.quantity
+            if current_quantity is not None:
+                new_position_size = current_quantity - order.quantity
 
         # Check critical limits (hard enforcement)
         critical_violations = []
