@@ -499,6 +499,27 @@ class BacktestEngine:
                 if market_data.orderbook_is_proxy:
                     funnel.proxy_orderbook_activations += 1
 
+                # Diagnostic: log first 3 market data samples (WARNING for Railway visibility)
+                if funnel.strategy_calls < 3:
+                    outcome_prices = []
+                    if market_data.all_outcomes:
+                        outcome_prices = [
+                            (o.id[:8], float(o.price) if o.price else None)
+                            for o in market_data.all_outcomes[:4]
+                        ]
+                    ohlcv_len = len(market_data.ohlcv) if market_data.ohlcv is not None else 0
+                    logger.warning(
+                        "backtest_market_data_sample",
+                        market_id=market.id,
+                        current_time=current_time.isoformat(),
+                        outcome_count=len(market_data.all_outcomes) if market_data.all_outcomes else 0,
+                        outcome_prices=str(outcome_prices),
+                        ohlcv_bars=ohlcv_len,
+                        has_orderbook=market_data.orderbook is not None,
+                        is_proxy=market_data.orderbook_is_proxy,
+                        liquidity=float(market.liquidity) if market.liquidity else None,
+                    )
+
                 # Build StrategyContext
                 context = StrategyContext(
                     account_equity=account_equity,
@@ -532,6 +553,17 @@ class BacktestEngine:
                 funnel.raw_signals_generated += raw_count
                 if raw_count == 0:
                     funnel.raw_results_empty += 1
+                    # Diagnostic: track WHY strategies return 0 signals
+                    for r in strategy_results:
+                        reason = "unknown"
+                        if r.market_conditions:
+                            # Strategies set market_conditions with rejection reasons
+                            reason = str(r.market_conditions)
+                        elif hasattr(r, "metadata") and r.metadata and r.metadata.get("reason"):
+                            reason = r.metadata["reason"]
+                        # Truncate to first key for aggregation
+                        reason_key = reason[:80]
+                        funnel.rejection_reasons[reason_key] = funnel.rejection_reasons.get(reason_key, 0) + 1
 
                 # Aggregate signals — apply affinity-based weights when available
                 affinity_weights = None
