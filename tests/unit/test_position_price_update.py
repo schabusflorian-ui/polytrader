@@ -11,8 +11,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from polytrader.data.storage import Database
-from polytrader.data.storage.models import OutcomeModel, PositionModel
-from polytrader.data.storage.repositories import OutcomeRepository, PositionRepository
+from polytrader.data.storage.models import MarketModel, OutcomeModel, PositionModel
+from polytrader.data.storage.repositories import MarketRepository, OutcomeRepository, PositionRepository
 from polytrader.execution.polymarket.position_price_update import PositionPriceUpdateService
 
 
@@ -92,8 +92,10 @@ class TestPositionPriceUpdateService:
         ), patch(
             "polytrader.execution.polymarket.position_price_update.OutcomeRepository",
             return_value=outcome_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.MarketRepository",
         ):
-            service = PositionPriceUpdateService(database=mock_database)
+            service = PositionPriceUpdateService(database=mock_database, fetch_live_prices=False)
             updated_count = service.update_all_positions()
 
             assert updated_count == 1
@@ -126,8 +128,10 @@ class TestPositionPriceUpdateService:
         ), patch(
             "polytrader.execution.polymarket.position_price_update.OutcomeRepository",
             return_value=outcome_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.MarketRepository",
         ):
-            service = PositionPriceUpdateService(database=mock_database)
+            service = PositionPriceUpdateService(database=mock_database, fetch_live_prices=False)
             updated_count = service.update_all_positions()
 
             assert updated_count == 0  # No update because price didn't change
@@ -152,8 +156,10 @@ class TestPositionPriceUpdateService:
         ), patch(
             "polytrader.execution.polymarket.position_price_update.OutcomeRepository",
             return_value=outcome_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.MarketRepository",
         ):
-            service = PositionPriceUpdateService(database=mock_database)
+            service = PositionPriceUpdateService(database=mock_database, fetch_live_prices=False)
             updated_count = service.update_all_positions()
 
             assert updated_count == 0  # No update because outcome not found
@@ -174,8 +180,10 @@ class TestPositionPriceUpdateService:
         with patch(
             "polytrader.execution.polymarket.position_price_update.PositionRepository",
             return_value=position_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.MarketRepository",
         ):
-            service = PositionPriceUpdateService(database=mock_database)
+            service = PositionPriceUpdateService(database=mock_database, fetch_live_prices=False)
             updated_count = service.update_all_positions()
 
             assert updated_count == 0  # Skipped because no market_id
@@ -200,8 +208,10 @@ class TestPositionPriceUpdateService:
         ), patch(
             "polytrader.execution.polymarket.position_price_update.OutcomeRepository",
             return_value=outcome_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.MarketRepository",
         ):
-            service = PositionPriceUpdateService(database=mock_database)
+            service = PositionPriceUpdateService(database=mock_database, fetch_live_prices=False)
             updated_count = service.update_all_positions()
 
             assert updated_count == 0  # No updates due to error
@@ -338,10 +348,267 @@ class TestPositionPriceUpdateService:
         ), patch(
             "polytrader.execution.polymarket.position_price_update.OutcomeRepository",
             return_value=outcome_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.MarketRepository",
         ):
-            service = PositionPriceUpdateService(database=mock_database)
+            service = PositionPriceUpdateService(database=mock_database, fetch_live_prices=False)
             updated_count = service.update_all_positions()
 
             assert updated_count == 2
             assert sample_position_model.current_price == Decimal("0.55")
             assert position2.current_price == Decimal("0.65")
+
+
+class TestLivePriceFetching:
+    """Tests for CLOB midpoint live price fetching."""
+
+    @pytest.fixture
+    def mock_database(self):
+        db = MagicMock(spec=Database)
+        db.session.return_value.__enter__ = MagicMock(return_value=MagicMock())
+        db.session.return_value.__exit__ = MagicMock(return_value=False)
+        return db
+
+    @pytest.fixture
+    def sample_market(self):
+        return MarketModel(
+            id="market_1",
+            question="Test market?",
+            condition_id="0xabc123",
+            status="open",
+        )
+
+    @pytest.fixture
+    def sample_outcome(self):
+        return OutcomeModel(
+            id="outcome_1",
+            market_id="market_1",
+            name="YES",
+            clob_token_id="token_123",
+            price=Decimal("0.5000"),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime(2024, 1, 1, tzinfo=timezone.utc),  # Old timestamp
+        )
+
+    @pytest.fixture
+    def sample_position(self):
+        return PositionModel(
+            id="pos_1",
+            market_id="market_1",
+            outcome_id="outcome_1",
+            quantity=Decimal("10.0"),
+            outcome_token_quantity=Decimal("10.0"),
+            entry_price=Decimal("0.50"),
+            current_price=Decimal("0.5000"),
+            updated_at=datetime.now(timezone.utc),
+        )
+
+    def test_fetch_live_price_updates_outcome_and_position(
+        self, mock_database, sample_position, sample_outcome, sample_market
+    ):
+        """Happy path: CLOB midpoint fetched, outcome.price updated, position gets fresh price."""
+        mock_session = MagicMock()
+        mock_database.session.return_value.__enter__.return_value = mock_session
+        mock_database.session.return_value.__exit__.return_value = False
+
+        mock_clob = MagicMock()
+        mock_clob.get_midpoint.return_value = 0.62
+
+        position_repo = MagicMock(spec=PositionRepository)
+        outcome_repo = MagicMock(spec=OutcomeRepository)
+        market_repo = MagicMock(spec=MarketRepository)
+
+        position_repo.get_all_active_positions.return_value = [sample_position]
+        outcome_repo.get.return_value = sample_outcome
+        market_repo.get.return_value = sample_market
+
+        with patch(
+            "polytrader.execution.polymarket.position_price_update.PositionRepository",
+            return_value=position_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.MarketRepository",
+            return_value=market_repo,
+        ):
+            service = PositionPriceUpdateService(
+                database=mock_database, clob_client=mock_clob, fetch_live_prices=True
+            )
+            updated_count = service.update_all_positions()
+
+            assert updated_count == 1
+            # Outcome price updated to midpoint
+            assert sample_outcome.price == Decimal("0.6200")
+            # Position price matches fresh outcome price
+            assert sample_position.current_price == Decimal("0.6200")
+            mock_clob.get_midpoint.assert_called_once_with("0xabc123", "token_123")
+
+    def test_fetch_live_price_api_failure_falls_back_to_stale(
+        self, mock_database, sample_position, sample_outcome, sample_market
+    ):
+        """CLOB call fails: existing stale price still copied (graceful degradation)."""
+        mock_session = MagicMock()
+        mock_database.session.return_value.__enter__.return_value = mock_session
+        mock_database.session.return_value.__exit__.return_value = False
+
+        mock_clob = MagicMock()
+        mock_clob.get_midpoint.side_effect = Exception("CLOB API timeout")
+
+        # Make position price different from outcome to trigger update
+        sample_position.current_price = Decimal("0.4000")
+
+        position_repo = MagicMock(spec=PositionRepository)
+        outcome_repo = MagicMock(spec=OutcomeRepository)
+        market_repo = MagicMock(spec=MarketRepository)
+
+        position_repo.get_all_active_positions.return_value = [sample_position]
+        outcome_repo.get.return_value = sample_outcome
+        market_repo.get.return_value = sample_market
+
+        with patch(
+            "polytrader.execution.polymarket.position_price_update.PositionRepository",
+            return_value=position_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.MarketRepository",
+            return_value=market_repo,
+        ):
+            service = PositionPriceUpdateService(
+                database=mock_database, clob_client=mock_clob, fetch_live_prices=True
+            )
+            updated_count = service.update_all_positions()
+
+            # Falls back to stale outcome.price (0.5000)
+            assert updated_count == 1
+            assert sample_position.current_price == Decimal("0.5000")
+
+    def test_fetch_live_price_missing_condition_id(
+        self, mock_database, sample_position, sample_outcome
+    ):
+        """Market has no condition_id: skips live fetch, uses stale price."""
+        mock_session = MagicMock()
+        mock_database.session.return_value.__enter__.return_value = mock_session
+        mock_database.session.return_value.__exit__.return_value = False
+
+        market_no_condition = MarketModel(
+            id="market_1",
+            question="Test market?",
+            condition_id=None,
+            status="open",
+        )
+
+        mock_clob = MagicMock()
+        sample_position.current_price = Decimal("0.4000")
+
+        position_repo = MagicMock(spec=PositionRepository)
+        outcome_repo = MagicMock(spec=OutcomeRepository)
+        market_repo = MagicMock(spec=MarketRepository)
+
+        position_repo.get_all_active_positions.return_value = [sample_position]
+        outcome_repo.get.return_value = sample_outcome
+        market_repo.get.return_value = market_no_condition
+
+        with patch(
+            "polytrader.execution.polymarket.position_price_update.PositionRepository",
+            return_value=position_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.MarketRepository",
+            return_value=market_repo,
+        ):
+            service = PositionPriceUpdateService(
+                database=mock_database, clob_client=mock_clob, fetch_live_prices=True
+            )
+            updated_count = service.update_all_positions()
+
+            # Still updates from stale outcome price
+            assert updated_count == 1
+            assert sample_position.current_price == Decimal("0.5000")
+            mock_clob.get_midpoint.assert_not_called()
+
+    def test_fetch_live_price_missing_clob_token_id(
+        self, mock_database, sample_position, sample_market
+    ):
+        """Outcome has no clob_token_id: skips live fetch, uses stale price."""
+        mock_session = MagicMock()
+        mock_database.session.return_value.__enter__.return_value = mock_session
+        mock_database.session.return_value.__exit__.return_value = False
+
+        outcome_no_token = OutcomeModel(
+            id="outcome_1",
+            market_id="market_1",
+            name="YES",
+            clob_token_id=None,
+            price=Decimal("0.5000"),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+
+        mock_clob = MagicMock()
+        sample_position.current_price = Decimal("0.4000")
+
+        position_repo = MagicMock(spec=PositionRepository)
+        outcome_repo = MagicMock(spec=OutcomeRepository)
+        market_repo = MagicMock(spec=MarketRepository)
+
+        position_repo.get_all_active_positions.return_value = [sample_position]
+        outcome_repo.get.return_value = outcome_no_token
+        market_repo.get.return_value = sample_market
+
+        with patch(
+            "polytrader.execution.polymarket.position_price_update.PositionRepository",
+            return_value=position_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.MarketRepository",
+            return_value=market_repo,
+        ):
+            service = PositionPriceUpdateService(
+                database=mock_database, clob_client=mock_clob, fetch_live_prices=True
+            )
+            updated_count = service.update_all_positions()
+
+            assert updated_count == 1
+            assert sample_position.current_price == Decimal("0.5000")
+            mock_clob.get_midpoint.assert_not_called()
+
+    def test_fetch_live_prices_disabled(
+        self, mock_database, sample_position, sample_outcome, sample_market
+    ):
+        """fetch_live_prices=False: no API calls made."""
+        mock_session = MagicMock()
+        mock_database.session.return_value.__enter__.return_value = mock_session
+        mock_database.session.return_value.__exit__.return_value = False
+
+        mock_clob = MagicMock()
+
+        position_repo = MagicMock(spec=PositionRepository)
+        outcome_repo = MagicMock(spec=OutcomeRepository)
+        market_repo = MagicMock(spec=MarketRepository)
+
+        position_repo.get_all_active_positions.return_value = [sample_position]
+        outcome_repo.get.return_value = sample_outcome
+
+        with patch(
+            "polytrader.execution.polymarket.position_price_update.PositionRepository",
+            return_value=position_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.OutcomeRepository",
+            return_value=outcome_repo,
+        ), patch(
+            "polytrader.execution.polymarket.position_price_update.MarketRepository",
+            return_value=market_repo,
+        ):
+            service = PositionPriceUpdateService(
+                database=mock_database, clob_client=mock_clob, fetch_live_prices=False
+            )
+            updated_count = service.update_all_positions()
+
+            mock_clob.get_midpoint.assert_not_called()

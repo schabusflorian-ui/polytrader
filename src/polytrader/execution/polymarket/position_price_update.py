@@ -6,15 +6,20 @@ Updates position current_price from latest market data to enable real-time P&L c
 
 from __future__ import annotations
 
-from decimal import Decimal
-from typing import Optional
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from typing import TYPE_CHECKING, Optional
 
 from polytrader.core.exceptions import DataError, DatabaseError
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import Database, get_database
-from polytrader.data.storage.repositories import OutcomeRepository, PositionRepository
+from polytrader.data.storage.repositories import MarketRepository, OutcomeRepository, PositionRepository
 from polytrader.execution.polymarket.price_freshness import PriceFreshnessValidator
 from polytrader.observability.metrics import get_counter, get_gauge, get_histogram
+
+if TYPE_CHECKING:
+    from polytrader.data.polymarket.clob_client import CLOBClient
+    from polytrader.data.storage.models import OutcomeModel
 
 logger = get_logger(__name__)
 
@@ -72,16 +77,97 @@ def _init_metrics() -> None:
 class PositionPriceUpdateService:
     """Service for updating position prices from market data."""
 
-    def __init__(self, database: Optional[Database] = None, validate_freshness: bool = True) -> None:
+    def __init__(
+        self,
+        database: Optional[Database] = None,
+        validate_freshness: bool = True,
+        clob_client: Optional[CLOBClient] = None,
+        fetch_live_prices: bool = True,
+    ) -> None:
         """Initialize position price update service.
 
         Args:
             database: Database instance (uses global if None).
             validate_freshness: Enable price freshness validation (default: True).
+            clob_client: CLOB client for fetching live midpoint prices (created if None).
+            fetch_live_prices: Fetch live prices from CLOB API before updating positions.
         """
         self.database = database or get_database()
         self.validate_freshness = validate_freshness
         self.freshness_validator = PriceFreshnessValidator() if validate_freshness else None
+        self.fetch_live_prices = fetch_live_prices
+        self._clob_client = clob_client
+
+    def _get_clob_client(self) -> CLOBClient:
+        """Get or lazily create CLOBClient (no auth needed for read-only endpoints)."""
+        if self._clob_client is None:
+            from polytrader.data.polymarket.clob_client import CLOBClient
+
+            self._clob_client = CLOBClient()
+        return self._clob_client
+
+    def _fetch_live_price(self, outcome: OutcomeModel, market_repo: MarketRepository) -> Optional[Decimal]:
+        """Fetch live midpoint price from CLOB API and update outcome.price.
+
+        Args:
+            outcome: Outcome model to update.
+            market_repo: Market repository for looking up condition_id.
+
+        Returns:
+            Fresh price as Decimal, or None if fetch failed/skipped.
+        """
+        market = market_repo.get(outcome.market_id)
+        if not market or not market.condition_id:
+            logger.debug(
+                "live_price_skip_no_condition_id",
+                outcome_id=outcome.id,
+                market_id=outcome.market_id,
+            )
+            return None
+
+        if not outcome.clob_token_id:
+            logger.debug(
+                "live_price_skip_no_clob_token_id",
+                outcome_id=outcome.id,
+                market_id=outcome.market_id,
+            )
+            return None
+
+        try:
+            clob = self._get_clob_client()
+            midpoint = clob.get_midpoint(market.condition_id, outcome.clob_token_id)
+
+            if midpoint <= 0:
+                logger.debug(
+                    "live_price_skip_zero_midpoint",
+                    outcome_id=outcome.id,
+                    midpoint=midpoint,
+                )
+                return None
+
+            fresh_price = Decimal(str(midpoint)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+            old_price = outcome.price
+
+            outcome.price = fresh_price
+            outcome.updated_at = datetime.now(timezone.utc)
+
+            logger.debug(
+                "live_price_fetched",
+                outcome_id=outcome.id,
+                market_id=outcome.market_id,
+                old_price=str(old_price),
+                new_price=str(fresh_price),
+            )
+            return fresh_price
+
+        except Exception as e:
+            logger.warning(
+                "live_price_fetch_failed",
+                outcome_id=outcome.id,
+                market_id=outcome.market_id,
+                error=str(e),
+            )
+            return None
 
     def update_all_positions(self) -> int:
         """Update all position prices from latest market data.
@@ -100,11 +186,13 @@ class PositionPriceUpdateService:
         updated_count = 0
         error_count = 0
         skipped_count = 0
+        live_price_count = 0
 
         try:
             with self.database.session() as session:
                 position_repo = PositionRepository(session)
                 outcome_repo = OutcomeRepository(session)
+                market_repo = MarketRepository(session)
 
                 # Get all active positions
                 positions = position_repo.get_all_active_positions()
@@ -134,6 +222,12 @@ class PositionPriceUpdateService:
                                 reason="outcome_not_found",
                             )
                             continue
+
+                        # Fetch live price from CLOB API (updates outcome.price in-place)
+                        if self.fetch_live_prices:
+                            fresh = self._fetch_live_price(outcome, market_repo)
+                            if fresh is not None:
+                                live_price_count += 1
 
                         if not outcome.price:
                             skipped_count += 1
@@ -210,6 +304,8 @@ class PositionPriceUpdateService:
                 errors=error_count,
                 skipped=skipped_count,
                 total=total_positions,
+                live_prices_fetched=live_price_count,
+                duration_seconds=round(duration, 2),
             )
             return updated_count
 
