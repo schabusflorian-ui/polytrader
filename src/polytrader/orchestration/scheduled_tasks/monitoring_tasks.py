@@ -181,8 +181,7 @@ class MonitoringTasks:
                 MaximumDrawdownProtector,
             )
 
-            from polytrader.core.config import get_config
-            config = get_config()
+            from polytrader.core.config import get_settings
 
             drawdown_protector = MaximumDrawdownProtector(
                 account_service=self.account_service,
@@ -190,7 +189,7 @@ class MonitoringTasks:
                 database=self.database,
                 account_id="default",
                 lifecycle_manager=self.position_lifecycle_manager,
-                paper_trading=config.paper_trading,
+                paper_trading=get_settings().paper_trading,
             )
 
             # Check and protect
