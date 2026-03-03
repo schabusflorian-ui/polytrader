@@ -187,7 +187,7 @@ class SignalMonitor:
                             MAX(closed_at) as last_trade
                         FROM signal_outcomes 
                         WHERE closed_at IS NOT NULL 
-                        AND closed_at >= NOW() - INTERVAL ':days days'
+                        AND closed_at >= NOW() - make_interval(days => :days)
                     """),
                     {"days": lookback_days}
                 )

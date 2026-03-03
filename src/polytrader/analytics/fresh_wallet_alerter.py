@@ -455,6 +455,10 @@ class FreshWalletAlerter:
 
             # Cache negative result to avoid re-querying
             self._market_info_cache[market_id] = None
+            self.logger.debug(
+                "market_info_not_found",
+                market_id=market_id[:20] + "..." if len(market_id) > 20 else market_id,
+            )
             return None
 
         except Exception as e:

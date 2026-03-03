@@ -156,6 +156,7 @@ class NewTraderDetector:
         # Control
         self._running = False
         self._last_poll_time: Optional[datetime] = None
+        self._consecutive_empty_polls = 0
         
         self.logger = logger
     
@@ -333,25 +334,17 @@ class NewTraderDetector:
                     except Exception as e:
                         self.logger.error("callback_error", error=str(e))
                 
-                # Immediate profiling for high-value trades
-                if trade.size_usd >= self.high_value_threshold:
-                    self.logger.info(
-                        "high_value_trade_detected",
-                        address=address[:10] + "...",
-                        size=float(trade.size_usd),
-                        queued_for_immediate_profiling=True,
-                    )
-                    
-                    # Generate fresh wallet alert
-                    await self._generate_alert(
-                        address=address,
-                        trade_size=trade.size_usd,
-                        market_id=trade.market_id,
-                        outcome_id=trade.outcome_id,
-                        trade_price=trade.price,
-                        trade_timestamp=trade.timestamp,
-                    )
-            
+                # Generate fresh wallet alert for all significant new trades
+                # (downstream FreshWalletAlerter and SignalConverter apply their own filtering)
+                await self._generate_alert(
+                    address=address,
+                    trade_size=trade.size_usd,
+                    market_id=trade.market_id,
+                    outcome_id=trade.outcome_id,
+                    trade_price=trade.price,
+                    trade_timestamp=trade.timestamp,
+                )
+
             else:
                 # Known address - update candidate if pending
                 if address in self.pending_candidates:
@@ -465,24 +458,17 @@ class NewTraderDetector:
                     
                     new_candidate = candidate
                     
-                    # Immediate profiling for high-value trades
-                    if trade.size_usd >= self.high_value_threshold:
-                        self.logger.info(
-                            "high_value_realtime_trade",
-                            address=address[:10] + "...",
-                            size=float(trade.size_usd),
-                        )
-                        
-                        # Generate fresh wallet alert
-                        await self._generate_alert(
-                            address=address,
-                            trade_size=trade.size_usd,
-                            market_id=trade.market_id,
-                            outcome_id=trade.outcome_id,
-                            trade_price=trade.price,
-                            trade_timestamp=trade.timestamp,
-                        )
-                
+                    # Generate fresh wallet alert for all significant new trades
+                    # (downstream FreshWalletAlerter and SignalConverter apply their own filtering)
+                    await self._generate_alert(
+                        address=address,
+                        trade_size=trade.size_usd,
+                        market_id=trade.market_id,
+                        outcome_id=trade.outcome_id,
+                        trade_price=trade.price,
+                        trade_timestamp=trade.timestamp,
+                    )
+
                 else:
                     # Known address - update candidate if pending
                     if address in self.pending_candidates:
@@ -585,17 +571,31 @@ class NewTraderDetector:
             List of detected trades
         """
         cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=self.lookback_minutes)
-        
+
         # Option 1: Try to get from existing data collection
         # (assumes trades are being collected elsewhere)
         trades = await self._fetch_from_database(cutoff_time)
-        
+
         if trades:
+            self._consecutive_empty_polls = 0
             return trades
-        
+
         # Option 2: Fetch directly from subgraph (if no recent data)
         trades = await self._fetch_from_subgraph(cutoff_time)
-        
+
+        if trades:
+            self._consecutive_empty_polls = 0
+        else:
+            self._consecutive_empty_polls += 1
+            if self._consecutive_empty_polls == 10:
+                self.logger.warning(
+                    "all_data_sources_empty",
+                    consecutive_empty_polls=self._consecutive_empty_polls,
+                    lookback_minutes=self.lookback_minutes,
+                    message="Both database and subgraph returned zero trades for 10 consecutive polls. "
+                            "Check data-collection service and Goldsky orderbook-subgraph availability.",
+                )
+
         return trades
     
     async def _fetch_from_database(self, cutoff_time: datetime) -> List[DetectedTrade]:
@@ -1189,7 +1189,7 @@ class NewTraderDetector:
             FROM wallet_trades wt
             LEFT JOIN trader_profiles tp ON wt.trader_address = tp.trader_id
             WHERE wt.is_first_trade = TRUE
-              AND wt.timestamp > NOW() - INTERVAL ':hours hours'
+              AND wt.timestamp > NOW() - make_interval(hours => :hours)
             GROUP BY wt.trader_address, tp.win_rate, tp.total_pnl, tp.trader_tier
             ORDER BY total_volume DESC
             LIMIT :limit

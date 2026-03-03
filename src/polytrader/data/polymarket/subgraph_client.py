@@ -525,7 +525,7 @@ class PolymarketSubgraphClient:
                     side="SELL" if is_sell else "BUY",
                     size=size,
                     price=price,
-                    timestamp=datetime.fromtimestamp(int(e["timestamp"])),
+                    timestamp=datetime.fromtimestamp(int(e["timestamp"]), tz=timezone.utc),
                     transaction_hash=e["transactionHash"],
                     block_number=0
                 )
@@ -599,7 +599,7 @@ class PolymarketSubgraphClient:
                 event = OrderFilledEvent(
                     id=e["id"],
                     transaction_hash=e["transactionHash"],
-                    timestamp=datetime.fromtimestamp(int(e["timestamp"])),
+                    timestamp=datetime.fromtimestamp(int(e["timestamp"]), tz=timezone.utc),
                     order_hash=e["orderHash"],
                     maker=e["maker"],
                     taker=e["taker"],
@@ -997,7 +997,7 @@ class PolymarketSubgraphClient:
             condition = r.get("condition")
             if condition and condition not in conditions:
                 conditions[condition] = {
-                    "resolved_at": datetime.fromtimestamp(int(r["timestamp"])),
+                    "resolved_at": datetime.fromtimestamp(int(r["timestamp"]), tz=timezone.utc),
                     "total_payout": Decimal(str(r.get("payout", 0))),
                 }
         

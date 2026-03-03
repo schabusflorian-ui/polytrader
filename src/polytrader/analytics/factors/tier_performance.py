@@ -350,7 +350,7 @@ class TierPerformanceAnalyzer:
             JOIN trader_market_activity tma ON tp.trader_id = tma.trader_id
             JOIN markets m ON tma.market_id = m.id
             WHERE tp.trader_tier = 'whale'
-              AND tp.api_last_updated > NOW() - INTERVAL ':days days'
+              AND tp.api_last_updated > NOW() - make_interval(days => :days)
               AND tp.total_trades >= 10
               AND m.category IS NOT NULL
             GROUP BY m.category

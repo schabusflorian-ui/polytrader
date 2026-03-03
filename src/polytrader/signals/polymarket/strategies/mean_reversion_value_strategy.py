@@ -225,7 +225,7 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
 
             # Price range guard — extreme prices are high-conviction zones
             # where mean reversion is dangerous (longshot trap / near-certain outcome)
-            if current_price < 0.15 or current_price > 0.85:
+            if current_price < 0.20 or current_price > 0.85:
                 continue
 
             # Extract features
