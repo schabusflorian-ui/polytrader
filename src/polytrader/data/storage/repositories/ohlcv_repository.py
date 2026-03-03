@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, Iterator, Generator
 
-from sqlalchemy import and_, desc
+from sqlalchemy import and_, desc, func
 from sqlalchemy.orm import Session
 
 from polytrader.core.logging import get_logger, sampled_debug
@@ -281,27 +281,33 @@ class OHLCVBarRepository:
         timeframe: str = "1h",
     ) -> dict[str, list[tuple[datetime, Decimal]]]:
         """Get recent prices for correlation calculation.
-        
+
         Returns closing prices for each market over the specified time window.
-        Used by correlation estimator to compute price-based correlations.
-        
+        Uses one outcome per market (MIN outcome_id) to avoid mixing YES/NO
+        token prices which would corrupt correlation calculations.
+
         Args:
             market_ids: List of market IDs to fetch prices for.
             hours: Number of hours to look back (default: 168 = 7 days).
             timeframe: Timeframe of OHLCV bars (default: "1h").
-        
+
         Returns:
             Dictionary mapping market_id to list of (timestamp, price) tuples,
             ordered by timestamp ascending.
         """
         if not market_ids:
             return {}
-        
+
         since = datetime.now(timezone.utc) - timedelta(hours=hours)
-        
-        # Query all bars for the markets in one go
-        query = (
-            self.session.query(OHLCVBarModel)
+
+        # Subquery: pick one outcome_id per market (MIN for deterministic selection).
+        # This prevents mixing YES and NO token prices in the same series,
+        # which would create false volatility and corrupt correlations.
+        outcome_subq = (
+            self.session.query(
+                OHLCVBarModel.market_id,
+                func.min(OHLCVBarModel.outcome_id).label("selected_outcome_id"),
+            )
             .filter(
                 and_(
                     OHLCVBarModel.market_id.in_(market_ids),
@@ -309,22 +315,42 @@ class OHLCVBarRepository:
                     OHLCVBarModel.timestamp >= since,
                 )
             )
+            .group_by(OHLCVBarModel.market_id)
+            .subquery()
+        )
+
+        # Main query: only return bars for the selected outcome per market
+        query = (
+            self.session.query(OHLCVBarModel)
+            .join(
+                outcome_subq,
+                and_(
+                    OHLCVBarModel.market_id == outcome_subq.c.market_id,
+                    OHLCVBarModel.outcome_id == outcome_subq.c.selected_outcome_id,
+                ),
+            )
+            .filter(
+                and_(
+                    OHLCVBarModel.timeframe == timeframe,
+                    OHLCVBarModel.timestamp >= since,
+                )
+            )
             .order_by(OHLCVBarModel.market_id, OHLCVBarModel.timestamp)
         )
-        
+
         bars = query.all()
-        
+
         # Group by market_id
         prices_by_market: dict[str, list[tuple[datetime, Decimal]]] = {
             market_id: [] for market_id in market_ids
         }
-        
+
         for bar in bars:
             if bar.market_id in prices_by_market:
                 prices_by_market[bar.market_id].append(
                     (bar.timestamp, bar.close)
                 )
-        
+
         sampled_debug(
             logger,
             "prices_fetched_for_correlation",
@@ -347,6 +373,7 @@ class OHLCVBarRepository:
 
         Memory-efficient alternative to get_recent_prices_for_markets.
         Uses server-side cursor to stream results.
+        Filters to one outcome per market to avoid mixing YES/NO token prices.
 
         Args:
             market_ids: List of market IDs to fetch prices for.
@@ -362,16 +389,40 @@ class OHLCVBarRepository:
 
         since = datetime.now(timezone.utc) - timedelta(hours=hours)
 
+        # Subquery: pick one outcome_id per market (MIN for deterministic selection).
+        # Prevents mixing YES/NO token prices in the same series.
+        outcome_subq = (
+            self.session.query(
+                OHLCVBarModel.market_id,
+                func.min(OHLCVBarModel.outcome_id).label("selected_outcome_id"),
+            )
+            .filter(
+                and_(
+                    OHLCVBarModel.market_id.in_(market_ids),
+                    OHLCVBarModel.timeframe == timeframe,
+                    OHLCVBarModel.timestamp >= since,
+                )
+            )
+            .group_by(OHLCVBarModel.market_id)
+            .subquery()
+        )
+
         # Use yield_per for server-side cursor streaming
         query = (
             self.session.query(
                 OHLCVBarModel.market_id,
                 OHLCVBarModel.timestamp,
-                OHLCVBarModel.close
+                OHLCVBarModel.close,
+            )
+            .join(
+                outcome_subq,
+                and_(
+                    OHLCVBarModel.market_id == outcome_subq.c.market_id,
+                    OHLCVBarModel.outcome_id == outcome_subq.c.selected_outcome_id,
+                ),
             )
             .filter(
                 and_(
-                    OHLCVBarModel.market_id.in_(market_ids),
                     OHLCVBarModel.timeframe == timeframe,
                     OHLCVBarModel.timestamp >= since,
                 )

@@ -11,6 +11,8 @@ Things that have bitten agents before. Read the relevant section before working 
 - **G-003**: `outcome.price` in DB is static (last-synced value). For backtesting, update from OHLCV bar close prices. See `data_provider.py:get_prefetched_market_state()`.
 - **G-004**: `bar_ts_index = {}` (empty dict) causes the backtest engine to fall back to processing ALL markets at every timestamp. Always verify the index is populated.
 - **G-005**: Prefetched outcomes are SHARED instances across timesteps. Mutation is OK for price updates — this is by design.
+- **G-006**: Binary markets have BOTH YES and NO tokens stored in `outcomes` table. Their prices are complementary (YES + NO ≈ 1.0). OHLCV bars are stored per `outcome_id`, so a market can have bars for both tokens. Any query aggregating OHLCV across a market MUST filter to one outcome_id — otherwise you get alternating YES/NO prices that look like wild 80%+ swings but are actually data corruption. Fixed in `get_recent_prices_for_markets()` and `stream_prices_for_markets()` via `func.min(outcome_id)` subquery.
+- **G-007**: Backfill trade filtering must match by `asset` (token_id) only, NOT by `conditionId` OR `asset`. The `conditionId` is shared across YES and NO tokens, so matching on it includes BOTH sides' trades, producing OHLCV bars with mixed YES/NO prices. Fixed in `backfill.py` line ~961.
 
 ---
 

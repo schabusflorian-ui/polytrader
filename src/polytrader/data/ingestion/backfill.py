@@ -951,14 +951,15 @@ class BackfillService:
                 if not batch:
                     break
 
-                # Filter trades for this market/token
-                # Match by conditionId (from trades) == effective_condition_id (for this market)
+                # Filter trades for this specific token only.
+                # Previously used OR (conditionId match OR asset match) which
+                # incorrectly included BOTH YES and NO token trades, mixing
+                # prices and corrupting OHLCV bar data.
                 for trade in batch:
-                    trade_condition_id = trade.get("conditionId")
                     trade_asset = trade.get("asset") or trade.get("token_id")
 
-                    # Match if conditionId matches OR asset matches outcome_id
-                    if trade_condition_id == effective_condition_id or trade_asset == outcome_id:
+                    # Match only trades for the specific token (outcome_id)
+                    if trade_asset == outcome_id:
                         # Convert timestamp
                         ts = trade.get("timestamp")
                         if isinstance(ts, (int, float)):
