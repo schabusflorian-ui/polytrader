@@ -701,6 +701,12 @@ class Settings(BaseSettings):
         le=1.0,
         description="Agent 08: signal >= this -> ENTER even before optimal window",
     )
+    agent_08_in_window_min_signal: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Agent 08: min signal score to ENTER when in optimal window (default 0.3)",
+    )
     paper_disable_entry_timing_optimizer: bool = Field(
         default=False,
         description="If True and paper_trading, do not use EntryTimingOptimizer (no WAIT/SKIP). Paper-only.",

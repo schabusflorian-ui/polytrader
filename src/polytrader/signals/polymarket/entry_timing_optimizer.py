@@ -88,7 +88,7 @@ WEAK_SIGNAL_THRESHOLD = 0.3  # Lowered from 0.5 for paper trading
 NEAR_EXPIRY_HOURS = 2.0
 ACCELERATION_MIN_SIGNAL = 0.4
 STRONG_WAIT_THRESHOLD = 0.55  # Lowered from 0.7: until re-queue exists, WAIT kills signals
-IN_WINDOW_MIN_SIGNAL = 0.5
+IN_WINDOW_MIN_SIGNAL = 0.3  # Lowered from 0.5 for paper trading: collect P&L data on weak signals
 # OHLCV: when recent vol is high and time short, add this to in_window_min for ENTER
 HIGH_VOL_NEAR_EXPIRY_SIGNAL_BUMP = 0.1
 

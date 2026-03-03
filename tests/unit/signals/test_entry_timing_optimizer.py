@@ -170,7 +170,8 @@ class TestEntryTimingOptimizerShouldEnterNow:
         optimizer = EntryTimingOptimizer()
         # Sports: in window but not acceleration. 2.5h to close: in (1h,4h) and > 2h acceleration.
         market = _market(end_date=datetime.now(timezone.utc) + timedelta(hours=2, minutes=30))
-        signal = _aggregated_signal(strength=0.55, confidence=0.55)
+        # Signal score = (0.35 + 0.35) / 2 = 0.35, below high-vol bar (0.30 + 0.10 = 0.40)
+        signal = _aggregated_signal(strength=0.35, confidence=0.35)
         high_vol_bars = [
             Mock(close=Decimal("0.3")),
             Mock(close=Decimal("0.7")),

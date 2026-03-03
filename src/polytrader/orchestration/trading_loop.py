@@ -239,6 +239,8 @@ class TradingOrchestrator:
                     kwargs["near_expiry_hours"] = self.settings.agent_08_near_expiry_hours
                 if self.settings.agent_08_strong_signal_early_enter is not None:
                     kwargs["strong_signal_early_enter_threshold"] = self.settings.agent_08_strong_signal_early_enter
+                if self.settings.agent_08_in_window_min_signal is not None:
+                    kwargs["in_window_min_signal"] = self.settings.agent_08_in_window_min_signal
                 entry_timing_optimizer = EntryTimingOptimizer(**kwargs)
                 logger.info("entry_timing_optimizer_enabled", agent="agent_08", **kwargs)
             except Exception as e:
