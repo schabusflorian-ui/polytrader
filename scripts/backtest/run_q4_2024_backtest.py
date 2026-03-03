@@ -6,24 +6,22 @@ This tests the full portfolio on Oct-Dec 2024 markets to see if strategies
 have sustainable edge without the resolution artifacts from Jan 2026.
 
 Set BACKTEST_RUN_MODE=research to run the research pipeline instead.
+Set BACKTEST_RUN_MODE=smoke to run the smoke test (fast strategy elimination).
 """
 
 import sys
 import os
 from pathlib import Path
 
-# Check for research mode FIRST before any other imports
+# Check for research/smoke mode FIRST before any other imports
 _run_mode = os.environ.get("BACKTEST_RUN_MODE", "").lower()
-if _run_mode == "research":
-    print("=" * 80)
-    print("BACKTEST_RUN_MODE=research detected")
-    print("=" * 80)
 
-    # Run migrations first
+
+def _run_migrations():
+    """Run database migrations before any pipeline."""
     print("\nRunning database migrations...")
     _migrations_script = Path(__file__).parent.parent.parent / "deployment" / "railway" / "run-migrations.py"
     if _migrations_script.exists():
-        # Import and call the run_migrations function directly (exec would sys.exit)
         import importlib.util
         spec = importlib.util.spec_from_file_location("run_migrations", _migrations_script)
         migrations_module = importlib.util.module_from_spec(spec)
@@ -31,6 +29,33 @@ if _run_mode == "research":
         migrations_module.run_migrations()
     else:
         print(f"WARNING: Migrations script not found at {_migrations_script}")
+
+
+if _run_mode == "smoke":
+    print("=" * 80)
+    print("BACKTEST_RUN_MODE=smoke detected")
+    print("=" * 80)
+
+    _run_migrations()
+
+    print("\nDelegating to smoke test...")
+    print("=" * 80)
+
+    _smoke_script = Path(__file__).parent.parent / "research" / "run_smoke_test.py"
+    if _smoke_script.exists():
+        sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
+        exec(open(_smoke_script).read())
+        sys.exit(0)
+    else:
+        print(f"ERROR: Smoke test script not found at {_smoke_script}")
+        sys.exit(1)
+
+if _run_mode == "research":
+    print("=" * 80)
+    print("BACKTEST_RUN_MODE=research detected")
+    print("=" * 80)
+
+    _run_migrations()
 
     print("\nDelegating to research pipeline...")
     print("=" * 80)
