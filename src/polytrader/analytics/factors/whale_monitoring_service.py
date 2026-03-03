@@ -222,6 +222,16 @@ class WhaleMonitoringService:
             replace_existing=True,
         )
 
+        # Run API profile sync once at startup (5-minute delay) so deploys
+        # pick up win_rate fixes immediately instead of waiting for 01:30 UTC.
+        self.scheduler.add_job(
+            self._sync_whale_profiles,
+            "date",
+            run_date=datetime.now(timezone.utc) + timedelta(minutes=5),
+            id="whale_profile_sync_startup",
+            replace_existing=True,
+        )
+
         self.scheduler.start()
         self.is_running = True
 
