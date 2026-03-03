@@ -480,14 +480,27 @@ class TraderProfiler:
             TraderProfile with metrics calculated from API data, or None if no data
         """
         try:
-            # Fetch positions from Polymarket API
-            positions = self.data_client.get_user_positions(
-                user=wallet_address,
-                limit=500,  # Get up to 500 positions
-                sort_by="CASHPNL",
-                sort_direction="DESC"
-            )
-            
+            # Fetch ALL positions via pagination (API caps at 500 per call).
+            # Sort by CURRENT value (not CASHPNL) to avoid biasing which
+            # positions we see first — we need all of them for accurate win_rate.
+            positions = []
+            offset = 0
+            page_size = 500
+            while offset <= 10000:  # API max offset is 10000
+                page = self.data_client.get_user_positions(
+                    user=wallet_address,
+                    limit=page_size,
+                    offset=offset,
+                    sort_by="CURRENT",
+                    sort_direction="DESC",
+                )
+                if not page:
+                    break
+                positions.extend(page)
+                if len(page) < page_size:
+                    break  # Last page
+                offset += page_size
+
             if not positions:
                 self.logger.info(
                     "no_positions_found_for_trader",
