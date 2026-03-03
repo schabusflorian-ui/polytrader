@@ -28,7 +28,7 @@ from polytrader.core.config import get_settings
 from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models import Order, Signal
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot
-from polytrader.core.types import OrderSide, OrderType
+from polytrader.core.types import OrderSide, OrderType, SignalDirection
 from polytrader.data.storage import Database, get_database
 from polytrader.data.storage.repositories import OrderbookSnapshotRepository
 from polytrader.signals.polymarket.market_conditions import MarketConditionAnalyzer
@@ -1186,10 +1186,17 @@ class TradePlanner:
                         portfolio_value=float(state.account_equity),
                     )
                     if remaining < self.safety_controls.config.min_order_size:
-                        state.accumulators.skip_counters["no_remaining_capacity"] = (
-                            state.accumulators.skip_counters.get("no_remaining_capacity", 0) + 1
+                        # Allow markets with existing LONG positions through —
+                        # exit signals need to reach _stage_create_orders
+                        has_long_position = (
+                            market.id in state.current_positions
+                            and state.current_positions[market.id].quantity > 0
                         )
-                        continue
+                        if not has_long_position:
+                            state.accumulators.skip_counters["no_remaining_capacity"] = (
+                                state.accumulators.skip_counters.get("no_remaining_capacity", 0) + 1
+                            )
+                            continue
 
                     # Stage 2: Enrich market context
                     enriched = await self._stage_enrich_market(market=market, state=state)
@@ -1860,6 +1867,71 @@ class TradePlanner:
                     skip_counter_value=skip_counters["signals_below_threshold"],
                 )
                 continue
+
+            # === EXIT SIGNAL HANDLING ===
+            # SHORT signals in Polymarket = "exit your LONG position"
+            # (we don't open shorts on binary markets — you buy the other outcome)
+            if aggregated_signal.direction == SignalDirection.SHORT:
+                position = context.current_positions.get(market.id)
+                if position is None or position.quantity <= 0:
+                    skip_counters["exit_signal_no_position"] = (
+                        skip_counters.get("exit_signal_no_position", 0) + 1
+                    )
+                    logger.debug(
+                        "short_signal_dropped_no_position",
+                        market_id=market.id,
+                        outcome_id=aggregated_signal.outcome_id,
+                    )
+                    continue
+
+                # Create exit order: SELL the full position quantity
+                exit_quantity = abs(position.quantity)
+                exit_price = (
+                    position.current_price
+                    or position.entry_price
+                    or Decimal("0.50")
+                )
+
+                exit_order = Order(
+                    market_id=market.id,
+                    outcome_id=aggregated_signal.outcome_id or position.outcome_id or "",
+                    side=OrderSide.SELL,
+                    order_type=OrderType.LIMIT,
+                    quantity=exit_quantity,
+                    price=exit_price,
+                    strategy_id=(
+                        aggregated_signal.contributing_strategies[0]
+                        if aggregated_signal.contributing_strategies
+                        else None
+                    ),
+                    metadata={
+                        "is_exit": True,
+                        "exit_reason": "strategy_signal",
+                        "signal_strength": aggregated_signal.strength,
+                        "signal_confidence": aggregated_signal.confidence,
+                        "contributing_strategies": list(aggregated_signal.contributing_strategies),
+                        "position_quantity": str(position.quantity),
+                        "position_entry_price": str(position.entry_price),
+                    },
+                )
+
+                planned_orders.append(exit_order)
+                skip_counters["exit_orders_created"] = (
+                    skip_counters.get("exit_orders_created", 0) + 1
+                )
+                logger.info(
+                    "exit_order_created_from_signal",
+                    market_id=market.id,
+                    outcome_id=exit_order.outcome_id,
+                    quantity=str(exit_quantity),
+                    price=str(exit_price),
+                    signal_strength=aggregated_signal.strength,
+                    contributing_strategies=list(aggregated_signal.contributing_strategies),
+                )
+
+                if len(planned_orders) >= max_trades:
+                    break
+                continue  # Skip normal entry path
 
             # Entry timing (Agent 08): ENTER / WAIT / SKIP
             if self.entry_timing_optimizer:
@@ -2555,58 +2627,69 @@ class TradePlanner:
                 logger.warning("market_not_found_for_order", order_id=order.id, market_id=order.market_id)
                 continue
 
-            # Phase 4.4: Pre-trade safety check
-            try:
-                allowed, reason = self.safety_controls.check_pre_trade_safety(
-                    signal_market_id=order.market_id or "",
-                    signal_outcome_id=order.outcome_id or "",
-                    proposed_position_size=float(order.quantity * order.price) if order.quantity and order.price else 0.0,
-                    current_positions=positions_for_safety,
-                    portfolio_value=float(portfolio_value),
+            # Exit orders bypass safety checks — they reduce risk, not increase it
+            is_exit_order = (order.metadata or {}).get("is_exit", False)
+            if is_exit_order:
+                logger.info(
+                    "exit_order_bypassing_safety_check",
+                    market_id=order.market_id,
+                    outcome_id=order.outcome_id,
+                    quantity=str(order.quantity),
+                    exit_reason=(order.metadata or {}).get("exit_reason"),
                 )
+            else:
+                # Phase 4.4: Pre-trade safety check (entry orders only)
+                try:
+                    allowed, reason = self.safety_controls.check_pre_trade_safety(
+                        signal_market_id=order.market_id or "",
+                        signal_outcome_id=order.outcome_id or "",
+                        proposed_position_size=float(order.quantity * order.price) if order.quantity and order.price else 0.0,
+                        current_positions=positions_for_safety,
+                        portfolio_value=float(portfolio_value),
+                    )
 
-                if not allowed:
-                    logger.warning(
-                        "trade_rejected_by_safety_controls",
-                        reason=reason,
+                    if not allowed:
+                        logger.warning(
+                            "trade_rejected_by_safety_controls",
+                            reason=reason,
+                            market_id=order.market_id,
+                            outcome_id=order.outcome_id,
+                            proposed_size=str(order.quantity),
+                        )
+                        try:
+                            get_audit_logger().log_trade_decision(
+                                signal_id=str(order.id),
+                                market_id=order.market_id or "",
+                                decision="reject",
+                                reason=reason,
+                                safety_checks={"pre_trade": False},
+                                compliance_checks={},
+                            )
+                        except Exception:  # Do not block rejection path
+                            pass
+                        continue  # Skip this order
+
+                    logger.info(
+                        "pre_trade_safety_check_passed",
                         market_id=order.market_id,
                         outcome_id=order.outcome_id,
                         proposed_size=str(order.quantity),
                     )
+                except Exception as e:
+                    logger.error("safety_check_failed", error=str(e), market_id=order.market_id)
                     try:
                         get_audit_logger().log_trade_decision(
                             signal_id=str(order.id),
                             market_id=order.market_id or "",
                             decision="reject",
-                            reason=reason,
-                            safety_checks={"pre_trade": False},
+                            reason=f"Safety check failed: {e}",
+                            safety_checks={},
                             compliance_checks={},
                         )
                     except Exception:  # Do not block rejection path
                         pass
-                    continue  # Skip this order
-
-                logger.info(
-                    "pre_trade_safety_check_passed",
-                    market_id=order.market_id,
-                    outcome_id=order.outcome_id,
-                    proposed_size=str(order.quantity),
-                )
-            except Exception as e:
-                logger.error("safety_check_failed", error=str(e), market_id=order.market_id)
-                try:
-                    get_audit_logger().log_trade_decision(
-                        signal_id=str(order.id),
-                        market_id=order.market_id or "",
-                        decision="reject",
-                        reason=f"Safety check failed: {e}",
-                        safety_checks={},
-                        compliance_checks={},
-                    )
-                except Exception:  # Do not block rejection path
-                    pass
-                # Fail safe: reject trade if safety check fails
-                continue
+                    # Fail safe: reject trade if safety check fails
+                    continue
 
             # Fetch orderbook for better fill simulation and liquidity checks
             orderbook = None

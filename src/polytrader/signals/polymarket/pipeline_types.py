@@ -63,6 +63,8 @@ class PipelineAccumulators:
         "timing_skipped": 0,
         "slippage_rejected": 0,
         "order_creation_failed": 0,
+        "exit_signal_no_position": 0,
+        "exit_orders_created": 0,
     })
 
     # Tracks which execution_validator check killed each signal

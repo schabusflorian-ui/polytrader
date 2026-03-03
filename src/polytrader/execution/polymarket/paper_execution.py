@@ -16,9 +16,9 @@ import uuid
 
 from polytrader.core.account_service import AccountService
 from polytrader.core.logging import get_logger, log_trading_decision
-from polytrader.core.models import Order, Position, RiskControl, Trade
+from polytrader.core.models import Order, Position, RiskControl, Signal, Trade
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot
-from polytrader.core.types import OrderSide, OrderStatus, OrderType, RiskControlStatus, RiskControlType
+from polytrader.core.types import OrderSide, OrderStatus, OrderType, RiskControlStatus, RiskControlType, SignalDirection
 from polytrader.data.storage import Database, OrderRepository, PositionRepository, TradeRepository, get_database
 from polytrader.data.storage.repositories import OrderbookSnapshotRepository, RiskControlRepository
 from polytrader.backtest.simulator import Simulator, FillResult
@@ -97,6 +97,7 @@ class PaperExecutionService:
         Returns:
             Updated order with execution details.
         """
+        is_exit = (order.metadata or {}).get("is_exit", False)
         logger.info(
             "paper_order_execution_started",
             order_id=order.id,
@@ -106,6 +107,8 @@ class PaperExecutionService:
             quantity=str(order.quantity),
             order_type=order.order_type.value,
             has_orderbook=orderbook is not None,
+            is_exit=is_exit,
+            exit_reason=(order.metadata or {}).get("exit_reason") if is_exit else None,
         )
 
         try:
@@ -357,36 +360,20 @@ class PaperExecutionService:
                         order.outcome_id or "",
                     )
 
-                    # Wire recommend_exit_time: create time-based risk control so monitor will exit before acceleration (Agent 08)
-                    if trade.side == OrderSide.BUY and getattr(order, "metadata", None) and order.metadata.get("recommend_exit_time"):
+                    # Create risk controls (non-fatal: failures must not roll back the trade)
+                    if trade.side == OrderSide.BUY:
                         try:
-                            exit_at_str = order.metadata["recommend_exit_time"]
-                            exit_at = datetime.fromisoformat(exit_at_str.replace("Z", "+00:00"))
-                            db_position = position_repo.get(market_id=market.id, outcome_id=order.outcome_id or "")
-                            if db_position and getattr(db_position, "id", None):
-                                risk_repo = RiskControlRepository(session)
-                                control = RiskControl(
-                                    control_id=str(uuid.uuid4()),
-                                    position_id=db_position.id,
-                                    market_id=market.id,
-                                    outcome_id=order.outcome_id or "",
-                                    control_type=RiskControlType.TIME_BASED_EXIT,
-                                    time_based_exit_at=exit_at,
-                                    status=RiskControlStatus.ACTIVE,
-                                    created_at=datetime.now(timezone.utc),
-                                    metadata={"source": "recommend_exit_time", "reason": order.metadata.get("recommend_exit_reason", "exit_before_acceleration")},
-                                )
-                                risk_repo.create(control)
-                                logger.info(
-                                    "recommend_exit_time_risk_control_created",
-                                    market_id=market.id,
-                                    outcome_id=order.outcome_id,
-                                    time_based_exit_at=exit_at_str,
-                                )
-                        except (ValueError, TypeError) as e:
-                            logger.warning(
-                                "recommend_exit_time_risk_control_skip",
+                            self._create_strategy_risk_controls(
+                                session=session,
+                                order=order,
+                                trade=trade,
                                 market_id=market.id,
+                                outcome_id=order.outcome_id or "",
+                            )
+                        except Exception as e:
+                            logger.warning(
+                                "risk_controls_creation_failed_non_fatal",
+                                order_id=order.id,
                                 error=str(e),
                             )
 
@@ -548,6 +535,182 @@ class PaperExecutionService:
                 strategy_id=trade.strategy_id,  # Propagate strategy_id from trade
             )
             position_repo.create_or_update(position)
+
+    def _create_strategy_risk_controls(
+        self,
+        session: "Session",
+        order: Order,
+        trade: Trade,
+        market_id: str,
+        outcome_id: str,
+    ) -> None:
+        """Create risk controls after order fill.
+
+        Handles two sources of risk controls with a single position lookup:
+        1. Strategy-specific (stop-loss, take-profit, trailing stop) via
+           get_risk_controls_for_signal()
+        2. Time-based exit from order metadata (recommend_exit_time)
+
+        All controls are monitored continuously by PositionMonitoringService.
+
+        Args:
+            session: Active DB session (reused from the fill transaction).
+            order: Filled order (has strategy_id and metadata).
+            trade: Executed trade (has actual fill price).
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+        """
+        # Single position lookup shared by both strategy and time-based controls
+        position_repo = PositionRepository(session)
+        db_position = position_repo.get(market_id=market_id, outcome_id=outcome_id)
+        if not db_position or not getattr(db_position, "id", None):
+            logger.warning("risk_controls_no_position", market_id=market_id, outcome_id=outcome_id)
+            return
+
+        position_id = db_position.id
+        risk_repo = RiskControlRepository(session)
+
+        # --- 1. Strategy-specific risk controls ---
+        strategy_name = order.strategy_id or (order.metadata or {}).get("strategy_name")
+        if strategy_name:
+            self._create_strategy_type_controls(
+                risk_repo, strategy_name, order, trade, market_id, outcome_id, position_id,
+            )
+
+        # --- 2. Time-based exit from recommend_exit_time metadata ---
+        order_meta = getattr(order, "metadata", None) or {}
+        exit_time_str = order_meta.get("recommend_exit_time")
+        if exit_time_str:
+            try:
+                exit_at = datetime.fromisoformat(exit_time_str.replace("Z", "+00:00"))
+                control = RiskControl(
+                    control_id=str(uuid.uuid4()),
+                    position_id=position_id,
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    control_type=RiskControlType.TIME_BASED_EXIT,
+                    time_based_exit_at=exit_at,
+                    status=RiskControlStatus.ACTIVE,
+                    created_at=datetime.now(timezone.utc),
+                    metadata={
+                        "source": "recommend_exit_time",
+                        "reason": order_meta.get("recommend_exit_reason", "exit_before_acceleration"),
+                    },
+                )
+                risk_repo.create(control)
+                logger.info(
+                    "recommend_exit_time_risk_control_created",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    time_based_exit_at=exit_time_str,
+                )
+            except (ValueError, TypeError) as e:
+                logger.warning(
+                    "recommend_exit_time_risk_control_skip",
+                    market_id=market_id,
+                    error=str(e),
+                )
+
+    def _create_strategy_type_controls(
+        self,
+        risk_repo: RiskControlRepository,
+        strategy_name: str,
+        order: Order,
+        trade: Trade,
+        market_id: str,
+        outcome_id: str,
+        position_id: str,
+    ) -> None:
+        """Create strategy-type-specific controls (stop-loss, take-profit, trailing stop).
+
+        Args:
+            risk_repo: Risk control repository (reuses session).
+            strategy_name: Strategy name for registry lookup.
+            order: Filled order.
+            trade: Executed trade (has actual fill price).
+            market_id: Market ID.
+            outcome_id: Outcome ID.
+            position_id: DB position ID.
+        """
+        try:
+            from polytrader.signals.polymarket.strategies import get_default_registry
+
+            registry = get_default_registry()
+            strategy = registry.create_instance(strategy_name)
+        except (ValueError, Exception) as e:
+            logger.warning(
+                "risk_controls_strategy_instantiation_failed",
+                strategy_name=strategy_name,
+                error=str(e),
+            )
+            return
+
+        # Build minimal Signal from order context
+        signal = Signal(
+            market_id=market_id,
+            outcome_id=outcome_id,
+            direction=SignalDirection.LONG if order.side == OrderSide.BUY else SignalDirection.SHORT,
+            strength=float((order.metadata or {}).get("signal_strength", 0.5)),
+            source=strategy_name,
+            metadata={
+                "edge": (order.metadata or {}).get("edge", 0.0),
+            },
+        )
+
+        try:
+            controls = strategy.get_risk_controls_for_signal(
+                signal=signal,
+                position_id=position_id,
+                entry_price=trade.price,
+            )
+        except Exception as e:
+            logger.warning(
+                "risk_controls_generation_failed",
+                strategy_name=strategy_name,
+                error=str(e),
+            )
+            return
+
+        if not controls:
+            logger.debug("risk_controls_empty", strategy_name=strategy_name, market_id=market_id)
+            return
+
+        # Cancel any existing active controls on this position
+        # (e.g., if adding to an existing position, old controls are stale)
+        existing = risk_repo.get_by_position(position_id, active_only=True)
+        for old_control in existing:
+            # Don't cancel TIME_BASED_EXIT controls — those are independent
+            if old_control.control_type != RiskControlType.TIME_BASED_EXIT:
+                risk_repo.cancel(old_control.control_id)
+                logger.debug(
+                    "risk_control_cancelled_stale",
+                    control_id=old_control.control_id,
+                    control_type=old_control.control_type,
+                )
+
+        # Persist new risk controls
+        created_count = 0
+        for control in controls:
+            try:
+                risk_repo.create(control)
+                created_count += 1
+            except Exception as e:
+                logger.warning(
+                    "risk_control_persist_failed",
+                    control_type=str(control.control_type),
+                    error=str(e),
+                )
+
+        logger.info(
+            "strategy_risk_controls_created",
+            strategy_name=strategy_name,
+            market_id=market_id,
+            outcome_id=outcome_id,
+            position_id=position_id,
+            controls_created=created_count,
+            control_types=[str(c.control_type) for c in controls],
+            entry_price=str(trade.price),
+        )
 
     def _record_clv_entry(
         self,
