@@ -19,20 +19,28 @@ class SafetyConfig:
     """
 
     # ========================================================================
-    # Position Limits
+    # Position Limits (percentage-based — scales with portfolio size)
     # ========================================================================
 
-    max_position_size_per_market: float = 100.0
-    """Maximum position size per market (USD)."""
+    max_position_size_pct: float = 0.10
+    """Maximum position size per market (% of portfolio equity).
+    E.g., 0.15 = 15% → on $10k portfolio, max $1,500/market."""
 
-    max_total_exposure: float = 10000.0
-    """Maximum total portfolio exposure (USD)."""
+    max_total_exposure_pct: float = 0.50
+    """Maximum total portfolio exposure (% of portfolio equity).
+    E.g., 0.50 = 50% → on $10k portfolio, max $5,000 total."""
 
     max_category_exposure_pct: float = 0.30
     """Maximum exposure per category (% of portfolio)."""
 
     max_single_position_pct: float = 0.10
     """Maximum single position as % of portfolio."""
+
+    min_order_size: float = 1.0
+    """Minimum order size (USD). Orders below this are skipped."""
+
+    max_position_size_ceiling: float = 50000.0
+    """Absolute ceiling per market (USD). Catastrophe guard regardless of portfolio size."""
 
     # ========================================================================
     # Drawdown Limits (Circuit Breaker)
@@ -60,8 +68,9 @@ class SafetyConfig:
     max_orders_per_hour: int = 100
     """Maximum orders per hour."""
 
-    max_order_size: float = 500.0
-    """Maximum single order size (USD)."""
+    max_order_size_pct: float = 0.10
+    """Maximum single order size (% of portfolio equity).
+    E.g., 0.10 = 10% → on $10k portfolio, max $1,000/order."""
 
     rate_limit_cooldown_minutes: int = 5
     """Cooldown period after rate limit hit (minutes)."""
@@ -122,9 +131,9 @@ class SafetyConfig:
             SafetyConfig with conservative production limits.
         """
         return cls(
-            # Conservative position limits
-            max_position_size_per_market=50.0,  # $50 per market (very conservative)
-            max_total_exposure=5000.0,  # $5k total (start small)
+            # Conservative position limits (percentage-based)
+            max_position_size_pct=0.05,  # 5% per market (very conservative)
+            max_total_exposure_pct=0.30,  # 30% total (start small)
             max_category_exposure_pct=0.25,  # 25% max per category
             max_single_position_pct=0.05,  # 5% max per position
             # Strict drawdown limits
@@ -134,7 +143,7 @@ class SafetyConfig:
             # Conservative rate limits
             max_orders_per_minute=5,  # 5/min (slow and steady)
             max_orders_per_hour=50,  # 50/hour
-            max_order_size=200.0,  # $200 max order
+            max_order_size_pct=0.05,  # 5% max order
             # Strict compliance
             min_liquidity=2000.0,  # $2k min liquidity (higher)
             min_volume_24h=500.0,  # $500 min volume (higher)
@@ -155,9 +164,9 @@ class SafetyConfig:
             SafetyConfig with relaxed limits for testing.
         """
         return cls(
-            # Relaxed position limits
-            max_position_size_per_market=200.0,
-            max_total_exposure=20000.0,
+            # Relaxed position limits (percentage-based)
+            max_position_size_pct=0.20,  # 20% per market (testing)
+            max_total_exposure_pct=0.60,  # 60% total (testing)
             max_category_exposure_pct=0.40,
             max_single_position_pct=0.15,
             # Relaxed drawdown limits
@@ -167,7 +176,7 @@ class SafetyConfig:
             # Relaxed rate limits
             max_orders_per_minute=20,
             max_orders_per_hour=200,
-            max_order_size=1000.0,
+            max_order_size_pct=0.20,  # 20% max order (testing)
             # Relaxed compliance
             min_liquidity=500.0,
             min_volume_24h=50.0,
@@ -193,9 +202,9 @@ class SafetyConfig:
             SafetyConfig with paper trading limits.
         """
         return cls(
-            # Reasonable position limits for paper trading
-            max_position_size_per_market=500.0,  # $500 per market
-            max_total_exposure=10000.0,  # $10k total
+            # Position limits (percentage-based, scales with portfolio)
+            max_position_size_pct=0.15,  # 15% per market (aligned with Kelly max_bet_fraction)
+            max_total_exposure_pct=0.50,  # 50% total
             max_category_exposure_pct=0.35,  # 35% max per category
             max_single_position_pct=0.10,  # 10% max per position
             # Moderate drawdown limits
@@ -205,7 +214,7 @@ class SafetyConfig:
             # Reasonable rate limits
             max_orders_per_minute=10,  # 10/min
             max_orders_per_hour=100,  # 100/hour
-            max_order_size=500.0,  # $500 max order
+            max_order_size_pct=0.15,  # 15% max order
             # Standard compliance
             min_liquidity=1000.0,  # $1k min liquidity
             min_volume_24h=100.0,  # $100 min volume (low - Gamma API limitation)

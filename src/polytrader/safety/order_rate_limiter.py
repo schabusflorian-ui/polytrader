@@ -40,11 +40,16 @@ class OrderRateLimiter:
         self.cooldown_end_time: Optional[datetime] = None
         self.cooldown_reason: Optional[str] = None
 
-    def check(self, order_size: Optional[float] = None) -> tuple[bool, str]:
+    def check(
+        self,
+        order_size: Optional[float] = None,
+        portfolio_value: Optional[float] = None,
+    ) -> tuple[bool, str]:
         """Check if order can be submitted within rate limits.
 
         Args:
             order_size: Optional order size (USD) to check against max size.
+            portfolio_value: Optional portfolio value for percentage-based limit.
 
         Returns:
             (allowed, reason) - True if within limits, False with reason if not.
@@ -61,12 +66,13 @@ class OrderRateLimiter:
             else:
                 self._exit_cooldown()
 
-        # Check order size limit
-        if order_size is not None:
-            if order_size > self.config.max_order_size:
+        # Check order size limit (percentage-based)
+        if order_size is not None and portfolio_value and portfolio_value > 0:
+            max_order = portfolio_value * self.config.max_order_size_pct
+            if order_size > max_order:
                 return False, (
                     f"Order size ${order_size:.2f} exceeds maximum "
-                    f"${self.config.max_order_size:.2f}"
+                    f"${max_order:.2f} ({self.config.max_order_size_pct:.0%} of portfolio)"
                 )
 
         # Clean old orders from tracking

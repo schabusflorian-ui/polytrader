@@ -671,11 +671,24 @@ class TradePlanner:
                     from polytrader.risk.polymarket.kelly.config import KellyConfig
                     
                     kelly_config = KellyConfig()  # Use default config
+
+                    # Try to create correlation monitor for batch-computed cache
+                    correlation_monitor = None
+                    try:
+                        from polytrader.risk.polymarket.kelly.correlation_monitor import CorrelationMonitorService
+                        correlation_monitor = CorrelationMonitorService(
+                            config=kelly_config,
+                            database=self.database,
+                        )
+                    except Exception as e:
+                        logger.debug("correlation_monitor_init_skipped", error=str(e))
+
                     kelly_engine = KellyBetSizingEngine(
                         config=kelly_config,
                         risk_manager=self.risk_manager,
                         performance_tracker=self.performance_tracker,
-                        database=self.database,  # Pass database for volatility calculation
+                        database=self.database,
+                        correlation_monitor=correlation_monitor,
                     )
                     self.kelly_engine = kelly_engine  # Store as instance variable for access
                     logger.info(
@@ -862,8 +875,8 @@ class TradePlanner:
         logger.info(
             "safety_controls_initialized",
             config=config_name,
-            max_position_per_market=safety_config.max_position_size_per_market,
-            max_total_exposure=safety_config.max_total_exposure,
+            max_position_pct=safety_config.max_position_size_pct,
+            max_total_exposure_pct=safety_config.max_total_exposure_pct,
             max_daily_drawdown=safety_config.max_daily_drawdown_pct,
             max_orders_per_minute=safety_config.max_orders_per_minute,
             kill_switch_active=self.safety_controls.is_kill_switch_active(),
@@ -1156,6 +1169,28 @@ class TradePlanner:
                 orders_before = len(planned_orders)
 
                 try:
+                    # Pre-check: skip market if no remaining capacity (saves Kelly compute)
+                    remaining = self.safety_controls.position_limits.get_remaining_capacity(
+                        signal_market_id=market.id,
+                        current_positions=[
+                            {
+                                "market_id": p.market_id,
+                                "outcome_id": p.outcome_id or "",
+                                "value": float(
+                                    p.quantity * (p.current_price or p.entry_price or Decimal("0"))
+                                ),
+                                "category": getattr(p, "category", None),
+                            }
+                            for p in state.current_positions.values()
+                        ],
+                        portfolio_value=float(state.account_equity),
+                    )
+                    if remaining < self.safety_controls.config.min_order_size:
+                        state.accumulators.skip_counters["no_remaining_capacity"] = (
+                            state.accumulators.skip_counters.get("no_remaining_capacity", 0) + 1
+                        )
+                        continue
+
                     # Stage 2: Enrich market context
                     enriched = await self._stage_enrich_market(market=market, state=state)
                     funnel["markets_enriched"] += 1

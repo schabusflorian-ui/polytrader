@@ -2,10 +2,14 @@
 Position limits enforcement.
 
 Prevents overexposure by enforcing:
-- Per-market position limits
-- Total portfolio exposure limits
+- Per-market position limits (percentage of portfolio)
+- Total portfolio exposure limits (percentage of portfolio)
 - Category concentration limits
 - Single position concentration limits
+
+Instead of rejecting oversized orders, returns remaining capacity so callers
+can cap order size to what's allowed. Only returns False when remaining
+capacity is below min_order_size.
 """
 
 from __future__ import annotations
@@ -19,7 +23,10 @@ logger = get_logger(__name__)
 
 
 class PositionLimits:
-    """Enforce position size limits."""
+    """Enforce position size limits.
+
+    Returns remaining capacity so callers can cap orders instead of rejecting.
+    """
 
     def __init__(self, config: SafetyConfig):
         """Initialize position limits.
@@ -36,8 +43,12 @@ class PositionLimits:
         proposed_position_size: float,
         current_positions: list[dict],
         portfolio_value: float,
-    ) -> tuple[bool, str]:
+    ) -> tuple[bool, float, str]:
         """Check if proposed position satisfies all limits.
+
+        Returns remaining capacity so callers can cap order size instead of
+        rejecting entirely. Only returns False when no viable order is possible
+        (remaining capacity < min_order_size).
 
         Args:
             signal_market_id: Market ID for proposed trade.
@@ -51,135 +62,190 @@ class PositionLimits:
             portfolio_value: Current portfolio value (USD).
 
         Returns:
-            (allowed, reason) - True if within limits, False with reason if not.
+            (allowed, remaining_capacity, reason):
+                - allowed: True if at least min_order_size capacity remains.
+                - remaining_capacity: Maximum USD that can still be allocated
+                  (minimum across all limit checks). 0.0 if no capacity.
+                - reason: Explanation when not allowed, empty string otherwise.
         """
-        # Check per-market limit
-        allowed, reason = self._check_market_limit(
+        # Collect remaining capacity from each limit check.
+        # The effective capacity is the minimum across all checks.
+        remaining = float("inf")
+
+        # Per-market limit
+        market_remaining, reason = self._check_market_limit(
             signal_market_id,
             signal_outcome_id,
-            proposed_position_size,
             current_positions,
+            portfolio_value,
         )
-        if not allowed:
-            return False, reason
+        if market_remaining < self.config.min_order_size:
+            return False, 0.0, reason
+        remaining = min(remaining, market_remaining)
 
-        # Check total exposure limit
-        allowed, reason = self._check_total_exposure(
-            proposed_position_size,
+        # Total exposure limit
+        exposure_remaining, reason = self._check_total_exposure(
             current_positions,
+            portfolio_value,
         )
-        if not allowed:
-            return False, reason
+        if exposure_remaining < self.config.min_order_size:
+            return False, 0.0, reason
+        remaining = min(remaining, exposure_remaining)
 
-        # Check category concentration limit
-        allowed, reason = self._check_category_concentration(
+        # Category concentration limit
+        category_remaining, reason = self._check_category_concentration(
             signal_market_id,
-            proposed_position_size,
             current_positions,
             portfolio_value,
         )
-        if not allowed:
-            return False, reason
+        if category_remaining < self.config.min_order_size:
+            return False, 0.0, reason
+        remaining = min(remaining, category_remaining)
 
-        # Check single position concentration limit
-        allowed, reason = self._check_position_concentration(
-            proposed_position_size,
+        # Single position concentration limit
+        position_remaining, reason = self._check_position_concentration(
             portfolio_value,
         )
-        if not allowed:
-            return False, reason
+        if position_remaining < self.config.min_order_size:
+            return False, 0.0, reason
+        remaining = min(remaining, position_remaining)
 
-        return True, "All position limits satisfied"
+        return True, remaining, ""
+
+    def get_remaining_capacity(
+        self,
+        signal_market_id: str,
+        current_positions: list[dict],
+        portfolio_value: float,
+    ) -> float:
+        """Get remaining capacity for a market without a specific order in mind.
+
+        Convenience method for pre-checks (e.g., before running Kelly).
+
+        Args:
+            signal_market_id: Market ID to check.
+            current_positions: Current positions list.
+            portfolio_value: Current portfolio equity.
+
+        Returns:
+            Remaining capacity in USD. 0.0 if market is full.
+        """
+        allowed, remaining, _ = self.check(
+            signal_market_id=signal_market_id,
+            signal_outcome_id="",  # Not used for capacity check
+            proposed_position_size=0.0,  # Not used for capacity calculation
+            current_positions=current_positions,
+            portfolio_value=portfolio_value,
+        )
+        return remaining if allowed else 0.0
+
+    def _effective_market_limit(self, portfolio_value: float) -> float:
+        """Compute effective per-market limit from percentage + ceiling.
+
+        Args:
+            portfolio_value: Current portfolio equity.
+
+        Returns:
+            Effective per-market limit in USD.
+        """
+        pct_limit = portfolio_value * self.config.max_position_size_pct
+        return min(pct_limit, self.config.max_position_size_ceiling)
+
+    def _effective_total_exposure_limit(self, portfolio_value: float) -> float:
+        """Compute effective total exposure limit from percentage.
+
+        Args:
+            portfolio_value: Current portfolio equity.
+
+        Returns:
+            Effective total exposure limit in USD.
+        """
+        return portfolio_value * self.config.max_total_exposure_pct
 
     def _check_market_limit(
         self,
         signal_market_id: str,
         signal_outcome_id: str,
-        proposed_position_size: float,
         current_positions: list[dict],
-    ) -> tuple[bool, str]:
+        portfolio_value: float,
+    ) -> tuple[float, str]:
         """Check per-market position limit.
 
         Args:
             signal_market_id: Market ID for proposed trade.
             signal_outcome_id: Outcome ID for proposed trade.
-            proposed_position_size: Proposed position size (USD).
             current_positions: List of current positions.
+            portfolio_value: Current portfolio equity.
 
         Returns:
-            (allowed, reason)
+            (remaining_capacity, reason) - remaining USD capacity for this market.
         """
-        # Calculate current exposure in this market
+        effective_limit = self._effective_market_limit(portfolio_value)
+
         market_exposure = sum(
             pos["value"]
             for pos in current_positions
             if pos["market_id"] == signal_market_id
         )
 
-        # Add proposed position
-        total_market_exposure = market_exposure + proposed_position_size
+        remaining = max(0.0, effective_limit - market_exposure)
 
-        if total_market_exposure > self.config.max_position_size_per_market:
-            return False, (
-                f"Market position limit exceeded: ${total_market_exposure:.2f} > "
-                f"${self.config.max_position_size_per_market:.2f} "
-                f"(current: ${market_exposure:.2f}, proposed: ${proposed_position_size:.2f})"
+        if remaining < self.config.min_order_size:
+            return 0.0, (
+                f"Market {signal_market_id} at capacity: "
+                f"${market_exposure:.2f} / ${effective_limit:.2f} "
+                f"({self.config.max_position_size_pct:.0%} of ${portfolio_value:.0f})"
             )
 
-        return True, ""
+        return remaining, ""
 
     def _check_total_exposure(
         self,
-        proposed_position_size: float,
         current_positions: list[dict],
-    ) -> tuple[bool, str]:
+        portfolio_value: float,
+    ) -> tuple[float, str]:
         """Check total portfolio exposure limit.
 
         Args:
-            proposed_position_size: Proposed position size (USD).
             current_positions: List of current positions.
+            portfolio_value: Current portfolio equity.
 
         Returns:
-            (allowed, reason)
+            (remaining_capacity, reason) - remaining total exposure capacity.
         """
-        # Calculate current total exposure
+        effective_limit = self._effective_total_exposure_limit(portfolio_value)
         total_exposure = sum(pos["value"] for pos in current_positions)
+        remaining = max(0.0, effective_limit - total_exposure)
 
-        # Add proposed position
-        new_total_exposure = total_exposure + proposed_position_size
-
-        if new_total_exposure > self.config.max_total_exposure:
-            return False, (
-                f"Total exposure limit exceeded: ${new_total_exposure:.2f} > "
-                f"${self.config.max_total_exposure:.2f} "
-                f"(current: ${total_exposure:.2f}, proposed: ${proposed_position_size:.2f})"
+        if remaining < self.config.min_order_size:
+            return 0.0, (
+                f"Total exposure at capacity: "
+                f"${total_exposure:.2f} / ${effective_limit:.2f} "
+                f"({self.config.max_total_exposure_pct:.0%} of ${portfolio_value:.0f})"
             )
 
-        return True, ""
+        return remaining, ""
 
     def _check_category_concentration(
         self,
         signal_market_id: str,
-        proposed_position_size: float,
         current_positions: list[dict],
         portfolio_value: float,
-    ) -> tuple[bool, str]:
+    ) -> tuple[float, str]:
         """Check category concentration limit.
 
         Args:
             signal_market_id: Market ID for proposed trade.
-            proposed_position_size: Proposed position size (USD).
             current_positions: List of current positions.
             portfolio_value: Current portfolio value (USD).
 
         Returns:
-            (allowed, reason)
+            (remaining_capacity, reason)
         """
         if portfolio_value <= 0:
-            return True, ""  # No restriction if no portfolio value
+            return float("inf"), ""
 
         # Find category for this market
-        # (Assumes current_positions includes category for each position)
         market_category = None
         for pos in current_positions:
             if pos["market_id"] == signal_market_id:
@@ -187,56 +253,46 @@ class PositionLimits:
                 break
 
         if not market_category:
-            # Category unknown - allow (conservative: could reject instead)
-            return True, ""
+            return float("inf"), ""  # Category unknown — no limit
 
-        # Calculate current category exposure
         category_exposure = sum(
             pos["value"]
             for pos in current_positions
             if pos.get("category") == market_category
         )
 
-        # Add proposed position
-        new_category_exposure = category_exposure + proposed_position_size
-
-        # Check against percentage limit
         max_category_exposure = portfolio_value * self.config.max_category_exposure_pct
-        if new_category_exposure > max_category_exposure:
-            return False, (
-                f"Category concentration limit exceeded for {market_category}: "
-                f"${new_category_exposure:.2f} > ${max_category_exposure:.2f} "
-                f"({self.config.max_category_exposure_pct:.1%} of portfolio) "
-                f"(current: ${category_exposure:.2f}, proposed: ${proposed_position_size:.2f})"
+        remaining = max(0.0, max_category_exposure - category_exposure)
+
+        if remaining < self.config.min_order_size:
+            return 0.0, (
+                f"Category {market_category} at capacity: "
+                f"${category_exposure:.2f} / ${max_category_exposure:.2f} "
+                f"({self.config.max_category_exposure_pct:.0%} of portfolio)"
             )
 
-        return True, ""
+        return remaining, ""
 
     def _check_position_concentration(
         self,
-        proposed_position_size: float,
         portfolio_value: float,
-    ) -> tuple[bool, str]:
+    ) -> tuple[float, str]:
         """Check single position concentration limit.
 
         Args:
-            proposed_position_size: Proposed position size (USD).
             portfolio_value: Current portfolio value (USD).
 
         Returns:
-            (allowed, reason)
+            (remaining_capacity, reason) - max size for any single position.
         """
         if portfolio_value <= 0:
-            return True, ""  # No restriction if no portfolio value
+            return float("inf"), ""
 
-        # Check if single position exceeds percentage limit
-        position_pct = proposed_position_size / portfolio_value
-        if position_pct > self.config.max_single_position_pct:
-            max_position_size = portfolio_value * self.config.max_single_position_pct
-            return False, (
-                f"Single position concentration limit exceeded: "
-                f"${proposed_position_size:.2f} is {position_pct:.1%} of portfolio "
-                f"(max: {self.config.max_single_position_pct:.1%} = ${max_position_size:.2f})"
+        max_position = portfolio_value * self.config.max_single_position_pct
+        if max_position < self.config.min_order_size:
+            return 0.0, (
+                f"Portfolio too small for min order: "
+                f"${max_position:.2f} max position < ${self.config.min_order_size:.2f} min"
             )
 
-        return True, ""
+        return max_position, ""

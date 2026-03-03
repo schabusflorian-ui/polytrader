@@ -140,13 +140,14 @@ class TestTierConfigurations:
     def test_low_tier_config(self):
         """Test LOW tier configuration.
 
-        NOTE: Values raised for paper trading (kelly 0.2->0.4, edge 10%->5%, max $500->$1000).
+        NOTE: Values raised for paper trading (kelly 0.2->0.4, edge 10%->5%).
+        max_position_size removed — Kelly max_bet_fraction + safety pct limits handle sizing.
         """
         config = get_tier_config(LiquidityTier.LOW)
         assert config.tier == LiquidityTier.LOW
         assert config.kelly_multiplier == 0.4
         assert config.min_edge_threshold == 0.05
-        assert config.max_position_size == Decimal("1000")
+        assert config.max_position_size is None
         assert config.allow_market_orders is False
         assert config.use_stop_losses is False
     

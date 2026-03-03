@@ -230,21 +230,14 @@ def _make_order(
 
 
 @patch("polytrader.core.config.get_settings")
-@patch("polytrader.risk.polymarket.risk_manager.PositionRepository")
-@patch.object(PolymarketRiskManager, "check_position_limits")
 def test_validate_order_buy_no_current_position(
-    mock_check_limits: MagicMock,
-    mock_repo_class: MagicMock,
     mock_get_settings: MagicMock,
 ) -> None:
-    """M-013: BUY with no current position -> check_position_limits called with new_position_size=order.quantity."""
+    """M-013: BUY with no current position, no max_position_size -> skips position limit check."""
     mock_get_settings.return_value = MagicMock(
         max_position_size=None,
         drawdown_protection_enabled=False,
     )
-    mock_repo = MagicMock()
-    mock_repo.get.return_value = None
-    mock_repo_class.return_value = mock_repo
 
     mock_db = MagicMock()
     mock_session = MagicMock()
@@ -261,23 +254,18 @@ def test_validate_order_buy_no_current_position(
     valid, adj = manager.validate_order(order, market)
 
     assert valid is True
-    assert adj is None
-    mock_check_limits.assert_called_once()
-    call_kw = mock_check_limits.call_args
-    assert call_kw[0][2] == Decimal("100")  # new_position_size
+    assert adj is None  # No capping when max_position_size is None
 
 
 @patch("polytrader.core.config.get_settings")
 @patch("polytrader.risk.polymarket.risk_manager.PositionRepository")
-@patch.object(PolymarketRiskManager, "check_position_limits")
 def test_validate_order_buy_with_current_position(
-    mock_check_limits: MagicMock,
     mock_repo_class: MagicMock,
     mock_get_settings: MagicMock,
 ) -> None:
-    """M-013: BUY with current position -> new_position_size = current + order.quantity."""
+    """M-013: BUY with current position and max_position_size -> caps to remaining capacity."""
     mock_get_settings.return_value = MagicMock(
-        max_position_size=None,
+        max_position_size=Decimal("80"),
         drawdown_protection_enabled=False,
     )
     current = Position(market_id="test_market_1", outcome_id="outcome1", quantity=Decimal("50"))
@@ -295,31 +283,24 @@ def test_validate_order_buy_with_current_position(
 
     manager = PolymarketRiskManager(database=mock_db)
     market = _make_market()
-    order = _make_order(OrderSide.BUY, Decimal("30"))
+    # Order 50 but only 30 remaining capacity (80 - 50)
+    order = _make_order(OrderSide.BUY, Decimal("50"))
 
-    valid, _ = manager.validate_order(order, market)
+    valid, adj = manager.validate_order(order, market)
 
     assert valid is True
-    mock_check_limits.assert_called_once()
-    assert mock_check_limits.call_args[0][2] == Decimal("80")  # 50 + 30
+    assert adj == Decimal("30")  # Capped to remaining capacity
 
 
 @patch("polytrader.core.config.get_settings")
-@patch("polytrader.risk.polymarket.risk_manager.PositionRepository")
-@patch.object(PolymarketRiskManager, "check_position_limits")
 def test_validate_order_sell_no_current_position(
-    mock_check_limits: MagicMock,
-    mock_repo_class: MagicMock,
     mock_get_settings: MagicMock,
 ) -> None:
-    """M-013: SELL with no current position -> new_position_size = -order.quantity."""
+    """M-013: SELL with no current position, no max_position_size -> passes validation."""
     mock_get_settings.return_value = MagicMock(
         max_position_size=None,
         drawdown_protection_enabled=False,
     )
-    mock_repo = MagicMock()
-    mock_repo.get.return_value = None
-    mock_repo_class.return_value = mock_repo
 
     mock_db = MagicMock()
     mock_session = MagicMock()
@@ -333,24 +314,21 @@ def test_validate_order_sell_no_current_position(
     market = _make_market()
     order = _make_order(OrderSide.SELL, Decimal("20"))
 
-    valid, _ = manager.validate_order(order, market)
+    valid, adj = manager.validate_order(order, market)
 
     assert valid is True
-    mock_check_limits.assert_called_once()
-    assert mock_check_limits.call_args[0][2] == Decimal("-20")
+    assert adj is None  # No capping for sells or when max_position_size is None
 
 
 @patch("polytrader.core.config.get_settings")
 @patch("polytrader.risk.polymarket.risk_manager.PositionRepository")
-@patch.object(PolymarketRiskManager, "check_position_limits")
 def test_validate_order_sell_with_current_position(
-    mock_check_limits: MagicMock,
     mock_repo_class: MagicMock,
     mock_get_settings: MagicMock,
 ) -> None:
-    """M-013: SELL with current position -> new_position_size = current - order.quantity."""
+    """M-013: SELL with current position -> not capped (sells reduce exposure)."""
     mock_get_settings.return_value = MagicMock(
-        max_position_size=None,
+        max_position_size=Decimal("80"),
         drawdown_protection_enabled=False,
     )
     current = Position(market_id="test_market_1", outcome_id="outcome1", quantity=Decimal("100"))
@@ -370,11 +348,10 @@ def test_validate_order_sell_with_current_position(
     market = _make_market()
     order = _make_order(OrderSide.SELL, Decimal("30"))
 
-    valid, _ = manager.validate_order(order, market)
+    valid, adj = manager.validate_order(order, market)
 
     assert valid is True
-    mock_check_limits.assert_called_once()
-    assert mock_check_limits.call_args[0][2] == Decimal("70")  # 100 - 30
+    assert adj is None  # Sells are not capped by position limit
 
 
 # -----------------------------------------------------------------------------

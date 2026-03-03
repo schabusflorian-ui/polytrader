@@ -79,19 +79,22 @@ class KellyBetSizingEngine(BetSizingEngine):
         risk_manager: PolymarketRiskManager,
         performance_tracker: Optional[StrategyPerformanceTracker] = None,
         database = None,
+        correlation_monitor: Optional["CorrelationMonitorService"] = None,
     ):
         """Initialize Kelly bet sizing engine.
-        
+
         Args:
             config: Kelly configuration.
             risk_manager: Risk manager for constraint validation.
             performance_tracker: Optional strategy performance tracker for calibration.
             database: Optional database instance for price-based correlation.
+            correlation_monitor: Optional pre-computed correlation cache from background service.
         """
         self.config = config
         self.risk_manager = risk_manager
         self.performance_tracker = performance_tracker
         self.database = database
+        self.correlation_monitor = correlation_monitor
         
         # Initialize components
         self.probability_calibrator = ProbabilityCalibrator(
@@ -1256,42 +1259,101 @@ class KellyBetSizingEngine(BetSizingEngine):
         self, active_bets: list[ActiveBet]
     ) -> CorrelationMatrix:
         """Get correlation matrix with caching.
-        
+
+        Tries sources in order:
+        1. Local cache (if fresh and bet set unchanged)
+        2. CorrelationMonitorService cache (batch-computed, no per-pair DB queries)
+        3. Full recalculation via CorrelationEstimator (fallback)
+
         Args:
             active_bets: List of active bets.
-        
+
         Returns:
             Correlation matrix.
         """
-        # Check cache validity
         cache_ttl = timedelta(seconds=self.config.correlation_cache_ttl_seconds)
         now = datetime.now(timezone.utc)
-        
+        current_bet_ids = {bet.bet_id for bet in active_bets}
+
+        # 1. Check local cache validity
         if (
             self._correlation_cache is not None
             and self._correlation_cache_time is not None
             and (now - self._correlation_cache_time) < cache_ttl
         ):
-            # Check if bet set changed
             cached_bet_ids = set(self._correlation_cache.bet_ids)
-            current_bet_ids = {bet.bet_id for bet in active_bets}
-            
+
             if cached_bet_ids == current_bet_ids:
                 # Apply time decay to cached matrix
                 hours_elapsed = (now - self._correlation_cache_time).total_seconds() / 3600
                 self._correlation_cache.apply_time_decay(hours_elapsed)
                 return self._correlation_cache
-        
-        # Recalculate
+
+        # 2. Try CorrelationMonitorService batch cache (avoids per-pair DB queries)
+        if self.correlation_monitor is not None:
+            monitor_matrix = self.correlation_monitor.get_cached_correlations()
+            if monitor_matrix is not None and not self.correlation_monitor.is_cache_stale():
+                monitor_bet_ids = set(monitor_matrix.bet_ids)
+                if current_bet_ids.issubset(monitor_bet_ids):
+                    # Monitor has all our bets — extract the sub-matrix
+                    correlation_matrix = self._extract_submatrix(
+                        monitor_matrix, active_bets,
+                    )
+                    self._correlation_cache = correlation_matrix
+                    self._correlation_cache_time = now
+                    logger.debug(
+                        "correlation_matrix_from_monitor_cache",
+                        n_bets=len(active_bets),
+                        monitor_bets=len(monitor_bet_ids),
+                    )
+                    return correlation_matrix
+
+        # 3. Fallback: full recalculation
         correlation_matrix = self.correlation_estimator.estimate_correlation_matrix(
             active_bets, self._markets
         )
-        
+
         # Update cache
         self._correlation_cache = correlation_matrix
         self._correlation_cache_time = now
-        
+
         return correlation_matrix
+
+    @staticmethod
+    def _extract_submatrix(
+        full_matrix: CorrelationMatrix,
+        active_bets: list[ActiveBet],
+    ) -> CorrelationMatrix:
+        """Extract sub-matrix for active bets from a larger cached matrix.
+
+        Args:
+            full_matrix: The full correlation matrix from the monitor.
+            active_bets: The bets we need correlations for.
+
+        Returns:
+            A new CorrelationMatrix with only the requested bets.
+        """
+        bet_ids = [bet.bet_id for bet in active_bets]
+        n = len(bet_ids)
+
+        if n == 0:
+            return CorrelationMatrix(
+                bet_ids=[],
+                matrix=np.empty((0, 0)),
+                last_updated=full_matrix.last_updated,
+                decay_factor=full_matrix.decay_factor,
+            )
+
+        # Build index mapping from full matrix
+        indices = [full_matrix._bet_id_index[bid] for bid in bet_ids]
+        sub_matrix = full_matrix.matrix[np.ix_(indices, indices)]
+
+        return CorrelationMatrix(
+            bet_ids=bet_ids,
+            matrix=sub_matrix.copy(),
+            last_updated=full_matrix.last_updated,
+            decay_factor=full_matrix.decay_factor,
+        )
     
     def get_metrics(self):
         """Get metrics collector for observability.

@@ -139,8 +139,11 @@ class CorrelationMatrix:
     decay_factor: float = 0.95
     """Decay factor per hour for time-based correlation decay."""
     
+    _bet_id_index: dict[str, int] = field(default_factory=dict, repr=False)
+    """O(1) lookup from bet_id to matrix index. Built in __post_init__."""
+
     def __post_init__(self) -> None:
-        """Validate matrix dimensions."""
+        """Validate matrix dimensions and build index."""
         n = len(self.bet_ids)
         # Allow empty matrix (0x0) for empty bet list
         if n == 0:
@@ -154,7 +157,7 @@ class CorrelationMatrix:
                 f"Matrix shape {self.matrix.shape} does not match "
                 f"number of bets {n}"
             )
-        
+
         # Ensure matrix is symmetric
         if not np.allclose(self.matrix, self.matrix.T):
             raise ValueError("Correlation matrix must be symmetric")
@@ -165,22 +168,24 @@ class CorrelationMatrix:
             self.matrix[0, 0] = 1.0
         elif self.matrix.ndim >= 2:
             np.fill_diagonal(self.matrix, 1.0)
-    
+
+        # Build O(1) lookup index (replaces list.index() which is O(n))
+        self._bet_id_index = {bid: idx for idx, bid in enumerate(self.bet_ids)}
+
     def get_correlation(self, bet_id_1: str, bet_id_2: str) -> float:
         """Get correlation between two bets.
-        
+
         Args:
             bet_id_1: First bet ID.
             bet_id_2: Second bet ID.
-        
+
         Returns:
             Correlation coefficient [-1.0, 1.0].
         """
-        if bet_id_1 not in self.bet_ids or bet_id_2 not in self.bet_ids:
+        i = self._bet_id_index.get(bet_id_1)
+        j = self._bet_id_index.get(bet_id_2)
+        if i is None or j is None:
             return 0.0  # Default to uncorrelated if not in matrix
-        
-        i = self.bet_ids.index(bet_id_1)
-        j = self.bet_ids.index(bet_id_2)
         return float(self.matrix[i, j])
     
     def apply_time_decay(self, hours_elapsed: float) -> None:

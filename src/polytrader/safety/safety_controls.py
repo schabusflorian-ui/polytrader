@@ -101,8 +101,8 @@ class SafetyControls:
                 logger.warning("safety_check_failed_drawdown", reason=reason)
             return False, reason
 
-        # Check position limits
-        allowed, reason = self.position_limits.check(
+        # Check position limits (returns remaining capacity for capping)
+        allowed, remaining_capacity, reason = self.position_limits.check(
             signal_market_id=signal_market_id,
             signal_outcome_id=signal_outcome_id,
             proposed_position_size=proposed_position_size,
@@ -115,7 +115,10 @@ class SafetyControls:
             return False, reason
 
         # Check order rate limit
-        allowed, reason = self.order_rate_limiter.check(order_size=proposed_position_size)
+        allowed, reason = self.order_rate_limiter.check(
+            order_size=proposed_position_size,
+            portfolio_value=portfolio_value,
+        )
         if not allowed:
             if self.config.log_all_safety_checks:
                 logger.warning("safety_check_failed_rate_limit", reason=reason)
@@ -128,6 +131,7 @@ class SafetyControls:
                 market_id=signal_market_id,
                 outcome_id=signal_outcome_id,
                 position_size=proposed_position_size,
+                remaining_capacity=remaining_capacity,
             )
 
         return True, "All safety checks passed"

@@ -231,3 +231,11 @@ class KellyConfig:
     """Max number of open positions from tail-risk optionality strategies (default 20). 0 = no cap."""
     max_tail_position_pct: float = 0.02
     """Max fraction of equity per single tail position (default 2%). 0 = no per-position cap."""
+
+    enable_systemic_risk_checks: bool = False
+    """Enable systemic risk analysis (NetworkX PageRank + centrality).
+
+    DISABLED by default — portfolio variance constraint (Layer 4) provides
+    equivalent protection. Systemic risk adds O(n³) compute per order for
+    a multiplier that rarely fires. Re-enable for large portfolios (>20 positions).
+    """

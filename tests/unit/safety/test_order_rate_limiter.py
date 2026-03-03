@@ -24,23 +24,35 @@ class TestOrderRateLimiter:
         assert reason == "Rate limits satisfied"
 
     def test_order_size_within_limit(self):
-        """Test that order size within limit is allowed."""
-        config = SafetyConfig(max_order_size=500.0)
+        """Test that order size within limit is allowed (percentage-based)."""
+        config = SafetyConfig(max_order_size_pct=0.10)  # 10% of portfolio
         limiter = OrderRateLimiter(config)
 
-        allowed, reason = limiter.check(order_size=400.0)
+        # Portfolio = $5000, max order = $500, order = $400
+        allowed, reason = limiter.check(order_size=400.0, portfolio_value=5000.0)
 
         assert allowed
 
     def test_order_size_exceeds_limit(self):
-        """Test that order size exceeding limit is rejected."""
-        config = SafetyConfig(max_order_size=500.0)
+        """Test that order size exceeding limit is rejected (percentage-based)."""
+        config = SafetyConfig(max_order_size_pct=0.10)  # 10% of portfolio
         limiter = OrderRateLimiter(config)
 
-        allowed, reason = limiter.check(order_size=600.0)
+        # Portfolio = $5000, max order = $500, order = $600
+        allowed, reason = limiter.check(order_size=600.0, portfolio_value=5000.0)
 
         assert not allowed
         assert "Order size $600.00 exceeds maximum $500.00" in reason
+
+    def test_order_size_skipped_without_portfolio_value(self):
+        """Test that order size check is skipped when portfolio_value not provided."""
+        config = SafetyConfig(max_order_size_pct=0.10)
+        limiter = OrderRateLimiter(config)
+
+        # No portfolio_value → size check skipped
+        allowed, reason = limiter.check(order_size=100000.0)
+
+        assert allowed
 
     def test_orders_per_minute_within_limit(self):
         """Test that orders within per-minute limit are allowed."""

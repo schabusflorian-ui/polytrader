@@ -484,36 +484,69 @@ class PolymarketRiskManager:
             with self.latency_tracker.measure_component("liquidity_check"):
                 self.check_liquidity_risk(market, quantity_to_check)
 
-            # Check position limits
+            # Check position limits — cap to remaining capacity instead of rejecting
             with self.latency_tracker.measure_component("position_limits_check"):
-                with self.database.session() as session:
-                    position_repo = PositionRepository(session)
-                    current_position = position_repo.get(
-                        market_id=order.market_id,
-                        outcome_id=order.outcome_id,
-                    )
+                effective_quantity = adjusted_quantity if adjusted_quantity is not None else order.quantity
+                if self.settings.max_position_size is not None:
+                    with self.database.session() as session:
+                        position_repo = PositionRepository(session)
+                        current_position = position_repo.get(
+                            market_id=order.market_id,
+                            outcome_id=order.outcome_id,
+                        )
 
-                    # Calculate new position size (accounting for order side)
-                    if order.side == OrderSide.BUY:
-                        new_position_size = order.quantity
-                        if current_position:
-                            new_position_size = current_position.quantity + order.quantity
-                    else:  # SELL
-                        new_position_size = -order.quantity
-                        if current_position:
-                            new_position_size = current_position.quantity - order.quantity
+                        current_qty = current_position.quantity if current_position else Decimal("0")
 
-                    self.check_position_limits(
-                        order.market_id,
-                        order.outcome_id,
-                        new_position_size,
-                        current_position,
-                    )
+                        if order.side == OrderSide.BUY:
+                            remaining_capacity = max(
+                                Decimal("0"),
+                                self.settings.max_position_size - current_qty,
+                            )
+                        else:
+                            remaining_capacity = effective_quantity  # Sells not capped by position limit
 
-            # Check category exposure
-            if market.category:
+                        if effective_quantity > remaining_capacity:
+                            if remaining_capacity < Decimal("0.01"):
+                                raise RiskLimitExceededError(
+                                    f"No remaining position capacity for {order.market_id} "
+                                    f"(current: {current_qty}, limit: {self.settings.max_position_size})"
+                                )
+                            adjusted_quantity = remaining_capacity
+                            logger.info(
+                                "order_capped_to_remaining_capacity",
+                                order_id=order.id,
+                                market_id=order.market_id,
+                                original_quantity=str(effective_quantity),
+                                adjusted_quantity=str(adjusted_quantity),
+                                current_quantity=str(current_qty),
+                                max_position_size=str(self.settings.max_position_size),
+                            )
+
+            # Check category exposure — cap to remaining category capacity
+            if market.category and self.settings.max_position_size is not None:
                 with self.latency_tracker.measure_component("category_exposure_check"):
-                    self.check_category_exposure(market.category, order.quantity)
+                    effective_quantity = adjusted_quantity if adjusted_quantity is not None else order.quantity
+                    category_exposure = self._calculate_category_exposure(market.category)
+                    max_category = self.settings.max_position_size * Decimal("5")
+                    category_remaining = max(Decimal("0"), max_category - category_exposure)
+
+                    if effective_quantity > category_remaining:
+                        if category_remaining < Decimal("0.01"):
+                            raise RiskLimitExceededError(
+                                f"Category '{market.category}' at capacity "
+                                f"({category_exposure} / {max_category})"
+                            )
+                        adjusted_quantity = category_remaining
+                        logger.info(
+                            "order_capped_for_category_exposure",
+                            order_id=order.id,
+                            market_id=order.market_id,
+                            category=market.category,
+                            original_quantity=str(effective_quantity),
+                            adjusted_quantity=str(adjusted_quantity),
+                            category_exposure=str(category_exposure),
+                            max_category_exposure=str(max_category),
+                        )
 
             logger.info(
                 "order_risk_validated",
