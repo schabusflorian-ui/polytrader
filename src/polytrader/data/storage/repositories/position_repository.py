@@ -96,6 +96,32 @@ class PositionRepository:
             .all()
         )
 
+    def update(self, position: PositionModel) -> PositionModel:
+        """Flush changes to a tracked position model.
+
+        The caller has already modified attributes on the model in-place.
+        This method sets updated_at and flushes to the database.
+
+        Args:
+            position: Tracked PositionModel with modified attributes.
+
+        Returns:
+            The same PositionModel after flush.
+        """
+        position.updated_at = datetime.now(timezone.utc)
+        self.session.flush()
+        return position
+
+    def delete(self, position_id: int) -> None:
+        """Delete a position by ID.
+
+        Args:
+            position_id: Primary key of the position to delete.
+        """
+        db_position = self.session.query(PositionModel).get(position_id)
+        if db_position:
+            self.session.delete(db_position)
+
     def create_or_update(self, position: Position) -> PositionModel:
         """Create or update position.
 
