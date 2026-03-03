@@ -216,7 +216,86 @@ class CorrelationEstimator:
             last_updated=datetime.now(timezone.utc),
             decay_factor=self.config.correlation_decay_rate,
         )
-    
+
+    def estimate_correlation_matrix_from_prices(
+        self,
+        bet_ids: list[str],
+        prices_by_market: dict[str, list[tuple[datetime, Decimal]]],
+        markets: dict[str, Market],
+    ) -> CorrelationMatrix:
+        """Estimate correlation matrix from preloaded price data.
+
+        Batch-computation path used by CorrelationMonitorService.
+        Unlike estimate_correlation_matrix(), this method:
+        - Does NOT query the DB for cached correlations (avoids ID mismatch)
+        - Does NOT query the DB for per-pair OHLCV data (batch-loaded upfront)
+        - Computes all pairwise correlations in-memory from preloaded prices
+
+        Args:
+            bet_ids: List of market IDs (must match keys in prices_by_market).
+            prices_by_market: Dict mapping market_id -> list of (timestamp, price)
+                tuples, as returned by OHLCVBarRepository.get_recent_prices_for_markets().
+            markets: Dict mapping market_id -> Market (for category fallback).
+
+        Returns:
+            CorrelationMatrix for all bet_ids.
+        """
+        if not bet_ids:
+            return CorrelationMatrix(
+                bet_ids=[],
+                matrix=np.array([]).reshape(0, 0),
+                last_updated=datetime.now(timezone.utc),
+                decay_factor=self.config.correlation_decay_rate,
+            )
+
+        n = len(bet_ids)
+        corr_matrix = np.eye(n)
+
+        for i in range(n):
+            for j in range(i + 1, n):
+                market1_id = bet_ids[i]
+                market2_id = bet_ids[j]
+
+                prices1 = prices_by_market.get(market1_id, [])
+                prices2 = prices_by_market.get(market2_id, [])
+
+                correlation = 0.0  # Default: uncorrelated
+
+                # Try price-based correlation from preloaded data
+                if prices1 and prices2:
+                    result = self._compute_aligned_correlation(prices1, prices2)
+                    if result is not None:
+                        correlation = result[0]  # (corr, n_obs, p_value)
+
+                # Fall back to category defaults if no price correlation
+                if correlation == 0.0:
+                    market1 = markets.get(market1_id)
+                    market2 = markets.get(market2_id)
+                    if market1 and market2:
+                        correlation = self.category_defaults.estimate_correlation(
+                            market1, market2
+                        )
+
+                corr_matrix[i, j] = correlation
+                corr_matrix[j, i] = correlation
+
+        # Apply regime-dependent adjustments
+        corr_matrix = self._apply_regime_adjustments(corr_matrix)
+
+        logger.info(
+            "batch_correlation_matrix_computed",
+            num_markets=n,
+            num_pairs=n * (n - 1) // 2,
+            markets_with_prices=sum(1 for mid in bet_ids if prices_by_market.get(mid)),
+        )
+
+        return CorrelationMatrix(
+            bet_ids=bet_ids,
+            matrix=corr_matrix,
+            last_updated=datetime.now(timezone.utc),
+            decay_factor=self.config.correlation_decay_rate,
+        )
+
     def update_correlations_from_returns(
         self,
         bet_returns: dict[str, list[float]],

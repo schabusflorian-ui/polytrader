@@ -380,5 +380,171 @@ class TestCorrelationCaching:
         assert len(estimator._correlation_cache) == 0
 
 
+class TestBatchCorrelationFromPrices:
+    """Test estimate_correlation_matrix_from_prices (batch path for monitor)."""
+
+    def test_empty_bet_ids_returns_empty_matrix(self):
+        """Empty input should return 0x0 matrix."""
+        config = KellyConfig()
+        estimator = CorrelationEstimator(config)
+        result = estimator.estimate_correlation_matrix_from_prices(
+            bet_ids=[], prices_by_market={}, markets={},
+        )
+        assert result.bet_ids == []
+        assert result.matrix.shape == (0, 0)
+
+    def test_single_market_returns_identity(self):
+        """Single market should return 1x1 identity matrix."""
+        config = KellyConfig()
+        estimator = CorrelationEstimator(config)
+
+        base = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        prices = [(base + timedelta(hours=i), Decimal(str(0.5 + i * 0.01))) for i in range(30)]
+
+        result = estimator.estimate_correlation_matrix_from_prices(
+            bet_ids=["m1"],
+            prices_by_market={"m1": prices},
+            markets={},
+        )
+        assert result.matrix.shape == (1, 1)
+        assert result.matrix[0, 0] == 1.0
+
+    def test_two_correlated_markets(self):
+        """Two markets trending in the same direction should show positive correlation."""
+        config = KellyConfig()
+        config.correlation_min_observations = 5
+        estimator = CorrelationEstimator(config)
+
+        base = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        # Both markets trend up at different rates
+        prices_m1 = [(base + timedelta(hours=i), Decimal(str(0.5 + i * 0.01))) for i in range(30)]
+        prices_m2 = [(base + timedelta(hours=i), Decimal(str(0.3 + i * 0.02))) for i in range(30)]
+
+        result = estimator.estimate_correlation_matrix_from_prices(
+            bet_ids=["m1", "m2"],
+            prices_by_market={"m1": prices_m1, "m2": prices_m2},
+            markets={},
+        )
+
+        assert result.matrix.shape == (2, 2)
+        assert result.matrix[0, 0] == 1.0
+        assert result.matrix[1, 1] == 1.0
+        assert result.matrix[0, 1] > 0.5, f"Expected positive correlation, got {result.matrix[0, 1]}"
+        assert result.matrix[0, 1] == result.matrix[1, 0], "Matrix should be symmetric"
+
+    def test_missing_price_data_falls_back_to_category(self):
+        """Markets without price data should fall back to category defaults."""
+        config = KellyConfig()
+        estimator = CorrelationEstimator(config)
+
+        market1 = Market(id="m1", question="Trump wins 2024", category="politics")
+        market2 = Market(id="m2", question="Trump approval rating", category="politics")
+
+        result = estimator.estimate_correlation_matrix_from_prices(
+            bet_ids=["m1", "m2"],
+            prices_by_market={},  # No price data at all
+            markets={"m1": market1, "m2": market2},
+        )
+
+        # Should use category/keyword defaults (both "trump" → high corr)
+        assert result.matrix[0, 1] > 0.0, "Should have non-zero correlation from category defaults"
+
+    def test_does_not_touch_database(self):
+        """Batch method should not query the database."""
+        from unittest.mock import Mock
+
+        config = KellyConfig()
+        mock_db = Mock()
+        estimator = CorrelationEstimator(config, database=mock_db)
+
+        base = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        prices = [(base + timedelta(hours=i), Decimal(str(0.5 + i * 0.01))) for i in range(30)]
+
+        estimator.estimate_correlation_matrix_from_prices(
+            bet_ids=["m1", "m2"],
+            prices_by_market={"m1": prices, "m2": prices},
+            markets={},
+        )
+
+        # DB should not have been called
+        mock_db.session.assert_not_called()
+
+    def test_three_markets_mixed_correlation(self):
+        """Three markets: M1/M2 share a common noise driver, M3 shares its inverse."""
+        config = KellyConfig()
+        config.correlation_min_observations = 5
+        estimator = CorrelationEstimator(config)
+
+        base = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        n = 50
+        np.random.seed(42)
+
+        # Common noise driver
+        common_noise = np.random.randn(n) * 0.02
+
+        # M1 and M2 move with the common factor (positive correlation)
+        m1_prices = np.cumprod(1 + common_noise + np.random.randn(n) * 0.005) * 0.5
+        m2_prices = np.cumprod(1 + common_noise * 0.8 + np.random.randn(n) * 0.005) * 0.3
+        # M3 moves AGAINST the common factor (negative correlation)
+        m3_prices = np.cumprod(1 - common_noise + np.random.randn(n) * 0.005) * 0.8
+
+        prices_m1 = [(base + timedelta(hours=i), Decimal(str(round(float(m1_prices[i]), 6)))) for i in range(n)]
+        prices_m2 = [(base + timedelta(hours=i), Decimal(str(round(float(m2_prices[i]), 6)))) for i in range(n)]
+        prices_m3 = [(base + timedelta(hours=i), Decimal(str(round(float(m3_prices[i]), 6)))) for i in range(n)]
+
+        result = estimator.estimate_correlation_matrix_from_prices(
+            bet_ids=["m1", "m2", "m3"],
+            prices_by_market={"m1": prices_m1, "m2": prices_m2, "m3": prices_m3},
+            markets={},
+        )
+
+        assert result.matrix.shape == (3, 3)
+        for i in range(3):
+            assert result.matrix[i, i] == 1.0
+        # M1-M2: shared factor → positive correlation
+        assert result.matrix[0, 1] > 0.3, f"Expected positive M1-M2 correlation, got {result.matrix[0, 1]}"
+        # M1-M3: opposite factor → negative correlation
+        assert result.matrix[0, 2] < -0.3, f"Expected negative M1-M3 correlation, got {result.matrix[0, 2]}"
+
+    def test_matrix_symmetry(self):
+        """Result matrix should be symmetric."""
+        config = KellyConfig()
+        config.correlation_min_observations = 5
+        estimator = CorrelationEstimator(config)
+
+        base = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        prices = {
+            f"m{k}": [(base + timedelta(hours=i), Decimal(str(0.5 + i * 0.01 * (k + 1))))
+                       for i in range(30)]
+            for k in range(4)
+        }
+
+        result = estimator.estimate_correlation_matrix_from_prices(
+            bet_ids=list(prices.keys()),
+            prices_by_market=prices,
+            markets={},
+        )
+
+        n = result.matrix.shape[0]
+        for i in range(n):
+            for j in range(n):
+                assert result.matrix[i, j] == pytest.approx(result.matrix[j, i]), \
+                    f"Matrix not symmetric at [{i},{j}]"
+
+    def test_bet_ids_preserved_in_result(self):
+        """Result should have the same bet_ids as input."""
+        config = KellyConfig()
+        estimator = CorrelationEstimator(config)
+
+        ids = ["market_abc", "market_def", "market_ghi"]
+        result = estimator.estimate_correlation_matrix_from_prices(
+            bet_ids=ids,
+            prices_by_market={},
+            markets={},
+        )
+
+        assert result.bet_ids == ids
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

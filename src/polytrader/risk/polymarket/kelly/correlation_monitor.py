@@ -17,7 +17,7 @@ from polytrader.data.storage import Database, MarketRepository, get_database
 from polytrader.observability import record_correlation_monitor_skip
 from polytrader.risk.polymarket.kelly.config import KellyConfig
 from polytrader.risk.polymarket.kelly.correlation_estimator import CorrelationEstimator
-from polytrader.risk.polymarket.kelly.models import ActiveBet, CorrelationMatrix
+from polytrader.risk.polymarket.kelly.models import CorrelationMatrix
 
 logger = get_logger(__name__)
 
@@ -116,63 +116,89 @@ class CorrelationMonitorService:
         logger.info("correlation_monitor_stopping")
 
     async def _update_correlations(self) -> None:
-        """Update correlation matrix from current active markets."""
+        """Update correlation matrix from current active markets.
+
+        Uses batch price loading and in-memory computation to handle
+        large market counts (900+) efficiently. Bypasses the DB correlation
+        cache to avoid the ID mismatch between market IDs and position IDs.
+        """
         start_time = datetime.now(timezone.utc)
-        
+
         try:
             # Get active markets
             active_markets = await self._get_active_markets()
-            
+
             if len(active_markets) < 2:
                 logger.debug(
                     "insufficient_markets_for_correlation",
                     market_count=len(active_markets),
                 )
                 return
-            
-            # Convert markets to active bets (for correlation estimation)
-            active_bets = [
-                self._market_to_active_bet(market)
-                for market in active_markets
-            ]
-            
-            # Build markets dict
+
+            market_ids = [market.id for market in active_markets]
             markets_dict = {market.id: market for market in active_markets}
-            
-            # Compute correlation matrix
-            correlation_matrix = self.correlation_estimator.estimate_correlation_matrix(
-                active_bets=active_bets,
+
+            # Batch-load all OHLCV prices in a single DB query
+            with self.database.session() as session:
+                from polytrader.data.storage import OHLCVBarRepository
+
+                repo = OHLCVBarRepository(session)
+                prices_by_market = repo.get_recent_prices_for_markets(
+                    market_ids=market_ids,
+                    hours=self.config.correlation_lookback_hours,
+                    timeframe="1h",
+                )
+
+            # Filter to markets that actually have price data
+            market_ids_with_data = [
+                mid for mid in market_ids if prices_by_market.get(mid)
+            ]
+
+            if len(market_ids_with_data) < 2:
+                logger.info(
+                    "insufficient_price_data_for_correlation",
+                    total_markets=len(market_ids),
+                    markets_with_data=len(market_ids_with_data),
+                )
+                return
+
+            # Compute correlation matrix using preloaded prices
+            # This bypasses the DB cache path entirely (avoids ID mismatch)
+            correlation_matrix = self.correlation_estimator.estimate_correlation_matrix_from_prices(
+                bet_ids=market_ids_with_data,
+                prices_by_market=prices_by_market,
                 markets=markets_dict,
             )
-            
+
             # Update cache
             self._correlation_cache = correlation_matrix
             self._last_update = datetime.now(timezone.utc)
-            
+
             duration = (datetime.now(timezone.utc) - start_time).total_seconds()
-            
+
             # Calculate statistics
             if correlation_matrix.matrix.size > 0:
                 mean_corr = float(correlation_matrix.matrix[
                     ~np.eye(correlation_matrix.matrix.shape[0], dtype=bool)
                 ].mean())
-                
+
                 high_corr_pairs = self._count_high_correlation_pairs(
                     correlation_matrix
                 )
             else:
                 mean_corr = 0.0
                 high_corr_pairs = 0
-            
+
             logger.info(
                 "correlations_updated",
-                num_markets=len(active_markets),
-                num_pairs=len(active_markets) * (len(active_markets) - 1) // 2,
+                num_markets=len(market_ids_with_data),
+                num_markets_total=len(market_ids),
+                num_pairs=len(market_ids_with_data) * (len(market_ids_with_data) - 1) // 2,
                 mean_correlation=f"{mean_corr:.3f}",
                 high_correlation_pairs=high_corr_pairs,
                 duration_seconds=f"{duration:.2f}",
             )
-            
+
         except Exception as e:
             logger.error(
                 "correlation_update_error",
@@ -244,33 +270,6 @@ class CorrelationMonitorService:
                 )
                 record_correlation_monitor_skip("condition_id_markets", count=skipped_condition_id)
             return markets
-
-    def _market_to_active_bet(self, market: Market) -> ActiveBet:
-        """Convert Market to ActiveBet for correlation estimation.
-        
-        Args:
-            market: Market object.
-        
-        Returns:
-            ActiveBet representing the market.
-        """
-        from decimal import Decimal
-        
-        # Use market midpoint as entry price (default 0.5 if unknown)
-        entry_price = Decimal("0.5")
-        
-        return ActiveBet(
-            bet_id=market.id,
-            market_id=market.id,
-            outcome_id="",  # Not specific to outcome for correlation
-            entry_price=entry_price,
-            calibrated_probability=0.5,
-            uncertainty=0.1,
-            expected_payoff=0.0,
-            current_fraction=0.0,
-            entry_time=market.created_at,
-            category=market.category,
-        )
 
     def _count_high_correlation_pairs(
         self, correlation_matrix: CorrelationMatrix
