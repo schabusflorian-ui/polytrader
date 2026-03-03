@@ -376,11 +376,14 @@ class TraderProfiler:
                 max_loss = EXCLUDED.max_loss,
                 avg_position_size = EXCLUDED.avg_position_size,
                 max_position_size = EXCLUDED.max_position_size,
-                total_volume_traded = EXCLUDED.total_volume_traded,
+                total_volume_traded = GREATEST(EXCLUDED.total_volume_traded, trader_profiles.total_volume_traded),
                 avg_hold_duration_hours = EXCLUDED.avg_hold_duration_hours,
                 median_hold_duration_hours = EXCLUDED.median_hold_duration_hours,
                 trade_frequency_per_day = EXCLUDED.trade_frequency_per_day,
-                trader_tier = EXCLUDED.trader_tier,
+                trader_tier = CASE
+                    WHEN trader_profiles.trader_tier = 'whale' THEN 'whale'
+                    ELSE EXCLUDED.trader_tier
+                END,
                 risk_profile = EXCLUDED.risk_profile,
                 trading_style = EXCLUDED.trading_style,
                 first_trade_date = EXCLUDED.first_trade_date,
