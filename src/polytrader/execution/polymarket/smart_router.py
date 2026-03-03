@@ -7,6 +7,7 @@ to optimize order execution and reduce market impact.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -374,9 +375,10 @@ class SmartOrderRouter:
             if chunk_qty <= 0:
                 break
 
-            # Create child order
+            # Create child order (defensive: generate UUID if parent has no ID)
+            parent_id = order.id or str(uuid.uuid4())
             child_order = Order(
-                id=f"{order.id}_chunk_{i+1}",
+                id=f"{parent_id}_chunk_{i+1}",
                 market_id=order.market_id,
                 outcome_id=order.outcome_id,
                 side=order.side,

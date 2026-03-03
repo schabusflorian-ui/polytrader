@@ -6,6 +6,7 @@ Converts signals to executable orders with bet sizing and risk validation.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -326,6 +327,7 @@ class SignalToOrderPipeline:
 
         # Create order (use best execution market if found)
         order = Order(
+            id=str(uuid.uuid4()),
             market_id=best_execution.market_id if best_execution else signal.market_id,
             outcome_id=best_execution.outcome_id if best_execution else signal.outcome_id,
             side=OrderSide.BUY if signal.direction.value > 0 else OrderSide.SELL,
@@ -487,6 +489,7 @@ class SignalToOrderPipeline:
 
         # Create order (use best execution market if found)
         order = Order(
+            id=str(uuid.uuid4()),
             market_id=best_execution.market_id if best_execution else signal.market_id,
             outcome_id=best_execution.outcome_id if best_execution else signal.outcome_id,
             side=OrderSide.BUY if signal.direction.value > 0 else OrderSide.SELL,
@@ -727,6 +730,7 @@ class SignalToOrderPipeline:
 
             # Create order
             order = Order(
+                id=str(uuid.uuid4()),
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 side=OrderSide.BUY if signal.direction.value > 0 else OrderSide.SELL,

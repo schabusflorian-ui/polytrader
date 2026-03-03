@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+import uuid
 import warnings
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -1893,6 +1894,7 @@ class TradePlanner:
                 )
 
                 exit_order = Order(
+                    id=str(uuid.uuid4()),
                     market_id=market.id,
                     outcome_id=aggregated_signal.outcome_id or position.outcome_id or "",
                     side=OrderSide.SELL,
@@ -2550,6 +2552,7 @@ class TradePlanner:
 
                 # Create order
                 order = Order(
+                    id=str(uuid.uuid4()),
                     market_id=market.id,
                     outcome_id=outcome.id,
                     side=OrderSide.BUY if signal.direction == 1 else OrderSide.SELL,
@@ -2874,6 +2877,7 @@ class TradePlanner:
                 
                 # Create updated order
                 updated_order = Order(
+                    id=order.id or str(uuid.uuid4()),
                     market_id=order.market_id,
                     outcome_id=order.outcome_id,
                     side=order.side,
