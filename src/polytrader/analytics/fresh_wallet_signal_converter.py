@@ -361,6 +361,7 @@ class FreshWalletSignalConverter:
             max_position_usd = suggested_position_usd * 2
         
         # Calculate entry/exit prices
+        trade_price = alert.get("trade_price") or 0.5
         entry_price = trade_price
         if direction == "BUY":
             take_profit_price = min(0.95, entry_price * (1 + self.config.take_profit_pct))
