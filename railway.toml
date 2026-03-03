@@ -409,7 +409,9 @@ name = "whale-monitoring"
 source = "."
 # Only redeploy when whale monitoring code changes
 watchPatterns = [
-  "src/polytrader/analytics/whale*.py",
+  "src/polytrader/analytics/factors/whale_*.py",
+  "src/polytrader/analytics/factors/trader_profiler.py",
+  "src/polytrader/analytics/factors/copytrading_signals.py",
   "src/polytrader/monitoring/**",
   "deployment/railway/start-whale-monitoring.sh",
   "migrations/**",
