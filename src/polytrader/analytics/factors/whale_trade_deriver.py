@@ -61,6 +61,9 @@ class TradeEvent:
     market_title: Optional[str] = None
     outcome_title: Optional[str] = None
 
+    # Previous snapshot PnL (for close events — the last snapshot where shares > 0)
+    previous_pnl: Optional[Decimal] = None
+
 
 @dataclass
 class DerivedTrade:
@@ -451,6 +454,7 @@ class WhaleTradeDeriver:
             current_snapshot_id=curr_snapshot["id"],
             market_title=curr_snapshot.get("market_title"),
             outcome_title=curr_snapshot.get("outcome_title"),
+            previous_pnl=prev_snapshot.get("unrealized_pnl"),
         )
 
     async def _handle_first_snapshot(self, snapshot: Dict) -> None:
@@ -567,9 +571,15 @@ class WhaleTradeDeriver:
 
         # Calculate P&L and duration
         entry_value = Decimal(str(trade.entry_value_usd))
-        # Exit value is 0 since position is fully closed
-        # But we need to estimate realized P&L from the last unrealized P&L
-        realized_pnl = event.pnl_at_event if event.pnl_at_event else Decimal("0")
+        # Use the PREVIOUS snapshot's unrealized PnL — it's the last snapshot
+        # where shares > 0, so its unrealized_pnl captures actual P&L before
+        # the position closed. event.pnl_at_event is from the zero-shares
+        # snapshot and is typically 0 or NULL.
+        realized_pnl = Decimal("0")
+        if event.previous_pnl and event.previous_pnl != Decimal("0"):
+            realized_pnl = event.previous_pnl
+        elif event.pnl_at_event and event.pnl_at_event != Decimal("0"):
+            realized_pnl = event.pnl_at_event  # fallback
         duration_hours = (event.timestamp - trade.entry_timestamp).total_seconds() / 3600
         return_pct = (realized_pnl / entry_value * 100) if entry_value > 0 else Decimal("0")
 
@@ -793,14 +803,15 @@ class WhaleTradeDeriver:
                 )
                 SELECT
                     whale_address as trader_id,
-                    COUNT(*) as total_trades,
-                    COUNT(*) FILTER (WHERE realized_pnl > 0) as profitable_trades,
-                    COUNT(*) FILTER (WHERE realized_pnl < 0) as losing_trades,
-                    COALESCE(
-                        COUNT(*) FILTER (WHERE realized_pnl > 0)::numeric /
-                        NULLIF(COUNT(*) FILTER (WHERE trade_status = 'closed'), 0),
-                        0.5
-                    ) as win_rate,
+                    COUNT(*) FILTER (WHERE trade_status = 'closed') as total_trades,
+                    COUNT(*) FILTER (WHERE trade_status = 'closed' AND realized_pnl > 0) as profitable_trades,
+                    COUNT(*) FILTER (WHERE trade_status = 'closed' AND realized_pnl <= 0) as losing_trades,
+                    CASE
+                        WHEN COUNT(*) FILTER (WHERE trade_status = 'closed') >= 5
+                        THEN COUNT(*) FILTER (WHERE trade_status = 'closed' AND realized_pnl > 0)::numeric /
+                             COUNT(*) FILTER (WHERE trade_status = 'closed')
+                        ELSE NULL
+                    END as win_rate,
                     COALESCE(SUM(realized_pnl), 0) as total_pnl,
                     COALESCE(SUM(realized_pnl) FILTER (WHERE trade_status = 'closed'), 0) as realized_pnl,
                     COALESCE(SUM(peak_unrealized_pnl) FILTER (WHERE trade_status = 'open'), 0) as unrealized_pnl,
@@ -819,7 +830,7 @@ class WhaleTradeDeriver:
                     total_trades = EXCLUDED.total_trades,
                     profitable_trades = EXCLUDED.profitable_trades,
                     losing_trades = EXCLUDED.losing_trades,
-                    win_rate = EXCLUDED.win_rate,
+                    win_rate = COALESCE(EXCLUDED.win_rate, trader_profiles.win_rate),
                     total_pnl = EXCLUDED.total_pnl,
                     realized_pnl = EXCLUDED.realized_pnl,
                     unrealized_pnl = EXCLUDED.unrealized_pnl,

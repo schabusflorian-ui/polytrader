@@ -199,6 +199,18 @@ class WhaleMonitoringService:
             replace_existing=True,
         )
 
+        # Whale profile sync from derived trades (daily at 01:30 UTC)
+        # Runs after _update_trader_profiles (01:00) and before performance
+        # history (02:00) to ensure whale win_rates are fresh for ranking.
+        self.scheduler.add_job(
+            self._sync_whale_profiles,
+            "cron",
+            hour=1,
+            minute=30,
+            id="whale_profile_sync",
+            replace_existing=True,
+        )
+
         # Performance history (daily at 02:00 UTC)
         self.scheduler.add_job(
             self._save_trader_performance_history,
@@ -605,6 +617,33 @@ class WhaleMonitoringService:
 
         except Exception as e:
             logger.error("trader_profile_update_failed", error=str(e), exc_info=True)
+            self._stats["errors"] += 1
+
+    async def _sync_whale_profiles(self):
+        """Daily catch-up: sync whale derived trades to trader_profiles.
+
+        This ensures whale win_rate/profitable_trades are recalculated from
+        whale_derived_trades even when the 5-minute derivation has no new events.
+        """
+        try:
+            from polytrader.analytics.factors.whale_trade_deriver import (
+                WhaleTradeDeriver,
+            )
+
+            logger.info("whale_profile_sync_starting")
+
+            async with self.database.async_session() as session:
+                deriver = WhaleTradeDeriver(session)
+                stats = await deriver.sync_to_trader_profiles()
+
+                logger.info(
+                    "whale_profile_sync_completed",
+                    synced=stats["synced"],
+                    errors=stats["errors"],
+                )
+
+        except Exception as e:
+            logger.error("whale_profile_sync_failed", error=str(e), exc_info=True)
             self._stats["errors"] += 1
 
     async def _save_trader_performance_history(self):
