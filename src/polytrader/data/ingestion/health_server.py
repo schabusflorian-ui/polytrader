@@ -118,6 +118,49 @@ class HealthServer:
                 status=503,
             )
 
+    def _check_data_freshness(self) -> dict:
+        """Check OHLCV data freshness.
+
+        Returns dict with freshness status. Data older than 30 minutes
+        is considered stale — the pipeline is likely broken.
+
+        Age is computed in SQL to avoid timezone mismatches between the
+        DB server and Python process.
+        """
+        try:
+            database = get_database()
+            with database.session() as session:
+                row = session.execute(
+                    text(
+                        "SELECT MAX(timestamp), "
+                        "EXTRACT(EPOCH FROM (NOW() - MAX(timestamp))) / 60.0 AS age_minutes "
+                        "FROM ohlcv_bars WHERE timeframe = '5m'"
+                    )
+                ).fetchone()
+
+            if not row or not row[0] or row[1] is None:
+                return {"status": "unknown", "latest_bar": None, "age_minutes": None}
+
+            latest = row[0]
+            age_minutes = round(float(row[1]), 1)
+
+            if age_minutes <= 30:
+                status = "fresh"
+            elif age_minutes <= 120:
+                status = "stale"
+            else:
+                status = "dead"
+
+            return {
+                "status": status,
+                "latest_bar": str(latest),
+                "age_minutes": age_minutes,
+            }
+
+        except Exception as e:
+            logger.error(f"data_freshness_check_error: {e}")
+            return {"status": "error", "error": str(e)}
+
     async def _overall_health(self, request: web.Request) -> web.Response:
         """Overall health check combining all components.
 
@@ -138,11 +181,18 @@ class HealthServer:
         ws_stats = get_websocket_stats()
         websocket_healthy = ws_stats["connected"]
 
+        # Check data freshness (most important for catching silent pipeline failures)
+        data_freshness = self._check_data_freshness()
+        data_flowing = data_freshness["status"] == "fresh"
+
         # Determine overall status
-        if database_healthy and websocket_healthy:
+        # Data freshness is critical — healthy WebSocket + stale data = broken pipeline
+        if database_healthy and websocket_healthy and data_flowing:
             overall_status = "healthy"
-        elif database_healthy or websocket_healthy:
+        elif database_healthy and data_flowing:
             overall_status = "degraded"
+        elif database_healthy and websocket_healthy:
+            overall_status = "degraded"  # Connected but data not flowing
         else:
             overall_status = "unhealthy"
 
@@ -156,7 +206,9 @@ class HealthServer:
             "components": {
                 "database": "healthy" if database_healthy else "unhealthy",
                 "websocket": "healthy" if websocket_healthy else "unhealthy",
+                "data_freshness": data_freshness["status"],
             },
+            "data_freshness": data_freshness,
             "websocket_stats": {
                 "connected": ws_stats["connected"],
                 "active_subscriptions": ws_stats["active_subscriptions"],

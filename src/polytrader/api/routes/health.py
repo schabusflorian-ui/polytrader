@@ -12,6 +12,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import text
 
+from datetime import datetime, timezone
+
 from polytrader.core.cache import CacheHealthCheck, is_redis_cache
 from polytrader.core.circuit_breaker import get_circuit_breaker
 from polytrader.core.database_circuit_breaker import (
@@ -26,6 +28,37 @@ from polytrader.data.storage import get_database
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/health", tags=["health"])
+
+
+def _check_ohlcv_freshness(database) -> dict:
+    """Check OHLCV data freshness. Data older than 30 min = stale, >2 hours = dead.
+
+    Age is computed in SQL (NOW() - MAX(timestamp)) to avoid timezone
+    mismatches between the DB server and Python process.
+    """
+    with database.session() as session:
+        row = session.execute(
+            text(
+                "SELECT MAX(timestamp), "
+                "EXTRACT(EPOCH FROM (NOW() - MAX(timestamp))) / 60.0 AS age_minutes "
+                "FROM ohlcv_bars WHERE timeframe = '5m'"
+            )
+        ).fetchone()
+
+    if not row or not row[0] or row[1] is None:
+        return {"status": "unknown", "latest_bar": None, "age_minutes": None}
+
+    latest = row[0]
+    age_minutes = round(float(row[1]), 1)
+
+    if age_minutes <= 30:
+        status = "fresh"
+    elif age_minutes <= 120:
+        status = "stale"
+    else:
+        status = "dead"
+
+    return {"status": status, "latest_bar": str(latest), "age_minutes": age_minutes}
 
 
 class HealthStatus(BaseModel):
@@ -96,7 +129,21 @@ async def health_check():
             # Circuit breaker not initialized yet
             logger.debug("circuit_breaker_not_initialized", api_name=api_name, error=str(e))
             components[api_name] = "unknown"
-    
+
+    # Check OHLCV data freshness (catches silent pipeline failures)
+    try:
+        freshness = _check_ohlcv_freshness(db)
+        details["data_freshness"] = freshness
+        if freshness["status"] == "dead":
+            components["data_freshness"] = "unhealthy"
+        elif freshness["status"] == "stale":
+            components["data_freshness"] = "degraded"
+        else:
+            components["data_freshness"] = "healthy"
+    except Exception as e:
+        logger.error("data_freshness_check_failed", error=str(e))
+        components["data_freshness"] = "unknown"
+
     # Determine overall status
     if all(status == "healthy" for status in components.values() if status != "unknown"):
         overall_status = "healthy"
@@ -104,7 +151,7 @@ async def health_check():
         overall_status = "unhealthy"
     else:
         overall_status = "degraded"
-    
+
     details["message"] = f"System is {overall_status}"
     
     return HealthStatus(
@@ -118,10 +165,35 @@ async def health_check():
     )
 
 
+@router.get("/data-freshness")
+async def data_freshness():
+    """OHLCV data freshness check.
+
+    Returns the age of the most recent OHLCV bar. If data is older than
+    30 minutes, the pipeline is likely broken.
+
+    Status values:
+    - fresh: < 30 minutes old
+    - stale: 30 min to 2 hours old
+    - dead: > 2 hours old (pipeline is down)
+    """
+    try:
+        db = get_database()
+        result = _check_ohlcv_freshness(db)
+        status_code = 200 if result["status"] == "fresh" else 503
+        return JSONResponse(content=result, status_code=status_code)
+    except Exception as e:
+        logger.error("data_freshness_endpoint_failed", error=str(e))
+        return JSONResponse(
+            content={"status": "error", "error": str(e)},
+            status_code=500,
+        )
+
+
 @router.get("/database")
 async def database_health():
     """Database health check with connection pool and circuit breaker status.
-    
+
     Returns:
         Database health details including pool metrics and circuit breaker state.
     """
