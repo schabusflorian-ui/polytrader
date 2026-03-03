@@ -8,6 +8,7 @@ Implements hard stop-loss at maximum drawdown threshold.
 from __future__ import annotations
 
 import concurrent.futures
+import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
@@ -45,6 +46,7 @@ class MaximumDrawdownProtector:
         account_id: str = "default",
         lifecycle_manager: Optional["PositionLifecycleManager"] = None,
         require_execution_service: bool = True,
+        paper_trading: bool = False,
     ):
         """Initialize drawdown protector.
 
@@ -57,6 +59,9 @@ class MaximumDrawdownProtector:
             lifecycle_manager: Position lifecycle manager for state tracking (optional).
             require_execution_service: If True, raises exception if execution_service is None.
                 Set to False ONLY for testing. For production, ALWAYS leave as True.
+            paper_trading: If True, auto-reset after successful position closure
+                instead of requiring manual intervention. Bankruptcy events are
+                still recorded for analysis.
 
         Raises:
             DrawdownProtectionError: If require_execution_service=True and execution_service is None.
@@ -83,6 +88,7 @@ class MaximumDrawdownProtector:
         self.account_service = account_service or AccountService(database=self.database)
         self.execution_service = execution_service
         self.lifecycle_manager = lifecycle_manager
+        self.paper_trading = paper_trading
         self._positions_closed = False
         self._last_check_time = None
         # Emergency halt is now stored in database (persistent across restarts)
@@ -117,7 +123,11 @@ class MaximumDrawdownProtector:
                     threshold=drawdown_state.max_drawdown_threshold,
                     equity=float(current_equity),
                 )
-                self._close_all_positions()
+                self._close_all_positions(
+                    peak_equity=drawdown_state.peak_equity,
+                    equity_at_breach=current_equity,
+                    drawdown_pct=drawdown_state.current_drawdown,
+                )
                 self._positions_closed = True
 
         # Reset flag if recovered
@@ -131,6 +141,9 @@ class MaximumDrawdownProtector:
 
         return drawdown_state
 
+    # Bankruptcy event tracking key in system_state
+    BANKRUPTCY_EVENTS_KEY = "bankruptcy_events"
+
     # Position closure configuration
     # CRITICAL: Reduced from 30s to 10s for faster emergency liquidation
     # 30s per position was too slow (100 positions = 50 minutes!)
@@ -139,13 +152,100 @@ class MaximumDrawdownProtector:
     POSITION_CLOSURE_MAX_RETRIES = 2  # Retry failed closures
     PARTIAL_FAILURE_THRESHOLD = 0.5  # Set emergency halt if more than 50% fail
 
-    def _close_all_positions(self) -> None:
+    def _record_bankruptcy_event(
+        self,
+        peak_equity: Decimal,
+        equity_at_breach: Decimal,
+        drawdown_pct: float,
+        positions_total: int,
+        positions_closed: int,
+        positions_failed: int,
+    ) -> None:
+        """Record a bankruptcy/drawdown breach event for post-mortem analysis.
+
+        Appends event to a JSON array in system_state. Events persist permanently
+        so we can analyze drawdown history across the lifetime of the system.
+
+        Args:
+            peak_equity: Peak equity before the drawdown.
+            equity_at_breach: Equity when breach was triggered.
+            drawdown_pct: Drawdown as percentage (e.g., 0.38 for 38%).
+            positions_total: Total positions that needed closing.
+            positions_closed: Positions successfully closed.
+            positions_failed: Positions that failed to close.
+        """
+        event = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "peak_equity": str(peak_equity),
+            "equity_at_breach": str(equity_at_breach),
+            "drawdown_pct": round(drawdown_pct, 4),
+            "positions_total": positions_total,
+            "positions_closed": positions_closed,
+            "positions_failed": positions_failed,
+            "paper_trading": self.paper_trading,
+        }
+
+        try:
+            with self.database.session() as session:
+                repo = SystemStateRepository(session)
+                existing = repo.get(self.BANKRUPTCY_EVENTS_KEY)
+
+                events: list = []
+                if existing:
+                    try:
+                        events = json.loads(existing)
+                    except (json.JSONDecodeError, TypeError):
+                        events = []
+
+                events.append(event)
+
+                repo.set(
+                    key=self.BANKRUPTCY_EVENTS_KEY,
+                    value=json.dumps(events),
+                    value_type="json",
+                    description="Bankruptcy/drawdown breach events history",
+                    updated_by="max_drawdown_protector",
+                )
+
+                logger.critical(
+                    "bankruptcy_event_recorded",
+                    event_number=len(events),
+                    peak_equity=str(peak_equity),
+                    equity_at_breach=str(equity_at_breach),
+                    drawdown_pct=f"{drawdown_pct:.1%}",
+                    positions_total=positions_total,
+                    positions_closed=positions_closed,
+                    positions_failed=positions_failed,
+                    paper_trading=self.paper_trading,
+                )
+
+        except Exception as e:
+            # Non-fatal: don't let recording failure block position closure
+            logger.error(
+                "failed_to_record_bankruptcy_event",
+                error=str(e),
+                exc_info=True,
+            )
+
+    def _close_all_positions(
+        self,
+        peak_equity: Decimal = Decimal("0"),
+        equity_at_breach: Decimal = Decimal("0"),
+        drawdown_pct: float = 0.0,
+    ) -> None:
         """Close all open positions with timeout, retries, and aggressive failure handling.
 
         Attempts to close all positions via execution service.
         Each position closure has a timeout to prevent hanging.
         Failed closures are retried up to MAX_RETRIES times.
         Sets emergency halt if failure rate exceeds threshold.
+        Records a bankruptcy event for post-mortem analysis.
+        In paper trading mode, auto-resets drawdown state after successful closure.
+
+        Args:
+            peak_equity: Peak equity before drawdown (for bankruptcy recording).
+            equity_at_breach: Current equity at time of breach.
+            drawdown_pct: Current drawdown percentage.
 
         Raises:
             PositionClosureError: If positions cannot be closed during drawdown breach.
@@ -209,6 +309,16 @@ class MaximumDrawdownProtector:
             closed=closed_successfully,
             failed=failed_count,
             success_rate=f"{success_rate:.1f}%"
+        )
+
+        # Record bankruptcy event (even on failure — we want the data)
+        self._record_bankruptcy_event(
+            peak_equity=peak_equity,
+            equity_at_breach=equity_at_breach,
+            drawdown_pct=drawdown_pct,
+            positions_total=total_positions,
+            positions_closed=closed_successfully,
+            positions_failed=failed_count,
         )
 
         # CRITICAL: Raise exception if we failed to close ANY positions
@@ -277,6 +387,20 @@ class MaximumDrawdownProtector:
                 closed_successfully=closed_successfully,
                 failed_positions=failed_positions,
             )
+
+        # All positions closed successfully — handle paper trading auto-reset
+        if self.paper_trading and total_positions > 0:
+            logger.info(
+                "paper_trading_auto_reset_after_bankruptcy",
+                positions_closed=closed_successfully,
+                message="Paper trading: all positions closed. Resetting drawdown state "
+                        "to continue trading from new equity baseline.",
+            )
+            # Reset drawdown protection (peak_equity=None → next equity update sets new baseline)
+            self.drawdown_protection.reset()
+            self._positions_closed = False
+            # Clear emergency halt (shouldn't be set on success path, but be safe)
+            self._set_emergency_halt(False, reason="Paper trading auto-reset after successful position closure")
 
     def _close_single_position_with_retry(
         self,

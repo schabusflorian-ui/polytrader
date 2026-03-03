@@ -439,11 +439,14 @@ class DrawdownProtection:
 
     def reset(self) -> None:
         """Reset drawdown protection state.
-        
+
         Use with caution - only for testing or manual intervention.
         """
         self._peak_equity = None
         self._breach_time = None
         self._cooldown_end_time = None
         self._positions_closed = False
+        # Persist reset to database so state survives restarts
+        if self._database:
+            self._save_state_to_db()
         logger.warning("drawdown_protection_reset")
