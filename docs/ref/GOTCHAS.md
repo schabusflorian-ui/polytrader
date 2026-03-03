@@ -62,3 +62,12 @@ Things that have bitten agents before. Read the relevant section before working 
 - **G-047**: `SignalEngine._should_skip_market()` guards (resolved, extreme prices, zero liquidity, stale OHLCV) use CURRENT DB state, not point-in-time. In backtest mode these guards must be bypassed via `reference_time` parameter — otherwise all historical markets are skipped as `market_resolved` or `ohlcv_stale`. Fixed in `signal_engine.py`: when `reference_time` is set (backtest), all guards are skipped.
 - **G-048**: `EdgeCalculator` expects `min_edge_threshold` in percent form (5.0 = 5%), but config files, strategies, and PARAMETER_SPACES all use decimal form (0.05 = 5%). Auto-normalization added: values < 1.0 are multiplied by 100. The `integrated_strategy_evaluator` had its own workaround (`raw * 100 if raw < 1.0`); now EdgeCalculator handles it natively.
 - **G-049**: `FeatureExtractor._extract_time_features()` used `datetime.now(UTC)` instead of a backtest reference time. In backtesting, all resolved markets get negative `time_to_close_hours`, which triggers time-to-close penalties and kills confidence below threshold → 0 trades. Fix: added `reference_time` parameter to `extract()`, strategies pass `context.current_time`. Defense-in-depth: confidence penalty guarded against `time_to_close_hours <= 0`. CLI script also creates naive datetimes — auto-normalized to UTC in `_extract_time_features`.
+
+---
+
+## Insider Detection
+
+- **G-050**: Goldsky orderbook-subgraph has a **~13-23 minute indexing delay** behind real-time. The `lookback_minutes` parameter must be >= 30 to reliably capture events. Default was 5, which returned zero results.
+- **G-051**: Infura and Alchemy WebSocket `eth_subscribe` topic filtering is **broken at the provider level**. Both send ALL contract events regardless of the `topics` filter. The filtering code is correct (verified against Polygon bor source). Chainstack, QuickNode, and dRPC filter correctly.
+- **G-052**: The CTF Exchange contract address (`0x4bFb41d5...`) appears as maker/taker in subgraph events, creating false positive "fresh wallet" alerts. Not currently filtered — downstream signal converter handles this.
+- **G-053**: Subgraph `makerAmountFilled` / `takerAmountFilled` are in **wei** (6 decimals for USDC). Divide by 1,000,000 to get USD. ~95% of trades are < $100; only ~0.8% are >= $500.

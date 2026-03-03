@@ -53,3 +53,11 @@ Format: What was tried, why it failed, what we did instead, date.
 - **DL-040** (2026-02): Connection pool exhaustion caused by holding connections across long operations. **Set `pool_recycle=280`** (under Railway's 5-min proxy timeout). Also investigate `DB_POOL_RECYCLE_SECONDS` env var.
 
 - **DL-041**: Tried running Alembic migrations on Railway. **We don't use Alembic** — migrations are plain SQL files in `migrations/` applied by `deployment/railway/run-migrations.py`. The bootstrap uses advisory lock ID `8675309`.
+
+---
+
+## Insider Detection / WebSocket Providers
+
+- **DL-042** (2026-03): Tried Infura WebSocket for real-time insider detection. **Topic filtering broken** — sends ALL CTF Exchange events regardless of `topics` filter. Burned 52% of daily credit limit (1.57M of 3M) in 17 minutes. Same issue with Alchemy. Providers where filtering works: **Chainstack** (stable), **QuickNode** (stable), **dRPC** (unstable connections). All are expensive at ~7K events/min (~300M/month). **Switched to Goldsky subgraph polling** ($0/month, ~25 min latency).
+
+- **DL-043** (2026-03): Insider detection polling mode returned zero results for weeks. Root cause: `lookback_minutes` defaulted to 5, but Goldsky subgraph has ~13-23 minute indexing delay. With `now() - 5min` as cutoff, the timestamp was always ahead of the subgraph's latest data. **Fixed by setting `lookback_minutes=30`**. Deduplication via `known_addresses` set prevents processing same address twice across overlapping windows.
