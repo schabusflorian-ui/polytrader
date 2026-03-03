@@ -56,7 +56,7 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         min_deviation_zscore: float = 2.0,
         max_volume_spike: float = 2.5,
         mean_reversion_pct: float = 0.8,
-        min_edge_threshold: float = 0.03,  # Lowered from 0.05 for paper trading
+        min_edge_threshold: float = 3.0,  # EdgeCalculator uses percent form (3.0 = 3%)
         min_confidence: float = 0.65,
         min_liquidity: Decimal = Decimal("1000"),
         lookback_period: int = 10,  # Increased from 5 for more stable estimates
