@@ -88,7 +88,7 @@ dockerfilePath = "Dockerfile"
 [services.deploy]
 numReplicas = 1  # Set to 0 after research run completes
 restartPolicyType = "NEVER"  # Research should complete, not restart
-startCommand = "python scripts/research/run_research_railway.py"
+startCommand = "python scripts/research/run_smoke_test.py"
 
 [services.resources]
 memory = 8192  # 8GB RAM (Pro plan required)

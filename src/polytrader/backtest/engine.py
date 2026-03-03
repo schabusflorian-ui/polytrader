@@ -110,6 +110,11 @@ class BacktestConfig:
     enable_indicators: bool = False  # Enable technical indicators (RSI, MACD, etc.)
     factor_cache_ttl_minutes: int = 60  # Cache factors to improve performance (60 min TTL)
 
+    # Performance: truncate OHLCV bars passed to strategies.  Most strategies
+    # use a lookback of 20-50 bars; passing 4000+ bars just to build a pandas
+    # DataFrame every call is the primary backtest speed bottleneck.
+    max_ohlcv_bars: int = 0  # 0 = no limit (full history). 200 recommended for smoke tests.
+
 
 class BacktestEngine:
     """Backtesting engine for strategies."""
@@ -1267,10 +1272,20 @@ class BacktestEngine:
         import pandas as pd
 
         # Convert OHLCV bars to DataFrame (skip None or bars with None timestamp)
+        # Truncate to last N bars for performance — strategies use 20-50 bar
+        # lookbacks; passing 4000+ bars per call is the #1 speed bottleneck.
+        bars_for_df = ohlcv_bars
+        if (
+            self.config.max_ohlcv_bars > 0
+            and ohlcv_bars
+            and len(ohlcv_bars) > self.config.max_ohlcv_bars
+        ):
+            bars_for_df = ohlcv_bars[-self.config.max_ohlcv_bars:]
+
         ohlcv_df = None
-        if ohlcv_bars:
+        if bars_for_df:
             data = []
-            for bar in ohlcv_bars:
+            for bar in bars_for_df:
                 if bar is None or getattr(bar, "timestamp", None) is None:
                     continue
                 data.append(
