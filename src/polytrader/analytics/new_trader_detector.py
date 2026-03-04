@@ -104,7 +104,7 @@ class NewTraderDetector:
     
     def __init__(
         self,
-        session: AsyncSession,
+        session: Optional[AsyncSession] = None,
         poll_interval_seconds: int = 60,
         min_trade_size_usd: Decimal = Decimal("500"),  # Top ~0.5% of trades
         high_value_threshold_usd: Decimal = Decimal("1000"),  # Immediate profiling for $1k+
@@ -116,13 +116,13 @@ class NewTraderDetector:
         Initialize the new trader detector.
 
         Args:
-            session: Database session (for reads)
+            session: Database session (optional, prefer passing database instead)
             poll_interval_seconds: Polling interval
             min_trade_size_usd: Minimum trade size to consider
             high_value_threshold_usd: Threshold for immediate profiling
             min_trades_for_profiling: Min trades before profiling
             lookback_minutes: How far back to look on each poll
-            database: Database object for creating isolated write sessions
+            database: Database object for session-per-operation (recommended)
         """
         self.session = session
         self._database = database
@@ -256,13 +256,14 @@ class NewTraderDetector:
                         )
                     
                 except Exception as e:
-                    # CRITICAL: Rollback the session to clear aborted transaction state
-                    # Without this, the session is poisoned and all subsequent queries fail
-                    # with "current transaction is aborted, commands ignored"
-                    try:
-                        await self.session.rollback()
-                    except (RuntimeError, AttributeError):
-                        pass  # Session may already be closed or invalid
+                    # Rollback shared session if available (best-effort).
+                    # If the connection was killed by Railway proxy, rollback
+                    # won't help — session-per-operation via _database avoids this.
+                    if self.session is not None:
+                        try:
+                            await self.session.rollback()
+                        except Exception:
+                            pass
                     self.logger.error(
                         "detection_loop_error",
                         error=str(e),
@@ -1221,13 +1222,20 @@ class NewTraderDetector:
         """)
         
         try:
-            result = await self.session.execute(query, {
-                "hours": hours,
-                "limit": limit
-            })
-            
+            params = {"hours": hours, "limit": limit}
+            if self._database is not None:
+                async with self._database.async_session() as session:
+                    result = await session.execute(query, params)
+                    rows = result.fetchall()
+            elif self.session is not None:
+                result = await self.session.execute(query, params)
+                rows = result.fetchall()
+            else:
+                self.logger.warning("get_recent_discoveries_no_session")
+                return []
+
             discoveries = []
-            for row in result.fetchall():
+            for row in rows:
                 discoveries.append({
                     'address': row.trader_address,
                     'first_seen': row.first_seen.isoformat() if row.first_seen else None,
@@ -1238,9 +1246,9 @@ class NewTraderDetector:
                     'total_pnl': float(row.total_pnl) if row.total_pnl else None,
                     'tier': row.trader_tier,
                 })
-            
+
             return discoveries
-            
+
         except Exception as e:
             self.logger.error("get_recent_discoveries_failed", error=str(e))
             return []

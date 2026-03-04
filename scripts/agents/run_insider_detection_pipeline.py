@@ -198,101 +198,100 @@ class InsiderDetectionPipeline:
         print("[DETECTOR] Starting detector initialization...", flush=True)
         from polytrader.analytics.new_trader_detector import NewTraderDetector
 
-        print("[DETECTOR] Acquiring database session...", flush=True)
-        async with self.database.async_session() as session:
-            print("[DETECTOR] Database session acquired", flush=True)
-            # Pass database for session-per-operation writes (prevents concurrency issues)
-            detector = NewTraderDetector(
-                session,
-                database=self.database,
-                lookback_minutes=self.lookback_minutes,
+        # Session-per-operation: pass database only, no long-lived session.
+        # Holding a session for the service lifetime causes "Can't reconnect
+        # until invalid transaction is rolled back" after Railway proxy timeout.
+        detector = NewTraderDetector(
+            session=None,
+            database=self.database,
+            lookback_minutes=self.lookback_minutes,
+        )
+
+        # Initialize with timeout to prevent indefinite hang on slow DB queries
+        try:
+            await asyncio.wait_for(detector.initialize(), timeout=30.0)
+            logger.info(
+                "detector_initialized_successfully",
+                known_addresses_count=len(detector.known_addresses)
             )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "detector_initialization_timeout",
+                timeout_seconds=30,
+                message="Database queries timed out - starting with empty known_addresses set. "
+                        "Addresses will be learned dynamically as trades are processed."
+            )
+            # Continue without pre-loaded addresses - they'll be learned at runtime
 
-            # Initialize with timeout to prevent indefinite hang on slow DB queries
-            try:
-                await asyncio.wait_for(detector.initialize(), timeout=30.0)
+        while self._running:
+            # Clear mode switch event at start of each iteration
+            self._mode_switch_event.clear()
+
+            if self._current_mode == "realtime" and self.wss_url:
                 logger.info(
-                    "detector_initialized_successfully",
-                    known_addresses_count=len(detector.known_addresses)
+                    "starting_realtime_detector",
+                    wss_url=self.wss_url[:50] + "..." if len(self.wss_url) > 50 else self.wss_url,
+                    expected_latency="<500ms",
+                    fallback_count=self._fallback_count,
                 )
-            except asyncio.TimeoutError:
-                logger.warning(
-                    "detector_initialization_timeout",
-                    timeout_seconds=30,
-                    message="Database queries timed out - starting with empty known_addresses set. "
-                            "Addresses will be learned dynamically as trades are processed."
+                # Run realtime with fallback callback
+                await detector.run_realtime(
+                    wss_url=self.wss_url,
+                    on_fallback=self._trigger_fallback,
                 )
-                # Continue without pre-loaded addresses - they'll be learned at runtime
+                # If we get here, either shutdown or fallback was triggered
+                if not self._running:
+                    break
+                # Wait a moment before checking mode again
+                await asyncio.sleep(1)
 
-            while self._running:
-                # Clear mode switch event at start of each iteration
-                self._mode_switch_event.clear()
+            else:
+                # Polling mode
+                logger.info(
+                    "starting_polling_detector",
+                    mode="polling",
+                    note="~25 minute latency due to Goldsky subgraph indexing delay (~23 min)",
+                    is_fallback=self._fallback_count > 0,
+                )
 
-                if self._current_mode == "realtime" and self.wss_url:
-                    logger.info(
-                        "starting_realtime_detector",
-                        wss_url=self.wss_url[:50] + "..." if len(self.wss_url) > 50 else self.wss_url,
-                        expected_latency="<500ms",
-                        fallback_count=self._fallback_count,
+                # If this is a fallback, schedule WebSocket retry
+                if self._initial_mode == "realtime" and self.wss_url:
+                    retry_task = asyncio.create_task(
+                        self._schedule_websocket_retry(),
+                        name="websocket_retry"
                     )
-                    # Run realtime with fallback callback
-                    await detector.run_realtime(
-                        wss_url=self.wss_url,
-                        on_fallback=self._trigger_fallback,
-                    )
-                    # If we get here, either shutdown or fallback was triggered
-                    if not self._running:
-                        break
-                    # Wait a moment before checking mode again
-                    await asyncio.sleep(1)
-
                 else:
-                    # Polling mode
-                    logger.info(
-                        "starting_polling_detector",
-                        mode="polling",
-                        note="~25 minute latency due to Goldsky subgraph indexing delay (~23 min)",
-                        is_fallback=self._fallback_count > 0,
+                    retry_task = None
+
+                try:
+                    # Run polling mode
+                    # Create a task so we can cancel it on mode switch
+                    polling_task = asyncio.create_task(detector.run())
+
+                    # Wait for either polling to complete or mode switch signal
+                    done, pending = await asyncio.wait(
+                        [polling_task, asyncio.create_task(self._mode_switch_event.wait())],
+                        return_when=asyncio.FIRST_COMPLETED,
                     )
 
-                    # If this is a fallback, schedule WebSocket retry
-                    if self._initial_mode == "realtime" and self.wss_url:
-                        retry_task = asyncio.create_task(
-                            self._schedule_websocket_retry(),
-                            name="websocket_retry"
-                        )
-                    else:
-                        retry_task = None
+                    # Cancel any pending tasks
+                    for task in pending:
+                        task.cancel()
+                        try:
+                            await task
+                        except asyncio.CancelledError:
+                            pass
 
-                    try:
-                        # Run polling mode
-                        # Create a task so we can cancel it on mode switch
-                        polling_task = asyncio.create_task(detector.run())
+                finally:
+                    if retry_task:
+                        retry_task.cancel()
+                        try:
+                            await retry_task
+                        except asyncio.CancelledError:
+                            pass
 
-                        # Wait for either polling to complete or mode switch signal
-                        done, pending = await asyncio.wait(
-                            [polling_task, asyncio.create_task(self._mode_switch_event.wait())],
-                            return_when=asyncio.FIRST_COMPLETED,
-                        )
-
-                        # Cancel any pending tasks
-                        for task in pending:
-                            task.cancel()
-                            try:
-                                await task
-                            except asyncio.CancelledError:
-                                pass
-
-                    finally:
-                        if retry_task:
-                            retry_task.cancel()
-                            try:
-                                await retry_task
-                            except asyncio.CancelledError:
-                                pass
-
-                    if not self._running:
-                        break
+                if not self._running:
+                    break
 
     async def _schedule_websocket_retry(self):
         """Wait for cooldown period, then try switching back to WebSocket mode."""
@@ -323,12 +322,10 @@ class InsiderDetectionPipeline:
         print("[CONVERTER] Starting signal converter...", flush=True)
         from polytrader.analytics.fresh_wallet_signal_converter import FreshWalletSignalConverter
 
-        print("[CONVERTER] Acquiring database session...", flush=True)
-        async with self.database.async_session() as session:
-            print("[CONVERTER] Database session acquired", flush=True)
-            converter = FreshWalletSignalConverter(session)
-            logger.info("starting_signal_converter")
-            await converter.run()
+        # Session-per-operation: pass database, not a long-lived session.
+        converter = FreshWalletSignalConverter(session=None, database=self.database)
+        logger.info("starting_signal_converter")
+        await converter.run()
     
     async def _run_cache_refresher(self):
         """Periodically refresh InsiderSignalStrategy cache."""
@@ -336,25 +333,18 @@ class InsiderDetectionPipeline:
         from polytrader.signals.polymarket.strategies.insider_signal_strategy import InsiderSignalStrategy
 
         refresh_interval = 30  # seconds - match cache TTL for minimal signal latency
+        logger.info("starting_cache_refresher", interval=refresh_interval)
 
-        print("[CACHE] Acquiring database session...", flush=True)
-        async with self.database.async_session() as session:
-            print("[CACHE] Database session acquired", flush=True)
-            strategy = InsiderSignalStrategy(session=session)
-            logger.info("starting_cache_refresher", interval=refresh_interval)
-            
-            while self._running:
-                try:
+        while self._running:
+            try:
+                # Session-per-cycle: fresh session each refresh, no long-lived connection
+                async with self.database.async_session() as session:
+                    strategy = InsiderSignalStrategy(session=session)
                     await strategy.refresh_signal_cache()
-                except Exception as e:
-                    # Rollback to clear aborted transaction state
-                    try:
-                        await session.rollback()
-                    except Exception:
-                        pass
-                    logger.error("cache_refresh_failed", error=str(e))
-                
-                await asyncio.sleep(refresh_interval)
+            except Exception as e:
+                logger.error("cache_refresh_failed", error=str(e))
+
+            await asyncio.sleep(refresh_interval)
     
     def stop(self):
         """Signal the pipeline to stop."""

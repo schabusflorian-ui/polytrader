@@ -76,17 +76,20 @@ class FreshWalletSignalConverter:
     
     def __init__(
         self,
-        session: AsyncSession,
+        session: Optional[AsyncSession] = None,
         config: Optional[ConversionConfig] = None,
+        database: Optional[Any] = None,
     ):
         """
         Initialize the converter.
-        
+
         Args:
-            session: Database session
+            session: Database session (optional, prefer database)
             config: Conversion configuration
+            database: Database object for session-per-operation (recommended)
         """
         self.session = session
+        self._database = database
         self.config = config or ConversionConfig()
         self.logger = logger
         
@@ -500,8 +503,10 @@ class FreshWalletSignalConverter:
     async def run(self) -> None:
         """
         Run the converter continuously.
-        
+
         Polls for new alerts and converts them to signals.
+        Uses session-per-cycle when database is available to avoid
+        connection poisoning from Railway proxy timeouts.
         """
         self._running = True
         self.logger.info(
@@ -510,28 +515,30 @@ class FreshWalletSignalConverter:
             min_confidence=self.config.min_confidence,
             poll_interval=self.config.poll_interval_seconds,
         )
-        
+
         while self._running:
             try:
-                signals_created = await self.convert_pending_alerts()
-                
+                if self._database is not None:
+                    # Session-per-cycle: fresh connection each poll
+                    async with self._database.async_session() as session:
+                        self.session = session
+                        signals_created = await self.convert_pending_alerts()
+                elif self.session is not None:
+                    signals_created = await self.convert_pending_alerts()
+                else:
+                    self.logger.warning("converter_no_session_or_database")
+                    signals_created = 0
+
                 if signals_created > 0:
                     self.logger.debug(
                         "conversion_cycle_complete",
                         signals_created=signals_created,
                     )
-                
+
             except Exception as e:
-                # CRITICAL: Rollback the session to clear aborted transaction state
-                # Without this, the session is poisoned and all subsequent queries fail
-                # with "current transaction is aborted, commands ignored"
-                try:
-                    await self.session.rollback()
-                except (RuntimeError, AttributeError):
-                    pass  # Session may already be closed or invalid
                 self.logger.error("conversion_cycle_failed", error=str(e))
                 self.stats["errors"] += 1
-            
+
             await asyncio.sleep(self.config.poll_interval_seconds)
     
     def stop(self) -> None:
