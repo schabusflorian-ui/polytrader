@@ -236,7 +236,6 @@ class NewTraderDetector:
             while self._running:
                 try:
                     # Poll and detect new traders
-                    print(f"[DETECTOR] Poll #{self.stats['polls_completed'] + 1} starting...", flush=True)
                     await self.poll_and_detect()
                     
                     # Process pending profiling queue
@@ -594,13 +593,10 @@ class NewTraderDetector:
 
         if trades:
             self._consecutive_empty_polls = 0
-            print(f"[DETECTOR] DB returned {len(trades)} trades", flush=True)
             return trades
 
         # Option 2: Fetch directly from subgraph (if no recent data)
-        print("[DETECTOR] DB empty, trying subgraph...", flush=True)
         trades = await self._fetch_from_subgraph(cutoff_time)
-        print(f"[DETECTOR] Subgraph returned {len(trades)} trades", flush=True)
 
         if trades:
             self._consecutive_empty_polls = 0
@@ -618,9 +614,13 @@ class NewTraderDetector:
         return trades
     
     async def _fetch_from_database(self, cutoff_time: datetime) -> List[DetectedTrade]:
-        """Fetch recent trades from wallet_trades table."""
+        """Fetch recent trades from wallet_trades table.
+
+        Uses session-per-operation to avoid shared session poisoning
+        from Railway DB proxy connection timeouts.
+        """
         query = text("""
-            SELECT 
+            SELECT
                 trader_address,
                 market_id,
                 outcome_id,
@@ -634,11 +634,16 @@ class NewTraderDetector:
             ORDER BY timestamp DESC
             LIMIT 1000
         """)
-        
+
         try:
-            result = await self.session.execute(query, {"cutoff_time": cutoff_time})
-            rows = result.fetchall()
-            
+            if self._database is not None:
+                async with self._database.async_session() as session:
+                    result = await session.execute(query, {"cutoff_time": cutoff_time})
+                    rows = result.fetchall()
+            else:
+                result = await self.session.execute(query, {"cutoff_time": cutoff_time})
+                rows = result.fetchall()
+
             trades = []
             for row in rows:
                 trades.append(DetectedTrade(
@@ -651,9 +656,9 @@ class NewTraderDetector:
                     price=float(row.price),
                     timestamp=row.timestamp,
                 ))
-            
+
             return trades
-            
+
         except Exception as e:
             self.logger.warning("database_fetch_failed", error=str(e))
             return []
