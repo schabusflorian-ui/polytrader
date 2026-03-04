@@ -92,6 +92,22 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
     # Class variable to track initialization logging (log once per process)
     _initialization_logged = False
 
+    @staticmethod
+    def _get_current_price(market_data: MarketData) -> Decimal:
+        """Derive current price from available market data sources."""
+        # Try OHLCV last close
+        if market_data.ohlcv is not None and hasattr(market_data.ohlcv, 'columns'):
+            if "close" in market_data.ohlcv.columns and len(market_data.ohlcv) > 0:
+                return Decimal(str(market_data.ohlcv["close"].iloc[-1]))
+        # Try legacy ohlcv_bars
+        if market_data.ohlcv_bars:
+            return Decimal(str(market_data.ohlcv_bars[-1].close))
+        # Try first outcome price
+        if market_data.all_outcomes:
+            return Decimal(str(market_data.all_outcomes[0].price))
+        # Fallback
+        return Decimal("0.50")
+
     def __init__(
         self,
         min_whale_quality: float = 0.40,          # Minimum quality score
@@ -264,7 +280,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             market_id=market.condition_id,
             direction=signal_direction,
             confidence=signal_strength,
-            entry_price=market_data.current_price,
+            entry_price=self._get_current_price(market_data),
             timestamp=datetime.now(timezone.utc),
             metadata={
                 "whale_count": len(quality_whales),
@@ -273,7 +289,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
                 "timing_strategy": timing_decision.strategy.value if timing_decision else "immediate",
                 "timing_delay_minutes": timing_decision.delay_minutes if timing_decision else 0,
                 "phase1_enhanced": True,
-                "fair_value": str(self.estimate_fair_value(float(market_data.current_price), signal_direction, signal_strength)),
+                "fair_value": str(self.estimate_fair_value(float(self._get_current_price(market_data)), signal_direction, signal_strength)),
             }
         )
         
@@ -503,7 +519,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         else:
             market_liquidity = Decimal("100000")  # $100k default
         
-        current_price = market_data.current_price
+        current_price = self._get_current_price(market_data)
         
         # Calculate market volatility from price history if available
         market_volatility = 0.05  # Default
