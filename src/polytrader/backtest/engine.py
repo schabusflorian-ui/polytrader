@@ -307,6 +307,8 @@ class BacktestEngine:
 
         # Initialize components
         signal_engine = SignalEngine(database=self.database, enable_caching=False)
+        signal_engine.enable_factors = self.config.enable_factors
+        signal_engine.enable_intelligence = self.config.enable_intelligence
         from polytrader.signals.polymarket.signal_aggregator import AggregationMethod
         agg_method = AggregationMethod(self.config.signal_aggregation_method)
         signal_aggregator = SignalAggregator(method=agg_method)

@@ -102,6 +102,8 @@ class SignalEngine:
         self.load_all_outcomes = load_all_outcomes
         self.orderbook_history_limit = orderbook_history_limit
         self.factor_service = factor_service
+        self.enable_factors = True  # Set False to skip factor DB queries in _enrich_context
+        self.enable_intelligence = True  # Set False to skip intelligence DB queries
         self._executor = ThreadPoolExecutor(max_workers=max_workers)
         # Use cache abstraction layer
         if enable_caching:
@@ -684,7 +686,7 @@ class SignalEngine:
                     # Missing attr or detached ORM: fall back to DB query.
                     factor_scores = None
                     factor_score_date = None
-            if factor_scores is None:
+            if factor_scores is None and self.enable_factors:
                 # Fallback: Query DB (with Redis cache) and extract inside session.
                 from polytrader.data.storage.repositories import CachedFactorRepository
                 with self.database.session() as session:
@@ -785,36 +787,37 @@ class SignalEngine:
             )
 
         # Enrich with market intelligence from Intelligence Service
-        try:
-            from polytrader.data.intelligence import get_intelligence_api
+        if self.enable_intelligence:
+            try:
+                from polytrader.data.intelligence import get_intelligence_api
 
-            intel_api = get_intelligence_api()
-            intelligence = intel_api.get_market_intelligence(market.id)
+                intel_api = get_intelligence_api()
+                intelligence = intel_api.get_market_intelligence(market.id)
 
-            if intelligence:
-                from dataclasses import replace
+                if intelligence:
+                    from dataclasses import replace
 
-                enriched_context = replace(
-                    enriched_context,
-                    market_intelligence=intelligence,
-                )
-                # Also populate market_data.intelligence for strategies that check there
-                market_data.intelligence = intelligence
-                _increment_intelligence_enrichment_success()
+                    enriched_context = replace(
+                        enriched_context,
+                        market_intelligence=intelligence,
+                    )
+                    # Also populate market_data.intelligence for strategies that check there
+                    market_data.intelligence = intelligence
+                    _increment_intelligence_enrichment_success()
 
-                sampled_debug(
-                    logger,
-                    "context_enriched_with_intelligence",
+                    sampled_debug(
+                        logger,
+                        "context_enriched_with_intelligence",
+                        market_id=market.id,
+                        quality_score=intelligence.quality_score,
+                    )
+            except Exception as e:
+                _increment_intelligence_enrichment_failure()
+                logger.warning(
+                    "intelligence_enrichment_failed",
                     market_id=market.id,
-                    quality_score=intelligence.quality_score,
+                    error=str(e),
                 )
-        except Exception as e:
-            _increment_intelligence_enrichment_failure()
-            logger.warning(
-                "intelligence_enrichment_failed",
-                market_id=market.id,
-                error=str(e),
-            )
 
         # Copy factor_scores to market_data.factors for backward compatibility
         # (Some strategies check market_data.factors instead of context.factor_scores)
