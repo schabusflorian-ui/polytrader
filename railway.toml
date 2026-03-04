@@ -109,7 +109,7 @@ cpu = 4        # 4 vCPUs
 #   - POLYMARKET_API_KEY, POLYMARKET_SECRET, etc.
 
 [[services]]
-name = "paper-trading"
+name = "trading loop"
 source = "."
 # Only redeploy when trading-critical code changes
 watchPatterns = [

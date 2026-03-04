@@ -19,11 +19,9 @@ Source of truth: [`railway.toml`](../../railway.toml). If this file conflicts wi
 
 ---
 
-## paper-trading
+## trading loop
 
-> **WARNING**: This service is called `paper-trading`, NOT "trading-loop". Old docs may use the wrong name.
-
-- **Railway name**: `paper-trading`
+- **Railway name**: `trading loop`
 - **Purpose**: Trading orchestrator running all 11 agents in paper trading mode
 - **RAM / CPU**: 2GB / 1 vCPU
 - **Start command**: `python scripts/start_paper_trading_with_monitoring.py`

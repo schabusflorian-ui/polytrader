@@ -16,29 +16,29 @@ One-page cheat sheet. For full details see [`docs/RAILWAY_OPERATIONS.md`](../RAI
 
 ```bash
 railway status                    # All services
-railway service paper-trading     # Switch to service context
+railway service trading loop     # Switch to service context
 railway logs                      # Logs for current service
 ```
 
 ## View Logs
 
 ```bash
-railway logs --service paper-trading
+railway logs --service trading loop
 railway logs --service data-collection
 railway logs --service api
 
 # Filter for errors
-railway logs --service paper-trading | grep ERROR | tail -20
+railway logs --service trading loop | grep ERROR | tail -20
 
 # Recent logs
-railway logs --service paper-trading --since 1h
+railway logs --service trading loop --since 1h
 ```
 
 ## Emergency Stop
 
 ```bash
 # 1. Stop trading immediately
-railway service paper-trading && railway scale 0
+railway service trading loop && railway scale 0
 
 # 2. Stop data ingestion
 railway service data-collection && railway scale 0
@@ -57,7 +57,7 @@ railway service data-collection && railway scale 1
 # 2. Wait 5-10 minutes for data freshness
 
 # 3. Start trading
-railway service paper-trading && railway scale 1
+railway service trading loop && railway scale 1
 ```
 
 ## Kill Switch (SQL)

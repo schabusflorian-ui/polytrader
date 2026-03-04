@@ -192,7 +192,7 @@ Adjust as we discover needs, but maintain separation of concerns.
 | Service | RAM | Health Check | Notes |
 |---------|-----|-------------|-------|
 | `api` | 3GB | `/health/live` | FastAPI backend |
-| `paper-trading` | 2GB | **NONE** (worker) | Trading orchestrator. NOT "trading-loop" |
+| `trading loop` | 2GB | **NONE** (worker) | Trading orchestrator (paper trading mode) |
 | `data-collection` | 768MB | `:8001/health/live` | Market data ingestion |
 | `polytrader-factors` | 1.5GB | **NONE** (worker) | Factor pre-computation |
 | `orderbook-collection` | 384MB | **NONE** (worker) | Orderbook snapshots |
