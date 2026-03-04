@@ -2354,6 +2354,9 @@ class TradePlanner:
                     if _m is None:
                         continue
                     try:
+                        _computed_at = getattr(_m, "score_date", None)
+                        if _computed_at is not None and getattr(_computed_at, "tzinfo", None) is None:
+                            _computed_at = _computed_at.replace(tzinfo=timezone.utc)
                         factor_cache[mid] = MarketFactors(
                             market_id=mid,
                             liquidity_factor=getattr(_m, "liquidity_factor", None),
@@ -2380,6 +2383,7 @@ class TradePlanner:
                             crowding_risk_factor=getattr(_m, "crowding_risk_factor", None),
                             smart_money_momentum_factor=getattr(_m, "smart_money_momentum_factor", None),
                             tier_performance_factor=getattr(_m, "tier_performance_factor", None),
+                            computed_at=_computed_at,
                         )
                     except Exception as e:
                         logger.debug("factor_cache_skip_market", market_id=mid, error=str(e))

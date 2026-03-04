@@ -647,7 +647,7 @@ class SignalEngine:
                     _pol = getattr(_m, "is_politics", None) or getattr(_m, "category_politics", None) or 0.0
                     _crypto = getattr(_m, "is_crypto", None) or getattr(_m, "category_crypto", None) or 0.0
                     _sports = getattr(_m, "is_sports", None) or getattr(_m, "category_sports", None) or 0.0
-                    _score_date = getattr(_m, "score_date", None)
+                    _score_date = getattr(_m, "score_date", None) or getattr(_m, "computed_at", None)
                     # Ensure computed_at is timezone-aware
                     if _score_date is not None and getattr(_score_date, "tzinfo", None) is None:
                         _score_date = _score_date.replace(tzinfo=timezone.utc)
