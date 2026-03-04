@@ -248,9 +248,12 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
             deviation_score = (lower_band - current_price) / std_val
         else:
             return StrategyResult(
+                strategy_name=self.name,
                 signals=[],
                 confidence=0.0,
-                metadata={"reason": "within_bands"}
+                market_conditions={},
+                metadata={"reason": "within_bands"},
+                timestamp=datetime.now(timezone.utc),
             )
         
         # Base confidence from z-score
