@@ -2342,7 +2342,14 @@ class TradePlanner:
                     if _m is None:
                         continue
                     try:
-                        _computed_at = getattr(_m, "score_date", None)
+                        # Prefer updated_at (refreshed when factor service
+                        # verifies data is still fresh) over score_date
+                        # (original computation time).  Falls back to
+                        # score_date for records that predate the touch logic.
+                        _computed_at = (
+                            getattr(_m, "updated_at", None)
+                            or getattr(_m, "score_date", None)
+                        )
                         if _computed_at is not None and getattr(_computed_at, "tzinfo", None) is None:
                             _computed_at = _computed_at.replace(tzinfo=timezone.utc)
                         factor_cache[mid] = MarketFactors(

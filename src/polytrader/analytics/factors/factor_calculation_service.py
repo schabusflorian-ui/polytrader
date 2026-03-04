@@ -233,6 +233,53 @@ class FactorCalculationService:
             # On error, default to recalculating (safe fallback)
             return True
 
+    async def _touch_verified_factors(
+        self,
+        market_ids: list[str],
+        verified_at: datetime,
+    ) -> None:
+        """Batch-update updated_at on factor records whose data was verified fresh.
+
+        When _needs_recalculation() returns False (no new OHLCV/TMA data),
+        the factor values are still valid but their updated_at stays stale.
+        The signal engine's staleness circuit breaker uses updated_at to
+        decide if factors are too old. This method tells it: "the factor
+        service verified these factors are still valid at this time."
+
+        Uses a single SQL UPDATE with a subquery for efficiency.
+        """
+        if not market_ids:
+            return
+
+        try:
+            async with self.database.async_session() as session:
+                # Update updated_at on the latest factor record per market.
+                # DISTINCT ON picks the most recent score_date per market_id.
+                await session.execute(
+                    text("""
+                        UPDATE market_factor_scores
+                        SET updated_at = :verified_at
+                        WHERE id IN (
+                            SELECT DISTINCT ON (market_id) id
+                            FROM market_factor_scores
+                            WHERE market_id = ANY(:market_ids)
+                            ORDER BY market_id, score_date DESC
+                        )
+                    """),
+                    {"verified_at": verified_at, "market_ids": market_ids},
+                )
+                await session.commit()
+                logger.debug(
+                    "verified_factors_touched",
+                    market_count=len(market_ids),
+                )
+        except Exception as e:
+            logger.warning(
+                "verified_factors_touch_failed",
+                error=str(e),
+                market_count=len(market_ids),
+            )
+
     @staticmethod
     def _log_factor_coverage(
         factors_dict: dict,
@@ -451,6 +498,7 @@ class FactorCalculationService:
             factors_dict = {}
             failed_count = 0
             skipped_count = 0
+            skipped_market_ids: list[str] = []
             latency_tracker = get_latency_tracker()
 
             async def calc_single_market(market, outcome_id):
@@ -508,6 +556,7 @@ class FactorCalculationService:
                 elif skipped:
                     # Cache hit - no new data
                     skipped_count += 1
+                    skipped_market_ids.append(market_id)
                     self._incremental_cache_hits += 1
                 elif factors:
                     # Cache miss - calculated new factors
@@ -561,6 +610,11 @@ class FactorCalculationService:
                         count=warmed,
                         market_count=len(factors_dict),
                     )
+
+            # Touch updated_at on skipped (verified-fresh) markets so the
+            # signal engine's staleness circuit breaker knows the factor
+            # service recently confirmed these factors are still valid.
+            await self._touch_verified_factors(skipped_market_ids, completion_time)
 
             duration = (datetime.now(timezone.utc) - start_time).total_seconds()
 
@@ -678,6 +732,7 @@ class FactorCalculationService:
             factors_dict = {}
             failed_count = 0
             skipped_count = 0
+            skipped_market_ids: list[str] = []
             latency_tracker = get_latency_tracker()
 
             async def calc_single_market(market, outcome_id):
@@ -735,6 +790,7 @@ class FactorCalculationService:
                 elif skipped:
                     # Cache hit - no new data
                     skipped_count += 1
+                    skipped_market_ids.append(market_id)
                     self._incremental_cache_hits += 1
                 elif factors:
                     # Cache miss - calculated new factors
@@ -785,6 +841,9 @@ class FactorCalculationService:
                         count=warmed,
                         market_count=len(factors_dict),
                     )
+
+            # Touch updated_at on skipped (verified-fresh) markets — see Tier 1 comment.
+            await self._touch_verified_factors(skipped_market_ids, completion_time)
 
             duration = (datetime.now(timezone.utc) - start_time).total_seconds()
 
