@@ -243,6 +243,17 @@ class NewTraderDetector:
                     # Update stats
                     self.stats['polls_completed'] += 1
                     self._last_poll_time = datetime.now(timezone.utc)
+
+                    # Periodic heartbeat (every 50 polls ≈ every ~25 min at 30s interval)
+                    if self.stats['polls_completed'] % 50 == 0:
+                        self.logger.warning(
+                            "detector_heartbeat",
+                            polls_completed=self.stats['polls_completed'],
+                            trades_processed=self.stats['trades_processed'],
+                            new_addresses_found=self.stats['new_addresses_found'],
+                            known_addresses=len(self.known_addresses),
+                            consecutive_empty_polls=self._consecutive_empty_polls,
+                        )
                     
                 except Exception as e:
                     # CRITICAL: Rollback the session to clear aborted transaction state
@@ -590,12 +601,12 @@ class NewTraderDetector:
             self._consecutive_empty_polls = 0
         else:
             self._consecutive_empty_polls += 1
-            if self._consecutive_empty_polls == 10:
+            if self._consecutive_empty_polls % 10 == 0:
                 self.logger.warning(
                     "all_data_sources_empty",
                     consecutive_empty_polls=self._consecutive_empty_polls,
                     lookback_minutes=self.lookback_minutes,
-                    message="Both database and subgraph returned zero trades for 10 consecutive polls. "
+                    message="Both database and subgraph returned zero trades. "
                             "Check data-collection service and Goldsky orderbook-subgraph availability.",
                 )
 
@@ -639,7 +650,7 @@ class NewTraderDetector:
             return trades
             
         except Exception as e:
-            self.logger.debug("database_fetch_failed", error=str(e))
+            self.logger.warning("database_fetch_failed", error=str(e))
             return []
     
     async def _fetch_from_subgraph(self, cutoff_time: datetime) -> List[DetectedTrade]:
@@ -802,14 +813,14 @@ class NewTraderDetector:
                     await session.execute(query, params)
                     # Commit happens automatically on context exit
             except Exception as e:
-                self.logger.debug("save_wallet_trade_failed", error=str(e))
+                self.logger.warning("save_wallet_trade_failed", error=str(e))
         else:
             # Fallback to shared session (legacy mode, not safe for concurrent WebSocket)
             try:
                 await self.session.execute(query, params)
                 await self.session.commit()
             except Exception as e:
-                self.logger.debug("save_wallet_trade_failed", error=str(e))
+                self.logger.warning("save_wallet_trade_failed", error=str(e))
                 await self.session.rollback()
     
     async def process_profiling_queue(self) -> int:
@@ -1074,7 +1085,7 @@ class NewTraderDetector:
                     database=self._database,  # Pass database for session-per-operation
                 )
             except Exception as e:
-                self.logger.debug("alerter_init_failed", error=str(e))
+                self.logger.warning("alerter_init_failed", error=str(e))
         return self._alerter
     
     async def _get_cached_wallet_age(self, address: str) -> Optional[float]:
@@ -1114,7 +1125,7 @@ class NewTraderDetector:
             return None
 
         except Exception as e:
-            self.logger.debug("wallet_age_cache_lookup_failed", error=str(e))
+            self.logger.warning("wallet_age_cache_lookup_failed", error=str(e))
             return None
 
     async def _generate_alert(
@@ -1148,7 +1159,7 @@ class NewTraderDetector:
                     cached_wallet_age_hours=cached_wallet_age,
                 )
         except Exception as e:
-            self.logger.debug("generate_alert_failed", error=str(e))
+            self.logger.warning("generate_alert_failed", error=str(e), address=address[:10])
     
     # Status and reporting
     
