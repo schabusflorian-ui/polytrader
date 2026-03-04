@@ -12,7 +12,7 @@ from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from polytrader.analytics.factors.factor_validator import FactorOutcomeValidator
+from polytrader.analytics.factors.factor_validator import FactorValidator
 from polytrader.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -36,7 +36,7 @@ class ResolutionHandler:
             session: Database session
         """
         self.session = session
-        self.validator = FactorOutcomeValidator(session)
+        self.validator = FactorValidator(session)
         self.logger = logger
     
     async def on_market_resolved(

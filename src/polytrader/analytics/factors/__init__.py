@@ -21,9 +21,9 @@ Phase 3: Professional Whale Factors
 - TierPerformanceAnalyzer: Tier-based performance analysis
 
 Factor Validation System:
-- FactorOutcomeValidator: IC calculation and factor validation
+- FactorValidator: Walk-forward validation and overfitting detection
 - LeaderboardVerifier: Trader classification verification
-- ResolutionHandler: Market resolution processing
+- ResolutionHandler: Market resolution processing (disabled, needs validate_on_resolution)
 """
 
 from polytrader.analytics.factors.factor_calculator import (
@@ -58,7 +58,8 @@ from polytrader.analytics.factors.leaderboard_verifier import (
     LeaderboardVerifier,
     TraderVerification,
 )
-# TODO: resolution_handler depends on FactorOutcomeValidator which needs to be implemented
+# TODO: ResolutionHandler calls validate_on_resolution() which was removed from FactorValidator.
+# Re-enable once real-time prediction recording + outcome validation is implemented.
 # from polytrader.analytics.factors.resolution_handler import (
 #     ResolutionHandler,
 #     handle_market_resolution,
@@ -96,7 +97,7 @@ __all__ = [
     "LeaderboardVerifier",
     "TraderVerification",
     "LeaderboardIntegrity",
-    # "ResolutionHandler",  # TODO: Needs FactorOutcomeValidator implementation
+    # "ResolutionHandler",  # TODO: Needs validate_on_resolution() implementation
     # "handle_market_resolution",
     # Dynamic Weight Adjustment
     "ICMonitor",

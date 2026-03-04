@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 from polytrader.core.logging import get_logger, setup_logging
 from polytrader.data.storage import get_database
 from polytrader.data.storage.models import MarketModel, OutcomeModel
-from polytrader.analytics.factors import FactorOutcomeValidator
+from polytrader.analytics.factors import FactorValidator
 
 setup_logging()
 logger = get_logger(__name__)
@@ -68,7 +68,7 @@ def monitor_live_performance(days_back: int = 7):
         print("FACTOR PREDICTION VALIDATION")
         print("=" * 80)
         
-        validator = FactorOutcomeValidator(session)
+        validator = FactorValidator(session)
         
         # Calculate live ICs for recently resolved markets
         # (This would require stored predictions - for now, just report status)

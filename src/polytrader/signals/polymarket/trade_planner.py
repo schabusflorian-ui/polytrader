@@ -275,18 +275,6 @@ class TradePlanner:
             min_market_quality=0.3,
         )
 
-        # Initialize factor validation (always enabled for IC tracking)
-        self.factor_validator = None
-        try:
-            from polytrader.analytics.factors import FactorOutcomeValidator
-            # Will be initialized with session in async context
-            logger.info("factor_validation_enabled", tracking_ic=True)
-        except Exception as e:
-            logger.warning(
-                "factor_validator_initialization_skipped",
-                error=str(e)
-            )
-        
         # Initialize factor service if enabled
         self.factor_service = None
         if enable_factor_analysis:
@@ -3151,62 +3139,3 @@ class TradePlanner:
             logger.warning("price_history_retrieval_failed", error=str(e))
             return {}
     
-    def _record_factor_prediction(
-        self,
-        market_id: str,
-        outcome_id: str,
-        factors: "MarketFactors",
-        signal_side: int,
-        confidence: float
-    ) -> None:
-        """
-        Record factor prediction for validation.
-        
-        This enables IC calculation to validate factor effectiveness.
-        
-        Args:
-            market_id: Market ID
-            outcome_id: Outcome ID
-            factors: Factor values from factor calculator
-            signal_side: Signal direction (1=BUY, -1=SELL)
-            confidence: Signal confidence (0-1)
-        """
-        try:
-            from polytrader.analytics.factors import FactorOutcomeValidator
-            
-            # Use async context for database session
-            async def _record():
-                async with self.database.async_session() as session:
-                    validator = FactorOutcomeValidator(session)
-                    
-                    predicted_outcome = "YES" if signal_side > 0 else "NO"
-                    
-                    await validator.record_factor_prediction(
-                        market_id=market_id,
-                        outcome_id=outcome_id,
-                        factors=factors,
-                        predicted_outcome=predicted_outcome,
-                        confidence=confidence
-                    )
-                    
-                    await session.commit()
-            
-            # Run async recording in background (don't block trading)
-            import asyncio
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    asyncio.create_task(_record())
-                else:
-                    asyncio.run(_record())
-            except RuntimeError:
-                # No event loop, skip recording
-                logger.debug("factor_prediction_recording_skipped", reason="no_event_loop")
-                
-        except Exception as e:
-            # Never fail trading due to validation recording issues
-            logger.debug(
-                "factor_prediction_recording_failed",
-                error=str(e),
-                market_id=market_id
-            )

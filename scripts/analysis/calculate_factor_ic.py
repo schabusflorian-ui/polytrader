@@ -45,7 +45,7 @@ async def calculate_ic_from_resolutions(min_predictions: int = 30) -> dict:
     Returns:
         Dictionary with IC results for each factor
     """
-    from polytrader.analytics.factors import FactorOutcomeValidator
+    from polytrader.analytics.factors import FactorValidator
     
     db = get_database()
     
@@ -115,7 +115,7 @@ async def calculate_ic_from_resolutions(min_predictions: int = 30) -> dict:
                 return results
             
             # Step 3: Calculate IC using existing validator
-            validator = FactorOutcomeValidator(session)
+            validator = FactorValidator(session)
             
             logger.info("calculating_factor_ic")
             

@@ -17,9 +17,8 @@ from polytrader.core.logging import get_logger, setup_logging
 from polytrader.data.storage import get_database
 from polytrader.analytics.factors import (
     FactorCalculator,
-    FactorOutcomeValidator,
+    FactorValidator,
     LeaderboardVerifier,
-    ResolutionHandler,
 )
 
 logger = get_logger(__name__)
@@ -54,7 +53,7 @@ async def test_prediction_recording():
         )
         
         # Record prediction
-        validator = FactorOutcomeValidator(session)
+        validator = FactorValidator(session)
         prediction_id = await validator.record_factor_prediction(
             market_id=market.id,
             outcome_id="test_outcome",
@@ -86,7 +85,7 @@ async def test_factor_health_check():
     db = get_database()
     
     async with db.async_session() as session:
-        validator = FactorOutcomeValidator(session)
+        validator = FactorValidator(session)
         
         # Get current factor performance
         summary = await validator.get_factor_performance_summary()
