@@ -159,33 +159,63 @@ class StatisticalArbitrageStrategy(BaseStrategy):
             market_type=market.market_type if hasattr(market, 'market_type') else "binary"
         )
 
-        # FIX: Refresh outcome prices from OHLCV close prices (G-003).
-        # outcome.price in DB is a stale snapshot.  Using fresh OHLCV closes
-        # eliminates systematic SHORT bias from lagged prices summing to > 1.0.
-        if market_data.ohlcv_by_outcome:
-            refreshed = 0
-            for o in outcomes:
-                if getattr(o, "is_implied", False):
-                    continue  # implied prices recalculated below
+        # FIX: Use fresh prices instead of stale DB outcome.price (G-003).
+        # Prefer: orderbook midpoint > OHLCV close > DB price.
+        # IMPORTANT: Don't mutate outcome objects — they're shared across strategies.
+        fresh_prices: dict[str, Decimal] = {}
+        price_source = "db"
+        for o in outcomes:
+            if getattr(o, "is_implied", False):
+                continue
+            # Priority 1: Orderbook midpoint (most current, actual market state)
+            if market_data.orderbook_by_outcome:
+                ob = market_data.orderbook_by_outcome.get(o.id)
+                if ob and ob.midpoint is not None:
+                    fresh_prices[o.id] = ob.midpoint
+                    price_source = "orderbook_midpoint"
+                    continue
+            # Priority 2: OHLCV close (last trade price, usually < 1 min old)
+            if market_data.ohlcv_by_outcome:
                 ohlcv_df = market_data.ohlcv_by_outcome.get(o.id)
                 if ohlcv_df is not None and len(ohlcv_df) > 0:
-                    fresh_close = ohlcv_df["close"].iloc[-1]
-                    o.price = Decimal(str(fresh_close))
-                    refreshed += 1
-            # Recompute implied outcome prices after refreshing stored outcomes
-            if refreshed > 0:
-                for o in outcomes:
-                    if getattr(o, "is_implied", False):
-                        # Find the stored outcome this was derived from
-                        stored = [s for s in outcomes if not getattr(s, "is_implied", False)]
-                        if len(stored) == 1:
-                            o.price = Decimal("1.0") - stored[0].price
-                logger.debug(
-                    "outcome_prices_refreshed_from_ohlcv",
-                    market_id=market.id,
-                    refreshed_count=refreshed,
-                    prices={o.id: str(o.price) for o in outcomes},
-                )
+                    fresh_prices[o.id] = Decimal(str(ohlcv_df["close"].iloc[-1]))
+                    price_source = "ohlcv_close"
+                    continue
+            # Fallback: stale DB price (may be hours old)
+            fresh_prices[o.id] = o.price
+
+        # Recompute implied prices from refreshed stored outcome prices
+        for o in outcomes:
+            if getattr(o, "is_implied", False):
+                stored = [s for s in outcomes if not getattr(s, "is_implied", False)]
+                if len(stored) == 1:
+                    fresh_prices[o.id] = Decimal("1.0") - fresh_prices.get(stored[0].id, stored[0].price)
+                else:
+                    fresh_prices[o.id] = o.price
+
+        # Build lightweight outcome wrappers with fresh prices for arbitrage calc
+        # (avoids mutating shared outcome objects)
+        _PricedOutcome = type("_PricedOutcome", (), {})
+        priced_outcomes = []
+        for o in outcomes:
+            po = _PricedOutcome()
+            po.id = o.id
+            po.market_id = getattr(o, "market_id", market.id)
+            po.name = o.name
+            po.price = fresh_prices.get(o.id, o.price)
+            po.is_implied = getattr(o, "is_implied", False)
+            priced_outcomes.append(po)
+
+        if fresh_prices:
+            logger.debug(
+                "outcome_prices_for_arbitrage",
+                market_id=market.id,
+                price_source=price_source,
+                prices={oid: str(p) for oid, p in fresh_prices.items()},
+            )
+
+        # Use priced_outcomes (not original outcomes) for arbitrage detection
+        outcomes = priced_outcomes
 
         # Now check if we have enough outcomes (including implied)
         if len(outcomes) < self.min_outcomes:
