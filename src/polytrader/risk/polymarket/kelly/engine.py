@@ -7,6 +7,7 @@ with portfolio optimization.
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -481,9 +482,9 @@ class KellyBetSizingEngine(BetSizingEngine):
                 constraint_violations=len(constraint_result.violations),
             )
             
-            # Agent 11: Portfolio variance check
-            # Calculate portfolio variance with proposed position
-            # Update the bet with proposed size for variance calculation
+            # Agent 11: Portfolio variance check (marginal approach)
+            # Instead of penalizing new bets for existing portfolio variance,
+            # check how much variance the NEW bet adds and scale accordingly.
             proposed_bet = ActiveBet(
                 bet_id=bet.bet_id,
                 market_id=bet.market_id,
@@ -492,46 +493,77 @@ class KellyBetSizingEngine(BetSizingEngine):
                 calibrated_probability=bet.calibrated_probability,
                 uncertainty=bet.uncertainty,
                 expected_payoff=bet.expected_payoff,
-                current_fraction=0.0,
+                current_fraction=final_fraction,
                 entry_time=bet.entry_time,
                 strategy_confidence=bet.strategy_confidence,
                 category=bet.category,
                 strategy_name=getattr(bet, "strategy_name", None),
-                edge_estimate=bet.edge_estimate,  # Preserve edge estimate
+                edge_estimate=bet.edge_estimate,
             )
-            
-            # Calculate portfolio variance with proposed position
+
             proposed_bets = [b for b in active_bets_list if b.bet_id != bet_id] + [proposed_bet]
-            portfolio_variance = self.portfolio_variance_calculator.calculate_portfolio_variance(
+
+            # Step 1: Calculate existing portfolio variance (new bet at weight 0)
+            proposed_bet.current_fraction = 0.0
+            existing_variance = self.portfolio_variance_calculator.calculate_portfolio_variance(
                 positions=proposed_bets,
                 correlations=correlation_matrix,
                 variances=variances,
                 bankroll=float(account_equity),
             )
-            
-            # Check variance constraint
-            within_limit, scale_factor = self.portfolio_variance_calculator.check_variance_constraint(
-                portfolio_variance=portfolio_variance,
+
+            # Step 2: Calculate total variance with proposed bet at its fraction
+            proposed_bet.current_fraction = final_fraction
+            total_variance = self.portfolio_variance_calculator.calculate_portfolio_variance(
+                positions=proposed_bets,
+                correlations=correlation_matrix,
+                variances=variances,
+                bankroll=float(account_equity),
             )
-            
-            if not within_limit:
-                # Scale down position to meet variance constraint
-                final_fraction = final_fraction * scale_factor
-                
-                warnings.append(
-                    f"Position size reduced by {(1-scale_factor)*100:.1f}% due to portfolio "
-                    f"correlation risk (variance: {portfolio_variance:.4f}, "
-                    f"max: {self.config.max_portfolio_variance:.4f})"
-                )
-                
+
+            marginal_variance = total_variance - existing_variance
+            max_var = self.config.max_portfolio_variance
+
+            # Step 3: Scale new bet using marginal variance budget
+            if total_variance > max_var and marginal_variance > 0:
+                if existing_variance >= max_var:
+                    # Existing portfolio already over budget — use per-bet budget
+                    # so new bets aren't completely blocked by stale existing fractions
+                    per_bet_budget = max_var / max(len(active_bets_list), 1)
+                    if marginal_variance > per_bet_budget:
+                        scale_factor = math.sqrt(per_bet_budget / marginal_variance)
+                        original_fraction = final_fraction
+                        final_fraction *= scale_factor
+
+                        warnings.append(
+                            f"Position scaled {scale_factor:.3f}x — marginal variance "
+                            f"{marginal_variance:.4f} exceeds per-bet budget "
+                            f"{per_bet_budget:.4f} (existing portfolio variance: "
+                            f"{existing_variance:.4f})"
+                        )
+                else:
+                    # Some budget remains — scale new bet to fill it
+                    remaining_budget = max_var - existing_variance
+                    if marginal_variance > remaining_budget:
+                        scale_factor = math.sqrt(remaining_budget / marginal_variance)
+                        original_fraction = final_fraction
+                        final_fraction *= scale_factor
+
+                        warnings.append(
+                            f"Position scaled {scale_factor:.3f}x to fit remaining "
+                            f"variance budget (marginal: {marginal_variance:.4f}, "
+                            f"remaining: {remaining_budget:.4f})"
+                        )
+
                 logger.warning(
-                    "position_size_reduced_correlation",
+                    "portfolio_variance_check",
                     market_id=market.id,
-                    original_fraction=final_fraction / scale_factor,
-                    adjusted_fraction=final_fraction,
-                    portfolio_variance=portfolio_variance,
-                    max_variance=self.config.max_portfolio_variance,
-                    scale_factor=scale_factor,
+                    existing_variance=existing_variance,
+                    total_variance=total_variance,
+                    marginal_variance=marginal_variance,
+                    max_variance=max_var,
+                    final_fraction=final_fraction,
+                    n_active_bets=len(active_bets_list),
                 )
             
             # Check for highly correlated positions
@@ -778,7 +810,9 @@ class KellyBetSizingEngine(BetSizingEngine):
             
             if position_size == 0:
                 warnings.append("position_below_minimum")
-            
+                # Zero out fraction so phantom bets don't inflate portfolio variance
+                final_fraction = 0.0
+
             # Update active bet with final fraction and edge estimate
             bet.current_fraction = final_fraction
             if edge_estimate is not None:

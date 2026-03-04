@@ -31,7 +31,7 @@ from polytrader.signals.polymarket.stable_regime_provider import StableRegimePro
 logger = get_logger(__name__)
 
 
-def _get_time_to_close_hours(market: Market) -> Optional[float]:
+def _get_time_to_close_hours(market: Market, current_time: Optional[datetime] = None) -> Optional[float]:
     """Hours until market closes; None if no end_date."""
     if not getattr(market, "end_date", None):
         return None
@@ -42,7 +42,8 @@ def _get_time_to_close_hours(market: Market) -> Optional[float]:
             end = parse(end)
         except (ValueError, TypeError, AttributeError):
             return None
-    delta = end - datetime.now(timezone.utc)
+    now = current_time or datetime.now(timezone.utc)
+    delta = end - now
     return max(0.0, delta.total_seconds() / 3600)
 
 
@@ -448,7 +449,7 @@ class MarketEfficiencyStrategy(BaseStrategy):
                     )
 
             # Time-to-close filter (align with Agent 08)
-            hours_to_close = _get_time_to_close_hours(market)
+            hours_to_close = _get_time_to_close_hours(market, current_time=context.current_time)
             if hours_to_close is not None:
                 if hours_to_close < self.min_time_to_close_hours:
                     return StrategyResult(

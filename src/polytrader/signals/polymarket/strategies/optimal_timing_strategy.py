@@ -340,7 +340,8 @@ class OptimalTimingStrategy(BaseStrategy):
                 )
             
             # Check if we should enter now or wait
-            time_until_entry = (optimal_timing.recommended_entry - datetime.now(timezone.utc)).total_seconds()
+            now = context.current_time or datetime.now(timezone.utc)
+            time_until_entry = (optimal_timing.recommended_entry - now).total_seconds()
             
             if time_until_entry > 3600:  # More than 1 hour wait
                 return StrategyResult(

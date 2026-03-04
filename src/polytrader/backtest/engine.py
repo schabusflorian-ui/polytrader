@@ -511,6 +511,16 @@ class BacktestEngine:
                     )
                     market.liquidity = Decimal(str(round(rolling_volume, 2)))
 
+                    # Also override volume_24h (same stale-snapshot issue).
+                    # Resolved markets have volume_24h=0 in the DB which
+                    # causes strategies to reject them via OR-logic filters.
+                    _VOL_24H_WINDOW = 24  # 24 hours (hourly bars)
+                    recent_24h = ohlcv_bars[-_VOL_24H_WINDOW:]
+                    vol_24h = sum(
+                        float(getattr(b, "volume", 0) or 0) for b in recent_24h
+                    )
+                    market.volume_24h = Decimal(str(round(vol_24h, 2)))
+
                 # Build MarketData (only data up to current time)
                 market_data = self._build_market_data(
                     market, outcomes, ohlcv_bars, orderbook, current_time

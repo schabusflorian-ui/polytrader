@@ -229,8 +229,8 @@ class TemporalPatternStrategy(BaseStrategy):
                     metadata={"error": "No outcomes available"}
                 )
             
-            # Get current time
-            now = datetime.now(timezone.utc)
+            # Get current time (use simulation time for backtest compat)
+            now = context.current_time or datetime.now(timezone.utc)
             current_hour = now.hour
             current_day = now.strftime("%A")
             

@@ -176,7 +176,7 @@ class TailRiskVolScaledStrategy(BaseStrategy):
                 return StrategyResult.no_signal(reason="insufficient_liquidity_or_volume", metadata={"market_id": market.id}, strategy_name=self.name)
 
             # Time filters are optional - skip if no end_date
-            now = datetime.now(timezone.utc)
+            now = context.current_time or datetime.now(timezone.utc)
             if market.end_date:
                 if isinstance(market.end_date, str):
                     from dateutil.parser import parse as parse_dt
@@ -414,7 +414,7 @@ class FavoriteOverpricingStrategy(BaseStrategy):
                 return StrategyResult.no_signal(reason="insufficient_liquidity_or_volume", metadata={"market_id": market.id}, strategy_name=self.name)
 
             # Time filters are optional - skip if no end_date
-            now = datetime.now(timezone.utc)
+            now = context.current_time or datetime.now(timezone.utc)
             if market.end_date:
                 if isinstance(market.end_date, str):
                     from dateutil.parser import parse as parse_dt
@@ -653,7 +653,7 @@ class TailRiskFinancedStrategy(BaseStrategy):
                 return StrategyResult.no_signal(reason="insufficient_liquidity_or_volume", metadata={"market_id": market.id}, strategy_name=self.name)
 
             # Time filters are optional - skip if no end_date
-            now = datetime.now(timezone.utc)
+            now = context.current_time or datetime.now(timezone.utc)
             end_dt = None
             if market.end_date:
                 if isinstance(market.end_date, str):

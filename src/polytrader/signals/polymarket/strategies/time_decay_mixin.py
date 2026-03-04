@@ -124,8 +124,8 @@ class TimeDecayMixin:
                 # No expiry, timing not applicable
                 return True
             
-            # Calculate hours to expiry
-            now = datetime.now(timezone.utc)
+            # Calculate hours to expiry (use market_data.timestamp for backtest compat)
+            now = market_data.timestamp
             time_to_expiry = market.end_date - now
             hours_to_expiry = time_to_expiry.total_seconds() / 3600
             
@@ -318,7 +318,7 @@ class TimeDecayMixin:
         """
         exit_time = self.get_optimal_exit_time(market_data)
         if exit_time:
-            return exit_time - datetime.now(timezone.utc)
+            return exit_time - market_data.timestamp
         return None
     
     def should_exit_now(self, market_data: MarketData) -> bool:
@@ -375,8 +375,8 @@ class TimeDecayMixin:
                     "reason": "no_expiry_date",
                 }
             
-            # Calculate time to expiry
-            now = datetime.now(timezone.utc)
+            # Calculate time to expiry (use market_data.timestamp for backtest compat)
+            now = market_data.timestamp
             time_to_expiry = market.end_date - now
             hours_to_expiry = time_to_expiry.total_seconds() / 3600
             
