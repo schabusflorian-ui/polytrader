@@ -1076,27 +1076,33 @@ class MarketFilter:
 
         market_ids = [m.id for m in markets]
 
+        # Extract outcome prices inside session scope to avoid DetachedInstanceError.
+        # ORM objects cannot be accessed after the session closes (bhk3).
+        prices_by_market: dict[str, list[float]] = {}
         with self.database.session() as session:
             from polytrader.data.storage import OutcomeRepository
 
             outcome_repo = OutcomeRepository(session)
             outcomes_by_market = outcome_repo.get_by_markets_batch(market_ids)
+            for mid, outcomes in outcomes_by_market.items():
+                prices_by_market[mid] = [
+                    float(o.price) for o in outcomes if o.price is not None
+                ]
 
         kept = []
         removed_count = 0
         for market in markets:
-            outcomes = outcomes_by_market.get(market.id, [])
+            prices = prices_by_market.get(market.id, [])
 
             # Fail open: keep markets with no outcomes in DB
-            if not outcomes:
+            if not prices:
                 kept.append(market)
                 continue
 
             # Keep if ANY outcome is in tradeable range
             has_tradeable = any(
-                min_price <= float(o.price) <= max_price
-                for o in outcomes
-                if o.price is not None
+                min_price <= p <= max_price
+                for p in prices
             )
 
             if has_tradeable:
