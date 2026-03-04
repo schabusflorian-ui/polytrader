@@ -109,7 +109,7 @@ class NewTraderDetector:
         min_trade_size_usd: Decimal = Decimal("500"),  # Top ~0.5% of trades
         high_value_threshold_usd: Decimal = Decimal("1000"),  # Immediate profiling for $1k+
         min_trades_for_profiling: int = 2,
-        lookback_minutes: int = 60,
+        lookback_minutes: int = 90,
         database: Optional[Any] = None,  # Database object for session-per-operation
     ):
         """

@@ -69,7 +69,7 @@ Things that have bitten agents before. Read the relevant section before working 
 
 ## Insider Detection
 
-- **G-050**: Goldsky orderbook-subgraph has a **~40 minute indexing delay** behind real-time (measured 2026-03-04). The `lookback_minutes` parameter must be >= 60 to reliably capture events. Default was increased from 30→60 after discovering the delay grew from original ~23 min estimates.
+- **G-050**: Goldsky orderbook-subgraph has a **40-65+ minute indexing delay** behind real-time (measured 2026-03-04, variable). The `lookback_minutes` parameter must be >= 90 to reliably capture events. Default was increased from 30→90 after discovering delays much larger than original ~23 min estimates. Check via env var `TRADER_DETECTION_LOOKBACK_MINUTES` on Railway.
 - **G-051**: Infura and Alchemy WebSocket `eth_subscribe` topic filtering is **broken at the provider level**. Both send ALL contract events regardless of the `topics` filter. The filtering code is correct (verified against Polygon bor source). Chainstack, QuickNode, and dRPC filter correctly.
 - **G-052**: The CTF Exchange contract address (`0x4bFb41d5...`) appears as maker/taker in subgraph events, creating false positive "fresh wallet" alerts. Not currently filtered — downstream signal converter handles this.
 - **G-053**: Subgraph `makerAmountFilled` / `takerAmountFilled` are in **wei** (6 decimals for USDC). Divide by 1,000,000 to get USD. ~95% of trades are < $100; only ~0.8% are >= $500.
