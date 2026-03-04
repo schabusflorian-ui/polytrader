@@ -93,6 +93,11 @@ class InsiderSignalStrategy(BaseStrategy):
     # Class variable to track initialization logging (log once per process)
     _initialization_logged = False
 
+    # Class-level shared signal cache — populated by preload_signals() from trade planner,
+    # shared across all per-market instances so we query the DB once per planning cycle.
+    _shared_signal_cache: dict[str, dict] = {}
+    _shared_cache_timestamp: Optional[datetime] = None
+
     def __init__(
         self,
         session: Optional[AsyncSession] = None,
@@ -509,24 +514,29 @@ class InsiderSignalStrategy(BaseStrategy):
         return controls
     
     def _get_insider_signal_for_market(self, market_id: str) -> Optional[dict]:
-        """Get active insider signal for a market from cache or database.
-        
+        """Get active insider signal for a market from shared class-level cache.
+
+        The cache is populated by preload_signals() called from the trade planner
+        before each planning cycle. Falls back to instance cache for testing.
+
         Args:
             market_id: Market ID
-            
+
         Returns:
             Signal dict or None
         """
-        # Check if cache is valid
-        if self._cache_timestamp:
-            age = (datetime.now(timezone.utc) - self._cache_timestamp).total_seconds()
+        # Use class-level shared cache (populated by trade planner each cycle)
+        cls = type(self)
+        if cls._shared_cache_timestamp:
+            age = (datetime.now(timezone.utc) - cls._shared_cache_timestamp).total_seconds()
             if age < self._cache_ttl_seconds:
-                return self._signal_cache.get(market_id)
-        
-        # Cache is stale or empty - would need to refresh from DB
-        # In production, this would be done asynchronously
-        # For now, return cached value if available
-        return self._signal_cache.get(market_id)
+                return cls._shared_signal_cache.get(market_id)
+
+        # Fall back to instance cache (for testing / set_signal_cache)
+        if self._cache_timestamp:
+            return self._signal_cache.get(market_id)
+
+        return None
     
     async def refresh_signal_cache(self) -> None:
         """Refresh the insider signal cache from database.
@@ -615,9 +625,28 @@ class InsiderSignalStrategy(BaseStrategy):
                 pass  # Session may already be closed or invalid
             logger.error("refresh_signal_cache_failed", error=str(e))
     
+    @classmethod
+    def preload_signals(cls, signals: dict[str, dict]) -> None:
+        """Preload the class-level shared signal cache.
+
+        Called by the trade planner before each planning cycle so all
+        per-market strategy instances share the same signal data without
+        each instance needing a DB session.
+
+        Args:
+            signals: Dict mapping market_id to signal dict
+        """
+        cls._shared_signal_cache = signals
+        cls._shared_cache_timestamp = datetime.now(timezone.utc)
+        logger.info(
+            "insider_signal_cache_preloaded",
+            signal_count=len(signals),
+            market_ids=list(signals.keys())[:10],
+        )
+
     def set_signal_cache(self, signals: dict) -> None:
-        """Set signal cache directly (for testing or manual updates).
-        
+        """Set instance-level signal cache (for testing or manual updates).
+
         Args:
             signals: Dict mapping market_id to signal dict
         """

@@ -1153,6 +1153,9 @@ class TradePlanner:
             markets, account_equity, max_trades, min_signal_strength,
         )
 
+        # Preload insider signal cache (shared across all InsiderSignalStrategy instances)
+        await self._preload_insider_signal_cache()
+
         planned_orders: list[Order] = []
         processed_markets: set[str] = set()
 
@@ -2148,6 +2151,71 @@ class TradePlanner:
                     break
 
         timings["order_creation"] += time.time() - t0
+
+    async def _preload_insider_signal_cache(self) -> None:
+        """Preload InsiderSignalStrategy's class-level signal cache from DB.
+
+        Called once per planning cycle before the market loop so all per-market
+        strategy instances share the same insider signal data.
+        """
+        try:
+            from polytrader.signals.polymarket.strategies.insider_signal_strategy import (
+                InsiderSignalStrategy,
+            )
+        except ImportError:
+            return
+
+        try:
+            from sqlalchemy import text as sa_text
+
+            async with self.database.async_session() as session:
+                result = await session.execute(sa_text("""
+                    SELECT
+                        id, source_type, market_id, outcome_id, market_question,
+                        direction, strength, confidence, expected_edge,
+                        fresh_wallet_score, cluster_score, volume_anomaly_score,
+                        timing_score, category_accuracy_score,
+                        false_positive_probability, liquidity_risk,
+                        suggested_position_pct, entry_price_target,
+                        take_profit_price, stop_loss_price,
+                        time_horizon_hours, expires_at
+                    FROM insider_trading_signals
+                    WHERE status = 'active'
+                      AND (expires_at IS NULL OR expires_at > NOW())
+                    ORDER BY strength DESC, confidence DESC
+                """))
+
+                signals: dict[str, dict] = {}
+                for row in result.fetchall():
+                    signals[row.market_id] = {
+                        "id": row.id,
+                        "source_type": row.source_type,
+                        "market_id": row.market_id,
+                        "outcome_id": row.outcome_id,
+                        "market_question": row.market_question,
+                        "direction": row.direction,
+                        "strength": float(row.strength) if row.strength else 0,
+                        "confidence": float(row.confidence) if row.confidence else 0,
+                        "expected_edge": float(row.expected_edge) if row.expected_edge else 0.05,
+                        "fresh_wallet_score": float(row.fresh_wallet_score) if row.fresh_wallet_score else None,
+                        "cluster_score": float(row.cluster_score) if row.cluster_score else None,
+                        "volume_anomaly_score": float(row.volume_anomaly_score) if row.volume_anomaly_score else None,
+                        "timing_score": float(row.timing_score) if row.timing_score else None,
+                        "category_accuracy_score": float(row.category_accuracy_score) if row.category_accuracy_score else None,
+                        "false_positive_probability": float(row.false_positive_probability) if row.false_positive_probability else 0.15,
+                        "liquidity_risk": float(row.liquidity_risk) if row.liquidity_risk else 0,
+                        "suggested_position_pct": float(row.suggested_position_pct) if row.suggested_position_pct else 0.02,
+                        "entry_price_target": float(row.entry_price_target) if row.entry_price_target else None,
+                        "take_profit_price": float(row.take_profit_price) if row.take_profit_price else None,
+                        "stop_loss_price": float(row.stop_loss_price) if row.stop_loss_price else None,
+                        "time_horizon_hours": row.time_horizon_hours or 72,
+                        "expires_at": row.expires_at,
+                    }
+
+                InsiderSignalStrategy.preload_signals(signals)
+
+        except Exception as e:
+            logger.warning("insider_signal_cache_preload_failed", error=str(e))
 
     async def _stage_init_pipeline(
         self,
