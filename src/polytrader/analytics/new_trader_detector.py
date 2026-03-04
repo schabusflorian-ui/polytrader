@@ -230,11 +230,13 @@ class NewTraderDetector:
         """
         self._running = True
         self.logger.info("new_trader_detector_started")
-        
+        print("[DETECTOR] Entering polling loop", flush=True)
+
         try:
             while self._running:
                 try:
                     # Poll and detect new traders
+                    print(f"[DETECTOR] Poll #{self.stats['polls_completed'] + 1} starting...", flush=True)
                     await self.poll_and_detect()
                     
                     # Process pending profiling queue
@@ -592,10 +594,13 @@ class NewTraderDetector:
 
         if trades:
             self._consecutive_empty_polls = 0
+            print(f"[DETECTOR] DB returned {len(trades)} trades", flush=True)
             return trades
 
         # Option 2: Fetch directly from subgraph (if no recent data)
+        print("[DETECTOR] DB empty, trying subgraph...", flush=True)
         trades = await self._fetch_from_subgraph(cutoff_time)
+        print(f"[DETECTOR] Subgraph returned {len(trades)} trades", flush=True)
 
         if trades:
             self._consecutive_empty_polls = 0
