@@ -200,7 +200,7 @@ class UnifiedRiskValidator:
             # Liquidity check
             if not skip_liquidity:
                 try:
-                    self.risk_manager.check_liquidity_risk(market, order.quantity)
+                    self.risk_manager.check_liquidity_risk(market, order.quantity, entry_price=order.price)
                     validation_details["liquidity"] = {"passed": True}
                 except RiskLimitExceededError as e:
                     # Liquidity issues are critical - can't execute order

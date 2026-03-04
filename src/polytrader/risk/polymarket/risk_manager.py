@@ -359,12 +359,19 @@ class PolymarketRiskManager:
 
         return True
 
-    def check_liquidity_risk(self, market: Market, position_size: Decimal) -> bool:
+    def check_liquidity_risk(
+        self,
+        market: Market,
+        position_size: Decimal,
+        entry_price: Optional[Decimal] = None,
+    ) -> bool:
         """Check if market has sufficient liquidity for position size.
 
         Args:
             market: Market to check.
-            position_size: Proposed position size.
+            position_size: Proposed position size in shares (outcome tokens).
+            entry_price: Entry price per share. When provided, converts shares
+                to dollar value for comparison with USD-denominated market.liquidity.
 
         Returns:
             True if liquidity is sufficient.
@@ -396,8 +403,17 @@ class PolymarketRiskManager:
             )
             return True
 
+        # Convert share quantity to dollar value for apples-to-apples comparison
+        # with USD-denominated market.liquidity from Gamma API.
+        # Without entry_price, position_size (shares) is compared directly to
+        # market.liquidity (USD), which falsely rejects low-price outcomes
+        # (e.g., 73,236 shares at $0.04 = $2,929, not $73,236).
+        position_value = position_size
+        if entry_price is not None and entry_price > 0:
+            position_value = position_size * entry_price
+
         min_liquidity_ratio = Decimal("0.5")  # Position should be < 50% of liquidity
-        min_liquidity = position_size / min_liquidity_ratio
+        min_liquidity = position_value / min_liquidity_ratio
 
         if market.liquidity < min_liquidity:
             log_risk_block(
@@ -407,9 +423,12 @@ class PolymarketRiskManager:
                 limit_value=min_liquidity,
                 actual_value=market.liquidity,
                 position_size=str(position_size),
+                position_value=str(position_value),
+                entry_price=str(entry_price) if entry_price else "None",
             )
             raise RiskLimitExceededError(
-                f"Market liquidity ({market.liquidity}) insufficient for position size ({position_size})"
+                f"Market liquidity ({market.liquidity}) insufficient for "
+                f"position value ({position_value})"
             )
 
         return True
@@ -482,7 +501,7 @@ class PolymarketRiskManager:
             # Check liquidity risk (use adjusted quantity if available)
             quantity_to_check = adjusted_quantity if adjusted_quantity is not None else order.quantity
             with self.latency_tracker.measure_component("liquidity_check"):
-                self.check_liquidity_risk(market, quantity_to_check)
+                self.check_liquidity_risk(market, quantity_to_check, entry_price=order.price)
 
             # Check position limits — cap to remaining capacity instead of rejecting
             with self.latency_tracker.measure_component("position_limits_check"):
