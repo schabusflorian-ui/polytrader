@@ -158,7 +158,35 @@ class StatisticalArbitrageStrategy(BaseStrategy):
             market_data.all_outcomes,
             market_type=market.market_type if hasattr(market, 'market_type') else "binary"
         )
-        
+
+        # FIX: Refresh outcome prices from OHLCV close prices (G-003).
+        # outcome.price in DB is a stale snapshot.  Using fresh OHLCV closes
+        # eliminates systematic SHORT bias from lagged prices summing to > 1.0.
+        if market_data.ohlcv_by_outcome:
+            refreshed = 0
+            for o in outcomes:
+                if getattr(o, "is_implied", False):
+                    continue  # implied prices recalculated below
+                ohlcv_df = market_data.ohlcv_by_outcome.get(o.id)
+                if ohlcv_df is not None and len(ohlcv_df) > 0:
+                    fresh_close = ohlcv_df["close"].iloc[-1]
+                    o.price = Decimal(str(fresh_close))
+                    refreshed += 1
+            # Recompute implied outcome prices after refreshing stored outcomes
+            if refreshed > 0:
+                for o in outcomes:
+                    if getattr(o, "is_implied", False):
+                        # Find the stored outcome this was derived from
+                        stored = [s for s in outcomes if not getattr(s, "is_implied", False)]
+                        if len(stored) == 1:
+                            o.price = Decimal("1.0") - stored[0].price
+                logger.debug(
+                    "outcome_prices_refreshed_from_ohlcv",
+                    market_id=market.id,
+                    refreshed_count=refreshed,
+                    prices={o.id: str(o.price) for o in outcomes},
+                )
+
         # Now check if we have enough outcomes (including implied)
         if len(outcomes) < self.min_outcomes:
             logger.debug(
