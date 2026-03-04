@@ -211,7 +211,7 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
         upper_band = mean_val + (std_val * std_multiplier)
         lower_band = mean_val - (std_val * std_multiplier)
         
-        current_price = float(market_data.latest_price)
+        current_price = float(ohlcv_bars[-1].close)
         
         # Calculate z-score
         if std_val == 0:
