@@ -840,10 +840,10 @@ class Settings(BaseSettings):
         description="High-value threshold for immediate profiling/alerting (USD)",
     )
     trader_detection_lookback_minutes: int = Field(
-        default=30,
+        default=60,
         ge=5,
-        le=120,
-        description="How far back to look on each poll (minutes). Must exceed Goldsky subgraph indexing delay (~23 min).",
+        le=180,
+        description="How far back to look on each poll (minutes). Must exceed Goldsky subgraph indexing delay (~40 min).",
     )
     trader_detection_min_win_rate: float = Field(
         default=0.55,

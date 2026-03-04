@@ -69,8 +69,16 @@ Things that have bitten agents before. Read the relevant section before working 
 
 ## Insider Detection
 
-- **G-050**: Goldsky orderbook-subgraph has a **~13-23 minute indexing delay** behind real-time. The `lookback_minutes` parameter must be >= 30 to reliably capture events. Default was 5, which returned zero results.
+- **G-050**: Goldsky orderbook-subgraph has a **~40 minute indexing delay** behind real-time (measured 2026-03-04). The `lookback_minutes` parameter must be >= 60 to reliably capture events. Default was increased from 30→60 after discovering the delay grew from original ~23 min estimates.
 - **G-051**: Infura and Alchemy WebSocket `eth_subscribe` topic filtering is **broken at the provider level**. Both send ALL contract events regardless of the `topics` filter. The filtering code is correct (verified against Polygon bor source). Chainstack, QuickNode, and dRPC filter correctly.
 - **G-052**: The CTF Exchange contract address (`0x4bFb41d5...`) appears as maker/taker in subgraph events, creating false positive "fresh wallet" alerts. Not currently filtered — downstream signal converter handles this.
 - **G-053**: Subgraph `makerAmountFilled` / `takerAmountFilled` are in **wei** (6 decimals for USDC). Divide by 1,000,000 to get USD. ~95% of trades are < $100; only ~0.8% are >= $500.
 - **G-054**: Subgraph returns **token_ids** (outcome.id, 75-78 chars) not **condition_ids** (markets.id, 7 chars). `FreshWalletSignalConverter` resolves via `outcomes` table join. Without resolution, InsiderSignalStrategy and SignalCollector lookups by `market.id` find zero matches.
+
+- **G-056**: Long-lived `async with database.async_session() as session:` (held for entire service lifetime) gets **permanently poisoned** when Railway's DB proxy kills the idle connection after ~5 min. First error: `InterfaceError: cannot call PreparedStatement.fetch(): underlying connection is closed`. Then every subsequent query fails with `Can't reconnect until invalid transaction is rolled back`. Fix: use **session-per-operation** (`async with self._database.async_session() as session:` inside each method) for worker services.
+- **G-057**: DB backup restores can **drop columns** added by recent migrations. The `trade_side` column on `fresh_wallet_alerts` was lost after a restore, silently failing every `_save_alert()`. Always re-run `run-migrations.py` after restores, or use `IF NOT EXISTS` in ALTER TABLE statements.
+- **G-058**: Critical error logs at **DEBUG level** are invisible on Railway (default `WARNING`). The detector had `_generate_alert_failed`, `save_wallet_trade_failed`, and `database_fetch_failed` all at DEBUG — failures went unnoticed for 2 weeks. Always use WARNING or higher for unexpected failures.
+
+## Backtesting
+
+- **G-055**: `max_markets` parameter critically affects backtest results. With `max_markets=100`, only ~99 markets load and produce 0 trades. With `max_markets=200`, ~193 markets load and produce 33+ trades. Signal-producing markets concentrate in the 100-200 range. **Always use `--max-markets 200` (or higher) for meaningful backtests.** The optimization pipeline should default to 200.

@@ -109,7 +109,7 @@ class NewTraderDetector:
         min_trade_size_usd: Decimal = Decimal("500"),  # Top ~0.5% of trades
         high_value_threshold_usd: Decimal = Decimal("1000"),  # Immediate profiling for $1k+
         min_trades_for_profiling: int = 2,
-        lookback_minutes: int = 30,
+        lookback_minutes: int = 60,
         database: Optional[Any] = None,  # Database object for session-per-operation
     ):
         """
@@ -229,8 +229,7 @@ class NewTraderDetector:
         Polls for trades, detects new addresses, and profiles candidates.
         """
         self._running = True
-        self.logger.info("new_trader_detector_started")
-        print("[DETECTOR] Entering polling loop", flush=True)
+        self.logger.info("new_trader_detector_started", lookback_minutes=self.lookback_minutes)
 
         try:
             while self._running:
