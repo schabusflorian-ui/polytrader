@@ -348,7 +348,9 @@ class AccountService:
             unrealized_pnl = Decimal("0")
 
             for position in positions:
-                if position.current_price and position.outcome_token_quantity:
+                # Use outcome_token_quantity (Polymarket tokens) with fallback to quantity
+                qty = position.outcome_token_quantity or position.quantity
+                if position.current_price and qty:
                     # Validate price freshness before using it
                     if self.validate_price_freshness:
                         # Lazy import to avoid circular dependency
@@ -377,12 +379,12 @@ class AccountService:
                             # slightly outdated price.
 
                     # Position value = current_price * quantity
-                    position_value = position.current_price * position.outcome_token_quantity
+                    position_value = position.current_price * qty
                     positions_value += position_value
 
                     # Unrealized P&L = (current_price - entry_price) * quantity
                     if position.entry_price:
-                        position_pnl = (position.current_price - position.entry_price) * position.outcome_token_quantity
+                        position_pnl = (position.current_price - position.entry_price) * qty
                         unrealized_pnl += position_pnl
 
             # Equity = cash + market value of positions
