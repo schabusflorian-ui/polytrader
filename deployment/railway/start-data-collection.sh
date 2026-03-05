@@ -38,7 +38,10 @@ echo "  - Tiered orderbook collection enabled"
 echo "    - Tier 1: 200 markets @ 5 min"
 echo "    - Tier 2: 300 markets @ 15 min"
 echo "    - Tier 3: Enabled @ 10 min"
-echo "  - REST OHLCV polling: 5000 outcomes @ 30 min (5 req/s)"
+echo "  - REST OHLCV polling: ENABLED"
+echo "    - Limit: 5000 TMA/whale markets"
+echo "    - Interval: 30 minutes"
+echo "    - Rate: 5 req/s, fidelity: 5-min bars, 24h lookback"
 echo "========================================"
 exec python scripts/core/start/start_unified_collection.py \
     --min-liquidity 500 \

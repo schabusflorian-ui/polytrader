@@ -32,6 +32,7 @@ print(f"[COLLECTION] sys.path: {sys.path[:3]}...", flush=True)
 
 import argparse
 import asyncio
+import os
 import signal
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -965,13 +966,15 @@ class UnifiedCollectionService:
                         break
 
                     try:
-                        # startTs/endTs and interval are mutually exclusive per API docs.
-                        # Use startTs/endTs for precise lookback window.
+                        # startTs/endTs and interval are mutually exclusive (interval is
+                        # omitted by clob_client when start_ts/end_ts are provided).
+                        # fidelity=5 → 5-min snapshots; 288 points per 24h window.
+                        # Gives enough resolution to compute proper OHLC per hour bucket.
                         history = await clob.get_price_history_async(
                             token_id=clob_token_id,
                             start_ts=lookback_ts,
                             end_ts=int(cycle_start.timestamp()),
-                            fidelity=1,  # 1-minute resolution; we aggregate to 1h below
+                            fidelity=5,  # 5-minute resolution; aggregated to 1h below
                         )
                         markets_fetched += 1
 
@@ -1352,10 +1355,13 @@ class UnifiedCollectionService:
                 # discover_markets is sync; run in thread to avoid blocking and "await int" error
                 print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery: Calling discover_markets() with incremental=True, limit=500, max_markets=None", flush=True)
 
+                # Configurable via MARKET_DISCOVERY_TIMEOUT_SECONDS env var (default 1800s / 30 min).
+                # Polymarket now has 50k+ markets; 600s was too tight. 1800s accommodates ~54k markets
+                # at ~18k/300s and leaves headroom for Gamma API slowdowns.
+                _discovery_timeout = float(os.environ.get("MARKET_DISCOVERY_TIMEOUT_SECONDS", "1800"))
                 try:
                     # Full discovery mode: Discover ALL markets using pagination
-                    # Gamma API is slow (~60s per 500 markets), allow 10 min for full coverage
-                    # Current performance: ~18k markets in 300s, so 600s allows ~36k markets per cycle
+                    # Gamma API is slow (~60s per 500 markets); 1800s allows ~54k markets per cycle
                     new_count = await asyncio.wait_for(
                         asyncio.to_thread(
                             discovery.discover_markets,
@@ -1364,12 +1370,12 @@ class UnifiedCollectionService:
                             limit=500,  # Fetch 500 markets per API call
                             max_markets=None,  # No limit - discover ALL markets
                         ),
-                        timeout=600.0  # 10 minutes max (allows full market coverage in 1-2 cycles)
+                        timeout=_discovery_timeout
                     )
                     print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery: discover_markets() returned: {new_count}", flush=True)
                 except asyncio.TimeoutError:
-                    logger.error("market_discovery_timeout", timeout_seconds=600)
-                    print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery: TIMEOUT after 600s - skipping this cycle", flush=True)
+                    logger.error("market_discovery_timeout", timeout_seconds=_discovery_timeout)
+                    print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] Market Discovery: TIMEOUT after {_discovery_timeout:.0f}s - skipping this cycle", flush=True)
                     new_count = 0
 
                 self.collector_stats["market_discovery"].data_points_collected += 1

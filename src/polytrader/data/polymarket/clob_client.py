@@ -872,7 +872,7 @@ class CLOBClient:
         market_id: Optional[str] = None,
         start_ts: Optional[int] = None,
         end_ts: Optional[int] = None,
-        interval: str = "1h",
+        interval: Optional[str] = "1h",
         fidelity: Optional[int] = None,
     ) -> list[dict[str, Any]]:
         """Get historical price data for a token.
@@ -880,24 +880,25 @@ class CLOBClient:
         This endpoint is public and works even from geo-restricted regions.
         Perfect for building historical datasets and backtesting.
 
-        **Important API Parameter Note:**
-        The Polymarket API uses confusing parameter naming. The `market` query parameter
-        actually expects the CLOB token ID (not a market ID). Per official documentation:
-        "market (string, required): The CLOB token ID for which to fetch price history"
+        **IMPORTANT — mutually exclusive parameters:**
+        `interval` and `startTs`/`endTs` are mutually exclusive. When start_ts/end_ts
+        are provided, interval is omitted from the request. When only interval is given,
+        the API returns data for the most recent window of that duration.
+
+        Only returns data for open/active markets. Resolved markets always return empty.
 
         Args:
-            token_id: CLOB token ID (outcome identifier).
-            market_id: **DEPRECATED/UNUSED** - Kept for backward compatibility but not used.
-                The API requires the token_id to be passed as the 'market' parameter.
-            start_ts: Start timestamp in Unix seconds (optional).
-            end_ts: End timestamp in Unix seconds (optional).
-            interval: Time interval ('1m', '5m', '1h', '1d', 'max').
-                Mutually exclusive with startTs and endTs.
-            fidelity: Resolution in minutes (optional).
+            token_id: CLOB token ID (outcome identifier). Passed as the `market` param.
+            market_id: DEPRECATED/UNUSED. Kept for backward compatibility.
+            start_ts: Start timestamp in Unix seconds. Mutually exclusive with interval.
+            end_ts: End timestamp in Unix seconds. Mutually exclusive with interval.
+            interval: Time window ('1h', '6h', '1d', '1w', 'max').
+                Only used when start_ts/end_ts are NOT provided.
+            fidelity: Bar resolution in minutes (default: 1). Use 5 or 60 for large ranges
+                to avoid empty responses from the resolution limit.
 
         Returns:
-            List of price history entries. Each entry has 't' (timestamp) and 'p' (price) keys.
-            The API returns {"history": [...]} or directly as a list.
+            List of price history entries: [{'t': unix_ts, 'p': float}, ...]
 
         Raises:
             DataError: If request fails.
@@ -905,19 +906,17 @@ class CLOBClient:
         References:
             Official API Docs: https://docs.polymarket.com/developers/CLOB/timeseries
         """
-        # API Parameter Implementation:
-        # The API's 'market' parameter is confusingly named - it expects the token_id, not market_id.
-        # Per official docs: "market (string, required): The CLOB token ID for which to fetch price history"
-        params: dict[str, Any] = {
-            "tokenID": token_id,
-            "market": token_id,  # Use token_id as market parameter (per official API docs)
-            "interval": interval,
-        }
+        # `market` is the documented required parameter name for the CLOB token ID.
+        # `interval` and startTs/endTs are mutually exclusive — omit interval when
+        # a time range is specified, otherwise the range is silently ignored.
+        params: dict[str, Any] = {"market": token_id}
 
-        if start_ts:
+        if start_ts is not None and end_ts is not None:
             params["startTs"] = start_ts
-        if end_ts:
             params["endTs"] = end_ts
+        elif interval:
+            params["interval"] = interval
+
         if fidelity:
             params["fidelity"] = fidelity
 
@@ -958,7 +957,7 @@ class CLOBClient:
         token_id: str,
         start_ts: Optional[int] = None,
         end_ts: Optional[int] = None,
-        interval: str = "1h",
+        interval: Optional[str] = "1h",
         fidelity: Optional[int] = None,
     ) -> list[dict[str, Any]]:
         """Async wrapper for get_price_history via thread pool.
