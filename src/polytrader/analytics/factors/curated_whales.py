@@ -6,7 +6,7 @@ high-performing addresses discovered through social media, news, and on-chain an
 """
 
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from dataclasses import dataclass
 
 
