@@ -95,6 +95,94 @@ class ResolutionMonitor:
             # (already checked for 0x and hyphens above)
             return False
 
+    def _infer_resolved_outcome_id(
+        self, market_data: dict, market_id: str, session
+    ) -> Optional[str]:
+        """Infer the winning outcome ID from Gamma outcomePrices + clobTokenIds.
+
+        Gamma API frequently omits resolvedOutcomeId even for fully resolved markets.
+        The winner is always encoded in outcomePrices — the entry with price "1" won.
+        We cross-reference that entry's clobTokenIds value with our DB outcome records.
+
+        Args:
+            market_data: Raw Gamma API response dict.
+            market_id: Our DB market ID.
+            session: Active SQLAlchemy session.
+
+        Returns:
+            Winning outcome ID from our DB, or None if not determinable.
+        """
+        import json as _json
+
+        try:
+            outcome_prices_raw = market_data.get("outcomePrices", [])
+            clob_token_ids_raw = market_data.get("clobTokenIds", [])
+
+            # Both fields arrive as JSON strings or as lists
+            if isinstance(outcome_prices_raw, str):
+                outcome_prices_raw = _json.loads(outcome_prices_raw)
+            if isinstance(clob_token_ids_raw, str):
+                clob_token_ids_raw = _json.loads(clob_token_ids_raw)
+
+            # Find the index of the winning outcome (price == 1.0)
+            winner_idx = None
+            for i, price_str in enumerate(outcome_prices_raw):
+                try:
+                    if float(price_str) >= 0.99:
+                        winner_idx = i
+                        break
+                except (ValueError, TypeError):
+                    pass
+
+            if winner_idx is None:
+                logger.debug(
+                    "outcome_winner_not_determinable",
+                    market_id=market_id,
+                    outcome_prices=outcome_prices_raw,
+                )
+                return None
+
+            if winner_idx >= len(clob_token_ids_raw):
+                logger.debug(
+                    "clob_token_ids_too_short",
+                    market_id=market_id,
+                    winner_idx=winner_idx,
+                    clob_token_ids_len=len(clob_token_ids_raw),
+                )
+                return None
+
+            winner_clob_token = str(clob_token_ids_raw[winner_idx])
+
+            # Look up the corresponding outcome in our DB
+            outcome_repo = OutcomeRepository(session)
+            outcomes = outcome_repo.get_by_market(market_id)
+            for outcome in outcomes:
+                if outcome.clob_token_id and str(outcome.clob_token_id) == winner_clob_token:
+                    logger.info(
+                        "resolved_outcome_inferred_from_prices",
+                        market_id=market_id,
+                        outcome_id=outcome.id,
+                        winner_idx=winner_idx,
+                        clob_token=winner_clob_token[:20] + "...",
+                    )
+                    return outcome.id
+
+            logger.debug(
+                "winner_clob_token_not_in_db",
+                market_id=market_id,
+                winner_clob_token=winner_clob_token[:20] + "...",
+                outcomes_checked=len(outcomes),
+            )
+            return None
+
+        except Exception as e:
+            logger.debug(
+                "infer_resolved_outcome_failed",
+                market_id=market_id,
+                error=str(e),
+            )
+            return None
+
     def _resolve_to_numeric_market_id(self, market_id: str) -> Optional[str]:
         """Resolve market_id to numeric form for Gamma API using shared resolver.
 
@@ -260,6 +348,7 @@ class ResolutionMonitor:
                 return False
 
         failure_stage = "unknown"
+        market_data: Optional[dict] = None  # Raw Gamma response; needed for outcome inference
         try:
             if market_from_slug is not None:
                 market = market_from_slug
@@ -298,6 +387,16 @@ class ResolutionMonitor:
                 if db_market.status == "resolved" and db_market.resolved_outcome_id:
                     logger.debug("market_already_resolved", market_id=effective_id)
                     return False
+
+                # If Gamma didn't return resolvedOutcomeId, infer winner from outcomePrices.
+                # Gamma consistently omits this field even for fully resolved markets;
+                # the winner is always the outcome with outcomePrices entry == "1".
+                if market.resolved_outcome_id is None and market_data is not None:
+                    inferred = self._infer_resolved_outcome_id(
+                        market_data, db_market.id, session
+                    )
+                    if inferred:
+                        market.resolved_outcome_id = inferred
 
                 # Update market in database
                 market_repo.update(market)
