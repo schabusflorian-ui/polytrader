@@ -1048,15 +1048,26 @@ class NewTraderDetector:
     async def _add_to_whale_tracking(self, candidate: NewTraderCandidate) -> None:
         """Add a worth-tracking trader to whale curated list."""
         try:
-            from polytrader.analytics.factors.curated_whales import add_discovered_whale
-            
+            from polytrader.analytics.factors.curated_whales import add_discovered_whale, persist_discovered_whale
+
+            _det_name = f"Auto-discovered ({candidate.win_rate:.0%} WR)" if candidate.win_rate else "Auto-discovered"
             add_discovered_whale(
                 address=candidate.address,
-                name=f"Auto-discovered ({candidate.win_rate:.0%} WR)" if candidate.win_rate else "Auto-discovered",
+                name=_det_name,
                 source="new_trader_detector",
                 notable_bets=[f"${float(candidate.total_volume):.0f} volume"],
                 estimated_volume=float(candidate.total_volume),
             )
+            if self._database is not None:
+                async with self._database.async_session() as _persist_session:
+                    await persist_discovered_whale(
+                        session=_persist_session,
+                        address=candidate.address,
+                        name=_det_name,
+                        source="new_trader_detector",
+                        estimated_volume=float(candidate.total_volume),
+                        metadata={"win_rate": candidate.win_rate, "trade_count": candidate.trade_count},
+                    )
             
             self.logger.info(
                 "trader_added_to_whale_tracking",

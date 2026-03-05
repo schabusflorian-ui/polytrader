@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from polytrader.core.logging import get_logger
 from polytrader.data.polymarket.gamma_client import GammaClient
 from polytrader.data.polymarket.data_client import DataClient
-from polytrader.analytics.factors.curated_whales import get_all_whale_addresses, add_discovered_whale
+from polytrader.analytics.factors.curated_whales import get_all_whale_addresses, add_discovered_whale, persist_discovered_whale
 
 logger = get_logger(__name__)
 
@@ -440,13 +440,22 @@ class WhaleDiscovery:
                     confidence=0.9  # High confidence from API data
                 ))
                 
-                # Add to curated list
+                # Add to curated list (memory + DB)
+                _hp_name = f"High Performer ({row.win_rate:.1%} WR)"
                 add_discovered_whale(
                     address=row.trader_id,
-                    name=f"High Performer ({row.win_rate:.1%} WR)",
+                    name=_hp_name,
                     source="api_discovery",
                     notable_bets=[f"${row.total_pnl:.2f} P&L"],
                     estimated_volume=float(row.total_volume_traded)
+                )
+                await persist_discovered_whale(
+                    session=self.session,
+                    address=row.trader_id,
+                    name=_hp_name,
+                    source="api_discovery",
+                    estimated_volume=float(row.total_volume_traded),
+                    metadata={"pnl": float(row.total_pnl), "win_rate": float(row.win_rate)},
                 )
             
             self.logger.info(
@@ -580,9 +589,10 @@ class WhaleDiscovery:
                     is_smart_money = roi >= 0.25 or (profit > 500000 and roi >= 0.15)
                     smart_money_suffix = " ⚠️ SMART MONEY" if is_smart_money else ""
 
+                    _whale_name = f"{username} ({period} #{rank}){smart_money_suffix}"
                     add_discovered_whale(
                         address=address,
-                        name=f"{username} ({period} #{rank}){smart_money_suffix}",
+                        name=_whale_name,
                         source="leaderboard_discovery",
                         notable_bets=[
                             f"Profit: ${profit:,.0f}",
@@ -590,6 +600,14 @@ class WhaleDiscovery:
                             f"ROI: {roi:.1%}",
                         ],
                         estimated_volume=float(volume),
+                    )
+                    await persist_discovered_whale(
+                        session=self.session,
+                        address=address,
+                        name=_whale_name,
+                        source="leaderboard_discovery",
+                        estimated_volume=float(volume),
+                        metadata={"profit": profit, "roi": roi, "rank": rank, "period": period},
                     )
 
                     self.logger.info(

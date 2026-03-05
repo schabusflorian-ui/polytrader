@@ -671,6 +671,131 @@ def add_discovered_whale(
     )
 
 
+async def persist_discovered_whale(
+    session: Any,
+    address: str,
+    name: Optional[str] = None,
+    source: str = "api_discovery",
+    estimated_volume: Optional[float] = None,
+    metadata: Optional[dict] = None,
+) -> None:
+    """Persist a discovered whale to the discovered_whales table (async upsert).
+
+    Call this alongside add_discovered_whale() at every discovery site so that
+    whales survive service restarts.  Failures are logged but never propagate —
+    the in-memory add is the primary path; DB is a durability layer.
+
+    Args:
+        session: Async SQLAlchemy session.
+        address: Lowercase wallet address.
+        name: Human-readable label.
+        source: Discovery method (leaderboard_discovery / api_discovery / new_trader_detector).
+        estimated_volume: Approximate USD volume.
+        metadata: Any extra data to store (e.g. notable_bets list).
+    """
+    from sqlalchemy import text as sa_text
+    import structlog
+    _log = structlog.get_logger(__name__)
+    try:
+        import json as _json
+        meta_str = _json.dumps(metadata) if metadata else None
+        await session.execute(sa_text("""
+            INSERT INTO discovered_whales (address, name, source, estimated_volume, metadata, discovered_at, updated_at)
+            VALUES (:address, :name, :source, :estimated_volume, CAST(:metadata AS jsonb), NOW(), NOW())
+            ON CONFLICT (address) DO UPDATE SET
+                name = EXCLUDED.name,
+                source = EXCLUDED.source,
+                estimated_volume = EXCLUDED.estimated_volume,
+                metadata = EXCLUDED.metadata,
+                updated_at = NOW()
+        """), {
+            "address": address.lower(),
+            "name": name,
+            "source": source,
+            "estimated_volume": estimated_volume,
+            "metadata": meta_str,
+        })
+        await session.commit()
+    except Exception as e:
+        _log.warning("persist_discovered_whale_failed", address=address[:10], error=str(e))
+        try:
+            await session.rollback()
+        except Exception:
+            pass
+
+
+def load_discovered_whales_from_db(session: Any) -> int:
+    """Load persisted discovered whales from DB into the in-memory manager (sync).
+
+    Call once at service startup after DB is available. Returns the number of
+    whales loaded.  Failures are logged but never raise.
+
+    Args:
+        session: Sync SQLAlchemy session.
+
+    Returns:
+        Number of whales loaded into memory.
+    """
+    from sqlalchemy import text as sa_text
+    import structlog
+    _log = structlog.get_logger(__name__)
+    try:
+        rows = session.execute(sa_text(
+            "SELECT address, name, source, estimated_volume, metadata FROM discovered_whales"
+        )).fetchall()
+        count = 0
+        for row in rows:
+            add_discovered_whale(
+                address=row.address,
+                name=row.name,
+                source=row.source or "unknown",
+                estimated_volume=row.estimated_volume,
+            )
+            count += 1
+        _log.info("discovered_whales_loaded_from_db", count=count)
+        return count
+    except Exception as e:
+        _log.warning("load_discovered_whales_from_db_failed", error=str(e))
+        return 0
+
+
+async def async_load_discovered_whales_from_db(session: Any) -> int:
+    """Async variant of load_discovered_whales_from_db for use with AsyncSession.
+
+    Identical semantics to the sync version — reads discovered_whales table,
+    populates the in-memory CuratedWhaleManager.  Use this inside async startup
+    hooks (e.g. WhaleActivityTracker.initialize_curated_whales).
+
+    Args:
+        session: Async SQLAlchemy session.
+
+    Returns:
+        Number of whales loaded into memory.
+    """
+    from sqlalchemy import text as sa_text
+    import structlog
+    _log = structlog.get_logger(__name__)
+    try:
+        result = await session.execute(sa_text(
+            "SELECT address, name, source, estimated_volume FROM discovered_whales"
+        ))
+        rows = result.fetchall()
+        count = 0
+        for row in rows:
+            add_discovered_whale(
+                address=row.address,
+                name=row.name,
+                source=row.source or "unknown",
+                estimated_volume=row.estimated_volume,
+            )
+            count += 1
+        _log.info("discovered_whales_loaded_from_db", count=count, mode="async")
+        return count
+    except Exception as e:
+        _log.warning("load_discovered_whales_from_db_failed", error=str(e), mode="async")
+        return 0
+
+
 # Sources for discovering new whales:
 # 1. Polymarket Twitter (@Polymarket) - announces big bets
 # 2. r/Polymarket subreddit - community discussions

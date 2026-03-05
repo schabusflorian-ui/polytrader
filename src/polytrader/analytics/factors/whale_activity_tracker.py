@@ -639,7 +639,12 @@ class WhaleActivityTracker:
         from polytrader.analytics.factors.curated_whales import (
             get_all_whale_addresses,
             get_whale_info,
+            async_load_discovered_whales_from_db,
         )
+
+        # Bootstrap: load previously discovered whales from DB into memory
+        # before get_all_whale_addresses() so they're included in this cycle.
+        await async_load_discovered_whales_from_db(self.session)
 
         all_curated = get_all_whale_addresses()
         already_tracked = set(self._whale_states.keys())
