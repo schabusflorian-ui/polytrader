@@ -6,14 +6,14 @@ Updates position current_price from latest market data to enable real-time P&L c
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import TYPE_CHECKING, Optional
 
 from polytrader.core.exceptions import DataError, DatabaseError
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import Database, get_database
-from polytrader.data.storage.repositories import MarketRepository, OutcomeRepository, PositionRepository
+from polytrader.data.storage.repositories import MarketRepository, OutcomeRepository, PositionRepository, OHLCVBarRepository, OrderbookSnapshotRepository
 from polytrader.execution.polymarket.price_freshness import PriceFreshnessValidator
 from polytrader.observability.metrics import get_counter, get_gauge, get_histogram
 
@@ -106,7 +106,7 @@ class PositionPriceUpdateService:
             self._clob_client = CLOBClient()
         return self._clob_client
 
-    def _fetch_live_price(self, outcome: OutcomeModel, market_repo: MarketRepository) -> Optional[Decimal]:
+    def _fetch_live_price(self, outcome: OutcomeModel, market_repo: MarketRepository, snapshot_repo: OrderbookSnapshotRepository, ohlcv_repo: OHLCVBarRepository) -> Optional[Decimal]:
         """Fetch live midpoint price from CLOB API and update outcome.price.
 
         Args:
@@ -122,6 +122,15 @@ class PositionPriceUpdateService:
                 "live_price_skip_no_condition_id",
                 outcome_id=outcome.id,
                 market_id=outcome.market_id,
+            )
+            return None
+
+        if market.status in ("resolved", "closed"):
+            logger.debug(
+                "live_price_skip_resolved_market",
+                outcome_id=outcome.id,
+                market_id=outcome.market_id,
+                status=market.status,
             )
             return None
 
@@ -161,12 +170,74 @@ class PositionPriceUpdateService:
             return fresh_price
 
         except Exception as e:
-            logger.warning(
+            error_str = str(e)
+            is_known_api_limit = "Invalid token id" in error_str
+
+            # Known CLOB limitation — not actionable, keep at debug
+            log_fn = logger.debug if is_known_api_limit else logger.warning
+            log_fn(
                 "live_price_fetch_failed",
                 outcome_id=outcome.id,
                 market_id=outcome.market_id,
-                error=str(e),
+                error=error_str,
             )
+
+            if not is_known_api_limit:
+                return None
+
+            now = datetime.now(timezone.utc)
+
+            # Tier 1: orderbook snapshot midpoint (true bid/ask midpoint, sub-minute freshness)
+            snapshot = snapshot_repo.get_latest(
+                market_id=outcome.market_id,
+                outcome_id=outcome.id,
+            )
+            if (
+                snapshot is not None
+                and snapshot.midpoint is not None
+                and snapshot.midpoint > 0
+                and snapshot.timestamp >= now - timedelta(minutes=15)
+            ):
+                fallback_price = Decimal(str(snapshot.midpoint)).quantize(
+                    Decimal("0.0001"), rounding=ROUND_HALF_UP
+                )
+                outcome.price = fallback_price
+                outcome.updated_at = now
+                logger.debug(
+                    "live_price_snapshot_fallback",
+                    outcome_id=outcome.id,
+                    market_id=outcome.market_id,
+                    price=str(fallback_price),
+                    snapshot_age_seconds=(now - snapshot.timestamp).total_seconds(),
+                )
+                return fallback_price
+
+            # Tier 2: OHLCV bar close (trade price approximation, hourly resolution)
+            bars = ohlcv_repo.get_recent(
+                market_id=outcome.market_id,
+                outcome_id=outcome.id,
+                limit=1,
+            )
+            if (
+                bars
+                and bars[0].close
+                and bars[0].close > 0
+                and bars[0].timestamp >= now - timedelta(hours=2)
+            ):
+                fallback_price = Decimal(str(bars[0].close)).quantize(
+                    Decimal("0.0001"), rounding=ROUND_HALF_UP
+                )
+                outcome.price = fallback_price
+                outcome.updated_at = now
+                logger.debug(
+                    "live_price_ohlcv_fallback",
+                    outcome_id=outcome.id,
+                    market_id=outcome.market_id,
+                    price=str(fallback_price),
+                    bar_age_seconds=(now - bars[0].timestamp).total_seconds(),
+                )
+                return fallback_price
+
             return None
 
     def update_all_positions(self) -> int:
@@ -193,6 +264,8 @@ class PositionPriceUpdateService:
                 position_repo = PositionRepository(session)
                 outcome_repo = OutcomeRepository(session)
                 market_repo = MarketRepository(session)
+                snapshot_repo = OrderbookSnapshotRepository(session)
+                ohlcv_repo = OHLCVBarRepository(session)
 
                 # Get all active positions
                 positions = position_repo.get_all_active_positions()
@@ -225,7 +298,7 @@ class PositionPriceUpdateService:
 
                         # Fetch live price from CLOB API (updates outcome.price in-place)
                         if self.fetch_live_prices:
-                            fresh = self._fetch_live_price(outcome, market_repo)
+                            fresh = self._fetch_live_price(outcome, market_repo, snapshot_repo, ohlcv_repo)
                             if fresh is not None:
                                 live_price_count += 1
 

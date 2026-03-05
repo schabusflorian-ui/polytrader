@@ -755,13 +755,15 @@ class ResolutionMonitor:
         """
         with self.database.session() as session:
             from polytrader.data.storage.models import MarketModel
-            from sqlalchemy import and_, or_
+            from sqlalchemy import and_, or_, exists
 
+            now = datetime.now(timezone.utc)
             # Cutoff date - only check markets that closed recently
-            cutoff_date = datetime.now(timezone.utc) - timedelta(days=lookback_days)
+            cutoff_date = now - timedelta(days=lookback_days)
 
-            # Get markets that are closed but not yet resolved, and closed recently
-            markets = (
+            # Bucket 1: markets already in closed/resolved state but not yet settled
+            # (data-collection updated status before the resolution monitor could settle it)
+            closed_markets = (
                 session.query(MarketModel)
                 .filter(
                     and_(
@@ -777,15 +779,43 @@ class ResolutionMonitor:
                 .all()
             )
 
-            # Return all matched markets — the DB query already gates correctly
-            # (resolved_outcome_id IS NULL). A "resolved"-status market with NULL
-            # resolved_outcome_id is a zombie state (data-collection updated status before
-            # the resolution monitor could settle it); it must be included, not dropped.
-            # check_market_resolution() has its own guard at line ~298 that skips markets
-            # with both status="resolved" AND resolved_outcome_id set (already settled).
-            pending = list({m.id for m in markets})
+            # Bucket 2: zombie markets — still status="open" in DB but past their end_date
+            # and have at least one open position. These fall through data-collection's
+            # active=true&closed=false sync (market drops off that endpoint once resolved)
+            # and are excluded from list_open() (which filters end_date > now). Without
+            # this bucket they would never be checked for resolution.
+            zombie_markets = (
+                session.query(MarketModel)
+                .filter(
+                    and_(
+                        MarketModel.status == "open",
+                        MarketModel.resolved_outcome_id.is_(None),
+                        MarketModel.end_date.isnot(None),
+                        MarketModel.end_date < now,
+                        exists().where(PositionModel.market_id == MarketModel.id),
+                    )
+                )
+                .all()
+            )
 
-            logger.debug("pending_resolutions_found", count=len(pending), lookback_days=lookback_days)
+            if zombie_markets:
+                logger.info(
+                    "zombie_markets_detected",
+                    count=len(zombie_markets),
+                    market_ids=[m.id for m in zombie_markets],
+                )
+
+            # Return all matched markets — check_market_resolution() has its own guard
+            # that skips markets with both status="resolved" AND resolved_outcome_id set.
+            pending = list({m.id for m in closed_markets + zombie_markets})
+
+            logger.debug(
+                "pending_resolutions_found",
+                count=len(pending),
+                closed_bucket=len(closed_markets),
+                zombie_bucket=len(zombie_markets),
+                lookback_days=lookback_days,
+            )
             return pending
 
     def close(self) -> None:
