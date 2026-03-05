@@ -18,7 +18,7 @@ Things that have bitten agents before. Read the relevant section before working 
 
 ## External APIs
 
-- **G-010**: CLOB `/prices-history` returns empty arrays for ALL markets (old and active, all intervals). Do NOT use. Use Data API `/trades` to build historical data.
+- **G-010**: CLOB `/prices-history` — **resolved markets always return empty** (confirmed GitHub Issue #189). Works for open/active markets IF called correctly: use `startTs`/`endTs` WITHOUT `interval` (they are mutually exclusive — sending both causes interval to silently override the time range), `fidelity=5` or higher (fidelity=1 over 24h trips a resolution limit returning empty), and only the `market` param (not `tokenID`). We use this endpoint for REST OHLCV collection of TMA markets.
 - **G-011**: CLOB `/markets` returns only old markets (2021-2024). Do NOT use for market discovery. Use Gamma `/events?active=true&closed=false` instead.
 - **G-012**: Same market slug can appear with two different numeric IDs (`event_id` vs `id`). The repository handles this via `market_aliases`. Always resolve markets via the repository, never assume a single ID. See DECISION-006 in `ARCHITECTURE.md`.
 - **G-013**: Rate limits — Data API: ~0.2s between requests. Gamma: 10 req/s burst 20. CLOB: 15 req/s burst 30.

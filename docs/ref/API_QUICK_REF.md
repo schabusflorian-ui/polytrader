@@ -49,7 +49,7 @@ Base: `https://clob.polymarket.com`
 
 | Endpoint | Problem | Alternative |
 |----------|---------|-------------|
-| `CLOB /prices-history` | Returns empty for ALL markets | Data API `/trades` |
+| `CLOB /prices-history` with `interval` + `startTs/endTs` | `interval` silently overrides the time range. Also `fidelity=1` over 24h returns empty. **Resolved markets always return empty.** Open markets work if called correctly — see G-010. | Use `startTs`/`endTs` only (no `interval`), `fidelity≥5`, `market=<token_id>` only |
 | `CLOB /markets` | Returns only old markets (2021-2024) | Gamma `/events?active=true&closed=false` |
 
 ---

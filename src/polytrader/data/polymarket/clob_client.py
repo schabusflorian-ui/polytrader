@@ -933,7 +933,7 @@ class CLOBClient:
                 url=f"{self.base_url}/prices-history",
                 status_code=response.status_code,
                 token_id=token_id,
-                interval=interval,
+                mode="range" if (start_ts is not None and end_ts is not None) else f"interval={interval}",
             )
 
             # Check API version for compatibility monitoring

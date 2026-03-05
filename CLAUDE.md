@@ -227,7 +227,7 @@ Full details: `docs/ref/SERVICES.md`. Source of truth: `railway.toml`.
 
 - `market.liquidity` is a CURRENT snapshot. Resolved markets = 0. Use `volume_total` for backtests.
 - `outcome.price` in DB is static (last-synced). Update from OHLCV close for backtesting.
-- CLOB `/prices-history` returns empty. Use Data API `/trades`.
+- CLOB `/prices-history` works for **open markets only** (resolved always empty). Must use `startTs`/`endTs` WITHOUT `interval` (mutually exclusive — sending both silently ignores the time range), `fidelity≥5`, `market=<token_id>` only. See G-010.
 - CLOB `/markets` returns old markets only. Use Gamma `/events?active=true&closed=false`.
 - Same slug can have two IDs — resolve via repository. See DECISION-006 in `ARCHITECTURE.md`.
 - 17+ P0 async/sync mixing bugs. See `.cursor/audit/020_async_sync_mixing_findings.md`.

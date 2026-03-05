@@ -8,7 +8,7 @@ Format: What was tried, why it failed, what we did instead, date.
 
 ## Data Collection
 
-- **DL-001** (2026-01): Tried CLOB `/prices-history` for historical OHLCV data. Returns empty arrays for ALL markets (old and active, all intervals tested). **Use Data API `/trades` instead** and build OHLCV from raw trades.
+- **DL-001** (2026-01, corrected 2026-03): Tried CLOB `/prices-history` with `interval=1h` — returned empty for all 272 markets tested. Root cause was two parameter bugs: (1) `interval` and `startTs`/`endTs` are mutually exclusive — sending both causes interval to silently override the time range; (2) `fidelity=1` over 24h trips a resolution limit. Additionally, resolved markets always return empty (by design). **For open markets: use `startTs`/`endTs` without `interval`, `fidelity=5`, `market=<token_id>` only. This now works and is our REST OHLCV path.** For resolved/historical markets: use Data API `/trades`.
 
 - **DL-002** (2026-01): Tried CLOB `/markets` for market discovery. Returns only old markets (2021-2024), no current markets. **Use Gamma `/events?active=true&closed=false`** for active market discovery.
 
