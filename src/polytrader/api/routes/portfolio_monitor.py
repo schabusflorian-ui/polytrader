@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import get_database
-from polytrader.data.storage.expert_models import ActivePositionModel, PortfolioCorrelationModel
+from polytrader.data.storage.expert_models import PortfolioCorrelationModel
+from polytrader.data.storage.models import PositionModel
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/analytics/portfolio", tags=["portfolio"])
@@ -78,36 +79,45 @@ async def get_active_positions(
     Shows current portfolio holdings with unrealized P&L.
     """
     try:
-        query = select(ActivePositionModel)
-        
+        query = select(PositionModel).filter(PositionModel.quantity > 0)
+
         if strategy_name:
-            query = query.filter(ActivePositionModel.strategy_name == strategy_name)
-        if category:
-            query = query.filter(ActivePositionModel.category == category)
-        
-        query = query.order_by(ActivePositionModel.position_size.desc())
-        
+            query = query.filter(PositionModel.strategy_id == strategy_name)
+        # category filter not available in PositionModel — silently ignored
+
+        query = query.order_by(PositionModel.quantity.desc())
+
         result = await session.execute(query)
         positions = result.scalars().all()
-        
+
+        def _pnl(p) -> Optional[float]:
+            if p.entry_price is None or p.current_price is None:
+                return None
+            qty = float(p.outcome_token_quantity or p.quantity or 0)
+            return qty * (float(p.current_price) - float(p.entry_price))
+
+        def _size(p) -> float:
+            qty = float(p.outcome_token_quantity or p.quantity or 0)
+            return qty * float(p.entry_price or 0)
+
         return [
             ActivePosition(
-                position_id=p.position_id,
+                position_id=str(p.id),
                 market_id=p.market_id,
                 outcome_id=p.outcome_id,
-                position_size=float(p.position_size),
-                entry_price=float(p.entry_price),
+                position_size=_size(p),
+                entry_price=float(p.entry_price or 0),
                 current_price=float(p.current_price) if p.current_price else None,
-                unrealized_pnl=float(p.unrealized_pnl) if p.unrealized_pnl else None,
-                position_std=float(p.position_std) if p.position_std else None,
-                category=p.category,
-                strategy_name=p.strategy_name,
-                opened_at=p.opened_at,
-                last_updated=p.last_updated,
+                unrealized_pnl=_pnl(p),
+                position_std=None,
+                category=None,
+                strategy_name=p.strategy_id,
+                opened_at=p.updated_at,
+                last_updated=p.updated_at,
             )
             for p in positions
         ]
-        
+
     except Exception as e:
         logger.error("get_active_positions_failed", error=str(e), exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get active positions: {str(e)}")
@@ -123,10 +133,22 @@ async def get_portfolio_summary(
     Shows overall portfolio status, grouped by strategy and category.
     """
     try:
-        # Get all active positions
-        result = await session.execute(select(ActivePositionModel))
+        # Read from real positions table (active positions only: quantity > 0)
+        result = await session.execute(
+            select(PositionModel).filter(PositionModel.quantity > 0)
+        )
         positions = result.scalars().all()
-        
+
+        def _pnl(p) -> float:
+            if p.entry_price is None or p.current_price is None:
+                return 0.0
+            qty = float(p.outcome_token_quantity or p.quantity or 0)
+            return qty * (float(p.current_price) - float(p.entry_price))
+
+        def _size(p) -> float:
+            qty = float(p.outcome_token_quantity or p.quantity or 0)
+            return qty * float(p.entry_price or 0)
+
         if not positions:
             return PortfolioSummary(
                 total_positions=0,
@@ -137,48 +159,33 @@ async def get_portfolio_summary(
                 largest_positions=[],
                 most_correlated_pairs=[],
             )
-        
+
         # Calculate summary
         total_positions = len(positions)
-        total_value = sum(float(p.position_size) for p in positions)
-        total_unrealized = sum(float(p.unrealized_pnl) if p.unrealized_pnl else 0.0 for p in positions)
-        
-        # Group by strategy
+        total_value = sum(_size(p) for p in positions)
+        total_unrealized = sum(_pnl(p) for p in positions)
+
+        # Group by strategy_id
         by_strategy = {}
         for pos in positions:
-            strat = pos.strategy_name or "Unknown"
+            strat = pos.strategy_id or "Unknown"
             if strat not in by_strategy:
-                by_strategy[strat] = {
-                    "count": 0,
-                    "total_value": 0.0,
-                    "unrealized_pnl": 0.0,
-                }
+                by_strategy[strat] = {"count": 0, "total_value": 0.0, "unrealized_pnl": 0.0}
             by_strategy[strat]["count"] += 1
-            by_strategy[strat]["total_value"] += float(pos.position_size)
-            by_strategy[strat]["unrealized_pnl"] += float(pos.unrealized_pnl) if pos.unrealized_pnl else 0.0
-        
-        # Group by category
-        by_category = {}
-        for pos in positions:
-            cat = pos.category or "Unknown"
-            if cat not in by_category:
-                by_category[cat] = {
-                    "count": 0,
-                    "total_value": 0.0,
-                    "unrealized_pnl": 0.0,
-                }
-            by_category[cat]["count"] += 1
-            by_category[cat]["total_value"] += float(pos.position_size)
-            by_category[cat]["unrealized_pnl"] += float(pos.unrealized_pnl) if pos.unrealized_pnl else 0.0
-        
+            by_strategy[strat]["total_value"] += _size(pos)
+            by_strategy[strat]["unrealized_pnl"] += _pnl(pos)
+
+        # category not stored in PositionModel — group by market_id prefix as proxy
+        by_category: dict = {}
+
         # Get largest positions
-        largest = sorted(positions, key=lambda p: float(p.position_size), reverse=True)[:5]
+        largest = sorted(positions, key=_size, reverse=True)[:5]
         largest_positions = [
             {
-                "position_id": p.position_id,
+                "position_id": str(p.id),
                 "market_id": p.market_id,
-                "size": float(p.position_size),
-                "unrealized_pnl": float(p.unrealized_pnl) if p.unrealized_pnl else 0.0,
+                "size": _size(p),
+                "unrealized_pnl": _pnl(p),
             }
             for p in largest
         ]

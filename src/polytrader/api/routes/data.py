@@ -170,12 +170,19 @@ def _list_signals_sync(
                     # Malformed or non-JSON metadata - log and continue with None
                     pass  # Debug logging avoided to reduce noise in high-frequency path
 
+            # direction is stored as int (1/-1/0) but SignalResponse expects str
+            direction_int = signal.direction
+            if isinstance(direction_int, int):
+                direction_str = {1: "LONG", -1: "SHORT", 0: "NEUTRAL"}.get(direction_int, str(direction_int))
+            else:
+                direction_str = str(direction_int)
+
             results.append(
                 SignalResponse(
                     id=signal.id,
                     market_id=signal.market_id,
                     outcome_id=signal.outcome_id,
-                    direction=signal.direction,
+                    direction=direction_str,
                     strength=float(signal.strength),
                     source=signal.source,
                     timestamp=signal.timestamp,
