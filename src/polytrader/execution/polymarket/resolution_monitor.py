@@ -777,8 +777,13 @@ class ResolutionMonitor:
                 .all()
             )
 
-            # Filter out markets that are already marked as resolved
-            pending = [m.id for m in markets if m.status != "resolved"]
+            # Return all matched markets — the DB query already gates correctly
+            # (resolved_outcome_id IS NULL). A "resolved"-status market with NULL
+            # resolved_outcome_id is a zombie state (data-collection updated status before
+            # the resolution monitor could settle it); it must be included, not dropped.
+            # check_market_resolution() has its own guard at line ~298 that skips markets
+            # with both status="resolved" AND resolved_outcome_id set (already settled).
+            pending = list({m.id for m in markets})
 
             logger.debug("pending_resolutions_found", count=len(pending), lookback_days=lookback_days)
             return pending
