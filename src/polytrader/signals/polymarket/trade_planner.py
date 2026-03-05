@@ -2724,7 +2724,12 @@ class TradePlanner:
                 {
                     "market_id": pos.market_id,
                     "outcome_id": pos.outcome_id,
-                    "value": float(pos.value) if hasattr(pos, "value") else float(pos.quantity * pos.entry_price),
+                    # Use current_price for accurate exposure; fall back to entry_price only
+                    # when current_price is not yet available. Note: Position has no `value`
+                    # property — the original `hasattr(pos, "value")` check always fell back
+                    # to entry_price, which grossly overstated exposure for positions that
+                    # have drifted far from their entry price.
+                    "value": float(pos.quantity * (pos.current_price if pos.current_price is not None else pos.entry_price)),
                     "category": markets.get(pos.market_id).category if markets.get(pos.market_id) else "unknown",
                 }
                 for pos in current_positions
