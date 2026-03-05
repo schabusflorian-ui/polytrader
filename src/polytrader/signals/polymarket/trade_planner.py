@@ -996,6 +996,24 @@ class TradePlanner:
             use_new_framework=self.use_new_framework,
         )
 
+        # Step 0: Guarantee markets with active insider signals are in the pool.
+        # These markets may not rank in the top-100 by volume/liquidity but have
+        # a concrete directional signal we want to trade — always include them.
+        priority_market_ids: list[str] = []
+        try:
+            from sqlalchemy import text as sa_text
+            with self.market_filter.database.session() as session:
+                rows = session.execute(sa_text("""
+                    SELECT DISTINCT market_id
+                    FROM insider_trading_signals
+                    WHERE status = 'active'
+                      AND (expires_at IS NULL OR expires_at > NOW())
+                    LIMIT 25
+                """)).fetchall()
+                priority_market_ids = [row[0] for row in rows if row[0]]
+        except Exception as e:
+            logger.warning("insider_priority_market_fetch_failed", error=str(e))
+
         # Step 1: Discover and filter markets
         markets = self.market_filter.filter_markets(
             min_volume_24h=None,             # Gamma API doesn't provide this field - MUST be None to override config default
@@ -1005,6 +1023,31 @@ class TradePlanner:
             min_time_to_close_hours=0.1,  # 6 minutes — strategies apply their own minimums
             limit=100,
         )
+
+        # Inject priority markets at the front (not counted against the 100 limit).
+        # Uses the same repo+_db_to_domain pattern as Step 1c rotation markets.
+        if priority_market_ids:
+            try:
+                existing_ids = {m.id for m in markets}
+                priority_markets = []
+                with self.market_filter.database.session() as session:
+                    from polytrader.data.storage.repositories.market_repository import MarketRepository
+                    repo = MarketRepository(session)
+                    for mid in priority_market_ids:
+                        if mid not in existing_ids:
+                            db_market = repo.get(mid)
+                            if db_market is not None:
+                                priority_markets.append(self.market_filter._db_to_domain(db_market))
+                if priority_markets:
+                    markets = priority_markets + markets
+                    logger.info(
+                        "insider_priority_markets_injected",
+                        injected=len(priority_markets),
+                        total_after=len(markets),
+                        market_ids=[m.id for m in priority_markets],
+                    )
+            except Exception as e:
+                logger.warning("insider_priority_market_inject_failed", error=str(e))
 
         logger.debug("markets_filtered_basic", count=len(markets))
 
