@@ -310,10 +310,10 @@ class TemporalPatternStrategy(BaseStrategy):
             signal = Signal(
                 market_id=market.id,
                 outcome_id=market_data.all_outcomes[0].id,
-                side=side,
-                confidence=signal_strength,
-                price=current_price,
-                reasoning=f"Temporal pattern detected ({reasoning_type}). ToD: {tod_reason}. DoW: {dow_reason}. Volatility: {volatility_reason}. Price trend: {price_change:.2%}",
+                direction=_direction,
+                strength=signal_strength,
+                source=self.name,
+                timestamp=datetime.now(timezone.utc),
                 metadata={
                     "pattern_confidence": pattern_confidence,
                     "tod_score": tod_score,
@@ -326,11 +326,12 @@ class TemporalPatternStrategy(BaseStrategy):
                     "current_day": current_day,
                     "price_change": price_change,
                     "reasoning_type": reasoning_type,
+                    "price": current_price,
+                    "reasoning": f"Temporal pattern detected ({reasoning_type}). ToD: {tod_reason}. DoW: {dow_reason}. Volatility: {volatility_reason}. Price trend: {price_change:.2%}",
                     "strategy": "temporal_pattern",
                     "agent": "agent_05_timing_master",
                     "fair_value": str(self.estimate_fair_value(float(current_price), _direction, signal_strength)),
                 },
-                timestamp=datetime.now(timezone.utc),
             )
             
             logger.info(

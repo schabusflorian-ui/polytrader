@@ -304,15 +304,12 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
 
         # Create signal
         signal = Signal(
-            signal_id=str(uuid.uuid4()),
-            strategy_name=self.name,
             market_id=market.id,
             outcome_id=market_data.all_outcomes[0].id if market_data.all_outcomes else market.id,
             direction=signal_direction,
-            confidence=final_confidence,
-            entry_price=Decimal(str(current_price)),
-            created_at=datetime.now(timezone.utc),
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=6),
+            strength=final_confidence,
+            source=self.name,
+            timestamp=datetime.now(timezone.utc),
             metadata={
                 "current_price": str(current_price),
                 "mean": str(mean_val),
@@ -326,6 +323,8 @@ class SentimentMeanReversionEnhanced(BaseStrategy):
                 "std_multiplier": str(std_multiplier),
                 "mtf_boost": str(mtf_boost),
                 "fair_value": str(fair_value_estimate),
+                "entry_price": str(current_price),
+                "expires_at": str(datetime.now(timezone.utc) + timedelta(hours=6)),
             }
         )
         

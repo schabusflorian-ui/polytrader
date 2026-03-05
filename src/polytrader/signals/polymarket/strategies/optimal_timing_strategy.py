@@ -388,10 +388,10 @@ class OptimalTimingStrategy(BaseStrategy):
             signal = Signal(
                 market_id=market.id,
                 outcome_id=market_data.all_outcomes[0].id,
-                side=side,
-                confidence=signal_strength,
-                price=current_price,
-                reasoning=f"Optimal timing window detected. Entry: {optimal_timing.entry_rationale}. Expected hold: {expected_hold_time}. Expected return: {expected_return:.2%}. Timing quality: {timing_quality:.2f}",
+                direction=_direction,
+                strength=signal_strength,
+                source=self.name,
+                timestamp=datetime.now(timezone.utc),
                 metadata={
                     "timing_quality": timing_quality,
                     "expected_return": expected_return,
@@ -404,11 +404,12 @@ class OptimalTimingStrategy(BaseStrategy):
                     "late_entry_ev": optimal_timing.late_entry_ev,
                     "hours_to_close": hours_to_close,
                     "price_change": price_change,
+                    "price": current_price,
+                    "reasoning": f"Optimal timing window detected. Entry: {optimal_timing.entry_rationale}. Expected hold: {expected_hold_time}. Expected return: {expected_return:.2%}. Timing quality: {timing_quality:.2f}",
                     "strategy": "optimal_timing",
                     "agent": "agent_05_timing_master",
                     "fair_value": str(self.estimate_fair_value(float(current_price), _direction, signal_strength)),
                 },
-                timestamp=datetime.now(timezone.utc),
             )
             
             logger.info(

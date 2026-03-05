@@ -313,7 +313,6 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
             outcome_id=primary_outcome.id,
             direction=direction,
             strength=confidence,
-            confidence=confidence,
             timestamp=datetime.now(timezone.utc),
             source=self.name,
             metadata={

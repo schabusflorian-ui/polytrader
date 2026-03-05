@@ -180,7 +180,6 @@ class QualityMarketSelectorStrategy(BaseStrategy):
             outcome_id=primary_outcome.id,
             direction=direction,
             strength=confidence,
-            confidence=confidence,
             metadata={
                 "strategy": self.name,
                 "quality_factor": factors.quality_factor,

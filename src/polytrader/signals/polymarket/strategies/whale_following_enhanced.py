@@ -275,12 +275,11 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         
         # Step 7: Generate signal
         signal = Signal(
-            id=str(uuid.uuid4()),
-            strategy_name=self.name,
-            market_id=market.condition_id,
+            market_id=market.id,
+            outcome_id=market_data.all_outcomes[0].id if market_data.all_outcomes else market.id,
             direction=signal_direction,
-            confidence=signal_strength,
-            entry_price=self._get_current_price(market_data),
+            strength=signal_strength,
+            source=self.name,
             timestamp=datetime.now(timezone.utc),
             metadata={
                 "whale_count": len(quality_whales),
@@ -288,6 +287,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
                 "position_size": position_size,
                 "timing_strategy": timing_decision.strategy.value if timing_decision else "immediate",
                 "timing_delay_minutes": timing_decision.delay_minutes if timing_decision else 0,
+                "entry_price": str(self._get_current_price(market_data)),
                 "phase1_enhanced": True,
                 "fair_value": str(self.estimate_fair_value(float(self._get_current_price(market_data)), signal_direction, signal_strength)),
             }

@@ -241,18 +241,17 @@ class OpenInterestStrategy(BaseStrategy):
 
             _direction = SignalDirection.LONG if side == OrderSide.BUY else SignalDirection.SHORT
             return Signal(
-                id=str(uuid.uuid4()),
                 market_id=market.id,
                 outcome_id=outcome.id,
-                strategy=f"{self.name}_momentum",
-                side=side,
-                target_price=Decimal(str(target_price)),
-                confidence=confidence,
+                direction=_direction,
+                strength=confidence,
+                source=f"{self.name}_momentum",
                 timestamp=datetime.now(timezone.utc),
                 metadata={
                     "signal_type": "oi_momentum",
                     "oi_change_24h": oi.oi_change_rate_24h,
                     "current_oi_usd": float(oi.current_oi_usd),
+                    "target_price": str(target_price),
                     "fair_value": str(self.estimate_fair_value(current_price, _direction, confidence)),
                 },
             )
@@ -295,18 +294,17 @@ class OpenInterestStrategy(BaseStrategy):
 
         _direction = SignalDirection.LONG if side == OrderSide.BUY else SignalDirection.SHORT
         return Signal(
-            id=str(uuid.uuid4()),
             market_id=market.id,
             outcome_id=outcome.id,
-            strategy=f"{self.name}_contrarian",
-            side=side,
-            target_price=Decimal(str(target_price)),
-            confidence=confidence,
+            direction=_direction,
+            strength=confidence,
+            source=f"{self.name}_contrarian",
             timestamp=datetime.now(timezone.utc),
             metadata={
                 "signal_type": "oi_contrarian",
                 "crowding_score": oi.crowding_score,
                 "current_price": current_price,
+                "target_price": str(target_price),
                 "fade_direction": "short" if side == OrderSide.SELL else "long",
                 "fair_value": str(self.estimate_fair_value(current_price, _direction, confidence)),
             },

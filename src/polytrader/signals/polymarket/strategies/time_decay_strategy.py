@@ -439,10 +439,10 @@ class TimeDecayStrategy(BaseStrategy):
             signal = Signal(
                 market_id=market.id,
                 outcome_id=market_data.all_outcomes[0].id,
-                side=side,
-                confidence=signal_strength,
-                price=current_price,
-                reasoning=f"Optimal timing window (entry: {optimal_timing.entry_rationale}). Expected hold: {optimal_timing.expected_hold_time}. Price trend: {price_change:.2%}",
+                direction=_direction,
+                strength=signal_strength,
+                source=self.name,
+                timestamp=current_time,
                 metadata={
                     "hours_to_close": hours_to_close,
                     "price_change": price_change,
@@ -453,11 +453,12 @@ class TimeDecayStrategy(BaseStrategy):
                     "timing_confidence": optimal_timing.confidence,
                     "proximity_score": proximity_score,
                     "days_to_close": days_to_close,
+                    "price": current_price,
+                    "reasoning": f"Optimal timing window (entry: {optimal_timing.entry_rationale}). Expected hold: {optimal_timing.expected_hold_time}. Price trend: {price_change:.2%}",
                     "strategy": "time_decay",
                     "agent": "agent_05_timing_master",
                     "fair_value": str(self.estimate_fair_value(float(current_price), _direction, signal_strength)),
                 },
-                timestamp=current_time,
             )
             
             logger.info(
