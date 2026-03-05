@@ -101,3 +101,112 @@ strategy_learnings:
     after_fix_signals: 15
   confidence: high
   action_taken: Added nonzero_changes filtering in _extract_momentum_features
+
+- date: '2026-03-03'
+  strategy: MomentumValueStrategy
+  finding: |
+    FeatureExtractor._extract_time_features() used datetime.now(UTC) instead of
+    the backtest's simulated time, making time_to_close_hours negative for all
+    resolved markets. Combined with the graduated time-to-close penalty (< 6h →
+    confidence × 0.5), this killed all signals. Fixed by adding reference_time
+    parameter and negative-value guard. Documented as G-049.
+  evidence:
+    file: src/polytrader/ml/features.py
+    method: _extract_time_features
+    commit: e7886b5
+    symptom: 0 trades after strategy logic fixes
+    fix: reference_time parameter + negative guard + naive datetime auto-normalization
+  confidence: high
+  action_taken: Fixed in features.py + 4 strategy callers, 7 unit tests, G-049
+
+- date: '2026-03-03'
+  strategy: All Agent 01 Strategies (Backtest)
+  finding: |
+    max_markets=100 loads only ~99 markets and produces 0 trades.
+    max_markets=200 loads ~193 markets and produces 33+ trades.
+    The signal-producing markets are in the 100-200 range — backtests
+    MUST use max_markets >= 200 to get meaningful results. This is a
+    critical operational parameter, not a strategy design issue.
+  evidence:
+    period: 2024-11-01 to 2024-12-01 (30 days)
+    max_markets_100_trades: 0
+    max_markets_200_trades: 33
+    max_markets_200_raw_signals: 72
+    max_markets_200_markets_loaded: 193
+  confidence: high
+  action_taken: Always use --max-markets 200 for backtests. Documented as G-050.
+
+- date: '2026-03-05'
+  strategy: MeanReversionValueStrategy (Optimization)
+  finding: |
+    Full optimization pipeline completed (30-day Nov window, max_markets=200).
+    Grid search found best params: min_deviation_zscore=2.0, mean_reversion_pct=0.8,
+    lookback_period=10 (Sharpe -0.206 on Nov 1-25 train, vs baseline -3.43 on full period).
+
+    Critical: All 9 combos with lookback_period=5 produced 0 trades on the 24-day
+    optimization window — the 24-day train period is too short for lookback=5 to
+    accumulate sufficient OHLCV bars. lookback_period >= 10 required for any trades.
+
+    Walk-forward validation was degenerate: 20-day train window only produced 3 trades
+    (Sharpe -39.28), making overfitting score 90.28 (meaningless artifact of tiny sample).
+    Holdout result (last 20% = ~6 days, Nov 25-Dec 1) was positive: Sharpe +0.450, 47 trades.
+
+    Recommendation: PAPER_TRADE (holdout positive, but train metrics unreliable at low trade counts).
+  evidence:
+    report: reports/optimization/mean_reversion_value_strategy.json
+    baseline_sharpe: -3.43
+    best_train_sharpe: -0.206
+    best_params:
+      min_deviation_zscore: 2.0
+      mean_reversion_pct: 0.8
+      lookback_period: 10
+    holdout_sharpe: 0.450
+    holdout_trades: 47
+    grid_combos: 27
+    zero_trade_combos: 9  # all lookback_period=5
+    overfitting_score: 90.28  # degenerate (3 train trades)
+  confidence: medium
+  action_taken: |
+    Recommendation PAPER_TRADE recorded. Key insight: walk-forward train windows
+    < 20 days produce too few trades for reliable Sharpe metrics. Need >= 30-day
+    train windows or different validation approach for low-frequency strategies.
+    Starting momentum_value_strategy optimization next.
+
+- date: '2026-03-05'
+  strategy: MomentumValueStrategy (Optimization)
+  finding: |
+    Full optimization pipeline completed (30-day Nov window, max_markets=200).
+    Sensitivity: min_momentum_consistency dominant (impact 1.12, best=LOWER at 0.5),
+    min_confidence #2 (impact 0.70, best=higher), lookback_period #3 (impact 0.48, best=higher).
+
+    Grid search (9 combos, top 2 grid params — min_confidence not in grid space):
+    Best: min_momentum_consistency=0.5, lookback_period=5 → Sharpe -1.584, 83 trades.
+    Sharpe improved from -3.29 (baseline) to -1.58 (optimized train). More permissive
+    consistency threshold (0.5 vs 0.6) generates significantly more trades (83 vs 33).
+
+    Walk-forward: train Sharpe -1.93 (74 trades), test Sharpe -0.033 (79 trades, +27.5% return).
+    Holdout Sharpe: -0.126 (88 trades). Overfitting score 58.21 = artifact (both numerator and
+    denominator negative — see G-061). Recommendation: REJECT (holdout barely negative).
+
+    REAL SIGNAL: OOS test return +27.5% with near-zero Sharpe (-0.033) suggests high
+    volatility masking actual gains. Strategy is not a clear winner but not hopeless.
+  evidence:
+    report: reports/optimization/momentum_value_strategy.json
+    baseline_sharpe: -3.29
+    best_train_sharpe: -1.584
+    best_params:
+      min_momentum_consistency: 0.5
+      lookback_period: 5
+    oos_test_sharpe: -0.033
+    oos_test_return_pct: 27.5
+    holdout_sharpe: -0.126
+    holdout_trades: 88
+    grid_combos: 9  # only 2 grid params (min_confidence not in grid space)
+    overfitting_score: 58.21  # degenerate (both neg — see G-061)
+  confidence: medium
+  action_taken: |
+    Recommendation REJECT recorded but overfitting score is unreliable (G-061).
+    Key finding: min_momentum_consistency=0.5 (vs default 0.6) materially increases
+    trade count (83 vs 33) — default is too selective. Consider lowering in live config.
+    min_confidence was ranked #2 in sensitivity but missing from grid params — add to
+    PARAMETER_SPACES for future optimization runs.

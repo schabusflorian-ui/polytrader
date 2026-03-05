@@ -186,6 +186,9 @@ PARAMETER_SPACES = {
             "min_volume_confirmation": [1.0, 1.2, 1.5],
             "min_edge_threshold": [0.02, 0.03, 0.05],
             "lookback_period": [5, 10, 15],
+            # min_confidence ranked #2 in sensitivity (impact=0.70, best=higher)
+            # was missing from original grid — added 2026-03-05
+            "min_confidence": [0.5, 0.6, 0.7],
         },
         "bayesian": {
             "min_momentum_strength": (0.005, 0.04),
@@ -193,6 +196,43 @@ PARAMETER_SPACES = {
             "min_volume_confirmation": (0.8, 2.0),
             "min_edge_threshold": (0.01, 0.08),
             "lookback_period": (3, 20),
+            "min_confidence": (0.4, 0.8),
+        },
+    },
+
+    # Agent 01 - Mean Reversion Value
+    "mean_reversion_value_strategy": {
+        "grid": {
+            "min_deviation_zscore": [1.5, 2.0, 2.5],
+            "max_volume_spike": [2.0, 2.5, 3.0],
+            "mean_reversion_pct": [0.6, 0.8, 0.9],
+            "min_edge_threshold": [2.0, 3.0, 5.0],
+            "lookback_period": [5, 10, 15],
+        },
+        "bayesian": {
+            "min_deviation_zscore": (1.0, 3.5),
+            "max_volume_spike": (1.5, 4.0),
+            "mean_reversion_pct": (0.5, 1.0),
+            "min_edge_threshold": (1.0, 8.0),
+            "lookback_period": (3, 20),
+        },
+    },
+
+    # Agent 01 - Time Decay Value
+    "time_decay_value_strategy": {
+        "grid": {
+            "max_time_to_close_hours": [12.0, 24.0, 48.0],
+            "min_time_to_close_hours": [0.5, 1.0, 2.0],
+            "min_stability_score": [0.5, 0.7, 0.8],
+            "min_trend_strength": [0.01, 0.02, 0.03],
+            "lookback_period": [8, 15, 20],
+        },
+        "bayesian": {
+            "max_time_to_close_hours": (6.0, 72.0),
+            "min_time_to_close_hours": (0.25, 4.0),
+            "min_stability_score": (0.3, 0.9),
+            "min_trend_strength": (0.005, 0.05),
+            "lookback_period": (5, 25),
         },
     },
 
