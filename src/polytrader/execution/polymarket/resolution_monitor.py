@@ -840,7 +840,9 @@ class ResolutionMonitor:
         logger.info("resolution_monitoring_completed", checked=len(market_ids), resolved=resolved_count)
         return resolved_count
 
-    def get_pending_resolutions(self, lookback_days: int = 30) -> list[str]:
+    def get_pending_resolutions(
+        self, lookback_days: int = 30, max_per_cycle: int = 25
+    ) -> list[str]:
         """Get list of market IDs that are pending resolution check.
 
         Only checks markets that closed within the lookback period to avoid
@@ -848,13 +850,16 @@ class ResolutionMonitor:
 
         Args:
             lookback_days: Only check markets that closed within this many days.
+            max_per_cycle: Maximum markets to return per cycle. Prevents serial
+                Gamma API calls from timing out when many markets are pending.
+                Missed markets are picked up on the next cycle.
 
         Returns:
             List of market IDs that should be checked for resolution.
         """
         with self.database.session() as session:
             from polytrader.data.storage.models import MarketModel
-            from sqlalchemy import and_, or_, exists
+            from sqlalchemy import and_, or_
 
             now = datetime.now(timezone.utc)
             # Cutoff date - only check markets that closed recently
@@ -883,19 +888,30 @@ class ResolutionMonitor:
             # active=true&closed=false sync (market drops off that endpoint once resolved)
             # and are excluded from list_open() (which filters end_date > now). Without
             # this bucket they would never be checked for resolution.
-            zombie_markets = (
-                session.query(MarketModel)
-                .filter(
-                    and_(
-                        MarketModel.status == "open",
-                        MarketModel.resolved_outcome_id.is_(None),
-                        MarketModel.end_date.isnot(None),
-                        MarketModel.end_date < now,
-                        exists().where(PositionModel.market_id == MarketModel.id),
+            #
+            # Query starts from the positions table (O(positions) rows, typically <100)
+            # rather than scanning all markets with a correlated EXISTS subquery (O(34k)).
+            markets_with_positions = {
+                row[0]
+                for row in session.query(PositionModel.market_id).distinct()
+                if row[0]
+            }
+            if markets_with_positions:
+                zombie_markets = (
+                    session.query(MarketModel)
+                    .filter(
+                        and_(
+                            MarketModel.status == "open",
+                            MarketModel.resolved_outcome_id.is_(None),
+                            MarketModel.end_date.isnot(None),
+                            MarketModel.end_date < now,
+                            MarketModel.id.in_(markets_with_positions),
+                        )
                     )
+                    .all()
                 )
-                .all()
-            )
+            else:
+                zombie_markets = []
 
             if zombie_markets:
                 logger.info(
@@ -906,14 +922,20 @@ class ResolutionMonitor:
 
             # Return all matched markets — check_market_resolution() has its own guard
             # that skips markets with both status="resolved" AND resolved_outcome_id set.
-            pending = list({m.id for m in closed_markets + zombie_markets})
+            # Cap at max_per_cycle to bound the number of serial Gamma API calls per run.
+            # Any markets not processed this cycle will be picked up on the next cycle.
+            all_pending = list({m.id for m in closed_markets + zombie_markets})
+            pending = all_pending[:max_per_cycle]
 
-            logger.debug(
+            logger.info(
                 "pending_resolutions_found",
                 count=len(pending),
+                total_pending=len(all_pending),
                 closed_bucket=len(closed_markets),
                 zombie_bucket=len(zombie_markets),
+                max_per_cycle=max_per_cycle,
                 lookback_days=lookback_days,
+                deferred=max(0, len(all_pending) - len(pending)),
             )
             return pending
 
