@@ -1,6 +1,4 @@
-"""
-Order management and broker integration.
-"""
+"""Order management and broker integration."""
 
 from polytrader.execution.execution_validator import (
     ExecutionValidator,
