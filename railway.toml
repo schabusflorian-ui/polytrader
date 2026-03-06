@@ -118,7 +118,7 @@ watchPatterns = [
   "src/polytrader/execution/**",
   "src/polytrader/risk/**",
   "src/polytrader/portfolio/**",
-  "src/polytrader/core/config.py",
+  "src/polytrader/core/**",
   "scripts/start_paper_trading_with_monitoring.py",
   "Dockerfile",
   "requirements.txt",
