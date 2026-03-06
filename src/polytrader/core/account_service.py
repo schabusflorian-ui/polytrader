@@ -212,8 +212,11 @@ class AccountService:
         db_account = account_repo.update_cash(account_id, delta)
         balance_after = db_account.cash
 
-        # Recalculate equity
-        equity_after = self.calculate_equity(account_id)
+        # Recalculate equity within the SAME session to avoid self-deadlock.
+        # Before this fix, calculate_equity() opened a second session that tried
+        # to UPDATE the accounts row while this session held a FOR UPDATE lock,
+        # causing LockNotAvailable on every trade.
+        equity_after = self.calculate_equity(account_id, session=session)
         db_account = account_repo.update_equity(account_id, equity_after)
 
         # Log transaction
@@ -320,92 +323,105 @@ class AccountService:
                 updated_at=db_account.updated_at,
             )
 
-    def calculate_equity(self, account_id: str) -> Decimal:
+    def calculate_equity(self, account_id: str, session=None) -> Decimal:
         """Calculate account equity from cash and position market values.
 
         Equity = cash + sum(current_price * qty for all positions)
 
         Args:
             account_id: Account identifier.
+            session: Optional existing database session. When provided, operates
+                within the caller's transaction (avoids opening a second session
+                that would deadlock against a FOR UPDATE lock held by the caller).
 
         Returns:
             Calculated equity.
         """
-        with self.database.session() as session:
-            account_repo = AccountRepository(session)
-            position_repo = PositionRepository(session)
+        if session is not None:
+            return self._calculate_equity_in_session(session, account_id)
 
-            # Get account cash
-            db_account = account_repo.get(account_id)
-            if not db_account:
-                return Decimal("0")
+        with self.database.session() as new_session:
+            return self._calculate_equity_in_session(new_session, account_id)
 
-            cash = db_account.cash
+    def _calculate_equity_in_session(self, session, account_id: str) -> Decimal:
+        """Calculate equity within an existing session.
 
-            # Get all positions and calculate their value and unrealized P&L
-            positions = position_repo.get_all_active_positions()
-            positions_value = Decimal("0")
-            unrealized_pnl = Decimal("0")
+        Updates unrealized_pnl as a side effect on the account ORM object.
+        The caller (or context manager) is responsible for committing.
+        """
+        account_repo = AccountRepository(session)
+        position_repo = PositionRepository(session)
 
-            for position in positions:
-                # Use outcome_token_quantity (Polymarket tokens) with fallback to quantity
-                qty = position.outcome_token_quantity or position.quantity
-                if position.current_price and qty:
-                    # Validate price freshness before using it
-                    if self.validate_price_freshness:
-                        # Lazy import to avoid circular dependency
-                        if self._freshness_validator is None:
-                            from polytrader.execution.polymarket.price_freshness import PriceFreshnessValidator
-                            self._freshness_validator = PriceFreshnessValidator()
+        # Get account cash
+        db_account = account_repo.get(account_id)
+        if not db_account:
+            return Decimal("0")
 
-                        is_fresh = self._freshness_validator.validate_position_price(
+        cash = db_account.cash
+
+        # Get all positions and calculate their value and unrealized P&L
+        positions = position_repo.get_all_active_positions()
+        positions_value = Decimal("0")
+        unrealized_pnl = Decimal("0")
+
+        for position in positions:
+            # Use outcome_token_quantity (Polymarket tokens) with fallback to quantity
+            qty = position.outcome_token_quantity or position.quantity
+            if position.current_price and qty:
+                # Validate price freshness before using it
+                if self.validate_price_freshness:
+                    # Lazy import to avoid circular dependency
+                    if self._freshness_validator is None:
+                        from polytrader.execution.polymarket.price_freshness import PriceFreshnessValidator
+                        self._freshness_validator = PriceFreshnessValidator()
+
+                    is_fresh = self._freshness_validator.validate_position_price(
+                        position_id=position.id,
+                        position_current_price=position.current_price,
+                        position_updated_at=position.updated_at,
+                        raise_on_stale=False,  # Log warnings but don't fail equity calculation
+                    )
+                    if not is_fresh:
+                        logger.warning(
+                            "position_price_stale_using_last_known",
                             position_id=position.id,
-                            position_current_price=position.current_price,
-                            position_updated_at=position.updated_at,
-                            raise_on_stale=False,  # Log warnings but don't fail equity calculation
+                            market_id=position.market_id,
+                            outcome_id=position.outcome_id,
+                            current_price=str(position.current_price),
+                            updated_at=str(position.updated_at),
+                            message="Using last-known price for equity (stale but better than skipping)",
                         )
-                        if not is_fresh:
-                            logger.warning(
-                                "position_price_stale_using_last_known",
-                                position_id=position.id,
-                                market_id=position.market_id,
-                                outcome_id=position.outcome_id,
-                                current_price=str(position.current_price),
-                                updated_at=str(position.updated_at),
-                                message="Using last-known price for equity (stale but better than skipping)",
-                            )
-                            # Continue with stale price — understating equity by
-                            # skipping positions entirely is worse than using a
-                            # slightly outdated price.
+                        # Continue with stale price — understating equity by
+                        # skipping positions entirely is worse than using a
+                        # slightly outdated price.
 
-                    # Position value = current_price * quantity
-                    position_value = position.current_price * qty
-                    positions_value += position_value
+                # Position value = current_price * quantity
+                position_value = position.current_price * qty
+                positions_value += position_value
 
-                    # Unrealized P&L = (current_price - entry_price) * quantity
-                    if position.entry_price:
-                        position_pnl = (position.current_price - position.entry_price) * qty
-                        unrealized_pnl += position_pnl
+                # Unrealized P&L = (current_price - entry_price) * quantity
+                if position.entry_price:
+                    position_pnl = (position.current_price - position.entry_price) * qty
+                    unrealized_pnl += position_pnl
 
-            # Equity = cash + market value of positions
-            # positions_value (current_price * qty) already includes unrealized P&L,
-            # so we must NOT add unrealized_pnl separately (that would double-count).
-            equity = cash + positions_value
+        # Equity = cash + market value of positions
+        # positions_value (current_price * qty) already includes unrealized P&L,
+        # so we must NOT add unrealized_pnl separately (that would double-count).
+        equity = cash + positions_value
 
-            # Update account unrealized_pnl field
-            db_account.unrealized_pnl = unrealized_pnl
-            session.commit()
+        # Update account unrealized_pnl field (committed by caller or context manager)
+        db_account.unrealized_pnl = unrealized_pnl
 
-            logger.debug(
-                "equity_calculated",
-                account_id=account_id,
-                cash=str(cash),
-                positions_value=str(positions_value),
-                unrealized_pnl=str(unrealized_pnl),
-                equity=str(equity),
-            )
+        logger.debug(
+            "equity_calculated",
+            account_id=account_id,
+            cash=str(cash),
+            positions_value=str(positions_value),
+            unrealized_pnl=str(unrealized_pnl),
+            equity=str(equity),
+        )
 
-            return equity
+        return equity
 
     def get_buying_power(self, account_id: str) -> Decimal:
         """Get account buying power.
