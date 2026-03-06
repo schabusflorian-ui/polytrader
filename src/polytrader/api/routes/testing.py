@@ -325,3 +325,81 @@ async def test_trade_planning(request: TestTradePlanningRequest):
     return TestTradePlanningResponse(
         orders=order_responses, execution_time_ms=execution_time_ms
     )
+
+
+# ── Admin: Settle resolved position ────────────────────────────────────
+
+from pydantic import BaseModel as _BaseModel
+
+
+class _SettleRequest(_BaseModel):
+    position_id: int
+    settlement_price: Decimal  # 0 for lost outcome, 1 for won outcome
+    description: str = ""
+
+
+def _settle_position_sync(req: _SettleRequest) -> dict:
+    """Settle a single resolved-market position."""
+    from polytrader.data.storage.models import PositionModel, MarketModel
+    from polytrader.core.account_service import AccountService
+
+    db = _get_db()
+    with db.session() as session:
+        pos = session.get(PositionModel, req.position_id)
+        if not pos:
+            raise HTTPException(status_code=404, detail=f"Position {req.position_id} not found")
+
+        qty = pos.outcome_token_quantity or pos.quantity or Decimal("0")
+        if qty == 0:
+            raise HTTPException(status_code=400, detail=f"Position {req.position_id} already has zero quantity")
+
+        entry_price = pos.entry_price or Decimal("0")
+        realized_pnl = (req.settlement_price - entry_price) * qty
+        cash_credit = req.settlement_price * qty
+
+        result = {
+            "position_id": req.position_id,
+            "market_id": pos.market_id,
+            "outcome_id": pos.outcome_id,
+            "quantity": str(qty),
+            "entry_price": str(entry_price),
+            "settlement_price": str(req.settlement_price),
+            "realized_pnl": str(realized_pnl),
+            "cash_credit": str(cash_credit),
+            "description": req.description,
+        }
+
+        # Zero out position
+        pos.quantity = Decimal("0")
+        if pos.outcome_token_quantity is not None:
+            pos.outcome_token_quantity = Decimal("0")
+        pos.current_price = req.settlement_price
+
+        # Mark market resolved
+        market = session.get(MarketModel, pos.market_id)
+        if market and market.status != "resolved":
+            market.status = "resolved"
+            result["market_status_updated"] = True
+
+        session.commit()
+
+    # Update account cash
+    if cash_credit > 0:
+        account_service = AccountService(db)
+        account_service.update_cash(
+            account_id="default",
+            delta=cash_credit,
+            reason=f"Settlement: pos {req.position_id} ({req.description})",
+            transaction_type="SETTLEMENT",
+            reference_id=str(req.position_id),
+        )
+        result["cash_updated"] = True
+
+    logger.info("position_settled", **{k: v for k, v in result.items() if k != "outcome_id"})
+    return result
+
+
+@router.post("/settle-position")
+async def settle_position(req: _SettleRequest):
+    """Settle a position on a resolved market (admin)."""
+    return await asyncio.to_thread(_settle_position_sync, req)
