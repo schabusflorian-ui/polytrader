@@ -67,6 +67,10 @@ class DrawdownMonitor:
                     f"Circuit breaker tripped: {self.circuit_breaker_reason} "
                     f"(cooldown until {self._get_cooldown_end_time().isoformat()})"
                 )
+            # Cooldown expired — reset circuit breaker AND re-baseline high-water
+            # marks to current value.  Without this, stale peaks from before the
+            # drawdown event cause an immediate re-trip every cycle.
+            self._reset_after_cooldown(current_portfolio_value)
 
         # Check daily drawdown
         if self.daily_high is not None:
@@ -159,6 +163,33 @@ class DrawdownMonitor:
         # Update weekly high
         if self.weekly_high is None or current_value > self.weekly_high:
             self.weekly_high = current_value
+
+    def _reset_after_cooldown(self, current_value: float) -> None:
+        """Reset circuit breaker and re-baseline high-water marks after cooldown.
+
+        After the cooldown period, we start fresh from the current equity level.
+        This prevents stale peaks (from before a bankruptcy reset or drawdown event)
+        from permanently blocking all trading.
+
+        Args:
+            current_value: Current portfolio value to use as new baseline.
+        """
+        previous_reason = self.circuit_breaker_reason
+
+        self.circuit_breaker_tripped = False
+        self.circuit_breaker_trip_time = None
+        self.circuit_breaker_reason = None
+
+        # Re-baseline all high-water marks to current value
+        self.all_time_high = current_value
+        self.daily_high = current_value
+        self.weekly_high = current_value
+
+        logger.info(
+            "circuit_breaker_auto_reset_after_cooldown",
+            new_baseline=current_value,
+            previous_reason=previous_reason,
+        )
 
     def _trip_circuit_breaker(self, now: datetime, reason: str) -> None:
         """Trip circuit breaker.

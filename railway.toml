@@ -117,6 +117,7 @@ watchPatterns = [
   "src/polytrader/signals/**",
   "src/polytrader/execution/**",
   "src/polytrader/risk/**",
+  "src/polytrader/safety/**",
   "src/polytrader/portfolio/**",
   "src/polytrader/core/**",
   "scripts/start_paper_trading_with_monitoring.py",
