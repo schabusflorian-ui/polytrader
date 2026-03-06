@@ -452,6 +452,12 @@ class ParameterOptimizer:
         Returns:
             Objective score.
         """
+        # Penalize zero-trade results across ALL objectives.
+        # A strategy that doesn't trade has no edge — score it below any
+        # trading strategy, even one with negative Sharpe.
+        if result.total_trades == 0:
+            return float("-inf")
+
         if objective == "sharpe_ratio":
             return result.sharpe_ratio
         elif objective == "total_return":
@@ -470,10 +476,6 @@ class ParameterOptimizer:
         elif objective == "sortino_ratio":
             return result.sortino_ratio
         elif objective == "composite":
-            # Multi-metric objective to avoid gaming a single metric.
-            # Penalizes drawdown; requires trades to score > 0.
-            if result.total_trades == 0:
-                return -1.0
             return (
                 0.4 * result.sharpe_ratio
                 + 0.2 * result.sortino_ratio

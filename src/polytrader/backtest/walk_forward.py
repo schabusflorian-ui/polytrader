@@ -326,17 +326,24 @@ class WalkForwardAnalyzer:
         )
 
         # Calculate overfitting score
-        # Ratio of train to test performance
-        # > 1.5 indicates potential overfitting
-        if avg_test_return != 0:
-            return_ratio = abs(avg_train_return / avg_test_return)
+        # Overfitting = train looks MUCH BETTER than test.
+        # Only meaningful when train is positive (has apparent edge).
+        # When train is negative, there's no edge to overfit — score 0.
+        # Previous abs() approach produced false positives when both
+        # train and test were negative (G-061).
+        if avg_train_sharpe <= 0:
+            sharpe_ratio = 0.0
+        elif avg_test_sharpe > 0:
+            sharpe_ratio = avg_train_sharpe / avg_test_sharpe
         else:
-            return_ratio = float("inf") if avg_train_return != 0 else 0.0
+            sharpe_ratio = float("inf")
 
-        if avg_test_sharpe != 0:
-            sharpe_ratio = abs(avg_train_sharpe / avg_test_sharpe)
+        if float(avg_train_return) <= 0:
+            return_ratio = 0.0
+        elif float(avg_test_return) > 0:
+            return_ratio = float(avg_train_return / avg_test_return)
         else:
-            sharpe_ratio = float("inf") if avg_train_sharpe != 0 else 0.0
+            return_ratio = float("inf")
 
         overfitting_score = max(return_ratio, sharpe_ratio)
 
