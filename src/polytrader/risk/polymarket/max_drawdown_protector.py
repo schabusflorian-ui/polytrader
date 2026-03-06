@@ -17,6 +17,10 @@ from polytrader.core.account_service import AccountService
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import Database, PositionRepository, get_database
 from polytrader.data.storage.repositories import SystemStateRepository
+from polytrader.data.storage.repositories.account_repository import (
+    AccountRepository,
+    AccountTransactionRepository,
+)
 from polytrader.risk.polymarket.drawdown_protection import DrawdownProtection, DrawdownStatus, DrawdownState
 from polytrader.risk.polymarket.drawdown_protection_error import (
     DrawdownProtectionError,
@@ -160,6 +164,9 @@ class MaximumDrawdownProtector:
         positions_total: int,
         positions_closed: int,
         positions_failed: int,
+        auto_reset: bool = False,
+        reset_capital: Optional[Decimal] = None,
+        position_detail: Optional[list[dict]] = None,
     ) -> None:
         """Record a bankruptcy/drawdown breach event for post-mortem analysis.
 
@@ -173,6 +180,9 @@ class MaximumDrawdownProtector:
             positions_total: Total positions that needed closing.
             positions_closed: Positions successfully closed.
             positions_failed: Positions that failed to close.
+            auto_reset: Whether the account was automatically reset.
+            reset_capital: Capital after reset (if auto_reset=True).
+            position_detail: Per-position breakdown for post-mortem analysis.
         """
         event = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -184,6 +194,13 @@ class MaximumDrawdownProtector:
             "positions_failed": positions_failed,
             "paper_trading": self.paper_trading,
         }
+
+        if auto_reset:
+            event["auto_reset"] = True
+            event["reset_capital"] = str(reset_capital) if reset_capital else None
+
+        if position_detail:
+            event["position_detail"] = position_detail
 
         try:
             with self.database.session() as session:
@@ -250,6 +267,19 @@ class MaximumDrawdownProtector:
         Raises:
             PositionClosureError: If positions cannot be closed during drawdown breach.
         """
+        # ── Paper trading fast path ──────────────────────────────────────
+        # In paper trading, positions are just DB rows. Skip fragile market
+        # order execution and delete them directly. This eliminates ALL failure
+        # modes (CLOB unavailable, market not found, cash constraint, timeout).
+        if self.paper_trading:
+            self._close_all_positions_paper(
+                peak_equity=peak_equity,
+                equity_at_breach=equity_at_breach,
+                drawdown_pct=drawdown_pct,
+            )
+            return
+
+        # ── Live trading path (market order execution) ──────────────────
         if not self.execution_service:
             error_msg = (
                 "CRITICAL: execution_service is None - cannot close positions! "
@@ -388,46 +418,147 @@ class MaximumDrawdownProtector:
                 failed_positions=failed_positions,
             )
 
-        # All positions closed successfully — handle paper trading auto-reset
-        if self.paper_trading and total_positions > 0:
-            # Reset cash to initial capital ($10k) for clean restart
-            reset_capital = Decimal("10000")
-            try:
-                account = self.account_service.get_account(self.account_id)
-                cash_delta = reset_capital - account.cash
-                if cash_delta != Decimal("0"):
-                    self.account_service.update_cash(
-                        account_id=self.account_id,
-                        delta=cash_delta,
-                        reason="Paper trading bankruptcy reset to initial capital",
-                        transaction_type="BANKRUPTCY_RESET",
+    def _close_all_positions_paper(
+        self,
+        peak_equity: Decimal,
+        equity_at_breach: Decimal,
+        drawdown_pct: float,
+    ) -> None:
+        """Paper trading fast path: delete positions directly and reset account.
+
+        Skips market order execution entirely. Positions are just DB rows —
+        delete them, record PnL for learning, and reset the account.
+
+        Args:
+            peak_equity: Peak equity before drawdown.
+            equity_at_breach: Equity when breach triggered.
+            drawdown_pct: Current drawdown percentage.
+        """
+        from polytrader.data.storage.models import PositionModel
+
+        reset_capital = Decimal("10000")
+        position_detail: list[dict] = []
+        total_positions = 0
+
+        try:
+            with self.database.session() as session:
+                # 1. Fetch all positions and build detail for learning
+                position_repo = PositionRepository(session)
+                positions = position_repo.get_all_active_positions()
+                total_positions = len(positions)
+
+                if not positions:
+                    logger.info("paper_trading_no_positions_to_close")
+                    return
+
+                for pos in positions:
+                    qty = pos.outcome_token_quantity or pos.quantity or Decimal("0")
+                    entry = pos.entry_price or Decimal("0")
+                    current = pos.current_price or entry
+                    pnl = (current - entry) * qty
+
+                    position_detail.append({
+                        "position_id": pos.id,
+                        "market_id": pos.market_id,
+                        "outcome_id": pos.outcome_id,
+                        "strategy_id": pos.strategy_id,
+                        "quantity": str(qty),
+                        "entry_price": str(entry),
+                        "close_price": str(current),
+                        "realized_pnl": str(round(pnl, 4)),
+                    })
+
+                    logger.info(
+                        "paper_position_closed",
+                        position_id=pos.id,
+                        market_id=pos.market_id,
+                        strategy_id=pos.strategy_id,
+                        quantity=str(qty),
+                        pnl=str(round(pnl, 4)),
                     )
-                logger.warning(
-                    "paper_trading_capital_reset",
-                    previous_cash=str(account.cash),
-                    previous_equity=str(account.equity),
-                    reset_to=str(reset_capital),
-                    positions_closed=closed_successfully,
-                    message="Paper trading: reset cash to $10,000 after bankruptcy.",
-                )
-            except Exception as e:
-                logger.error(
-                    "paper_trading_capital_reset_failed",
-                    error=str(e),
-                    message="Failed to reset capital — trading will continue from current balance.",
+
+                # 2. Bulk delete all positions
+                session.query(PositionModel).filter(
+                    PositionModel.id.in_([p.id for p in positions])
+                ).delete(synchronize_session="fetch")
+
+                # 3. Reset account (bypasses Pydantic cash >= 0 constraint)
+                account_repo = AccountRepository(session)
+                balance_before = Decimal("0")
+                try:
+                    db_account = account_repo.get(self.account_id)
+                    if db_account:
+                        balance_before = db_account.cash or Decimal("0")
+                except Exception:
+                    pass
+
+                account_repo.reset(self.account_id, reset_capital)
+
+                # 4. Record BANKRUPTCY_RESET transaction for audit trail
+                tx_repo = AccountTransactionRepository(session)
+                tx_repo.create(
+                    account_id=self.account_id,
+                    transaction_type="BANKRUPTCY_RESET",
+                    amount=reset_capital,
+                    balance_before=balance_before,
+                    balance_after=reset_capital,
+                    equity_before=equity_at_breach,
+                    equity_after=reset_capital,
+                    description=f"Paper trading bankruptcy reset: {total_positions} positions closed",
+                    metadata={
+                        "peak_equity": str(peak_equity),
+                        "equity_at_breach": str(equity_at_breach),
+                        "drawdown_pct": round(drawdown_pct, 4),
+                        "positions_closed": total_positions,
+                    },
                 )
 
-            logger.info(
-                "paper_trading_auto_reset_after_bankruptcy",
-                positions_closed=closed_successfully,
-                message="Paper trading: all positions closed. Resetting drawdown state "
-                        "to continue trading from $10,000 baseline.",
+                session.commit()
+
+            logger.critical(
+                "paper_trading_bankruptcy_reset_complete",
+                positions_closed=total_positions,
+                reset_capital=str(reset_capital),
+                peak_equity=str(peak_equity),
+                equity_at_breach=str(equity_at_breach),
+                drawdown_pct=f"{drawdown_pct:.1%}",
             )
-            # Reset drawdown protection (peak_equity=None → next equity update sets new baseline)
-            self.drawdown_protection.reset()
-            self._positions_closed = False
-            # Clear emergency halt (shouldn't be set on success path, but be safe)
-            self._set_emergency_halt(False, reason="Paper trading auto-reset after successful position closure")
+
+        except Exception as e:
+            logger.critical(
+                "paper_trading_bankruptcy_reset_failed",
+                error=str(e),
+                exc_info=True,
+            )
+            self._set_emergency_halt(
+                True,
+                reason=f"Paper trading bankruptcy reset failed: {e}",
+            )
+            raise DrawdownProtectionError(
+                f"Paper trading bankruptcy reset failed: {e}"
+            ) from e
+
+        # Record enriched bankruptcy event (outside the session)
+        self._record_bankruptcy_event(
+            peak_equity=peak_equity,
+            equity_at_breach=equity_at_breach,
+            drawdown_pct=drawdown_pct,
+            positions_total=total_positions,
+            positions_closed=total_positions,
+            positions_failed=0,
+            auto_reset=True,
+            reset_capital=reset_capital,
+            position_detail=position_detail,
+        )
+
+        # Reset drawdown state (peak_equity=None → next equity update sets new baseline)
+        self.drawdown_protection.reset()
+        self._positions_closed = False
+        # Clear emergency halt
+        self._set_emergency_halt(
+            False,
+            reason="Paper trading auto-reset after bankruptcy",
+        )
 
     def _close_single_position_with_retry(
         self,

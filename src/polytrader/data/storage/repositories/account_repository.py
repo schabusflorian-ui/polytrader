@@ -147,6 +147,42 @@ class AccountRepository:
 
         return db_account
 
+    def reset(self, account_id: str, initial_cash: Decimal) -> AccountModel:
+        """Reset account to initial state (for paper trading bankruptcy reset).
+
+        Directly sets all fields on the DB model, bypassing Pydantic validation
+        (which has a cash >= 0 constraint that blocks delta-based updates when
+        cash is deeply negative).
+
+        Args:
+            account_id: Account identifier.
+            initial_cash: Cash to reset to.
+
+        Returns:
+            Reset account model.
+
+        Raises:
+            DataNotFoundError: If account not found.
+        """
+        db_account = self.get(account_id, for_update=True)
+        if not db_account:
+            raise DataNotFoundError(f"Account not found: {account_id}")
+
+        db_account.cash = initial_cash
+        db_account.equity = initial_cash
+        db_account.realized_pnl = Decimal("0")
+        db_account.unrealized_pnl = Decimal("0")
+        db_account.margin_used = Decimal("0")
+        db_account.margin_available = Decimal("0")
+        db_account.updated_at = datetime.now(timezone.utc)
+
+        logger.info(
+            "account_reset",
+            account_id=account_id,
+            initial_cash=str(initial_cash),
+        )
+        return db_account
+
     def update_equity(self, account_id: str, equity: Decimal) -> AccountModel:
         """Update account equity.
 

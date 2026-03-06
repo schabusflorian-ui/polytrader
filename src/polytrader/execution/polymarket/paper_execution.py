@@ -114,14 +114,37 @@ class PaperExecutionService:
         try:
             # === RISK CONTROLS (mirrors backtest engine) ===
 
-            # 1. Bankruptcy halt check - if already triggered, reject all orders
+            # 1. Bankruptcy halt check - if already triggered, check for reset
             if self._bankruptcy_triggered:
-                order.status = OrderStatus.REJECTED
-                order.error_message = "Trading halted: bankruptcy protection active"
-                logger.critical("paper_order_rejected_bankruptcy_halt", order_id=order.id)
-                with self.database.session() as session:
-                    OrderRepository(session).create(order)
-                return order
+                # Self-healing: check if account was reset (equity restored)
+                try:
+                    current_equity = self.account_service.calculate_equity("default")
+                    if (
+                        self._initial_capital
+                        and current_equity > self._initial_capital * self.bankruptcy_threshold_pct
+                    ):
+                        # Account was reset — clear bankruptcy flag and re-baseline
+                        self.reset_bankruptcy_state(new_initial_capital=current_equity)
+                        logger.info(
+                            "bankruptcy_auto_cleared_after_reset",
+                            new_equity=str(current_equity),
+                        )
+                    else:
+                        # Still bankrupt — reject order
+                        order.status = OrderStatus.REJECTED
+                        order.error_message = "Trading halted: bankruptcy protection active"
+                        logger.critical("paper_order_rejected_bankruptcy_halt", order_id=order.id)
+                        with self.database.session() as session:
+                            OrderRepository(session).create(order)
+                        return order
+                except Exception:
+                    # Can't verify — stay in bankruptcy mode (fail closed)
+                    order.status = OrderStatus.REJECTED
+                    order.error_message = "Trading halted: bankruptcy protection active (equity check failed)"
+                    logger.critical("paper_order_rejected_bankruptcy_halt_verify_failed", order_id=order.id)
+                    with self.database.session() as session:
+                        OrderRepository(session).create(order)
+                    return order
 
             # 2. Check current equity against bankruptcy threshold
             try:
