@@ -11,12 +11,14 @@ This module handles the signal-to-execution flow with performance optimizations:
 from __future__ import annotations
 
 import asyncio
+import json
 from decimal import Decimal
 from datetime import datetime, timezone
 from typing import Any, Optional, TYPE_CHECKING
 
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import Database, MarketRepository
+from polytrader.data.storage.repositories import SystemStateRepository
 from polytrader.orchestration.events import EventBus, EventType
 
 if TYPE_CHECKING:
@@ -100,15 +102,29 @@ class SignalPipeline:
                 min_signal_strength=0.05,
             )
 
+            orders_after_plan = len(orders)
+
             # Filter by resolution path (parallel analysis)
             if orders and self.resolution_path_service:
                 orders = await self._filter_orders_by_resolution_path_parallel(orders)
+
+            orders_after_filter = len(orders)
 
             if orders:
                 logger.info("orders_planned", count=len(orders))
 
                 # Load markets in parallel
                 markets = await self._load_markets_parallel(orders)
+
+                logger.warning(
+                    "pipeline_pre_execution",
+                    orders_from_planner=orders_after_plan,
+                    orders_after_filter=orders_after_filter,
+                    markets_loaded=len(markets),
+                    order_market_ids=[o.market_id for o in orders],
+                    market_ids_loaded=list(markets.keys()),
+                    missing_markets=[o.market_id for o in orders if o.market_id not in markets],
+                )
 
                 # Execute orders
                 executed_orders = await asyncio.to_thread(
@@ -117,13 +133,36 @@ class SignalPipeline:
                     markets=markets,
                 )
 
-                logger.info("orders_executed", count=len(executed_orders))
+                logger.warning(
+                    "pipeline_post_execution",
+                    orders_sent=len(orders),
+                    executed_count=len(executed_orders),
+                    executed_statuses=[
+                        getattr(o, "status", "unknown") for o in executed_orders
+                    ],
+                )
 
                 # Track trade outcomes
                 await self._track_trade_outcomes(executed_orders)
 
                 # Publish events for executed orders
                 await self._publish_order_events(executed_orders)
+            else:
+                logger.warning(
+                    "pipeline_no_orders_to_execute",
+                    orders_from_planner=orders_after_plan,
+                    orders_after_filter=orders_after_filter,
+                    resolution_path_enabled=self.resolution_path_service is not None,
+                )
+
+            # Store pipeline diagnostics to DB for remote observability
+            self._store_pipeline_diagnostics(
+                orders_from_planner=orders_after_plan,
+                orders_after_filter=orders_after_filter,
+                orders_executed=len(executed_orders) if orders else 0,
+                markets_loaded=len(markets) if orders else 0,
+                error=None,
+            )
 
             # Publish signal generation event
             await self.event_bus.publish(
@@ -135,7 +174,19 @@ class SignalPipeline:
             logger.debug("signal_generation_completed", orders_planned=len(orders))
 
         except Exception as e:
-            logger.error("signal_generation_failed", error=str(e), exc_info=True)
+            logger.error(
+                "signal_generation_failed",
+                error=str(e),
+                error_type=type(e).__name__,
+                exc_info=True,
+            )
+            self._store_pipeline_diagnostics(
+                orders_from_planner=0,
+                orders_after_filter=0,
+                orders_executed=0,
+                markets_loaded=0,
+                error=f"{type(e).__name__}: {e}",
+            )
             await self.event_bus.publish(
                 EventType.ERROR,
                 {"error": str(e), "source": "signal_generation"},
@@ -158,6 +209,35 @@ class SignalPipeline:
                 using_default=True,
             )
             return Decimal("10000")
+
+    def _store_pipeline_diagnostics(
+        self,
+        orders_from_planner: int,
+        orders_after_filter: int,
+        orders_executed: int,
+        markets_loaded: int,
+        error: Optional[str],
+    ) -> None:
+        """Store pipeline diagnostics to system_state for remote observability."""
+        try:
+            diagnostics = {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "orders_from_planner": orders_from_planner,
+                "orders_after_filter": orders_after_filter,
+                "orders_executed": orders_executed,
+                "markets_loaded": markets_loaded,
+                "error": error,
+            }
+            with self.database.session() as session:
+                repo = SystemStateRepository(session)
+                repo.set(
+                    key="pipeline_diagnostics",
+                    value=json.dumps(diagnostics),
+                    value_type="json",
+                    updated_by="signal_pipeline",
+                )
+        except Exception as e:
+            logger.debug("pipeline_diagnostics_store_failed", error=str(e))
 
     async def _load_markets_parallel(self, orders: list) -> dict:
         """Load markets for orders in parallel.

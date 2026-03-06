@@ -208,24 +208,20 @@ class EdgeCalculator:
         price = float(edge_calculation.market_price)
         
         if direction == SignalDirection.LONG:
-            # Buying: odds ratio = (1 - price) / price
+            # Buying at price P, receive 1 if outcome occurs (prob p).
+            # Payoff ratio b = (1-P)/P.
+            # Kelly: f* = (b*p - q) / b = (p - P) / (1 - P)
+            # Matches ActiveBet.calculate_kelly_fraction() in kelly/models.py.
             if price <= 0 or price >= 1:
                 return 0.0
-            odds_ratio = (1.0 - price) / price
-            # Kelly: f = (p - q) / b = (p - (1-p)) / b = (2p - 1) / b
-            kelly = (prob - (1.0 - prob)) / odds_ratio
-            # Simplified: f = (2p - 1) * price / (1 - price)
-            kelly = (2.0 * prob - 1.0) * price / (1.0 - price)
+            kelly = (prob - price) / (1.0 - price)
         else:  # SHORT
-            # Selling: odds ratio = price / (1 - price)
+            # Selling YES at price P = buying NO at price (1-P).
+            # Win if outcome doesn't occur (prob 1-p), payoff ratio b = P/(1-P).
+            # Kelly: f* = (P - p) / P
             if price <= 0 or price >= 1:
                 return 0.0
-            odds_ratio = price / (1.0 - price)
-            # Kelly: f = (p - q) / b
-            # For SHORT, we win if outcome doesn't occur, so p = 1 - prob
-            kelly = ((1.0 - prob) - prob) / odds_ratio
-            # Simplified: f = (1 - 2p) * (1 - price) / price
-            kelly = (1.0 - 2.0 * prob) * (1.0 - price) / price
+            kelly = (price - prob) / price
 
         # Clamp to [0, 1] - negative means no bet
         kelly = max(0.0, min(1.0, kelly))
