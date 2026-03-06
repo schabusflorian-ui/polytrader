@@ -530,6 +530,105 @@ async def run_missing_migrations():
         return {"ok": False, "error": str(e)}
 
 
+@router.post("/settle-zombie")
+async def settle_zombie_position():
+    """Settle the 3 known zombie positions on resolved markets.
+
+    Idempotent: positions already at qty=0 are skipped.
+
+    curl -X POST https://your-api.railway.app/health/settle-zombie
+    """
+    try:
+        from sqlalchemy import create_engine, text as sa_text
+        from sqlalchemy.pool import NullPool
+        from polytrader.core.config import get_settings
+        settings = get_settings()
+        database_url = getattr(settings, "database_url", None) or ""
+        if not database_url:
+            return {"ok": False, "error": "DATABASE_URL not configured"}
+        if database_url.startswith("postgres://"):
+            database_url = database_url.replace("postgres://", "postgresql://", 1)
+
+        engine = create_engine(
+            database_url,
+            connect_args={"application_name": "polytrader-settle-zombie"},
+            poolclass=NullPool,
+        )
+
+        # Three zombies: (position_id, settlement_price, description)
+        zombies = [
+            (574, 0, "market 572473: Trump/Shelton Fed chair — outcome LOST"),
+            (572, 0, "market 1435464: Pelicans vs Lakers — outcome LOST"),
+            (567, 1, "market 1405340: Musk tweets 180-199 — outcome WON"),
+        ]
+
+        results = []
+        try:
+            with engine.connect() as conn:
+                for pos_id, settle_price, desc in zombies:
+                    # Check current state
+                    row = conn.execute(sa_text(
+                        "SELECT id, market_id, outcome_id, quantity, "
+                        "outcome_token_quantity, entry_price, current_price "
+                        "FROM positions WHERE id = :pid"
+                    ), {"pid": pos_id}).fetchone()
+
+                    if not row:
+                        results.append({"position_id": pos_id, "status": "not_found"})
+                        continue
+
+                    qty = float(row[4] or row[3] or 0)
+                    if qty == 0:
+                        results.append({"position_id": pos_id, "status": "already_settled"})
+                        continue
+
+                    entry_price = float(row[5] or 0)
+                    realized_pnl = (settle_price - entry_price) * qty
+                    cash_credit = settle_price * qty
+
+                    # Zero out position
+                    conn.execute(sa_text(
+                        "UPDATE positions SET quantity = 0, "
+                        "outcome_token_quantity = CASE WHEN outcome_token_quantity IS NOT NULL THEN 0 ELSE NULL END, "
+                        "current_price = :sp, updated_at = NOW() "
+                        "WHERE id = :pid"
+                    ), {"sp": settle_price, "pid": pos_id})
+
+                    # Mark market resolved
+                    conn.execute(sa_text(
+                        "UPDATE markets SET status = 'resolved' WHERE id = :mid AND status != 'resolved'"
+                    ), {"mid": row[1]})
+
+                    # Credit account cash (only for winning outcomes)
+                    if cash_credit > 0:
+                        conn.execute(sa_text(
+                            "UPDATE accounts SET cash = cash + :credit, updated_at = NOW() "
+                            "WHERE account_id = 'default'"
+                        ), {"credit": cash_credit})
+
+                    results.append({
+                        "position_id": pos_id,
+                        "status": "settled",
+                        "market_id": row[1],
+                        "quantity": qty,
+                        "entry_price": entry_price,
+                        "settlement_price": settle_price,
+                        "realized_pnl": round(realized_pnl, 2),
+                        "cash_credit": round(cash_credit, 2),
+                        "description": desc,
+                    })
+
+                conn.commit()
+
+            logger.info("zombie_positions_settled", results=results)
+            return {"ok": True, "results": results}
+        finally:
+            engine.dispose()
+    except Exception as e:
+        logger.error("zombie_settlement_failed", error=str(e), exc_info=True)
+        return {"ok": False, "error": str(e)}
+
+
 @router.post("/migrate-signal-dedup")
 async def migrate_signal_deduplication():
     """Run migration 073: Add signal deduplication (signal_bucket column + unique constraint).
