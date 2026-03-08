@@ -122,6 +122,7 @@ class SignalPipeline:
                 orders = await self._filter_orders_by_resolution_path_parallel(orders)
 
             orders_after_filter = len(orders)
+            execution_details: Optional[list] = None
 
             if orders:
                 logger.info("orders_planned", count=len(orders))
@@ -146,13 +147,24 @@ class SignalPipeline:
                     markets=markets,
                 )
 
+                # Capture execution details for diagnostics
+                execution_details = []
+                for o in executed_orders:
+                    status = getattr(o, "status", "unknown")
+                    execution_details.append({
+                        "market_id": getattr(o, "market_id", None),
+                        "status": status.name if hasattr(status, "name") else str(status),
+                        "error": getattr(o, "error_message", None),
+                    })
+
                 logger.warning(
                     "pipeline_post_execution",
                     orders_sent=len(orders),
                     executed_count=len(executed_orders),
-                    executed_statuses=[
-                        getattr(o, "status", "unknown") for o in executed_orders
-                    ],
+                    execution_details=execution_details,
+                    order_sides=[getattr(o, "side", "?") for o in orders],
+                    order_quantities=[str(getattr(o, "quantity", 0)) for o in orders],
+                    order_prices=[str(getattr(o, "price", 0)) for o in orders],
                 )
 
                 # Track trade outcomes
@@ -175,6 +187,7 @@ class SignalPipeline:
                 orders_executed=len(executed_orders) if orders else 0,
                 markets_loaded=len(markets) if orders else 0,
                 error=None,
+                execution_details=execution_details if orders else None,
             )
 
             # Publish signal generation event
@@ -230,6 +243,7 @@ class SignalPipeline:
         orders_executed: int,
         markets_loaded: int,
         error: Optional[str],
+        execution_details: Optional[list] = None,
     ) -> None:
         """Store pipeline diagnostics to system_state for remote observability."""
         try:
@@ -240,6 +254,7 @@ class SignalPipeline:
                 "orders_executed": orders_executed,
                 "markets_loaded": markets_loaded,
                 "error": error,
+                "execution_details": execution_details,
             }
             with self.database.session() as session:
                 repo = SystemStateRepository(session)
