@@ -548,6 +548,31 @@ class Simulator:
             slippage = self.calculate_slippage(order, orderbook_snapshot, fill_price)
             fill_price = fill_price + slippage
 
+        # CRITICAL: Clamp fill price to respect limit price
+        # A limit order must NEVER fill at a price worse than the limit.
+        # Slippage from corrupted orderbook depth data can push the fill price
+        # far beyond the limit — this clamp enforces the trading invariant.
+        if order.side == OrderSide.BUY and order.price is not None:
+            if fill_price > order.price:
+                logger.warning(
+                    "limit_fill_price_clamped_to_limit",
+                    market_id=order.market_id,
+                    order_price=str(order.price),
+                    unclamped_price=str(fill_price),
+                    slippage=str(slippage),
+                )
+                fill_price = order.price
+        elif order.side == OrderSide.SELL and order.price is not None:
+            if fill_price < order.price:
+                logger.warning(
+                    "limit_fill_price_clamped_to_limit",
+                    market_id=order.market_id,
+                    order_price=str(order.price),
+                    unclamped_price=str(fill_price),
+                    slippage=str(slippage),
+                )
+                fill_price = order.price
+
         # Ensure fill price is within valid range [0, 1] for Polymarket
         if fill_price < Decimal("0"):
             logger.warning(
@@ -651,10 +676,33 @@ class Simulator:
 
         Uses orderbook depth to estimate how much the price will move
         when executing the order.
+
+        Includes a sanity check: if the first level of the depth array
+        is inconsistent with the top-of-book price (best_ask/best_bid),
+        falls back to simple percentage-based slippage. This guards
+        against corrupted depth data (e.g. depth from the complementary
+        outcome being stored in the wrong orderbook snapshot).
         """
+        fallback_slippage = base_price * Decimal(str(self.slippage_bps)) / Decimal("10000")
+
         if order.side == OrderSide.BUY:
             # Buying: price goes up as we consume asks
             if orderbook_snapshot.asks:
+                # Sanity check: first ask level should be near best_ask_price
+                first_ask_price = Decimal(str(orderbook_snapshot.asks[0].get("price", 0)))
+                if base_price > 0 and first_ask_price > 0:
+                    depth_deviation = abs(first_ask_price - base_price) / base_price
+                    if depth_deviation > Decimal("0.5"):
+                        logger.warning(
+                            "orderbook_depth_inconsistent_with_top_of_book",
+                            market_id=order.market_id,
+                            side="BUY",
+                            base_price=str(base_price),
+                            first_depth_price=str(first_ask_price),
+                            deviation_pct=str(depth_deviation * 100),
+                        )
+                        return fallback_slippage
+
                 # Calculate average price if we consume asks up to order size
                 total_cost = Decimal("0")
                 remaining_qty = order.quantity
@@ -677,6 +725,21 @@ class Simulator:
         else:  # SELL
             # Selling: price goes down as we consume bids
             if orderbook_snapshot.bids:
+                # Sanity check: first bid level should be near best_bid_price
+                first_bid_price = Decimal(str(orderbook_snapshot.bids[0].get("price", 0)))
+                if base_price > 0 and first_bid_price > 0:
+                    depth_deviation = abs(first_bid_price - base_price) / base_price
+                    if depth_deviation > Decimal("0.5"):
+                        logger.warning(
+                            "orderbook_depth_inconsistent_with_top_of_book",
+                            market_id=order.market_id,
+                            side="SELL",
+                            base_price=str(base_price),
+                            first_depth_price=str(first_bid_price),
+                            deviation_pct=str(depth_deviation * 100),
+                        )
+                        return fallback_slippage
+
                 # Calculate average price if we consume bids up to order size
                 total_cost = Decimal("0")
                 remaining_qty = order.quantity
@@ -698,7 +761,7 @@ class Simulator:
                     return max(slippage, Decimal("0"))
 
         # Fallback: simple percentage-based slippage
-        return base_price * Decimal(str(self.slippage_bps)) / Decimal("10000")
+        return fallback_slippage
 
     def calculate_fee(self, trade_value: Decimal) -> Decimal:
         """Calculate trading fee at fill time.
