@@ -192,6 +192,13 @@ class StrategySelector:
         # NOTE: Tags use hyphens (e.g. "mean-reversion") while some legacy
         # checks used underscores. Normalize by checking both forms.
         tags = set(strategy_tags or [])
+
+        # Information-edge strategies (e.g. insider signals) derive alpha from
+        # asymmetric information, not market regime. Always boost them so they
+        # compete with regime-tagged strategies in the top-10 cutoff.
+        if "information" in tags:
+            fit_score += 0.3
+
         if market_conditions.market_regime == MarketRegime.TRENDING:
             if "trend" in tags:
                 fit_score += 0.3
