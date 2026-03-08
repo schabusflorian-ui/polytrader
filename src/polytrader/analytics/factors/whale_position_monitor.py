@@ -666,38 +666,64 @@ class WhalePositionMonitor:
                         row.condition_id: row.id for row in resolve_result.fetchall()
                     }
 
-                for condition_id, activity in market_activity.items():
-                    numeric_market_id = condition_to_market_id.get(condition_id)
-                    if not numeric_market_id:
-                        # Market not in our DB — skip to prevent FK constraint violations
-                        continue
+                # Upsert TMA with retry for deadlock resilience.
+                # WhaleTradeDeriver.sync_to_trader_market_activity() runs concurrently
+                # (every 5 min) and can deadlock with these per-row upserts.
+                max_retries = 3
+                for attempt in range(max_retries):
+                    try:
+                        for condition_id, activity in market_activity.items():
+                            numeric_market_id = condition_to_market_id.get(condition_id)
+                            if not numeric_market_id:
+                                # Market not in our DB — skip to prevent FK constraint violations
+                                continue
 
-                    # Upsert TMA: only update volume and timestamp from snapshots.
-                    # total_trades is owned by WhaleTradeDeriver which detects
-                    # actual trade events from position deltas — snapshots are
-                    # observations, not trades, so we don't increment trade count.
-                    activity_query = text("""
-                        INSERT INTO trader_market_activity
-                        (trader_id, market_id, total_trades, total_volume,
-                         last_trade_timestamp, updated_at)
-                        VALUES
-                        (:trader_id, :market_id, 0, :total_volume,
-                         :last_trade_timestamp, NOW())
-                        ON CONFLICT (trader_id, market_id)
-                        DO UPDATE SET
-                            total_volume = GREATEST(trader_market_activity.total_volume, EXCLUDED.total_volume),
-                            last_trade_timestamp = GREATEST(trader_market_activity.last_trade_timestamp, EXCLUDED.last_trade_timestamp),
-                            updated_at = NOW()
-                    """)
+                            # Upsert TMA: only update volume and timestamp from snapshots.
+                            # total_trades is owned by WhaleTradeDeriver which detects
+                            # actual trade events from position deltas — snapshots are
+                            # observations, not trades, so we don't increment trade count.
+                            activity_query = text("""
+                                INSERT INTO trader_market_activity
+                                (trader_id, market_id, total_trades, total_volume,
+                                 last_trade_timestamp, updated_at)
+                                VALUES
+                                (:trader_id, :market_id, 0, :total_volume,
+                                 :last_trade_timestamp, NOW())
+                                ON CONFLICT (trader_id, market_id)
+                                DO UPDATE SET
+                                    total_volume = GREATEST(trader_market_activity.total_volume, EXCLUDED.total_volume),
+                                    last_trade_timestamp = GREATEST(trader_market_activity.last_trade_timestamp, EXCLUDED.last_trade_timestamp),
+                                    updated_at = NOW()
+                            """)
 
-                    await self.session.execute(activity_query, {
-                        "trader_id": snapshot.whale_address,
-                        "market_id": numeric_market_id,
-                        "total_volume": activity["volume"],
-                        "last_trade_timestamp": snapshot_timestamp,
-                    })
+                            await self.session.execute(activity_query, {
+                                "trader_id": snapshot.whale_address,
+                                "market_id": numeric_market_id,
+                                "total_volume": activity["volume"],
+                                "last_trade_timestamp": snapshot_timestamp,
+                            })
 
-                await self.session.commit()
+                        await self.session.commit()
+                        break  # Success
+                    except Exception as retry_err:
+                        await self.session.rollback()
+                        err_msg = str(retry_err).lower()
+                        if "deadlock" in err_msg and attempt < max_retries - 1:
+                            import asyncio
+                            await asyncio.sleep(0.5 * (attempt + 1))
+                            self.logger.debug(
+                                "tma_deadlock_retry",
+                                address=snapshot.whale_address[:10],
+                                attempt=attempt + 1,
+                            )
+                            continue
+                        # Non-deadlock error or final attempt — give up
+                        self.logger.debug(
+                            "trader_market_activity_update_skipped",
+                            address=snapshot.whale_address[:10],
+                            reason=str(retry_err)[:100],
+                        )
+                        break
             except Exception as activity_err:
                 # trader_market_activity update is best-effort, don't fail the snapshot
                 # Rollback to reset transaction state and prevent cascading savepoint errors

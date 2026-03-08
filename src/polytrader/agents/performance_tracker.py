@@ -1,7 +1,7 @@
 """
 Agent performance tracking for autonomous agents.
 
-Queries orders and positions by agent_name to calculate performance metrics.
+Queries orders and positions by strategy_id to calculate performance metrics.
 Enables agent-level governance and capital allocation decisions.
 """
 
@@ -89,8 +89,12 @@ class AgentPerformanceMetrics:
 class AgentPerformanceTracker:
     """Track performance metrics per agent bundle.
 
-    Queries orders and positions tables filtering by agent_name
-    to calculate real-time performance metrics for governance.
+    Queries orders table filtering by strategy_id to calculate
+    real-time performance metrics for governance.
+
+    PnL is computed by pairing BUY and SELL orders for the same
+    outcome_id. A "round trip" (buy then sell, or sell then buy)
+    constitutes one completed trade.
     """
 
     def __init__(self, database: Optional[Database] = None):
@@ -106,7 +110,8 @@ class AgentPerformanceTracker:
     ) -> AgentPerformanceMetrics:
         """Get performance metrics for an agent over a time window.
 
-        Queries closed positions to calculate realized performance.
+        Queries filled orders to calculate realized performance by matching
+        BUY/SELL pairs per outcome_id.
 
         Args:
             agent_name: Agent bundle name (e.g., "agent_01").
@@ -118,42 +123,73 @@ class AgentPerformanceTracker:
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)
 
         with self.database.session() as session:
-            from sqlalchemy import func
+            from collections import defaultdict
 
-            from polytrader.data.storage.models import OrderModel, PositionModel
+            from polytrader.data.storage.models import OrderModel
 
-            # Query closed positions for this agent
-            closed_positions = (
-                session.query(PositionModel)
+            # Query filled orders for this agent within the time window
+            filled_orders = (
+                session.query(OrderModel)
                 .filter(
-                    PositionModel.agent_name == agent_name,
-                    PositionModel.status == "CLOSED",
-                    PositionModel.closed_at >= cutoff,
+                    OrderModel.strategy_id == agent_name,
+                    OrderModel.status == "FILLED",
+                    OrderModel.created_at >= cutoff,
                 )
+                .order_by(OrderModel.created_at.asc())
                 .all()
             )
 
-            # Calculate metrics from closed positions
-            total_trades = len(closed_positions)
-            winning_trades = sum(1 for p in closed_positions if p.realized_pnl and p.realized_pnl > 0)
-            losing_trades = sum(1 for p in closed_positions if p.realized_pnl and p.realized_pnl < 0)
+            # Group orders by outcome_id to compute round-trip PnL
+            orders_by_outcome: dict[str, list] = defaultdict(list)
+            for order in filled_orders:
+                key = order.outcome_id or order.symbol
+                if key:
+                    orders_by_outcome[key].append(order)
 
-            total_pnl = sum(p.realized_pnl or Decimal("0") for p in closed_positions)
+            # Calculate PnL for each outcome (match buys against sells)
+            trade_pnls: list[Decimal] = []
+            for outcome_id, orders in orders_by_outcome.items():
+                buys = [o for o in orders if o.side == "BUY" and o.filled_price and o.filled_quantity]
+                sells = [o for o in orders if o.side == "SELL" and o.filled_price and o.filled_quantity]
 
-            # Calculate win rate
+                if not buys or not sells:
+                    continue  # No round trip — position still open
+
+                # Simple FIFO matching: total cost vs total proceeds
+                total_buy_cost = sum(o.filled_price * o.filled_quantity for o in buys)
+                total_buy_qty = sum(o.filled_quantity for o in buys)
+                total_sell_proceeds = sum(o.filled_price * o.filled_quantity for o in sells)
+                total_sell_qty = sum(o.filled_quantity for o in sells)
+
+                # Only count the matched portion
+                matched_qty = min(total_buy_qty, total_sell_qty)
+                if matched_qty <= 0:
+                    continue
+
+                avg_buy_price = total_buy_cost / total_buy_qty
+                avg_sell_price = total_sell_proceeds / total_sell_qty
+                pnl = (avg_sell_price - avg_buy_price) * matched_qty
+                trade_pnls.append(pnl)
+
+            # Calculate metrics from round-trip PnLs
+            total_trades = len(trade_pnls)
+            winning_trades = sum(1 for pnl in trade_pnls if pnl > 0)
+            losing_trades = sum(1 for pnl in trade_pnls if pnl < 0)
+
+            total_pnl = sum(trade_pnls, Decimal("0"))
+
             win_rate = (winning_trades / total_trades * 100) if total_trades > 0 else 0.0
 
-            # Calculate average win/loss
-            wins = [p.realized_pnl for p in closed_positions if p.realized_pnl and p.realized_pnl > 0]
-            losses = [abs(p.realized_pnl) for p in closed_positions if p.realized_pnl and p.realized_pnl < 0]
+            wins = [pnl for pnl in trade_pnls if pnl > 0]
+            losses = [abs(pnl) for pnl in trade_pnls if pnl < 0]
 
-            avg_win = sum(wins) / len(wins) if wins else Decimal("0")
-            avg_loss = sum(losses) / len(losses) if losses else Decimal("0")
+            avg_win = sum(wins, Decimal("0")) / len(wins) if wins else Decimal("0")
+            avg_loss = sum(losses, Decimal("0")) / len(losses) if losses else Decimal("0")
 
-            # Calculate Sharpe ratio (simplified: daily returns / std dev)
+            # Calculate Sharpe ratio (simplified: per-trade returns / std dev)
             sharpe_ratio = None
-            if total_trades >= 10:  # Need minimum sample
-                returns = [float(p.realized_pnl or 0) for p in closed_positions]
+            if total_trades >= 10:
+                returns = [float(pnl) for pnl in trade_pnls]
                 if returns:
                     import statistics
 
@@ -161,51 +197,41 @@ class AgentPerformanceTracker:
                     std_return = statistics.stdev(returns) if len(returns) > 1 else 0.0
 
                     if std_return > 0:
-                        # Annualize: sqrt(365) for daily data
                         sharpe_ratio = (mean_return / std_return) * (365 ** 0.5)
 
-            # Calculate drawdown (simplified: from peak equity)
-            pnls = [float(p.realized_pnl or 0) for p in closed_positions]
-            cumulative_pnl = []
+            # Calculate drawdown from cumulative PnL
+            cumulative_pnl: list[float] = []
             running_sum = 0.0
-            for pnl in pnls:
-                running_sum += pnl
+            for pnl in trade_pnls:
+                running_sum += float(pnl)
                 cumulative_pnl.append(running_sum)
 
             max_drawdown = Decimal("0")
             current_drawdown = Decimal("0")
             if cumulative_pnl:
                 peak = cumulative_pnl[0]
-                for pnl in cumulative_pnl:
-                    if pnl > peak:
-                        peak = pnl
-                    drawdown = peak - pnl
+                for val in cumulative_pnl:
+                    if val > peak:
+                        peak = val
+                    drawdown = peak - val
                     if drawdown > float(max_drawdown):
                         max_drawdown = Decimal(str(drawdown))
 
-                # Current drawdown
-                if cumulative_pnl:
-                    peak_pnl = max(cumulative_pnl)
-                    current_pnl = cumulative_pnl[-1]
-                    current_drawdown = Decimal(str(max(0.0, peak_pnl - current_pnl)))
+                peak_pnl = max(cumulative_pnl)
+                current_pnl = cumulative_pnl[-1]
+                current_drawdown = Decimal(str(max(0.0, peak_pnl - current_pnl)))
 
-            # Calculate consecutive wins/losses
+            # Calculate consecutive wins/losses (most recent first)
             consecutive_wins = 0
             consecutive_losses = 0
-
-            # Sort by closed_at descending to get most recent streak
-            sorted_positions = sorted(
-                closed_positions, key=lambda p: p.closed_at or datetime.min, reverse=True
-            )
-
-            for pos in sorted_positions:
-                if pos.realized_pnl and pos.realized_pnl > 0:
+            for pnl in reversed(trade_pnls):
+                if pnl > 0:
                     consecutive_wins += 1
-                    if consecutive_losses > 0:  # Streak broken
+                    if consecutive_losses > 0:
                         break
-                elif pos.realized_pnl and pos.realized_pnl < 0:
+                elif pnl < 0:
                     consecutive_losses += 1
-                    if consecutive_wins > 0:  # Streak broken
+                    if consecutive_wins > 0:
                         break
 
             logger.debug(

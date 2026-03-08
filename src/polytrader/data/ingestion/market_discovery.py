@@ -588,7 +588,7 @@ class MarketDiscoveryService:
                                     for outcome_data in outcomes_data:
                                         try:
                                             outcome = self.gamma_client.parse_outcome(outcome_data, db_market.id)
-                                            outcome_repo.get_or_create(outcome)
+                                            outcome_repo.upsert(outcome)
                                         except Exception as outcome_create_error:
                                             # Log individual outcome failures but continue
                                             sampled_warning(
@@ -679,7 +679,7 @@ class MarketDiscoveryService:
                                         for outcome_data in outcomes_data:
                                             try:
                                                 outcome = self.gamma_client.parse_outcome(outcome_data, market.id)
-                                                outcome_repo.get_or_create(outcome)
+                                                outcome_repo.upsert(outcome)
                                             except Exception as outcome_create_error:
                                                 sampled_warning(
                                                     logger,

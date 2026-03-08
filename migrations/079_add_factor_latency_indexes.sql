@@ -26,11 +26,12 @@
 
 -- Partial index for active positions (real-time price updates)
 -- Used in: realtime_ingestion.py _handle_price_update()
--- Query pattern: SELECT * FROM positions WHERE outcome_id = ? AND status = 'open'
+-- Query pattern: SELECT * FROM positions WHERE outcome_id = ? AND quantity != 0
 -- Benefit: 10-100x smaller index than full table index
+-- NOTE: positions table has no 'status' column; use quantity != 0 for open positions
 CREATE INDEX IF NOT EXISTS idx_positions_outcome_active
     ON positions(outcome_id)
-    WHERE status = 'open';
+    WHERE quantity != 0;
 
 -- Covering index for outcomes (price lookup optimization)
 -- Used in: realtime_ingestion.py, arbitrage detection
@@ -63,7 +64,7 @@ BEGIN
     -- Log migration execution
     RAISE NOTICE 'Migration 079: Factor latency indexes created';
     RAISE NOTICE 'Skipped invalid index on market_factor_scores(category) - column does not exist';
-    RAISE NOTICE 'Added partial index on positions(outcome_id) WHERE status = open';
+    RAISE NOTICE 'Added partial index on positions(outcome_id) WHERE quantity != 0';
     RAISE NOTICE 'Added covering index on outcomes(id) INCLUDE (price) [PostgreSQL only]';
 EXCEPTION
     WHEN others THEN NULL;
@@ -84,4 +85,4 @@ END $$;
 
 -- Test query performance (should use new indexes):
 -- EXPLAIN ANALYZE
--- SELECT * FROM positions WHERE outcome_id = 'test' AND status = 'open';
+-- SELECT * FROM positions WHERE outcome_id = 'test' AND quantity != 0;

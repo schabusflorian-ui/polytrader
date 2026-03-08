@@ -113,14 +113,18 @@ async def calculate_flow_from_ohlcv(
         total_volume += bar_volume
         
         # Infer buy/sell pressure from price movement
+        # Clamp ratio to [0, 1] to prevent negative volumes in prediction markets
+        # where price swings can exceed 100% of previous close
+        price_ratio = min(abs(price_change) / float(prev_bar.close), 1.0) if prev_bar.close > 0 else 0.0
+
         if price_change > 0:
             # Price up → more buying
-            buy_volume += bar_volume * (1 + abs(price_change) / float(prev_bar.close) if prev_bar.close > 0 else 1)
-            sell_volume += bar_volume * (1 - abs(price_change) / float(prev_bar.close) if prev_bar.close > 0 else 1) * 0.5
+            buy_volume += bar_volume * (0.5 + price_ratio * 0.5)
+            sell_volume += bar_volume * (0.5 - price_ratio * 0.5)
         elif price_change < 0:
             # Price down → more selling
-            sell_volume += bar_volume * (1 + abs(price_change) / float(prev_bar.close) if prev_bar.close > 0 else 1)
-            buy_volume += bar_volume * (1 - abs(price_change) / float(prev_bar.close) if prev_bar.close > 0 else 1) * 0.5
+            sell_volume += bar_volume * (0.5 + price_ratio * 0.5)
+            buy_volume += bar_volume * (0.5 - price_ratio * 0.5)
         else:
             # No change → split evenly
             buy_volume += bar_volume * 0.5
@@ -129,6 +133,7 @@ async def calculate_flow_from_ohlcv(
     # Calculate flow imbalance (-1 to 1)
     if (buy_volume + sell_volume) > 0:
         flow_imbalance = (buy_volume - sell_volume) / (buy_volume + sell_volume)
+        flow_imbalance = max(-1.0, min(1.0, flow_imbalance))  # Defense in depth
     else:
         flow_imbalance = 0.0
     
@@ -156,6 +161,7 @@ async def calculate_flow_from_ohlcv(
     
     if (whale_buy_volume + whale_sell_volume) > 0:
         whale_imbalance = whale_net_flow / (whale_buy_volume + whale_sell_volume)
+        whale_imbalance = max(-1.0, min(1.0, whale_imbalance))  # Defense in depth
     else:
         whale_imbalance = 0.0
     

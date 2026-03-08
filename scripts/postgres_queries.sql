@@ -56,7 +56,7 @@ SELECT
     END as status
 FROM positions p
 JOIN markets m ON p.market_id = m.id
-WHERE p.status = 'open'
+WHERE p.quantity != 0
 GROUP BY m.category
 ORDER BY total_value DESC;
 
@@ -83,7 +83,7 @@ WITH category_exposure AS (
         SUM(p.quantity * p.entry_price) / NULLIF(SUM(SUM(p.quantity * p.entry_price)) OVER (), 0) as exposure
     FROM positions p
     JOIN markets m ON p.market_id = m.id
-    WHERE p.status = 'open'
+    WHERE p.quantity != 0
     GROUP BY m.category
 )
 SELECT 
@@ -141,7 +141,7 @@ WITH current_exposure AS (
             NULLIF(SUM(SUM(p.quantity * p.entry_price)) OVER (), 0) as exposure_pct
     FROM positions p
     JOIN markets m ON p.market_id = m.id
-    WHERE p.status = 'open'
+    WHERE p.quantity != 0
     GROUP BY m.category
 )
 SELECT 
@@ -214,7 +214,7 @@ SELECT
     'Category Violations' as metric,
     CASE 
         WHEN COUNT(*) = (SELECT COUNT(DISTINCT category) FROM 
-            (SELECT m.category FROM positions p JOIN markets m ON p.market_id = m.id WHERE p.status = 'open') c
+            (SELECT m.category FROM positions p JOIN markets m ON p.market_id = m.id WHERE p.quantity != 0) c
         ) THEN '✓ All OK'
         ELSE '⚠️ Check exposure'
     END as status,
