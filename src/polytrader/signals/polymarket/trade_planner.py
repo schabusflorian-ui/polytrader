@@ -2648,6 +2648,32 @@ class TradePlanner:
             "market_ids_processed": self._last_plan_trades_market_ids,
         })
 
+        # Store insider signal analyze trace for debugging
+        try:
+            from polytrader.signals.polymarket.strategies.insider_signal_strategy import (
+                InsiderSignalStrategy,
+            )
+            trace = InsiderSignalStrategy._analyze_trace
+            if trace:
+                self._store_insider_preload_status({
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "type": "analyze_trace",
+                    "calls": len(trace),
+                    "trace": trace[:20],  # Cap at 20 entries
+                })
+            else:
+                # Strategy was never called — not selected for any market
+                registered = "insider_signal" in self.strategy_registry.list_all()
+                self._store_insider_preload_status({
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "type": "analyze_trace",
+                    "calls": 0,
+                    "registered": registered,
+                    "all_strategies": self.strategy_registry.list_all()[:15],
+                })
+        except Exception:
+            pass
+
         return planned_orders
 
     def _plan_trades_legacy(

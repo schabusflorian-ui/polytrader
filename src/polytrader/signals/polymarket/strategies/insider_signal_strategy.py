@@ -98,6 +98,10 @@ class InsiderSignalStrategy(BaseStrategy):
     _shared_signal_cache: dict[str, dict] = {}
     _shared_cache_timestamp: Optional[datetime] = None
 
+    # Diagnostic accumulator — tracks analyze() calls for debugging.
+    # Reset by preload_signals(), read by trade planner after signal generation.
+    _analyze_trace: list[dict] = []
+
     def __init__(
         self,
         session: Optional[AsyncSession] = None,
@@ -240,64 +244,106 @@ class InsiderSignalStrategy(BaseStrategy):
             Strategy result with signals.
         """
         # Check if we have an active insider signal for this market
+        cls = type(self)
+        cache_age = None
+        if cls._shared_cache_timestamp:
+            cache_age = round((datetime.now(timezone.utc) - cls._shared_cache_timestamp).total_seconds(), 1)
+
         insider_signal = self._get_insider_signal_for_market(market.id)
-        
+
         if not insider_signal:
+            cls._analyze_trace.append({
+                "market_id": market.id,
+                "result": "no_cache_hit",
+                "cache_size": len(cls._shared_signal_cache),
+                "cache_age_s": cache_age,
+                "in_cache": market.id in cls._shared_signal_cache,
+            })
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 reason="No active insider signal for this market",
                 metadata={"market_id": market.id},
             )
-        
+
         # Get source-type-specific thresholds
         source_type = insider_signal.get("source_type", "default")
         thresholds = self._get_thresholds_for_source(source_type)
-        
-        # Check if disabled in current mode
+
+        # Pre-compute all gate checks for diagnostics
+        signal_strength = insider_signal.get("strength", 0)
+        signal_confidence = insider_signal.get("confidence", 0)
+        fp_prob = insider_signal.get("false_positive_probability", 1)
+        min_liquidity = thresholds["min_liquidity_usd"]
+        expires_at = insider_signal.get("expires_at")
+        is_expired = expires_at and datetime.now(timezone.utc) > expires_at
+
+        # Determine which gate blocks (if any)
+        rejection_reason = None
+        if thresholds.get("disabled"):
+            rejection_reason = f"disabled:{source_type}"
+        elif signal_strength < thresholds["min_signal_strength"]:
+            rejection_reason = f"strength:{signal_strength:.2f}<{thresholds['min_signal_strength']:.2f}"
+        elif signal_confidence < thresholds["min_confidence"]:
+            rejection_reason = f"confidence:{signal_confidence:.2f}<{thresholds['min_confidence']:.2f}"
+        elif fp_prob > thresholds["max_fp_probability"]:
+            rejection_reason = f"fp:{fp_prob:.2f}>{thresholds['max_fp_probability']:.2f}"
+        elif market.liquidity and market.liquidity < min_liquidity:
+            rejection_reason = f"liquidity:{market.liquidity}<{min_liquidity}"
+        elif is_expired:
+            rejection_reason = "expired"
+
+        cls._analyze_trace.append({
+            "market_id": market.id,
+            "result": "rejected" if rejection_reason else "signal_generated",
+            "rejection": rejection_reason,
+            "source_type": source_type,
+            "strength": signal_strength,
+            "confidence": signal_confidence,
+            "fp_prob": fp_prob,
+            "liquidity": float(market.liquidity) if market.liquidity else None,
+            "min_liquidity": min_liquidity,
+            "paper_trading": self._paper_trading_mode,
+        })
+
+        # Apply gate checks
         if thresholds.get("disabled"):
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 reason=f"Source type {source_type} disabled in current mode",
                 metadata={"market_id": market.id, "source_type": source_type},
             )
-        
-        # Validate signal parameters against source-specific thresholds
-        signal_strength = insider_signal.get("strength", 0)
+
         if signal_strength < thresholds["min_signal_strength"]:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 reason=f"Signal strength too low for {source_type}: {signal_strength:.2f} < {thresholds['min_signal_strength']:.2f}",
                 metadata={"market_id": market.id, "source_type": source_type},
             )
-        
-        signal_confidence = insider_signal.get("confidence", 0)
+
         if signal_confidence < thresholds["min_confidence"]:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 reason=f"Signal confidence too low for {source_type}: {signal_confidence:.2f} < {thresholds['min_confidence']:.2f}",
                 metadata={"market_id": market.id, "source_type": source_type},
             )
-        
-        fp_prob = insider_signal.get("false_positive_probability", 1)
+
         if fp_prob > thresholds["max_fp_probability"]:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 reason=f"FP probability too high for {source_type}: {fp_prob:.2f} > {thresholds['max_fp_probability']:.2f}",
                 metadata={"market_id": market.id, "source_type": source_type},
             )
-        
+
         # Check market liquidity
-        min_liquidity = thresholds["min_liquidity_usd"]
         if market.liquidity and market.liquidity < min_liquidity:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 reason=f"Market liquidity too low for {source_type}: {market.liquidity} < {min_liquidity}",
                 metadata={"market_id": market.id, "source_type": source_type},
             )
-        
+
         # Check signal hasn't expired
-        expires_at = insider_signal.get("expires_at")
-        if expires_at and datetime.now(timezone.utc) > expires_at:
+        if is_expired:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 reason="Insider signal has expired",
@@ -636,6 +682,7 @@ class InsiderSignalStrategy(BaseStrategy):
         """
         cls._shared_signal_cache = signals
         cls._shared_cache_timestamp = datetime.now(timezone.utc)
+        cls._analyze_trace = []  # Reset trace for new cycle
         logger.info(
             "insider_signal_cache_preloaded",
             signal_count=len(signals),
