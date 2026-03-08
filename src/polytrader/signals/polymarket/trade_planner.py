@@ -1639,11 +1639,16 @@ class TradePlanner:
         timings["strategy_selection"] += time.time() - t0
 
         # DIAGNOSTIC: Log strategy selection results
-        logger.info(
+        all_names = [s.strategy_name for s in strategy_selections] if strategy_selections else []
+        top10_names = all_names[:10]
+        insider_rank = all_names.index("insider_signal") + 1 if "insider_signal" in all_names else None
+        logger.warning(
             "strategies_selected_for_market",
             market_id=market.id,
             strategy_count=len(strategy_selections) if strategy_selections else 0,
-            strategy_names=[s.strategy_name for s in strategy_selections[:5]] if strategy_selections else [],
+            top10=top10_names,
+            insider_signal_rank=insider_rank,
+            insider_signal_in_top10="insider_signal" in top10_names,
         )
 
         if not strategy_selections:
@@ -2250,9 +2255,49 @@ class TradePlanner:
                     }
 
                 InsiderSignalStrategy.preload_signals(signals)
+                logger.warning(
+                    "insider_signal_cache_preloaded",
+                    signal_count=len(signals),
+                    market_ids=list(signals.keys())[:10],
+                )
+
+                # Store preload status in system_state for diagnostics
+                self._store_insider_preload_status({
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "signal_count": len(signals),
+                    "market_ids": list(signals.keys())[:10],
+                    "status": "success",
+                })
 
         except Exception as e:
             logger.warning("insider_signal_cache_preload_failed", error=str(e))
+            self._store_insider_preload_status({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "signal_count": 0,
+                "status": "failed",
+                "error": str(e),
+                "error_type": type(e).__name__,
+            })
+
+    def _store_insider_preload_status(self, data: dict) -> None:
+        """Store insider preload status in system_state for diagnostics."""
+        try:
+            from polytrader.data.storage.database import get_database
+            from polytrader.data.storage.repositories.system_state_repository import (
+                SystemStateRepository,
+            )
+
+            db = get_database()
+            with db.session() as session:
+                repo = SystemStateRepository(session)
+                repo.set(
+                    key="insider_signal:preload_status",
+                    value=json.dumps(data),
+                    value_type="json",
+                    updated_by="trade_planner",
+                )
+        except Exception as e:
+            logger.warning("insider_preload_status_store_failed", error=str(e))
 
     async def _stage_init_pipeline(
         self,
