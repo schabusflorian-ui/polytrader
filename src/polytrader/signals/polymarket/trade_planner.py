@@ -17,6 +17,7 @@ and will be removed in a future version. Please migrate to the new strategy fram
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 import uuid
@@ -2711,6 +2712,14 @@ class TradePlanner:
             List of executed orders.
         """
         executed_orders = []
+        execution_trace: list[dict] = []  # Track what happens to each order
+
+        logger.warning(
+            "execute_planned_trades_start",
+            order_count=len(orders),
+            markets_count=len(markets),
+            order_market_ids=[o.market_id for o in orders],
+        )
 
         # Phase 4.4: Get current positions and portfolio value for safety checks
         try:
@@ -2743,6 +2752,7 @@ class TradePlanner:
             market = markets.get(order.market_id or "")
             if not market:
                 logger.warning("market_not_found_for_order", order_id=order.id, market_id=order.market_id)
+                execution_trace.append({"market_id": order.market_id, "result": "market_not_found"})
                 continue
 
             # Exit orders bypass safety checks — they reduce risk, not increase it
@@ -2785,6 +2795,7 @@ class TradePlanner:
                             )
                         except Exception:  # Do not block rejection path
                             pass
+                        execution_trace.append({"market_id": order.market_id, "result": "safety_rejected", "reason": reason})
                         continue  # Skip this order
 
                     logger.info(
@@ -2807,6 +2818,7 @@ class TradePlanner:
                     except Exception:  # Do not block rejection path
                         pass
                     # Fail safe: reject trade if safety check fails
+                    execution_trace.append({"market_id": order.market_id, "result": "safety_exception", "error": str(e)})
                     continue
 
             # Fetch orderbook for better fill simulation and liquidity checks
@@ -2842,6 +2854,12 @@ class TradePlanner:
                     order, market, orderbook=orderbook
                 )
                 executed_orders.append(executed_order)
+                execution_trace.append({
+                    "market_id": order.market_id,
+                    "result": "executed",
+                    "status": getattr(executed_order, "status", "unknown"),
+                    "order_id": str(executed_order.id) if executed_order.id else None,
+                })
 
                 # Audit trail: order submitted (visible when RAILWAY_LOG_LEVEL=INFO)
                 try:
@@ -2880,7 +2898,35 @@ class TradePlanner:
                     )
                 except Exception:  # Do not block error path
                     pass
+                execution_trace.append({"market_id": order.market_id, "result": "execution_failed", "error": str(e)})
                 continue
+
+        # Store execution trace for remote observability
+        logger.warning(
+            "execute_planned_trades_complete",
+            orders_received=len(orders),
+            orders_executed=len(executed_orders),
+            execution_trace=execution_trace,
+        )
+
+        # Also store to system_state (trade_planner store mechanism is proven to work)
+        try:
+            with self.database.session() as session:
+                from polytrader.data.storage.repositories import SystemStateRepository
+                repo = SystemStateRepository(session)
+                repo.set(
+                    key="trade_planner:execution_trace",
+                    value=json.dumps({
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "orders_received": len(orders),
+                        "orders_executed": len(executed_orders),
+                        "trace": execution_trace,
+                    }),
+                    value_type="json",
+                    updated_by="trade_planner",
+                )
+        except Exception as e:
+            logger.warning("execution_trace_store_failed", error=str(e))
 
         return executed_orders
 
