@@ -130,22 +130,53 @@ class SignalPipeline:
                 # Load markets in parallel
                 markets = await self._load_markets_parallel(orders)
 
+                order_market_ids = [o.market_id for o in orders]
+                market_ids_loaded = list(markets.keys())
+                missing_markets = [mid for mid in order_market_ids if mid not in markets]
+
                 logger.warning(
                     "pipeline_pre_execution",
                     orders_from_planner=orders_after_plan,
                     orders_after_filter=orders_after_filter,
                     markets_loaded=len(markets),
-                    order_market_ids=[o.market_id for o in orders],
-                    market_ids_loaded=list(markets.keys()),
-                    missing_markets=[o.market_id for o in orders if o.market_id not in markets],
+                    order_market_ids=order_market_ids,
+                    market_ids_loaded=market_ids_loaded,
+                    missing_markets=missing_markets,
                 )
 
-                # Execute orders
-                executed_orders = await asyncio.to_thread(
-                    self.trade_planner.execute_planned_trades,
-                    orders=orders,
-                    markets=markets,
-                )
+                # Execute orders with explicit error capture
+                try:
+                    executed_orders = await asyncio.to_thread(
+                        self.trade_planner.execute_planned_trades,
+                        orders=orders,
+                        markets=markets,
+                    )
+                except Exception as exec_err:
+                    # Store the error immediately before it's caught by outer handler
+                    logger.error(
+                        "execute_planned_trades_raised",
+                        error=str(exec_err),
+                        error_type=type(exec_err).__name__,
+                        exc_info=True,
+                    )
+                    self._store_last_execution_attempt(
+                        order_market_ids=order_market_ids,
+                        market_ids_loaded=market_ids_loaded,
+                        orders_sent=len(orders),
+                        executed_count=0,
+                        error=f"{type(exec_err).__name__}: {exec_err}",
+                        order_details=[
+                            {
+                                "market_id": o.market_id,
+                                "outcome_id": o.outcome_id,
+                                "side": o.side.name if hasattr(o.side, "name") else str(o.side),
+                                "quantity": str(o.quantity),
+                                "price": str(o.price),
+                            }
+                            for o in orders
+                        ],
+                    )
+                    raise  # Re-raise for outer handler
 
                 # Capture execution details for diagnostics
                 execution_details = []
@@ -157,6 +188,15 @@ class SignalPipeline:
                         "error": getattr(o, "error_message", None),
                     })
 
+                # Read execution trace from DB (stored by execute_planned_trades)
+                execution_trace_from_db = None
+                try:
+                    with self.database.session() as session:
+                        repo = SystemStateRepository(session)
+                        execution_trace_from_db = repo.get("trade_planner:execution_trace")
+                except Exception:
+                    pass
+
                 logger.warning(
                     "pipeline_post_execution",
                     orders_sent=len(orders),
@@ -165,6 +205,27 @@ class SignalPipeline:
                     order_sides=[getattr(o, "side", "?") for o in orders],
                     order_quantities=[str(getattr(o, "quantity", 0)) for o in orders],
                     order_prices=[str(getattr(o, "price", 0)) for o in orders],
+                )
+
+                # Store persistent execution attempt (not overwritten by 0-order cycles)
+                self._store_last_execution_attempt(
+                    order_market_ids=order_market_ids,
+                    market_ids_loaded=market_ids_loaded,
+                    missing_markets=missing_markets,
+                    orders_sent=len(orders),
+                    executed_count=len(executed_orders),
+                    execution_details=execution_details,
+                    order_details=[
+                        {
+                            "market_id": o.market_id,
+                            "outcome_id": o.outcome_id,
+                            "side": o.side.name if hasattr(o.side, "name") else str(o.side),
+                            "quantity": str(o.quantity),
+                            "price": str(o.price),
+                        }
+                        for o in orders
+                    ],
+                    execution_trace_stored=execution_trace_from_db is not None,
                 )
 
                 # Track trade outcomes
@@ -266,6 +327,25 @@ class SignalPipeline:
                 )
         except Exception as e:
             logger.warning("pipeline_diagnostics_store_failed", error=str(e), error_type=type(e).__name__)
+
+    def _store_last_execution_attempt(self, **kwargs: Any) -> None:
+        """Store last execution attempt details (only written when orders > 0).
+
+        This key is NOT overwritten by 0-order cycles, preserving the data
+        from the most recent cycle that actually attempted execution.
+        """
+        try:
+            data = {"timestamp": datetime.now(timezone.utc).isoformat(), **kwargs}
+            with self.database.session() as session:
+                repo = SystemStateRepository(session)
+                repo.set(
+                    key="pipeline_diagnostics:last_execution",
+                    value=json.dumps(data, default=str),
+                    value_type="json",
+                    updated_by="signal_pipeline",
+                )
+        except Exception as e:
+            logger.warning("last_execution_store_failed", error=str(e), error_type=type(e).__name__)
 
     async def _load_markets_parallel(self, orders: list) -> dict:
         """Load markets for orders in parallel.
