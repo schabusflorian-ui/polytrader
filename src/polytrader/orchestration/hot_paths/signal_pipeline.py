@@ -69,6 +69,19 @@ class SignalPipeline:
 
         logger.info("signal_pipeline_initialized")
 
+        # Write startup marker to DB for deploy verification
+        try:
+            with self.database.session() as session:
+                repo = SystemStateRepository(session)
+                repo.set(
+                    key="pipeline_startup",
+                    value=datetime.now(timezone.utc).isoformat(),
+                    value_type="string",
+                    updated_by="signal_pipeline",
+                )
+        except Exception:
+            pass  # Best-effort
+
     async def generate_signals_and_execute(self) -> None:
         """Generate signals and execute trades.
 
@@ -237,7 +250,7 @@ class SignalPipeline:
                     updated_by="signal_pipeline",
                 )
         except Exception as e:
-            logger.debug("pipeline_diagnostics_store_failed", error=str(e))
+            logger.warning("pipeline_diagnostics_store_failed", error=str(e), error_type=type(e).__name__)
 
     async def _load_markets_parallel(self, orders: list) -> dict:
         """Load markets for orders in parallel.
