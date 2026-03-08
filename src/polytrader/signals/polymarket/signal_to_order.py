@@ -283,6 +283,23 @@ class SignalToOrderPipeline:
         # position_size_dollars = equity * kelly_fraction (from evaluator)
         # position_size_shares = dollars / entry_price
         position_size_dollars = evaluation.recommended_position_size
+
+        # Cap to safety limit (max_order_size_pct of portfolio) proactively
+        # rather than getting rejected at execution time
+        from polytrader.safety import get_safety_controls
+        max_order_dollars = Decimal(str(account_equity)) * Decimal(
+            str(get_safety_controls().config.max_order_size_pct)
+        )
+        if position_size_dollars > max_order_dollars:
+            logger.info(
+                "position_size_capped_to_safety_limit",
+                market_id=market.id,
+                original_dollars=str(position_size_dollars),
+                capped_dollars=str(max_order_dollars),
+                max_order_size_pct=get_safety_controls().config.max_order_size_pct,
+            )
+            position_size_dollars = max_order_dollars
+
         position_size = position_size_dollars / Decimal(str(entry_price)) if entry_price > 0 else Decimal("0")
 
         logger.debug(
@@ -444,6 +461,23 @@ class SignalToOrderPipeline:
             self.last_rejection_reason = "position_sizing_failed"
             logger.debug("position_size_calculation_failed", market_id=signal.market_id)
             return None
+
+        # Cap to safety limit (max_order_size_pct of portfolio) proactively
+        from polytrader.safety import get_safety_controls
+        max_order_pct = get_safety_controls().config.max_order_size_pct
+        max_order_dollars = account_equity * max_order_pct
+        position_dollars = position_size * entry_price if entry_price > 0 else 0
+        if position_dollars > max_order_dollars > 0:
+            capped_size = max_order_dollars / entry_price
+            logger.info(
+                "position_size_capped_to_safety_limit",
+                market_id=signal.market_id,
+                original_size=position_size,
+                capped_size=capped_size,
+                original_dollars=position_dollars,
+                max_order_dollars=max_order_dollars,
+            )
+            position_size = capped_size
 
         # Line shopping: find best execution price
         best_execution = None
