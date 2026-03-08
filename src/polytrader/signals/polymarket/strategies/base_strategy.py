@@ -15,7 +15,7 @@ import uuid
 
 from polytrader.core.models import RiskControl, Signal
 from polytrader.core.models_polymarket import Market
-from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
+from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection, Timeframe
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
 from polytrader.signals.polymarket.strategies.strategy_result import StrategyResult
@@ -176,6 +176,17 @@ class BaseStrategy(ABC):
             - This helps prevent overfitting during parameter optimization
         """
         return {}
+
+    @property
+    def min_timeframe(self) -> Optional[Timeframe]:
+        """Minimum OHLCV timeframe for meaningful backtest results.
+
+        Returns None if any timeframe is acceptable (default). Strategies
+        operating on microstructure or short-lived edges should return
+        Timeframe.MINUTE_1 or MINUTE_5. The backtest engine emits a
+        WARNING when the configured timeframe is coarser than this minimum.
+        """
+        return None
 
     @abstractmethod
     def analyze(

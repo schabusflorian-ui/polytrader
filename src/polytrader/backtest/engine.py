@@ -12,7 +12,7 @@ See docs/HISTORICAL_DATA_ACCESS_GUIDE.md for data availability details.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional, TYPE_CHECKING
 import time
@@ -42,6 +42,15 @@ from .factor_cache import BacktestFactorCache
 from .results import BacktestResult, ResultsCalculator, SignalFunnelTracer, TradeRecord
 from .simulator import Simulator
 
+def _ensure_aware(dt: datetime | None) -> datetime | None:
+    """Ensure a datetime is timezone-aware (assume UTC if naive)."""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
 # Lazy import to avoid loading proxy module at module level
 _ohlcv_proxy_cls = None
 
@@ -61,20 +70,22 @@ logger = get_logger(__name__)
 @dataclass
 class BacktestConfig:
     """Configuration for backtest execution.
-    
-    Default slippage is set to 20bps (0.2%) which is more conservative than
-    the previous 10bps. This accounts for:
+
+    Default slippage is set to 20bps (0.2%) which accounts for:
     - Execution lag between signal and fill
     - Market impact of our orders
     - Wider spreads during volatile periods
     - Partial fills requiring multiple attempts
-    
-    A conservative slippage estimate helps prevent overfitting to unrealistic
-    execution assumptions.
+
+    Default fee model is "profit_based" matching Polymarket's actual fee
+    structure: 2% charged on profits only, not on notional. Use
+    "notional_legacy" to revert to old behavior (2.5% on notional at
+    both entry and exit) for comparison with historical backtest results.
     """
 
     slippage_bps: int = 20  # Slippage in basis points (default 0.2% - conservative)
-    fee_rate: Decimal = Decimal("0.025")  # Trading fee rate (2.5%)
+    fee_rate: Decimal = Decimal("0.02")  # Trading fee rate (2% — matches Polymarket)
+    fee_model: str = "profit_based"  # "profit_based" (Polymarket: 2% on profits) or "notional_legacy" (old: on notional)
     gas_fee_per_trade: Decimal = Decimal("0.05")  # Gas fee per trade (default $0.05 for Polygon)
     risk_free_rate: float = 0.02  # Risk-free rate for Sharpe calculation (2%)
     timestep_minutes: int = 1  # Backtest timestep resolution
@@ -140,6 +151,7 @@ class BacktestEngine:
             enable_fees=self.config.enable_fees,
             enable_impact_feedback=self.config.enable_market_impact_feedback,
             gas_fee_per_trade=self.config.gas_fee_per_trade if self.config.enable_gas_fees else Decimal("0"),
+            fee_model=self.config.fee_model,
         )
         self.results_calculator = ResultsCalculator(
             risk_free_rate=self.config.risk_free_rate
@@ -248,6 +260,24 @@ class BacktestEngine:
         
         # Validate strategies for parameter overfitting risk
         self._validate_strategy_parameters(strategies)
+
+        # Warn when strategies require finer-grained data than configured
+        bar_minutes = self._TIMEFRAME_MINUTES.get(self.config.timeframe, 60)
+        for strategy in strategies:
+            min_tf = getattr(strategy, "min_timeframe", None)
+            if min_tf is not None:
+                required_minutes = self._TIMEFRAME_MINUTES.get(min_tf, 1)
+                if bar_minutes > required_minutes:
+                    logger.warning(
+                        "strategy_fidelity_mismatch",
+                        strategy=strategy.name,
+                        min_timeframe=min_tf.value,
+                        configured_timeframe=self.config.timeframe.value,
+                        message=(
+                            f"Strategy requires {min_tf.value} bars but backtest "
+                            f"uses {self.config.timeframe.value}. Results may be unreliable."
+                        ),
+                    )
 
         # Load markets active in time range (or use override)
         markets = (
@@ -461,10 +491,12 @@ class BacktestEngine:
             for market in markets_to_process:
                 funnel.markets_evaluated += 1
                 # Skip if market wasn't active at this time
-                if market.start_date and market.start_date > current_time:
+                m_start = _ensure_aware(market.start_date)
+                m_end = _ensure_aware(market.end_date)
+                if m_start and m_start > current_time:
                     funnel.markets_skipped_inactive += 1
                     continue
-                if market.end_date and market.end_date < current_time:
+                if m_end and m_end < current_time:
                     funnel.markets_skipped_inactive += 1
                     continue
 
@@ -858,7 +890,7 @@ class BacktestEngine:
                             order_entry_price = Decimal(str(bar_close))
 
                     fill_result = self.simulator.simulate_fill(
-                        order, orderbook, order_entry_price
+                        order, orderbook, order_entry_price, timestamp=current_time
                     )
 
                     if not fill_result.trade:
@@ -966,7 +998,7 @@ class BacktestEngine:
                     continue
                     
                 # Check if market should resolve at this time
-                if market.resolution_date and market.resolution_date <= current_time:
+                if _ensure_aware(market.resolution_date) and _ensure_aware(market.resolution_date) <= current_time:
                     # Load resolution data to ensure we have resolved_outcome_id
                     resolved_market = self.data_provider.load_resolutions(
                         market.id,
@@ -1040,6 +1072,13 @@ class BacktestEngine:
         # Attach signal funnel diagnostics
         result.signal_funnel = funnel
         funnel.log_summary(logger)
+
+        # Fidelity warnings for strategies with sub-bar edge lifetimes
+        result.validation_warnings.extend(
+            self._check_strategy_fidelity(strategies)
+        )
+        for warning in result.validation_warnings:
+            logger.warning("backtest_fidelity_warning", warning=warning)
 
         logger.info(
             "backtest_completed",
@@ -1189,17 +1228,15 @@ class BacktestEngine:
         """
         ts_set: set[datetime] = set()
 
-        # 1. Bar timestamps from prefetch
+        # 1. Bar timestamps from prefetch (ensure all are tz-aware)
         bar_timestamps = self.data_provider.get_prefetched_bar_timestamps()
-        ts_set.update(bar_timestamps)
+        ts_set.update(_ensure_aware(t) for t in bar_timestamps if t is not None)
 
         # 2. Market resolution dates
         for market in markets:
-            if (
-                market.resolution_date
-                and start_date <= market.resolution_date <= end_date
-            ):
-                ts_set.add(market.resolution_date)
+            res_date = _ensure_aware(market.resolution_date)
+            if res_date and start_date <= res_date <= end_date:
+                ts_set.add(res_date)
 
         # 3. Daily midnight timestamps for equity-curve regularity
         day = start_date.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -1737,7 +1774,15 @@ class BacktestEngine:
         qty = abs(position.outcome_token_quantity or position.quantity)
 
         # Calculate fees for the closing trade
-        fee = qty * exit_price * self.config.fee_rate if self.config.enable_fees else Decimal("0")
+        if self.config.fee_model == "profit_based" and self.config.enable_fees:
+            # Polymarket model: fee on profits only
+            if position.quantity > 0:  # LONG
+                gross_profit = (exit_price - entry_price) * qty
+            else:  # SHORT
+                gross_profit = (entry_price - exit_price) * qty
+            fee = max(Decimal("0"), gross_profit) * self.config.fee_rate
+        else:
+            fee = qty * exit_price * self.config.fee_rate if self.config.enable_fees else Decimal("0")
         gas = self.config.gas_fee_per_trade if self.config.enable_gas_fees else Decimal("0")
 
         # Update original trade records with exit info
@@ -1896,7 +1941,13 @@ class BacktestEngine:
 
             # Update cash (close position)
             qty = position.outcome_token_quantity or position.quantity
-            cash_from_resolution = qty * resolution_price
+
+            # Apply profit-based fee at resolution
+            resolution_fee = Decimal("0")
+            if self.config.fee_model == "profit_based" and self.config.enable_fees:
+                resolution_fee = max(Decimal("0"), pnl) * self.config.fee_rate
+            gas = self.config.gas_fee_per_trade if self.config.enable_gas_fees else Decimal("0")
+            cash_from_resolution = qty * resolution_price - resolution_fee - gas
             
             # Calculate new account equity (remaining positions + cash from resolution)
             # Note: We return cash_from_resolution which the caller will add to cash balance
@@ -1952,3 +2003,58 @@ class BacktestEngine:
             end_date=end_date,
             strategies_tested=[s.name for s in strategies],
         )
+
+    # Timeframe ordering for fidelity comparisons (value = minutes)
+    _TIMEFRAME_MINUTES = {
+        Timeframe.TICK: 0,
+        Timeframe.SECOND_1: 1 / 60,
+        Timeframe.SECOND_5: 5 / 60,
+        Timeframe.SECOND_15: 0.25,
+        Timeframe.SECOND_30: 0.5,
+        Timeframe.MINUTE_1: 1,
+        Timeframe.MINUTE_5: 5,
+        Timeframe.MINUTE_15: 15,
+        Timeframe.MINUTE_30: 30,
+        Timeframe.HOUR_1: 60,
+        Timeframe.HOUR_4: 240,
+        Timeframe.HOUR_12: 720,
+        Timeframe.DAY_1: 1440,
+        Timeframe.WEEK_1: 10080,
+        Timeframe.MONTH_1: 43200,
+    }
+
+    # Strategies with sub-minute edge lifetimes that require high-resolution data.
+    # Maps name substring -> (minimum timeframe, edge description).
+    _LOW_FIDELITY_STRATEGIES: dict[str, tuple[Timeframe, str]] = {
+        "spread_capture": (Timeframe.MINUTE_1, "market-making with minute-level spread dynamics"),
+        "liquidity_farming": (Timeframe.MINUTE_1, "liquidity provision with minute-level fills"),
+        "statistical_arbitrage": (Timeframe.MINUTE_5, "probability-sum arb with 7-minute half-life"),
+        "imbalance_reversion": (Timeframe.MINUTE_1, "orderbook imbalance with 1-minute half-life"),
+    }
+
+    def _check_strategy_fidelity(
+        self,
+        strategies: list[BaseStrategy],
+    ) -> list[str]:
+        """Check if strategies have edge lifetimes shorter than the backtest timeframe.
+
+        Returns a list of warning strings for strategies whose edge decays
+        faster than the OHLCV bar resolution can capture.
+        """
+        warnings: list[str] = []
+        config_minutes = self._TIMEFRAME_MINUTES.get(self.config.timeframe, 60)
+
+        for strategy in strategies:
+            for name_pattern, (min_tf, description) in self._LOW_FIDELITY_STRATEGIES.items():
+                if name_pattern in strategy.name:
+                    min_minutes = self._TIMEFRAME_MINUTES.get(min_tf, 1)
+                    if config_minutes > min_minutes:
+                        warnings.append(
+                            f"{strategy.name} ({description}) requires "
+                            f"{min_tf.value} resolution but backtest uses "
+                            f"{self.config.timeframe.value}. "
+                            f"Results are unreliable — validate via paper trading only."
+                        )
+                    break
+
+        return warnings

@@ -14,7 +14,7 @@ from typing import Optional
 from polytrader.core.logging import get_logger
 from polytrader.core.models import RiskControl, Signal
 from polytrader.core.models_polymarket import Market, MarketType
-from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
+from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection, Timeframe
 from polytrader.revenue.maker_rebates import MakerRebateTracker
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
@@ -98,7 +98,10 @@ class SpreadCaptureStrategy(BaseStrategy):
         """Strategy description."""
         return "Pure market making through spread capture - provides liquidity and captures bid-ask spread"
 
-    # Note: Strategy preferences removed - not required by base class
+    @property
+    def min_timeframe(self) -> Timeframe:
+        """Requires ≤1-minute bars for spread capture signals."""
+        return Timeframe.MINUTE_1
 
     def analyze(
         self,

@@ -15,7 +15,7 @@ import uuid
 
 from polytrader.core.logging import get_logger
 from polytrader.core.models import RiskControl, Signal
-from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
+from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection, Timeframe
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
@@ -119,6 +119,11 @@ class StatisticalArbitrageStrategy(BaseStrategy):
     def version(self) -> str:
         """Strategy version."""
         return "2.0.0"  # Enhanced with dynamic thresholds
+
+    @property
+    def min_timeframe(self) -> Timeframe:
+        """Microstructure component requires ≤5-minute bars for reliable signals."""
+        return Timeframe.MINUTE_5
 
     def analyze(
         self,

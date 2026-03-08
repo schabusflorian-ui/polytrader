@@ -284,7 +284,7 @@ class Simulator:
     def __init__(
         self,
         slippage_bps: int = 20,
-        fee_rate: Decimal = Decimal("0.025"),
+        fee_rate: Decimal = Decimal("0.02"),
         enable_slippage: bool = True,
         enable_fees: bool = True,
         enable_market_impact: bool = True,
@@ -295,22 +295,29 @@ class Simulator:
         impact_decay_half_life_minutes: int = 30,
         data_provider: Optional["DataProvider"] = None,
         use_subgraph_impact: bool = False,
+        fee_model: str = "notional",
     ) -> None:
         """Initialize simulator.
 
         Args:
             slippage_bps: Slippage in basis points (default 20 = 0.2% - conservative).
-            fee_rate: Trading fee rate (default 0.025 = 2.5%).
+            fee_rate: Trading fee rate (default 0.02 = 2%).
             enable_slippage: Enable slippage simulation.
             enable_fees: Enable fee calculation.
             enable_market_impact: Enable market impact modeling.
             enable_impact_feedback: Enable market impact feedback loop.
             enable_twap: Enable TWAP execution for large orders.
-            latency_ms: Order latency in milliseconds.
+            latency_ms: Order latency in milliseconds. DEFERRED: stored but not
+                used in fill simulation. On H1 bars (standard resolution),
+                500ms latency is <0.02% of bar duration — no impact.
+                Latency-adjusted fills only matter at ≤5-minute resolution.
+                See docs/ref/GOTCHAS.md G-062, docs/ref/DECISION_LOG.md DL-044.
             gas_fee_per_trade: Gas fee per trade (default $0.05 for Polygon).
             impact_decay_half_life_minutes: Half-life for impact decay.
             data_provider: Optional DataProvider for subgraph trade data.
             use_subgraph_impact: Use subgraph trade distribution for impact calc.
+            fee_model: Fee model ("profit_based" or "notional"). When "profit_based",
+                trading fees are deferred to position close and charged on profits only.
         """
         self.slippage_bps = slippage_bps
         self.fee_rate = fee_rate
@@ -321,6 +328,7 @@ class Simulator:
         self.enable_twap = enable_twap
         self.latency_ms = latency_ms
         self.gas_fee_per_trade = gas_fee_per_trade
+        self.fee_model = fee_model
         self.slippage_model = SlippageModel(slippage_bps=slippage_bps)
         
         # Data provider for subgraph-based impact calculation
@@ -693,22 +701,27 @@ class Simulator:
         return base_price * Decimal(str(self.slippage_bps)) / Decimal("10000")
 
     def calculate_fee(self, trade_value: Decimal) -> Decimal:
-        """Calculate trading fee including gas fees.
+        """Calculate trading fee at fill time.
+
+        For "notional" fee model: charges fee on trade notional value.
+        For "profit_based" fee model: defers trading fee to position close,
+        only charges gas at fill time. This matches Polymarket's fee structure
+        where fees are charged on profits only.
 
         Args:
             trade_value: Trade value (quantity * price).
 
         Returns:
-            Total fee amount (trading fee + gas fee).
+            Fee amount at fill time (trading fee + gas, or gas only if profit_based).
         """
         total_fee = Decimal("0")
-        
-        if self.enable_fees:
+
+        if self.enable_fees and self.fee_model != "profit_based":
             total_fee += trade_value * self.fee_rate
-        
-        # Add gas fee
+
+        # Gas fee always applies at fill time
         total_fee += self.gas_fee_per_trade
-        
+
         return total_fee
 
     def _get_fill_price(

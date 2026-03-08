@@ -20,7 +20,7 @@ import uuid
 from polytrader.core.logging import get_logger
 from polytrader.core.models import RiskControl, Signal
 from polytrader.core.models_polymarket import Market
-from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
+from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection, Timeframe
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
 from polytrader.signals.polymarket.strategies.market_data import MarketData
 from polytrader.signals.polymarket.strategies.strategy_context import StrategyContext
@@ -98,7 +98,12 @@ class PredictiveOrderFlowStrategy(BaseStrategy):
     def description(self) -> str:
         """Strategy description."""
         return "Predict prices from informed order flow and microstructure signals"
-    
+
+    @property
+    def min_timeframe(self) -> Timeframe:
+        """Requires ≤5-minute bars for meaningful microstructure signals."""
+        return Timeframe.MINUTE_5
+
     def analyze(
         self,
         market: Market,
