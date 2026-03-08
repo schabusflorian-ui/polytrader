@@ -55,6 +55,7 @@ class PipelineAccumulators:
         "no_strategies_selected": 0,
         "no_strategies_match_preferences": 0,
         "no_signals_generated": 0,
+        "aggregation_empty": 0,  # Signals lost during aggregation (confidence/direction thresholds)
         "signals_below_threshold": 0,
         "signals_rejected": 0,
         "signals_processed": 0,

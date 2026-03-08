@@ -1254,6 +1254,11 @@ class TradePlanner:
                     aggregated = await self._stage_aggregate_signals(
                         generated=generated, planned_orders=planned_orders, state=state,
                     )
+                    if not aggregated.aggregated_signals:
+                        state.accumulators.skip_counters["aggregation_empty"] = (
+                            state.accumulators.skip_counters.get("aggregation_empty", 0) + 1
+                        )
+                        continue
                     funnel["markets_with_aggregated"] += 1
 
                     # Stage 6: Convert signals to orders
