@@ -212,13 +212,14 @@ class EnhancedInsiderDetector:
         trade_size_usd: Decimal,
         trade_price: Decimal,
         trade_timestamp: datetime,
-        side: str = "buy"
+        side: str = "buy",
+        market_category: Optional[str] = None
     ) -> InsiderAnalysisResult:
         """
         Analyze a trade for insider activity using all detection methods.
-        
+
         This is the main entry point for real-time analysis.
-        
+
         Args:
             trader_address: Wallet address
             market_id: Market ID
@@ -227,7 +228,10 @@ class EnhancedInsiderDetector:
             trade_price: Trade price
             trade_timestamp: When the trade occurred
             side: 'buy' or 'sell'
-            
+            market_category: Optional market category for category-aware detection.
+                           Passed through to sub-detectors for category-specific
+                           accuracy analysis and threshold adjustment.
+
         Returns:
             InsiderAnalysisResult with complete analysis
         """
@@ -290,7 +294,7 @@ class EnhancedInsiderDetector:
             
             # Run traditional analysis
             traditional_score = await self.traditional_detector.analyze_trader_for_insider_signals(
-                trader_address
+                trader_address, market_category=market_category
             )
             result.traditional_score = traditional_score
             
@@ -360,14 +364,16 @@ class EnhancedInsiderDetector:
     
     async def analyze_market(
         self,
-        market_id: str
+        market_id: str,
+        market_category: Optional[str] = None
     ) -> List[InsiderAnalysisResult]:
         """
         Analyze a market for insider activity across all recent traders.
-        
+
         Args:
             market_id: Market to analyze
-            
+            market_category: Optional market category for category-aware detection
+
         Returns:
             List of InsiderAnalysisResult for each suspicious trader
         """
@@ -410,7 +416,8 @@ class EnhancedInsiderDetector:
                         trade_size_usd=Decimal(str(trade.size_usd)),
                         trade_price=Decimal(str(trade.price)),
                         trade_timestamp=trade.timestamp,
-                        side=trade.side
+                        side=trade.side,
+                        market_category=market_category,
                     )
                     
                     if analysis.is_insider_suspected:

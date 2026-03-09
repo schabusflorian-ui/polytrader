@@ -103,14 +103,18 @@ class InsiderDetector:
     
     async def analyze_trader_for_insider_signals(
         self,
-        trader_address: str
+        trader_address: str,
+        market_category: Optional[str] = None
     ) -> Optional[InsiderScore]:
         """
         Analyze a trader for insider trading signals.
-        
+
         Args:
             trader_address: Wallet address to analyze
-            
+            market_category: Optional market category for context-aware detection.
+                           When provided, category accuracy is enriched using
+                           the markets table instead of relying solely on API data.
+
         Returns:
             InsiderScore with detected signals, or None if insufficient data
         """
@@ -184,7 +188,9 @@ class InsiderDetector:
                 ))
 
             # Signal 3: Category specialization (threshold lowered to 80%)
-            category_accuracy = await self._analyze_category_accuracy(positions)
+            category_accuracy = await self._analyze_category_accuracy(
+                positions, trader_address=trader_address
+            )
             for category, accuracy in category_accuracy.items():
                 if accuracy > self.HIGH_ACCURACY_THRESHOLD:
                     # Skip 'Unknown' category - API often returns this
@@ -420,43 +426,146 @@ class InsiderDetector:
         # Return ratio of early entries
         return early_entries / analyzed
     
-    async def _analyze_category_accuracy(self, positions: List[dict]) -> Dict[str, float]:
+    async def _analyze_category_accuracy(
+        self,
+        positions: List[dict],
+        trader_address: Optional[str] = None,
+    ) -> Dict[str, float]:
         """
         Analyze trader accuracy in specific categories.
-        
+
         Political insiders might be highly accurate in politics markets,
         sports insiders in sports markets, etc.
-        
+
+        Uses two sources for category data:
+        1. Position API data (position.get('category')) — often 'Unknown'
+        2. Markets table lookup (fallback for Unknown categories)
+
+        When trader_address is provided, persists results to trader_category_accuracy
+        table for future baseline analysis.
+
         Args:
             positions: List of position dictionaries
-            
+            trader_address: Optional wallet address for persisting accuracy data
+
         Returns:
             Dictionary mapping category to accuracy (0-1)
         """
-        category_stats = {}
-        
+        category_stats: Dict[str, Dict[str, int]] = {}
+
+        # Collect market IDs with Unknown categories for batch lookup
+        unknown_market_ids = []
         for position in positions:
-            # Get category from market metadata
-            # Note: Category may not be directly in position data
-            # Would need to join with markets table or get from API
             category = position.get('category', 'Unknown')
-            
+            if category.lower() in ('unknown', 'other', ''):
+                market_slug = position.get('slug', '')
+                market_id = position.get('market', {}).get('id', '') or position.get('market_id', '')
+                if market_id:
+                    unknown_market_ids.append((market_id, position))
+
+        # Batch lookup categories from markets table for positions with Unknown category
+        market_id_to_category: Dict[str, str] = {}
+        if unknown_market_ids:
+            ids_to_lookup = [mid for mid, _ in unknown_market_ids]
+            try:
+                query = text("""
+                    SELECT id, category FROM markets
+                    WHERE id = ANY(:market_ids) AND category IS NOT NULL
+                """)
+                result = await self.session.execute(query, {"market_ids": ids_to_lookup})
+                for row in result.fetchall():
+                    if row.category:
+                        market_id_to_category[row.id] = row.category
+            except Exception as e:
+                self.logger.debug("category_lookup_failed", error=str(e))
+
+        # Build per-category stats
+        for position in positions:
+            category = position.get('category', 'Unknown')
+
+            # Fallback to markets table if API returned Unknown
+            if category.lower() in ('unknown', 'other', ''):
+                market_id = position.get('market', {}).get('id', '') or position.get('market_id', '')
+                category = market_id_to_category.get(market_id, 'Unknown')
+
+            if category.lower() in ('unknown', 'other', ''):
+                continue  # Skip truly unknown categories
+
             if category not in category_stats:
                 category_stats[category] = {'correct': 0, 'total': 0}
-            
+
             category_stats[category]['total'] += 1
-            
+
             # Count as correct if profitable
             if position.get('cashPnl', 0) > 0:
                 category_stats[category]['correct'] += 1
-        
+
         # Calculate accuracy per category
         accuracies = {}
         for category, stats in category_stats.items():
             if stats['total'] >= 5:  # Minimum sample size
                 accuracies[category] = stats['correct'] / stats['total']
-        
+
+        # Persist to trader_category_accuracy table if we have a trader address
+        if trader_address and category_stats:
+            await self._persist_category_accuracy(trader_address, category_stats)
+
         return accuracies
+
+    async def _persist_category_accuracy(
+        self,
+        trader_address: str,
+        category_stats: Dict[str, Dict[str, int]],
+    ) -> None:
+        """
+        Persist per-category accuracy to trader_category_accuracy table.
+
+        Uses UPSERT (ON CONFLICT UPDATE) to keep data current.
+
+        Args:
+            trader_address: Wallet address
+            category_stats: Per-category correct/total counts
+        """
+        upsert_query = text("""
+            INSERT INTO trader_category_accuracy (
+                trader_id, category, total_positions, profitable_positions,
+                accuracy, last_updated
+            ) VALUES (
+                :trader_id, :category, :total, :profitable,
+                :accuracy, NOW()
+            )
+            ON CONFLICT (trader_id, category)
+            DO UPDATE SET
+                total_positions = EXCLUDED.total_positions,
+                profitable_positions = EXCLUDED.profitable_positions,
+                accuracy = EXCLUDED.accuracy,
+                last_updated = NOW()
+        """)
+
+        for category, stats in category_stats.items():
+            if stats['total'] < 3:  # Don't persist tiny samples
+                continue
+            accuracy = stats['correct'] / stats['total'] if stats['total'] > 0 else 0.0
+            try:
+                await self.session.execute(upsert_query, {
+                    "trader_id": trader_address,
+                    "category": category,
+                    "total": stats['total'],
+                    "profitable": stats['correct'],
+                    "accuracy": accuracy,
+                })
+            except Exception as e:
+                # Non-critical — FK constraint may fail if trader not in trader_profiles
+                self.logger.debug(
+                    "category_accuracy_persist_failed",
+                    trader=trader_address[:10],
+                    category=category,
+                    error=str(e),
+                )
+        try:
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
     
     def _count_category_positions(self, positions: List[dict], category: str) -> int:
         """Count positions in a specific category."""

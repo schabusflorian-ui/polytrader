@@ -54,6 +54,70 @@ def _get_random_user_agent() -> str:
     return random.choice(BROWSER_USER_AGENTS)
 
 
+# Polymarket event tag slug → internal category mapping.
+# Tags come from the Gamma /events endpoint as [{"label": "...", "slug": "..."}].
+# Our internal categories: crypto, politics, sports, entertainment, business, science, weather, health.
+_TAG_SLUG_TO_CATEGORY: dict[str, str] = {
+    # Crypto
+    "crypto": "crypto", "nfts": "crypto", "floor-prices": "crypto",
+    "prices": "crypto", "airdrops": "crypto", "stablecoins": "crypto",
+    "market-caps": "crypto", "exchanges": "crypto", "exploits": "crypto",
+    "friend-tech": "crypto",
+    # Politics
+    "politics": "politics", "elections": "politics", "trump": "politics",
+    "biden": "politics", "us-politics": "politics", "global-politics": "politics",
+    "courts": "politics", "bills-and-legislation": "politics",
+    "middle-east": "politics", "polls": "politics", "geopolitics": "politics",
+    # Sports
+    "sports": "sports", "basketball": "sports", "football": "sports",
+    "soccer": "sports", "baseball": "sports", "hockey": "sports",
+    "golf": "sports", "tennis": "sports", "cricket": "sports",
+    "boxing-mma": "sports", "esports": "sports", "racing": "sports",
+    "chess": "sports", "poker": "sports", "biking": "sports",
+    "olympics": "sports", "nba": "sports", "nfl": "sports", "mlb": "sports",
+    # Entertainment
+    "pop-culture": "entertainment", "art": "entertainment",
+    "celebrities": "entertainment", "film-and-tv": "entertainment",
+    "music": "entertainment", "twitter": "entertainment",
+    "entertainment": "entertainment",
+    # Business / Economics
+    "business": "business", "finance": "business", "economy": "business",
+    "inflation": "business", "fed-interest-rates": "business",
+    "commodity-prices": "business", "forex": "business",
+    "unemployment": "business", "tech": "business", "billionaires": "business",
+    "travel": "business", "oil": "business", "stocks": "business",
+    # Science
+    "science": "science", "academia": "science", "space": "science",
+    "ai": "science", "chat-bots": "science",
+    # Weather (distinct from science for insider detection tuning)
+    "climate-and-weather": "weather", "weather": "weather",
+    # Health
+    "coronavirus": "health", "cases": "health",
+    "vaccinations": "health", "variants": "health",
+}
+
+
+def map_tags_to_category(tags: list[dict[str, str]] | None) -> str | None:
+    """Map Polymarket event tags to internal category.
+
+    Tags are an array of {"label": "...", "slug": "..."} objects at event level.
+    First recognized tag slug wins.
+
+    Args:
+        tags: List of tag dicts from Gamma API event response.
+
+    Returns:
+        Internal category string, or None if no tags match.
+    """
+    if not tags:
+        return None
+    for tag in tags:
+        slug = tag.get("slug", "").lower()
+        if slug in _TAG_SLUG_TO_CATEGORY:
+            return _TAG_SLUG_TO_CATEGORY[slug]
+    return None
+
+
 class GammaClient:
     """Client for Polymarket Gamma API (market discovery)."""
 
@@ -102,6 +166,37 @@ class GammaClient:
                 expected_exception=(BrokerConnectionError, DataError),
             ),
         )
+
+    def _flatten_events_to_markets(
+        self, events: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Flatten event responses to market dicts, injecting category from event tags.
+
+        Polymarket's /events endpoint returns events with nested markets and
+        event-level tags. This method extracts each market and sets its category
+        from the parent event's tags (if the market doesn't already have one).
+
+        Args:
+            events: List of event dicts from Gamma /events endpoint.
+
+        Returns:
+            Flat list of market dicts with category populated from event tags.
+        """
+        markets: list[dict[str, Any]] = []
+        for event in events:
+            event_category = map_tags_to_category(event.get("tags"))
+            event_markets = event.get("markets", [])
+            if event_markets:
+                for m in event_markets:
+                    if event_category and not m.get("category"):
+                        m["category"] = event_category
+                    markets.append(m)
+            else:
+                # Event itself is the market (no nested markets array)
+                if event_category and not event.get("category"):
+                    event["category"] = event_category
+                markets.append(event)
+        return markets
 
     def get_markets(
         self,
@@ -176,16 +271,7 @@ class GammaClient:
             if response.status_code == 200:
                 data = response.json()
                 events = data if isinstance(data, list) else data.get("data", [])
-                # Extract markets from events - events contain a 'markets' array
-                markets = []
-                for event in events:
-                    event_markets = event.get("markets", [])
-                    if event_markets:
-                        markets.extend(event_markets)
-                    else:
-                        # If event has no markets array, treat the event itself as a market
-                        markets.append(event)
-                return markets
+                return self._flatten_events_to_markets(events)
             elif response.status_code == 404:
                 raise DataNotFoundError(f"Markets not found with filters: {params}")
             elif response.status_code == 429:
@@ -211,17 +297,17 @@ class GammaClient:
         limit: int = 100,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        """Fetch active (tradeable) markets directly from /markets endpoint.
-        
-        This uses the correct API endpoint for getting current tradeable markets,
-        which is different from the /events endpoint used by get_markets().
-        
+        """Fetch active (tradeable) markets from /events endpoint.
+
+        Uses /events?active=true&closed=false to get event-level tags for
+        category mapping. Markets are flattened from events with category injected.
+
         Args:
             limit: Maximum number of results.
             offset: Pagination offset.
-            
+
         Returns:
-            List of market dictionaries.
+            List of market dictionaries with category populated from event tags.
         """
         try:
             return self.circuit_breaker.call(
@@ -257,25 +343,26 @@ class GammaClient:
         try:
             # Use random User-Agent for each request
             headers = {"User-Agent": _get_random_user_agent()}
-            response = self.client.get(f"{self.base_url}/markets", params=params, headers=headers)
+            response = self.client.get(f"{self.base_url}/events", params=params, headers=headers)
             log_external_api_call(
                 logger,
                 method="GET",
-                url=f"{self.base_url}/markets",
+                url=f"{self.base_url}/events",
                 status_code=response.status_code,
                 **params,
             )
 
             if response.status_code == 200:
                 data = response.json()
-                return data if isinstance(data, list) else data.get("data", [])
+                events = data if isinstance(data, list) else data.get("data", [])
+                return self._flatten_events_to_markets(events)
             elif response.status_code == 404:
                 return []
             elif response.status_code == 429:
                 # Enhanced logging for rate limit errors
                 logger.warning(
                     "gamma_api_rate_limited",
-                    endpoint="/markets",
+                    endpoint="/events",
                     status=429,
                     response_text=response.text[:200],
                     cf_ray=response.headers.get("cf-ray"),
@@ -286,7 +373,7 @@ class GammaClient:
                 raise DataError(f"Failed to fetch active markets: {response.status_code} - {response.text}")
 
         except httpx.RequestError as e:
-            logger.error("api_request_failed", endpoint="/markets", error=str(e))
+            logger.error("api_request_failed", endpoint="/events", error=str(e))
             raise BrokerConnectionError(f"Failed to connect to Gamma API: {e}") from e
 
 
