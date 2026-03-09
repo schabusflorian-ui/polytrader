@@ -6,6 +6,19 @@ Format: What was tried, why it failed, what we did instead, date.
 
 ---
 
+## Backlog — Deferred (Blocked on Data)
+
+These are built but not wired in. Do not attempt to activate until the blockers are resolved.
+
+- **BL-001** (2026-03): **Strategy concentration + CounterStrategy signals (Agent 22)**
+  - `StrategyFingerprinter`, `StrategyConcentrationMonitor`, `CounterStrategy` all exist and are registered in TradePlanner.
+  - **Why deferred**: `wallet_trades` has 336 rows across 326 traders — every wallet has 1–4 trades. `StrategyFingerprinter` requires ≥10 trades/wallet. Currently 0 wallets are classifiable; every market returns `concentration_data_unavailable`. `trader_market_activity` is 0 rows. `whale_position_snapshots` stale (single Feb-19 snapshot).
+  - **What would unlock it**: (1) Wallet trade collection running continuously for 4–8 weeks; (2) At least hundreds of traders with ≥10 trades; (3) New `market_strategy_concentration` DB table + factor service integration (pre-compute, not inline — whale_follow_rate query is an inequality self-join that would cause sequential scans at scale); (4) Persist concentration snapshots to DB (current in-memory history is wiped on every restart, making NEW_STRATEGY_ENTERING alerts unreliable).
+  - **What's live now**: CounterStrategy and WeatherForecastStrategy are registered in TradePlanner and auto_register. Migration 096 (`weather_ensemble_forecasts`) is applied. `WEATHER_FORECAST_ENABLED=true` by default.
+  - **Strategy discovery gap**: StrategyFingerprinter classifies into 7 fixed archetypes. No unsupervised discovery infrastructure exists. UNKNOWN bucket captures everything that doesn't fit — but there's no follow-through on what UNKNOWN contains. Build clustering over fingerprint feature vectors (corr, both_sides_rate, whale_follow_rate, avg_interval, precision_rate) once data accumulates.
+
+---
+
 ## Data Collection
 
 - **DL-001** (2026-01, corrected 2026-03): Tried CLOB `/prices-history` with `interval=1h` — returned empty for all 272 markets tested. Root cause was two parameter bugs: (1) `interval` and `startTs`/`endTs` are mutually exclusive — sending both causes interval to silently override the time range; (2) `fidelity=1` over 24h trips a resolution limit. Additionally, resolved markets always return empty (by design). **For open markets: use `startTs`/`endTs` without `interval`, `fidelity=5`, `market=<token_id>` only. This now works and is our REST OHLCV path.** For resolved/historical markets: use Data API `/trades`.
