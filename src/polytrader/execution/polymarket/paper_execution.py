@@ -42,7 +42,7 @@ class PaperExecutionService:
     def __init__(
         self,
         database: Optional[Database] = None,
-        slippage_bps: int = 10,
+        slippage_bps: int = 20,
         fee_rate: Decimal = Decimal("0.025"),
         kelly_engine: Optional["KellyBetSizingEngine"] = None,
         clv_service: Optional[CLVService] = None,
@@ -52,7 +52,7 @@ class PaperExecutionService:
 
         Args:
             database: Database instance (uses global if None).
-            slippage_bps: Slippage in basis points (default 10 = 0.1%).
+            slippage_bps: Slippage in basis points (default 20 = 0.2%, matches backtest).
             fee_rate: Trading fee rate (default 0.025 = 2.5%).
             kelly_engine: Optional Kelly bet sizing engine for CLV tracking.
             clv_service: Optional CLV service (uses global if None and kelly_engine provided).
@@ -113,6 +113,29 @@ class PaperExecutionService:
 
         try:
             # === RISK CONTROLS (mirrors backtest engine) ===
+
+            # 0. Post-bankruptcy cooldown check (database-backed, reliable across instances)
+            try:
+                with self.database.session() as session:
+                    from polytrader.data.storage.repositories import SystemStateRepository
+                    cooldown_str = SystemStateRepository(session).get("bankruptcy_cooldown_until")
+                    if cooldown_str:
+                        cooldown_until = datetime.fromisoformat(cooldown_str)
+                        if datetime.now(timezone.utc) < cooldown_until:
+                            remaining = (cooldown_until - datetime.now(timezone.utc)).total_seconds()
+                            order.status = OrderStatus.REJECTED
+                            order.error_message = f"Post-bankruptcy cooldown active ({remaining:.0f}s remaining)"
+                            logger.warning(
+                                "order_rejected_bankruptcy_cooldown",
+                                order_id=order.id,
+                                cooldown_until=cooldown_until.isoformat(),
+                                remaining_seconds=remaining,
+                            )
+                            with self.database.session() as s2:
+                                OrderRepository(s2).create(order)
+                            return order
+            except Exception:
+                pass  # Don't block orders if cooldown check fails (fail-open)
 
             # 1. Bankruptcy halt check - if already triggered, check for reset
             if self._bankruptcy_triggered:

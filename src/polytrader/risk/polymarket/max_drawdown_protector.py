@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
 
@@ -550,6 +550,26 @@ class MaximumDrawdownProtector:
             reset_capital=reset_capital,
             position_detail=position_detail,
         )
+
+        # Store post-bankruptcy cooldown in system_state (database)
+        # paper_execution.py checks this before every order — reliable across instances
+        try:
+            with self.database.session() as session:
+                cooldown_until = datetime.now(timezone.utc) + timedelta(minutes=15)
+                SystemStateRepository(session).set(
+                    key="bankruptcy_cooldown_until",
+                    value=cooldown_until.isoformat(),
+                    value_type="string",
+                    description="Post-bankruptcy trading cooldown — no new orders until this time",
+                    updated_by="max_drawdown_protector",
+                )
+                logger.warning(
+                    "bankruptcy_cooldown_set",
+                    cooldown_until=cooldown_until.isoformat(),
+                    cooldown_minutes=15,
+                )
+        except Exception as e:
+            logger.error("failed_to_set_bankruptcy_cooldown", error=str(e))
 
         # Reset drawdown state (peak_equity=None → next equity update sets new baseline)
         self.drawdown_protection.reset()

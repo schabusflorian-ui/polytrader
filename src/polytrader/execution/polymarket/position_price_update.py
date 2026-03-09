@@ -405,7 +405,19 @@ class PositionPriceUpdateService:
                             exc_info=True,
                         )
 
-                session.commit()
+                try:
+                    session.commit()
+                except Exception as commit_err:
+                    # StaleDataError occurs when drawdown protector concurrently
+                    # deletes positions while we're updating prices. Safe to skip.
+                    if "StaleDataError" in type(commit_err).__name__ or "stale" in str(commit_err).lower():
+                        session.rollback()
+                        logger.warning(
+                            "position_price_update_stale_data",
+                            message="Positions modified concurrently (likely drawdown reset). Skipping.",
+                        )
+                        return 0
+                    raise
 
             # Record metrics
             duration = time.time() - start_time
@@ -483,7 +495,18 @@ class PositionPriceUpdateService:
                 # Update if price changed
                 if position.current_price != outcome.price:
                     position.current_price = outcome.price
-                    session.commit()
+                    try:
+                        session.commit()
+                    except Exception as commit_err:
+                        if "StaleDataError" in type(commit_err).__name__ or "stale" in str(commit_err).lower():
+                            session.rollback()
+                            logger.warning(
+                                "position_price_update_stale_data",
+                                position_id=position.id,
+                                message="Position modified concurrently (likely drawdown reset). Skipping.",
+                            )
+                            return False
+                        raise
                     logger.debug(
                         "position_price_updated",
                         position_id=position.id,
