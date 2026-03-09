@@ -21,6 +21,7 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from polytrader.analytics.factors.category_thresholds import InsiderThresholds, get_thresholds
 from polytrader.core.logging import get_logger
 from polytrader.data.polymarket.data_client import DataClient
 
@@ -119,6 +120,9 @@ class InsiderDetector:
             InsiderScore with detected signals, or None if insufficient data
         """
         try:
+            # Resolve category-specific thresholds
+            thresholds = get_thresholds(market_category)
+
             # Fetch trader positions from API
             positions = self.data_client.get_user_positions(
                 user=trader_address,
@@ -126,7 +130,7 @@ class InsiderDetector:
                 sort_by="CASHPNL",
                 sort_direction="DESC"
             )
-            
+
             # Graduated analysis: full analysis for 10+, reduced confidence for 5-9
             position_count = len(positions) if positions else 0
             if position_count < self.MIN_POSITIONS_GRADUATED:
@@ -146,8 +150,8 @@ class InsiderDetector:
             # Collect all signals
             signals: List[InsiderSignal] = []
             
-            # Signal 1: Exceptional win rate (72%+ now catches more smart insiders)
-            if win_rate > self.EXCEPTIONAL_WIN_RATE_THRESHOLD:
+            # Signal 1: Exceptional win rate (category-specific threshold)
+            if win_rate > thresholds.exceptional_win_rate:
                 signals.append(InsiderSignal(
                     signal_type='exceptional_win_rate',
                     value=win_rate,
@@ -159,8 +163,8 @@ class InsiderDetector:
                         'total_positions': len(positions)
                     }
                 ))
-            # Signal 1b: Moderate win rate (68%+) combined with other signals
-            elif win_rate > self.MODERATE_WIN_RATE_THRESHOLD:
+            # Signal 1b: Moderate win rate combined with other signals
+            elif win_rate > thresholds.moderate_win_rate:
                 signals.append(InsiderSignal(
                     signal_type='moderate_win_rate',
                     value=win_rate,
@@ -187,12 +191,12 @@ class InsiderDetector:
                     }
                 ))
 
-            # Signal 3: Category specialization (threshold lowered to 80%)
+            # Signal 3: Category specialization (category-specific threshold)
             category_accuracy = await self._analyze_category_accuracy(
                 positions, trader_address=trader_address
             )
             for category, accuracy in category_accuracy.items():
-                if accuracy > self.HIGH_ACCURACY_THRESHOLD:
+                if accuracy > thresholds.high_category_accuracy:
                     # Skip 'Unknown' category - API often returns this
                     if category.lower() in ('unknown', 'other', ''):
                         continue
@@ -208,8 +212,8 @@ class InsiderDetector:
                         }
                     ))
 
-            # Signal 4: Pre-news positioning (extended window to 7 days)
-            prenews_score = await self._analyze_prenews_positioning(trader_address, positions)
+            # Signal 4: Pre-news positioning (category-specific window)
+            prenews_score = await self._analyze_prenews_positioning(trader_address, positions, thresholds)
             if prenews_score > 0.5:  # Lowered from 0.6 to catch more
                 signals.append(InsiderSignal(
                     signal_type='prenews_positioning',
@@ -221,8 +225,8 @@ class InsiderDetector:
                     }
                 ))
 
-            # Signal 5: Large position sizes (threshold lowered to $3k)
-            position_size_analysis = self._analyze_position_sizes(positions)
+            # Signal 5: Large position sizes (category-specific thresholds)
+            position_size_analysis = self._analyze_position_sizes(positions, thresholds)
             if position_size_analysis['large_position_ratio'] > 0.25:  # Lowered from 0.3
                 signals.append(InsiderSignal(
                     signal_type='large_positions',
@@ -290,8 +294,8 @@ class InsiderDetector:
                     }
                 ))
 
-            # Signal 9: Micro-position accumulation pattern (NEW - catches distributed trades)
-            micro_pattern = self._analyze_micro_position_pattern(positions)
+            # Signal 9: Micro-position accumulation pattern (category-specific thresholds)
+            micro_pattern = self._analyze_micro_position_pattern(positions, thresholds)
             if micro_pattern['is_suspicious']:
                 signals.append(InsiderSignal(
                     signal_type='micro_position_pattern',
@@ -574,22 +578,26 @@ class InsiderDetector:
     async def _analyze_prenews_positioning(
         self,
         trader_address: str,
-        positions: List[dict]
+        positions: List[dict],
+        thresholds: Optional[InsiderThresholds] = None,
     ) -> float:
         """
         Detect if trader takes large positions just before news/resolutions.
-        
+
         Checks for pattern of:
-        - Large position increases 24-48h before resolution
+        - Large position increases within the category prenews window before resolution
         - Consistent timing across multiple markets
-        
+
         Args:
             trader_address: Wallet address
             positions: Current positions
-            
+            thresholds: Category-specific thresholds (uses defaults if None)
+
         Returns:
             Pre-news positioning score (0-1)
         """
+        t = thresholds or get_thresholds()
+
         # Check if we have snapshot data
         snapshot_count_query = text("""
             SELECT COUNT(*) FROM (
@@ -598,25 +606,33 @@ class InsiderDetector:
                 GROUP BY whale_address, snapshot_timestamp
             ) t
         """)
-        
+
         try:
             result = await self.session.execute(snapshot_count_query, {"address": trader_address})
             snapshot_count = result.scalar()
-            
+
             if snapshot_count and snapshot_count > 0:
                 # Use historical snapshots for accurate timing analysis
-                return await self._analyze_prenews_from_snapshots(trader_address)
+                return await self._analyze_prenews_from_snapshots(trader_address, t)
             else:
                 # Fallback: Analyze current positions
-                return self._estimate_prenews_from_positions(positions)
-                
+                return self._estimate_prenews_from_positions(positions, t)
+
         except Exception as e:
             self.logger.debug("prenews_analysis_error", error=str(e))
             # Fallback on error
-            return self._estimate_prenews_from_positions(positions)
+            return self._estimate_prenews_from_positions(positions, t)
     
-    async def _analyze_prenews_from_snapshots(self, trader_address: str) -> float:
+    async def _analyze_prenews_from_snapshots(
+        self,
+        trader_address: str,
+        thresholds: Optional[InsiderThresholds] = None,
+    ) -> float:
         """Analyze pre-news positioning using historical snapshots (normalized schema)."""
+        t = thresholds or get_thresholds()
+
+        # Use category-specific prenews window and position size floor.
+        # Multiply integer hours by 1-hour interval to avoid string injection.
         query = text("""
             WITH agg AS (
                 SELECT
@@ -629,14 +645,14 @@ class InsiderDetector:
                 GROUP BY whale_address, snapshot_timestamp
                 HAVING COUNT(*) > 0
             )
-            SELECT 
+            SELECT
                 COUNT(*) AS total_snapshots,
-                COUNT(CASE 
+                COUNT(CASE
                     WHEN m.end_date IS NOT NULL
-                    AND agg.snapshot_timestamp > (m.end_date - INTERVAL '48 hours')
+                    AND agg.snapshot_timestamp > (m.end_date - (:prenews_hours * INTERVAL '1 hour'))
                     AND agg.snapshot_timestamp < m.end_date
-                    AND agg.total_value > 5000
-                    THEN 1 
+                    AND agg.total_value > :min_position_value
+                    THEN 1
                 END) AS prenews_positions
             FROM agg
             LEFT JOIN LATERAL (
@@ -647,53 +663,57 @@ class InsiderDetector:
                 LIMIT 1
             ) m ON TRUE
         """)
-        
+
         try:
-            result = await self.session.execute(query, {"trader_address": trader_address})
+            result = await self.session.execute(query, {
+                "trader_address": trader_address,
+                "prenews_hours": t.prenews_window_hours,
+                "min_position_value": t.large_position_usd,
+            })
             row = result.fetchone()
-            
+
             if not row or row.total_snapshots == 0:
                 return 0.0
-            
-            # Calculate ratio of pre-news positions
+
             prenews_ratio = row.prenews_positions / row.total_snapshots
             return float(prenews_ratio)
-            
+
         except Exception as e:
             self.logger.debug("snapshot_prenews_analysis_error", error=str(e))
             return 0.0
     
-    def _estimate_prenews_from_positions(self, positions: List[dict]) -> float:
+    def _estimate_prenews_from_positions(
+        self,
+        positions: List[dict],
+        thresholds: Optional[InsiderThresholds] = None,
+    ) -> float:
         """Estimate pre-news positioning from current positions (fallback).
-        
+
         Looks for large positions in markets that are close to resolution.
+        Uses category-specific position size thresholds.
         """
+        t = thresholds or get_thresholds()
         if not positions:
             return 0.0
-        
+
         prenews_count = 0
         total_significant = 0
-        now = datetime.now(timezone.utc)
-        
+
         for pos in positions:
             position_value = pos.get('currentValue', 0)
-            
-            # Only consider significant positions
-            if position_value < 5000:  # $5k threshold
+
+            # Only consider significant positions (category-specific floor)
+            if position_value < t.large_position_usd:
                 continue
-            
+
             total_significant += 1
-            
-            # Check if market is ending soon (would need market data)
-            # For now, use position characteristics as proxy:
-            # - Large position relative to trader's average
-            # - Recent entry (high current value vs cost)
+
+            # Proxy for "recent entry": high current value vs cost
+            # Combined with very_large size = suspicious pre-news positioning
             total_bought = pos.get('totalBought', 1)
             value_ratio = position_value / total_bought if total_bought > 0 else 1.0
-            
-            # If value ratio is high (>0.9), position is recent
-            # Combined with large size = suspicious pre-news positioning
-            if value_ratio > 0.9 and position_value > 10000:
+
+            if value_ratio > 0.9 and position_value > t.very_large_position_usd:
                 prenews_count += 1
         
         if total_significant == 0:
@@ -984,18 +1004,22 @@ class InsiderDetector:
     
     # Helper methods for NEW signals from historical analysis
     
-    def _analyze_position_sizes(self, positions: List[dict]) -> Dict:
+    def _analyze_position_sizes(
+        self, positions: List[dict], thresholds: Optional[InsiderThresholds] = None
+    ) -> Dict:
         """
         Analyze position sizes for insider patterns.
-        
+
         Insiders often take large positions when they have information.
-        
+
         Args:
             positions: List of position dictionaries
-            
+            thresholds: Category-specific thresholds (uses defaults if None)
+
         Returns:
             Dict with position size metrics
         """
+        t = thresholds or get_thresholds()
         if not positions:
             return {
                 'large_position_ratio': 0.0,
@@ -1003,19 +1027,19 @@ class InsiderDetector:
                 'max_position_size': 0.0,
                 'very_large_count': 0
             }
-        
+
         position_sizes = []
         large_count = 0
         very_large_count = 0
-        
+
         for pos in positions:
             # Use currentValue or totalBought as position size
             size = float(pos.get('currentValue', 0) or pos.get('totalBought', 0) or 0)
             position_sizes.append(size)
-            
-            if size >= self.LARGE_POSITION_THRESHOLD:
+
+            if size >= t.large_position_usd:
                 large_count += 1
-            if size >= self.VERY_LARGE_POSITION_THRESHOLD:
+            if size >= t.very_large_position_usd:
                 very_large_count += 1
         
         return {
@@ -1253,7 +1277,8 @@ class InsiderDetector:
 
     def _analyze_micro_position_pattern(
         self,
-        positions: List[dict]
+        positions: List[dict],
+        thresholds: Optional[InsiderThresholds] = None,
     ) -> Dict:
         """
         Analyze for micro-position accumulation pattern.
@@ -1263,10 +1288,12 @@ class InsiderDetector:
 
         Args:
             positions: List of position dictionaries
+            thresholds: Category-specific thresholds (uses defaults if None)
 
         Returns:
             Dict with pattern analysis results
         """
+        t = thresholds or get_thresholds()
         if not positions:
             return {
                 'is_suspicious': False,
@@ -1277,11 +1304,11 @@ class InsiderDetector:
                 'win_rate': 0.0,
             }
 
-        # Identify micro-positions ($1k to $3k)
+        # Identify micro-positions (between micro and large thresholds)
         micro_positions = []
         for pos in positions:
             size = float(pos.get('currentValue', 0) or pos.get('totalBought', 0) or 0)
-            if self.MICRO_POSITION_THRESHOLD <= size < self.LARGE_POSITION_THRESHOLD:
+            if t.micro_position_usd <= size < t.large_position_usd:
                 micro_positions.append({
                     'size': size,
                     'profitable': pos.get('cashPnl', 0) > 0

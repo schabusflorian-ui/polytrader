@@ -1,0 +1,148 @@
+# Category-Specific Insider Detection Thresholds
+#
+# Generated: 2026-03-09 from baseline analysis of 294,496 categorized markets.
+# These thresholds reflect per-category volume/liquidity characteristics.
+#
+# The detection layer (insider_detector.py, fresh_wallet_detector.py) currently
+# uses hardcoded class constants. Phase 3 will wire these overrides into the
+# detection code. Until then, this file serves as the source of truth for
+# what the per-category values SHOULD be.
+#
+# Methodology:
+# - Position thresholds scaled to category median/mean volume
+# - Prenews windows reflect information lead-time for each category
+# - Niche market thresholds reflect per-category volume distributions
+# - Win rate thresholds reflect market efficiency (more efficient = lower bar)
+
+# Fallback values (match current hardcoded defaults)
+default:
+  large_position_usd: 3000
+  micro_position_usd: 1000
+  very_large_position_usd: 15000
+  prenews_window_hours: 168        # 7 days
+  prenews_window_hours_short: 48   # 2 days
+  niche_market_volume_usd: 75000
+  exceptional_win_rate: 0.72
+  moderate_win_rate: 0.68
+  high_category_accuracy: 0.80
+  min_liquidity_usd: 10000
+
+# --- Per-category overrides ---
+
+# Politics: Highest per-market volume ($583K avg), news-driven, long lead-up.
+# $17M/day open volume. Median liquidity $182 for open markets.
+# Insider info leaks early via polling, staffers, lobbyists.
+politics:
+  large_position_usd: 5000         # Higher bar — large positions are normal
+  micro_position_usd: 1500
+  very_large_position_usd: 25000
+  prenews_window_hours: 336        # 14 days — political leaks happen early
+  prenews_window_hours_short: 72
+  niche_market_volume_usd: 150000  # High-volume category
+  exceptional_win_rate: 0.70       # Less efficient, 70% already suspicious
+  moderate_win_rate: 0.65
+  high_category_accuracy: 0.78
+  min_liquidity_usd: 15000
+
+# Sports: Most markets (131K), event-driven, fast resolution.
+# Efficient due to professional sports betting crossover.
+# $30M/day but spread across 19K open markets = low per-market.
+sports:
+  large_position_usd: 1500         # Lower bar — many thin prop markets
+  micro_position_usd: 500
+  very_large_position_usd: 10000
+  prenews_window_hours: 72         # 3 days — injury/lineup info is short-lived
+  prenews_window_hours_short: 24
+  niche_market_volume_usd: 50000   # Many low-volume prop markets
+  exceptional_win_rate: 0.75       # More efficient — need higher bar
+  moderate_win_rate: 0.70
+  high_category_accuracy: 0.82
+  min_liquidity_usd: 5000
+
+# Crypto: 103K markets, 24/7 trading, volatile.
+# $3.9M/day open volume, $52K avg per market total.
+# Insider info: exchange listings, protocol decisions, hack knowledge.
+crypto:
+  large_position_usd: 3000         # Default — moderate
+  micro_position_usd: 1000
+  very_large_position_usd: 15000
+  prenews_window_hours: 168        # 7 days — default
+  prenews_window_hours_short: 48
+  niche_market_volume_usd: 75000
+  exceptional_win_rate: 0.72       # Default
+  moderate_win_rate: 0.68
+  high_category_accuracy: 0.80
+  min_liquidity_usd: 10000
+
+# Entertainment: Awards, reality TV, pop culture.
+# $10M/day, $146K avg per market total. Narrative-driven.
+# Insider info: award voting, show results, casting decisions.
+entertainment:
+  large_position_usd: 2000         # Slightly lower — less liquid than politics
+  micro_position_usd: 750
+  very_large_position_usd: 12000
+  prenews_window_hours: 168        # 7 days
+  prenews_window_hours_short: 48
+  niche_market_volume_usd: 75000
+  exceptional_win_rate: 0.68       # Less efficient — lower bar
+  moderate_win_rate: 0.63
+  high_category_accuracy: 0.75
+  min_liquidity_usd: 8000
+
+# Business: Earnings, M&A, regulatory.
+# $1.8M/day, $161K avg per market total. Fundamental analysis.
+# Insider info: earnings leaks, M&A rumors, regulatory decisions.
+business:
+  large_position_usd: 3000
+  micro_position_usd: 1000
+  very_large_position_usd: 15000
+  prenews_window_hours: 168        # 7 days
+  prenews_window_hours_short: 48
+  niche_market_volume_usd: 100000  # Higher volume category
+  exceptional_win_rate: 0.72
+  moderate_win_rate: 0.68
+  high_category_accuracy: 0.80
+  min_liquidity_usd: 10000
+
+# Science: Few markets (945), high per-market volume ($212K avg).
+# Research results, regulatory approvals, space launches.
+science:
+  large_position_usd: 3000
+  micro_position_usd: 1000
+  very_large_position_usd: 15000
+  prenews_window_hours: 336        # 14 days — research leaks happen early
+  prenews_window_hours_short: 72
+  niche_market_volume_usd: 50000   # Smaller category
+  exceptional_win_rate: 0.68       # Less efficient
+  moderate_win_rate: 0.63
+  high_category_accuracy: 0.75
+  min_liquidity_usd: 8000
+
+# Weather: Niche category (6,727 markets), short-term.
+# $742K/day, $18K avg per market total. Forecast-driven.
+# "Insider" info = superior weather models, not human leaks.
+weather:
+  large_position_usd: 1000         # Low bar — small, niche markets
+  micro_position_usd: 500
+  very_large_position_usd: 8000
+  prenews_window_hours: 48         # 2 days — weather forecasts are short-term
+  prenews_window_hours_short: 12
+  niche_market_volume_usd: 25000   # Niche category
+  exceptional_win_rate: 0.65       # Very inefficient — good models win easily
+  moderate_win_rate: 0.60
+  high_category_accuracy: 0.70
+  min_liquidity_usd: 3000
+
+# Health: Tiny category (156 markets). Pandemic/vaccine related.
+# Rarely active. Government decision-driven.
+health:
+  large_position_usd: 1000
+  micro_position_usd: 500
+  very_large_position_usd: 8000
+  prenews_window_hours: 168        # 7 days
+  prenews_window_hours_short: 48
+  niche_market_volume_usd: 25000
+  exceptional_win_rate: 0.68
+  moderate_win_rate: 0.63
+  high_category_accuracy: 0.75
+  min_liquidity_usd: 5000

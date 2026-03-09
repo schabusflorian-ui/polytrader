@@ -27,6 +27,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from polytrader.analytics.factors.category_thresholds import InsiderThresholds, get_thresholds
 from polytrader.core.logging import get_logger
 from polytrader.data.polymarket.data_client import DataClient
 
@@ -174,7 +175,7 @@ class FreshWalletDetector:
         try:
             # Get wallet profile
             wallet = await self._get_or_create_wallet_profile(trader_address)
-            
+
             # Quick rejection: Not a fresh wallet
             if not wallet.is_fresh:
                 self.logger.debug(
@@ -183,21 +184,27 @@ class FreshWalletDetector:
                     age_hours=wallet.wallet_age_hours
                 )
                 return None
-            
-            # Quick rejection: Trade too small
-            if trade_size_usd < self.LARGE_TRADE_THRESHOLD_USD:
-                return None
-            
-            # Get market context
+
+            # Get market context (need category for threshold resolution)
             market_context = await self._get_market_context(market_id)
-            
+
+            # Resolve category-specific thresholds
+            market_category = market_context.get("category")
+            thresholds = get_thresholds(market_category)
+
+            # Quick rejection: Trade too small (category-specific)
+            large_trade_threshold = Decimal(str(thresholds.large_position_usd))
+            if trade_size_usd < large_trade_threshold:
+                return None
+
             # Calculate suspicion score
             score, factors = await self._calculate_suspicion_score(
                 wallet=wallet,
                 trade_size_usd=trade_size_usd,
                 market_context=market_context,
                 trade_timestamp=trade_timestamp,
-                is_first_trade=wallet.total_trades <= 1
+                is_first_trade=wallet.total_trades <= 1,
+                thresholds=thresholds,
             )
             
             # Only alert if score is significant
@@ -305,9 +312,20 @@ class FreshWalletDetector:
         alerts = []
         
         try:
+            # Use the minimum large_position across all categories so the SQL
+            # pre-filter doesn't exclude trades that a specific category would
+            # consider large.  Per-trade category thresholds are applied in
+            # analyze_trade().
+            min_threshold = min(
+                get_thresholds(cat).large_position_usd
+                for cat in (
+                    "politics", "sports", "crypto", "entertainment",
+                    "business", "science", "weather", "health", None,
+                )
+            )
             result = await self.session.execute(query, {
                 "cutoff_time": cutoff_time,
-                "threshold": float(self.LARGE_TRADE_THRESHOLD_USD)
+                "threshold": float(min_threshold),
             })
             
             for row in result.fetchall():
@@ -562,23 +580,30 @@ class FreshWalletDetector:
         trade_size_usd: Decimal,
         market_context: Dict,
         trade_timestamp: datetime,
-        is_first_trade: bool
+        is_first_trade: bool,
+        thresholds: Optional[InsiderThresholds] = None,
     ) -> Tuple[Decimal, Dict]:
         """
         Calculate suspicion score for the trade.
-        
+
         Args:
             wallet: Wallet profile
             trade_size_usd: Trade size
             market_context: Market context
             trade_timestamp: Trade timestamp
             is_first_trade: Whether this is wallet's first trade
-            
+            thresholds: Category-specific thresholds (uses defaults if None)
+
         Returns:
             Tuple of (score, contributing_factors)
         """
+        t = thresholds or get_thresholds()
+        large_threshold = Decimal(str(t.large_position_usd))
+        very_large_threshold = Decimal(str(t.very_large_position_usd))
+        niche_volume = t.niche_market_volume_usd
+
         factors = {}
-        
+
         # Factor 1: Fresh wallet (0-1)
         wallet_age = wallet.wallet_age_hours or Decimal("0")
         if wallet_age < 24:  # < 1 day
@@ -589,22 +614,22 @@ class FreshWalletDetector:
             factors["fresh_wallet"] = Decimal("0.6")
         else:
             factors["fresh_wallet"] = Decimal("0.0")
-        
-        # Factor 2: Large bet (0-1)
-        if trade_size_usd >= self.VERY_LARGE_TRADE_THRESHOLD_USD:
+
+        # Factor 2: Large bet (0-1) — category-specific thresholds
+        if trade_size_usd >= very_large_threshold:
             factors["large_bet"] = Decimal("1.0")
-        elif trade_size_usd >= self.LARGE_TRADE_THRESHOLD_USD * 2:
+        elif trade_size_usd >= large_threshold * 2:
             factors["large_bet"] = Decimal("0.8")
-        elif trade_size_usd >= self.LARGE_TRADE_THRESHOLD_USD:
+        elif trade_size_usd >= large_threshold:
             factors["large_bet"] = Decimal("0.5")
         else:
             factors["large_bet"] = Decimal("0.0")
-        
-        # Factor 3: Niche market (0-1)
+
+        # Factor 3: Niche market (0-1) — category-specific threshold
         market_volume = market_context.get("volume_24h", Decimal("0"))
-        if market_volume and market_volume < self.NICHE_MARKET_VOLUME_THRESHOLD / 2:
+        if market_volume and market_volume < niche_volume / 2:
             factors["niche_market"] = Decimal("1.0")
-        elif market_volume and market_volume < self.NICHE_MARKET_VOLUME_THRESHOLD:
+        elif market_volume and market_volume < niche_volume:
             factors["niche_market"] = Decimal("0.7")
         else:
             factors["niche_market"] = Decimal("0.3")
