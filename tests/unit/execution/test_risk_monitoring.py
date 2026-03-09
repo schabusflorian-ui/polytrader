@@ -288,30 +288,92 @@ class TestShouldTriggerPnl:
         assert control.should_trigger_pnl(1.50) is False
 
 
-class TestBinaryMarketTakeProfit:
-    """Tests specific to binary market take-profit behavior.
+class TestInsiderStrategyNoTakeProfit:
+    """Tests that InsiderSignalStrategy has NO PnL-based take-profit.
 
-    In binary markets, tokens resolve to $1.00 or $0.00.
-    An insider buying at $0.12 expects $1.00 payoff (733% gain).
-    Current take-profit at 80% exits at $0.216 — leaving most upside.
+    Insider signals are resolution bets — the insider believes the market
+    resolves YES ($1.00). A take-profit exits when the thesis is confirmed.
+    Only stop-loss + time-based exit should be created.
     """
 
-    def test_take_profit_pnl_calculation(self):
-        """Verify PnL calculation for binary market insider trade."""
-        entry_price = Decimal("0.12")
+    @staticmethod
+    def _make_strategy():
+        """Create InsiderSignalStrategy with minimal init."""
+        from polytrader.signals.polymarket.strategies.insider_signal_strategy import InsiderSignalStrategy
+        strategy = InsiderSignalStrategy.__new__(InsiderSignalStrategy)
+        strategy._name = "insider_signal"
+        strategy._version = "1.0"
+        return strategy
 
-        # At $0.216 (80% gain)
-        price_at_80pct = entry_price * Decimal("1.80")
-        pnl_at_80pct = float((price_at_80pct - entry_price) / entry_price)
-        assert abs(pnl_at_80pct - 0.80) < 0.01
+    @staticmethod
+    def _make_signal(metadata=None):
+        from polytrader.core.models import Signal
+        from polytrader.core.types import SignalDirection
+        return Signal(
+            market_id="test-market",
+            outcome_id="test-outcome",
+            direction=SignalDirection.LONG,
+            strength=0.8,
+            source="insider_signal",
+            timestamp=datetime.now(timezone.utc),
+            metadata=metadata or {},
+        )
 
-        # At $1.00 resolution (733% gain)
-        resolution_price = Decimal("1.00")
-        pnl_at_resolution = float((resolution_price - entry_price) / entry_price)
-        assert pnl_at_resolution > 7.0  # 733%
+    def test_no_take_profit_control(self):
+        """Insider strategy should NOT create a take-profit control."""
+        strategy = self._make_strategy()
+        signal = self._make_signal()
 
-        # 80% TP exits at $0.216, missing $0.784 of upside per share
-        upside_captured = float(price_at_80pct - entry_price)  # $0.096
-        upside_total = float(resolution_price - entry_price)  # $0.88
-        capture_ratio = upside_captured / upside_total
-        assert capture_ratio < 0.12  # Captures less than 12% of total upside
+        controls = strategy.get_risk_controls_for_signal(
+            signal=signal,
+            position_id="pos-123",
+            entry_price=Decimal("0.12"),
+        )
+
+        tp_controls = [c for c in controls if c.control_type == RiskControlType.TAKE_PROFIT]
+        assert len(tp_controls) == 0
+
+    def test_has_stop_loss(self):
+        """Insider strategy should create a stop-loss at -50%."""
+        strategy = self._make_strategy()
+        signal = self._make_signal()
+
+        controls = strategy.get_risk_controls_for_signal(
+            signal=signal,
+            position_id="pos-123",
+            entry_price=Decimal("0.12"),
+        )
+
+        sl_controls = [c for c in controls if c.control_type == RiskControlType.STOP_LOSS]
+        assert len(sl_controls) == 1
+        assert sl_controls[0].trigger_pnl_pct == -0.50
+
+    def test_has_time_based_exit(self):
+        """Insider strategy should create a time-based exit (default 72h)."""
+        strategy = self._make_strategy()
+        signal = self._make_signal()
+
+        controls = strategy.get_risk_controls_for_signal(
+            signal=signal,
+            position_id="pos-123",
+            entry_price=Decimal("0.12"),
+        )
+
+        time_controls = [c for c in controls if c.control_type == RiskControlType.TIME_BASED_EXIT]
+        assert len(time_controls) == 1
+        assert time_controls[0].time_based_exit_at is not None
+
+    def test_only_two_controls(self):
+        """Insider strategy should create exactly 2 controls: stop-loss + time exit."""
+        strategy = self._make_strategy()
+        signal = self._make_signal()
+
+        controls = strategy.get_risk_controls_for_signal(
+            signal=signal,
+            position_id="pos-123",
+            entry_price=Decimal("0.12"),
+        )
+
+        assert len(controls) == 2
+        types = {c.control_type for c in controls}
+        assert types == {RiskControlType.STOP_LOSS, RiskControlType.TIME_BASED_EXIT}

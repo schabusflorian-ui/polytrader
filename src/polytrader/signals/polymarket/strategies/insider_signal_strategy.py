@@ -498,11 +498,14 @@ class InsiderSignalStrategy(BaseStrategy):
         entry_price: Decimal,
     ) -> List[RiskControl]:
         """Define risk controls for insider signal positions.
-        
-        Insider signals use:
-        - Tighter stop loss (50% of position value, or ~15% price move)
-        - Conservative take profit (80% of expected edge)
-        - Time-based exit (72h default)
+
+        Insider signals are resolution bets — the insider believes the market
+        resolves YES ($1.00). No PnL-based take-profit: exiting early is
+        counterproductive when the thesis is playing out.
+
+        Controls:
+        - Stop loss (-50%) — insider was wrong, cut loss
+        - Time-based exit (72h default) — market hasn't resolved, move on
         
         Args:
             signal: The signal that triggered the position.
@@ -538,34 +541,19 @@ class InsiderSignalStrategy(BaseStrategy):
             }
         ))
         
-        # Take profit - conservative based on expected edge
-        take_profit_pct = 0.80  # 80% gain target (most insider bets win big)
-        
-        controls.append(RiskControl(
-            control_id=str(uuid.uuid4()),
-            position_id=position_id,
-            market_id=signal.market_id,
-            outcome_id=signal.outcome_id,
-            control_type=RiskControlType.TAKE_PROFIT,
-            trigger_pnl_pct=take_profit_pct,
-            status=RiskControlStatus.ACTIVE,
-            created_at=datetime.now(timezone.utc),
-            metadata={
-                "strategy": self.name,
-                "strategy_version": self.version,
-                "risk_profile": "insider_conservative",
-                "reason": "Insider signal take profit"
-            }
-        ))
-        
+        # No PnL-based take-profit for insider signals.
+        # Thesis: insider knows the market resolves YES → $1.00.
+        # A take-profit exits when the thesis is being confirmed.
+        # Risk is managed by stop-loss (-50%) + time-based exit below.
+
         # Time-based exit - close position after time_horizon if not resolved
         controls.append(RiskControl(
             control_id=str(uuid.uuid4()),
             position_id=position_id,
             market_id=signal.market_id,
             outcome_id=signal.outcome_id,
-            control_type=RiskControlType.TIME_EXIT,
-            trigger_time=datetime.now(timezone.utc) + timedelta(hours=time_horizon),
+            control_type=RiskControlType.TIME_BASED_EXIT,
+            time_based_exit_at=datetime.now(timezone.utc) + timedelta(hours=time_horizon),
             status=RiskControlStatus.ACTIVE,
             created_at=datetime.now(timezone.utc),
             metadata={

@@ -50,7 +50,7 @@ class ConversionConfig:
     # Risk parameters
     default_time_horizon_hours: int = 48
     stop_loss_pct: float = 0.50  # 50% stop loss
-    take_profit_pct: float = 0.30  # 30% take profit
+    take_profit_price_ceiling: float = 0.85  # Binary market: exit at 85¢ (near resolution)
     
     # Expiry
     signal_ttl_hours: int = 24  # Signal expires after 24h
@@ -367,10 +367,12 @@ class FreshWalletSignalConverter:
         trade_price = alert.get("trade_price") or 0.5
         entry_price = trade_price
         if direction == "BUY":
-            take_profit_price = min(0.95, entry_price * (1 + self.config.take_profit_pct))
+            # Binary markets: use price ceiling (near resolution) instead of PnL %
+            take_profit_price = min(0.95, max(self.config.take_profit_price_ceiling, entry_price * 2))
             stop_loss_price = max(0.05, entry_price * (1 - self.config.stop_loss_pct))
         else:
-            take_profit_price = max(0.05, entry_price * (1 - self.config.take_profit_pct))
+            # SELL: take profit is price going down toward 0
+            take_profit_price = max(0.05, min(1.0 - self.config.take_profit_price_ceiling, entry_price * 0.5))
             stop_loss_price = min(0.95, entry_price * (1 + self.config.stop_loss_pct))
         
         # Calculate liquidity risk
