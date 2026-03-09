@@ -30,7 +30,7 @@ from polytrader.core.config import get_settings
 from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models import Order, Signal
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot
-from polytrader.core.types import OrderSide, OrderType, SignalDirection
+from polytrader.core.types import OrderSide, OrderStatus, OrderType, SignalDirection
 from polytrader.data.storage import Database, get_database
 from polytrader.data.storage.repositories import OrderbookSnapshotRepository
 from polytrader.signals.polymarket.market_conditions import MarketConditionAnalyzer
@@ -2648,29 +2648,35 @@ class TradePlanner:
             "market_ids_processed": self._last_plan_trades_market_ids,
         })
 
-        # Store insider signal analyze trace for debugging
+        # Store insider signal analyze trace for debugging (separate key to avoid
+        # being overwritten by next cycle's preload_status)
         try:
             from polytrader.signals.polymarket.strategies.insider_signal_strategy import (
                 InsiderSignalStrategy,
             )
             trace = InsiderSignalStrategy._analyze_trace
+            trace_data: dict = {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "calls": len(trace) if trace else 0,
+            }
             if trace:
-                self._store_insider_preload_status({
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "type": "analyze_trace",
-                    "calls": len(trace),
-                    "trace": trace[:20],  # Cap at 20 entries
-                })
+                trace_data["trace"] = trace[:20]  # Cap at 20 entries
             else:
-                # Strategy was never called — not selected for any market
-                registered = "insider_signal" in self.strategy_registry.list_all()
-                self._store_insider_preload_status({
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "type": "analyze_trace",
-                    "calls": 0,
-                    "registered": registered,
-                    "all_strategies": self.strategy_registry.list_all()[:15],
-                })
+                trace_data["registered"] = "insider_signal" in self.strategy_registry.list_all()
+
+            from polytrader.data.storage.database import get_database
+            from polytrader.data.storage.repositories.system_state_repository import (
+                SystemStateRepository,
+            )
+            db = get_database()
+            with db.session() as session:
+                repo = SystemStateRepository(session)
+                repo.set(
+                    key="insider_signal:analyze_trace",
+                    value=json.dumps(trace_data, default=str),
+                    value_type="json",
+                    updated_by="trade_planner",
+                )
         except Exception:
             pass
 
@@ -2805,16 +2811,19 @@ class TradePlanner:
             portfolio_value = account_service.calculate_equity("default")
 
             # Convert positions to safety check format
+            # Use cost-basis (entry_price * abs(quantity)) instead of mark-to-market
+            # to prevent the martingale trap: when a position loses value, mark-to-market
+            # exposure shrinks, freeing capacity to buy MORE of the same loser. Cost-basis
+            # ensures the original capital committed is always counted against limits.
+            # abs(quantity) ensures SHORT positions count as positive exposure.
             positions_for_safety = [
                 {
                     "market_id": pos.market_id,
                     "outcome_id": pos.outcome_id,
-                    # Use current_price for accurate exposure; fall back to entry_price only
-                    # when current_price is not yet available. Note: Position has no `value`
-                    # property — the original `hasattr(pos, "value")` check always fell back
-                    # to entry_price, which grossly overstated exposure for positions that
-                    # have drifted far from their entry price.
-                    "value": float(pos.quantity * (pos.current_price if pos.current_price is not None else pos.entry_price)),
+                    "value": float(
+                        abs(pos.quantity)
+                        * (pos.entry_price if pos.entry_price is not None else (pos.current_price or Decimal("0")))
+                    ),
                     "category": markets.get(pos.market_id).category if markets.get(pos.market_id) else "unknown",
                 }
                 for pos in current_positions
@@ -2963,6 +2972,20 @@ class TradePlanner:
                     )
                 except Exception as e:
                     logger.error("failed_to_record_order_for_rate_limiting", error=str(e))
+
+                # Update positions_for_safety so subsequent orders in this batch
+                # see cumulative exposure (prevents exceeding limits within a batch)
+                if (
+                    executed_order.status == OrderStatus.FILLED
+                    and executed_order.quantity
+                    and executed_order.price
+                ):
+                    positions_for_safety.append({
+                        "market_id": executed_order.market_id,
+                        "outcome_id": executed_order.outcome_id,
+                        "value": float(abs(executed_order.quantity) * executed_order.price),
+                        "category": market.category if market else "unknown",
+                    })
 
             except Exception as e:
                 logger.error("order_execution_failed", order_id=order.id, error=str(e))

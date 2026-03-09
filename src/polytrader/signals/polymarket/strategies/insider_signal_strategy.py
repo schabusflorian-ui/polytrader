@@ -294,7 +294,7 @@ class InsiderSignalStrategy(BaseStrategy):
 
         cls._analyze_trace.append({
             "market_id": market.id,
-            "result": "rejected" if rejection_reason else "signal_generated",
+            "result": "rejected" if rejection_reason else "gates_passed",
             "rejection": rejection_reason,
             "source_type": source_type,
             "strength": signal_strength,
@@ -303,6 +303,7 @@ class InsiderSignalStrategy(BaseStrategy):
             "liquidity": float(market.liquidity) if market.liquidity else None,
             "min_liquidity": min_liquidity,
             "paper_trading": self._paper_trading_mode,
+            "outcomes_count": len(market_data.all_outcomes) if market_data.all_outcomes else 0,
         })
 
         # Apply gate checks
@@ -355,25 +356,35 @@ class InsiderSignalStrategy(BaseStrategy):
         direction = SignalDirection.LONG if direction_str == "BUY" else SignalDirection.SHORT
         
         # Find the target outcome
+        # NOTE: market.outcomes is always None (not loaded by _db_to_domain).
+        # Use market_data.all_outcomes which IS populated from DB.
         outcome_id = insider_signal.get("outcome_id")
         target_outcome = None
-        
-        if outcome_id and market.outcomes:
-            for outcome in market.outcomes:
+        outcomes = market_data.all_outcomes or market.outcomes or []
+
+        if outcome_id and outcomes:
+            for outcome in outcomes:
                 if outcome.id == outcome_id:
                     target_outcome = outcome
                     break
-        
-        if not target_outcome and market.outcomes:
+
+        if not target_outcome and outcomes:
             # Default to first outcome for LONG, second for SHORT
             if direction == SignalDirection.LONG:
-                target_outcome = market.outcomes[0]
-            elif len(market.outcomes) > 1:
-                target_outcome = market.outcomes[1]
+                target_outcome = outcomes[0]
+            elif len(outcomes) > 1:
+                target_outcome = outcomes[1]
             else:
-                target_outcome = market.outcomes[0]
+                target_outcome = outcomes[0]
         
         if not target_outcome:
+            cls._analyze_trace.append({
+                "market_id": market.id,
+                "result": "no_outcome",
+                "outcomes_from_market_data": len(market_data.all_outcomes) if market_data.all_outcomes else 0,
+                "outcomes_from_market": len(market.outcomes) if market.outcomes else 0,
+                "insider_outcome_id": outcome_id,
+            })
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 reason="No valid outcome found",
@@ -448,6 +459,16 @@ class InsiderSignalStrategy(BaseStrategy):
             }
         )
         
+        # Record successful signal creation in trace
+        cls._analyze_trace.append({
+            "market_id": market.id,
+            "result": "signal_created",
+            "outcome_id": target_outcome.id,
+            "direction": direction.name,
+            "strength": confidence,
+            "source_type": source_type,
+        })
+
         # Build result
         return StrategyResult(
             strategy_name=self.name,

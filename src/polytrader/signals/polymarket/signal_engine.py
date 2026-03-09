@@ -1287,6 +1287,10 @@ class SignalEngine:
                         skipped=skipped,
                     )
                 except Exception as e:
+                    # Rollback the failed transaction before per-signal fallback.
+                    # Without this, the session is in an aborted state and all
+                    # subsequent operations would fail.
+                    session.rollback()
                     logger.warning(
                         "signal_bulk_persist_failed_fallback",
                         error=str(e),
