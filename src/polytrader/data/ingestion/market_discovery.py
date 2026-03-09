@@ -14,7 +14,7 @@ from typing import Any, Optional
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
 
-from polytrader.core.logging import get_logger, sampled_debug, sampled_warning
+from polytrader.core.logging import get_logger, sampled_debug, sampled_error, sampled_warning
 from polytrader.data.polymarket import GammaClient
 from polytrader.data.storage import Database, MarketRepository, OutcomeRepository, get_database
 
@@ -549,11 +549,11 @@ class MarketDiscoveryService:
                             except Exception as parse_error:
                                 # Rollback on any error to keep session clean
                                 session.rollback()
-                                logger.error(
+                                sampled_error(
+                                    logger,
                                     "market_parse_failed",
                                     market_id=market_id,
                                     error=_truncate_error_message(str(parse_error)),
-                                    exc_info=False  # Disable traceback to reduce log volume
                                 )
                                 continue
 
@@ -720,11 +720,11 @@ class MarketDiscoveryService:
 
                                 except Exception as e:
                                     session.rollback()
-                                    logger.error(
+                                    sampled_error(
+                                        logger,
                                         "market_sync_failed",
                                         market_id=market_id,
                                         error=_truncate_error_message(str(e)),
-                                        exc_info=False
                                     )
                                     continue
                     
@@ -830,7 +830,7 @@ class MarketDiscoveryService:
             return True
 
         except Exception as e:
-            logger.error("price_update_failed", market_id=market_id, error=str(e), exc_info=True)
+            sampled_error(logger, "price_update_failed", market_id=market_id, error=str(e))
             return False
 
     def close(self) -> None:

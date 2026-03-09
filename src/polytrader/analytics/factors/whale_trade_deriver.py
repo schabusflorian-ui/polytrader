@@ -17,6 +17,7 @@ resolved trades rather than unrealized P&L.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -117,14 +118,16 @@ class WhaleTradeDeriver:
         stats = await deriver.backfill_historical_trades()
     """
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, tma_lock: Optional[asyncio.Lock] = None):
         """Initialize the trade deriver.
 
         Args:
             session: Database session.
+            tma_lock: Shared lock for serializing trader_market_activity writes.
         """
         self.session = session
         self.logger = logger
+        self._tma_lock = tma_lock or asyncio.Lock()
 
     async def derive_all_trades(
         self,
@@ -891,62 +894,75 @@ class WhaleTradeDeriver:
         """
         stats = {"synced": 0, "errors": 0}
 
-        try:
-            # Resolve condition_id (hex) in whale_derived_trades to numeric
-            # markets.id via the markets.condition_id column.
-            sync_query = text("""
-                INSERT INTO trader_market_activity (
-                    trader_id,
-                    market_id,
-                    total_trades,
-                    total_volume,
-                    last_trade_timestamp
+        # Resolve condition_id (hex) in whale_derived_trades to numeric
+        # markets.id via the markets.condition_id column.
+        sync_query = text("""
+            INSERT INTO trader_market_activity (
+                trader_id,
+                market_id,
+                total_trades,
+                total_volume,
+                last_trade_timestamp
+            )
+            SELECT
+                wdt.whale_address as trader_id,
+                m.id as market_id,
+                COUNT(*) as total_trades,
+                SUM(wdt.entry_value_usd) as total_volume,
+                MAX(COALESCE(wdt.exit_timestamp, wdt.entry_timestamp)) as last_trade_timestamp
+            FROM whale_derived_trades wdt
+            INNER JOIN markets m ON m.condition_id = wdt.market_id
+            WHERE wdt.market_id IS NOT NULL AND wdt.market_id != ''
+            GROUP BY wdt.whale_address, m.id
+            ON CONFLICT (trader_id, market_id) DO UPDATE SET
+                total_trades = EXCLUDED.total_trades,
+                total_volume = GREATEST(trader_market_activity.total_volume, EXCLUDED.total_volume),
+                last_trade_timestamp = GREATEST(trader_market_activity.last_trade_timestamp, EXCLUDED.last_trade_timestamp),
+                updated_at = NOW()
+        """)
+
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                async with self._tma_lock:
+                    result = await self.session.execute(sync_query)
+                    await self.session.commit()
+
+                # Count synced (read-only, no lock needed)
+                count_query = text("""
+                    SELECT COUNT(*)
+                    FROM (
+                        SELECT DISTINCT wdt.whale_address, m.id
+                        FROM whale_derived_trades wdt
+                        INNER JOIN markets m ON m.condition_id = wdt.market_id
+                        WHERE wdt.market_id IS NOT NULL AND wdt.market_id != ''
+                    ) sub
+                """)
+                count_result = await self.session.execute(count_query)
+                stats["synced"] = count_result.scalar() or 0
+
+                self.logger.info(
+                    "trader_market_activity_synced",
+                    synced=stats["synced"],
                 )
-                SELECT
-                    wdt.whale_address as trader_id,
-                    m.id as market_id,
-                    COUNT(*) as total_trades,
-                    SUM(wdt.entry_value_usd) as total_volume,
-                    MAX(COALESCE(wdt.exit_timestamp, wdt.entry_timestamp)) as last_trade_timestamp
-                FROM whale_derived_trades wdt
-                INNER JOIN markets m ON m.condition_id = wdt.market_id
-                WHERE wdt.market_id IS NOT NULL AND wdt.market_id != ''
-                GROUP BY wdt.whale_address, m.id
-                ON CONFLICT (trader_id, market_id) DO UPDATE SET
-                    total_trades = EXCLUDED.total_trades,
-                    total_volume = EXCLUDED.total_volume,
-                    last_trade_timestamp = EXCLUDED.last_trade_timestamp,
-                    updated_at = NOW()
-            """)
+                break  # Success
 
-            result = await self.session.execute(sync_query)
-            await self.session.commit()
-
-            # Count synced
-            count_query = text("""
-                SELECT COUNT(*)
-                FROM (
-                    SELECT DISTINCT wdt.whale_address, m.id
-                    FROM whale_derived_trades wdt
-                    INNER JOIN markets m ON m.condition_id = wdt.market_id
-                    WHERE wdt.market_id IS NOT NULL AND wdt.market_id != ''
-                ) sub
-            """)
-            count_result = await self.session.execute(count_query)
-            stats["synced"] = count_result.scalar() or 0
-
-            self.logger.info(
-                "trader_market_activity_synced",
-                synced=stats["synced"],
-            )
-
-        except Exception as e:
-            await self.session.rollback()
-            stats["errors"] += 1
-            self.logger.error(
-                "trader_market_activity_sync_failed",
-                error=str(e),
-            )
+            except Exception as e:
+                await self.session.rollback()
+                err_msg = str(e).lower()
+                if "deadlock" in err_msg and attempt < max_retries - 1:
+                    await asyncio.sleep(0.5 * (attempt + 1))
+                    self.logger.warning(
+                        "tma_sync_deadlock_retry",
+                        attempt=attempt + 1,
+                    )
+                    continue
+                stats["errors"] += 1
+                self.logger.error(
+                    "trader_market_activity_sync_failed",
+                    error=str(e),
+                )
+                break
 
         return stats
 

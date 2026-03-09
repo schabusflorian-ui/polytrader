@@ -312,7 +312,8 @@ class FactorCalculationService:
             coverage[fname] = round(non_none / total * 100, 1)
 
         logger.info(
-            f"{tier}_factor_coverage",
+            "factor_coverage",
+            tier=tier,
             total_markets=total,
             **coverage,
         )
@@ -540,6 +541,7 @@ class FactorCalculationService:
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
             # Collect results
+            failed_market_ids = []
             for result in results:
                 if isinstance(result, Exception):
                     failed_count += 1
@@ -547,12 +549,7 @@ class FactorCalculationService:
                 market_id, factors, error, skipped = result
                 if error:
                     failed_count += 1
-                    logger.warning(
-                        "tier1_factor_calculation_failed",
-                        market_id=market_id,
-                        error=str(error),
-                        error_type=type(error).__name__
-                    )
+                    failed_market_ids.append(market_id)
                 elif skipped:
                     # Cache hit - no new data
                     skipped_count += 1
@@ -562,6 +559,14 @@ class FactorCalculationService:
                     # Cache miss - calculated new factors
                     factors_dict[market_id] = factors
                     self._incremental_cache_misses += 1
+
+            # Log failures as a single summary (not per-market) to stay under Railway 500 logs/sec
+            if failed_market_ids:
+                logger.warning(
+                    "tier1_factor_calculations_failed",
+                    failed_count=len(failed_market_ids),
+                    sample_market_ids=failed_market_ids[:5],
+                )
 
             # Calculate percentile rankings (in memory, no DB needed)
             calc_for_ranking = FactorCalculator(None)  # No session needed for ranking
@@ -653,22 +658,7 @@ class FactorCalculationService:
             total_processed = len(market_pairs)
             cache_hit_rate = (skipped_count / total_processed * 100) if total_processed > 0 else 0
 
-            logger.info(
-                "tier1_calculation_completed",
-                market_count=len(market_pairs),
-                factors_calculated=len(factors_dict),
-                skipped_count=skipped_count,
-                failed_count=failed_count,
-                cache_hit_rate_pct=round(cache_hit_rate, 1),
-                duration_seconds=duration,
-                parallelized=True,
-                latency_p50_ms=round(latency_stats.get("p50", 0.0), 2),
-                latency_p95_ms=round(latency_stats.get("p95", 0.0), 2),
-                latency_p99_ms=round(latency_stats.get("p99", 0.0), 2),
-                latency_jitter_ms=round(latency_stats.get("jitter", 0.0), 2),
-                measurement_count=latency_stats.get("count", 0),  # Add for visibility
-            )
-            # WARNING so it appears on Railway when INFO is dropped (default RAILWAY_LOG_LEVEL)
+            # Single WARNING log for Railway visibility (INFO is filtered on Railway)
             logger.warning(
                 "factor_tier1_run",
                 market_count=len(market_pairs),
@@ -774,6 +764,7 @@ class FactorCalculationService:
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
             # Collect results
+            failed_market_ids = []
             for result in results:
                 if isinstance(result, Exception):
                     failed_count += 1
@@ -781,12 +772,7 @@ class FactorCalculationService:
                 market_id, factors, error, skipped = result
                 if error:
                     failed_count += 1
-                    logger.warning(
-                        "tier2_factor_calculation_failed",
-                        market_id=market_id,
-                        error=str(error),
-                        error_type=type(error).__name__
-                    )
+                    failed_market_ids.append(market_id)
                 elif skipped:
                     # Cache hit - no new data
                     skipped_count += 1
@@ -796,6 +782,14 @@ class FactorCalculationService:
                     # Cache miss - calculated new factors
                     factors_dict[market_id] = factors
                     self._incremental_cache_misses += 1
+
+            # Log failures as a single summary (not per-market) to stay under Railway 500 logs/sec
+            if failed_market_ids:
+                logger.warning(
+                    "tier2_factor_calculations_failed",
+                    failed_count=len(failed_market_ids),
+                    sample_market_ids=failed_market_ids[:5],
+                )
 
             # Calculate percentile rankings (in memory, no DB needed)
             calc_for_ranking = FactorCalculator(None)  # No session needed for ranking
@@ -882,22 +876,7 @@ class FactorCalculationService:
             total_processed = len(market_pairs)
             cache_hit_rate = (skipped_count / total_processed * 100) if total_processed > 0 else 0
 
-            logger.info(
-                "tier2_calculation_completed",
-                market_count=len(market_pairs),
-                factors_calculated=len(factors_dict),
-                skipped_count=skipped_count,
-                failed_count=failed_count,
-                cache_hit_rate_pct=round(cache_hit_rate, 1),
-                duration_seconds=duration,
-                parallelized=True,
-                latency_p50_ms=round(latency_stats.get("p50", 0.0), 2),
-                latency_p95_ms=round(latency_stats.get("p95", 0.0), 2),
-                latency_p99_ms=round(latency_stats.get("p99", 0.0), 2),
-                latency_jitter_ms=round(latency_stats.get("jitter", 0.0), 2),
-                measurement_count=latency_stats.get("count", 0),  # Add for visibility
-            )
-            # WARNING so it appears on Railway when INFO is dropped (default RAILWAY_LOG_LEVEL)
+            # Single WARNING log for Railway visibility (INFO is filtered on Railway)
             logger.warning(
                 "factor_tier2_run",
                 market_count=len(market_pairs),

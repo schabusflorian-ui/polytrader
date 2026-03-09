@@ -10,6 +10,7 @@ Monitors whale position changes in real-time by:
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -19,7 +20,7 @@ from typing import Dict, List, Optional, Set
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_warning
 from polytrader.data.polymarket.data_client import DataClient
 from polytrader.analytics.factors.curated_whales import get_all_whale_addresses
 
@@ -89,19 +90,22 @@ class WhalePositionMonitor:
     def __init__(
         self,
         session: AsyncSession,
-        data_client: Optional[DataClient] = None
+        data_client: Optional[DataClient] = None,
+        tma_lock: Optional[asyncio.Lock] = None,
     ):
         """
         Initialize the whale position monitor.
-        
+
         Args:
             session: Database session
             data_client: Polymarket Data API client
+            tma_lock: Shared lock for serializing trader_market_activity writes
         """
         self.session = session
         self.data_client = data_client or DataClient()
         self.logger = logger
-        
+        self._tma_lock = tma_lock or asyncio.Lock()
+
         # Cache of previous snapshots (in-memory for quick comparison)
         self._snapshot_cache: Dict[str, WhaleSnapshot] = {}
     
@@ -609,8 +613,9 @@ class WhalePositionMonitor:
                         positions_saved += 1
                     except Exception as pos_err:
                         # Log and continue - individual position failures shouldn't break batch
-                        # Use WARNING so it's visible in Railway logs (not hidden at DEBUG)
-                        self.logger.warning(
+                        # Sampled to avoid flooding Railway (100 positions/whale × 20+ whales/cycle)
+                        sampled_warning(
+                            logger,
                             "position_insert_skipped",
                             address=snapshot.whale_address[:10],
                             market_id=str(market_id)[:20],
@@ -666,64 +671,41 @@ class WhalePositionMonitor:
                         row.condition_id: row.id for row in resolve_result.fetchall()
                     }
 
-                # Upsert TMA with retry for deadlock resilience.
-                # WhaleTradeDeriver.sync_to_trader_market_activity() runs concurrently
-                # (every 5 min) and can deadlock with these per-row upserts.
-                max_retries = 3
-                for attempt in range(max_retries):
-                    try:
-                        for condition_id, activity in market_activity.items():
-                            numeric_market_id = condition_to_market_id.get(condition_id)
-                            if not numeric_market_id:
-                                # Market not in our DB — skip to prevent FK constraint violations
-                                continue
-
-                            # Upsert TMA: only update volume and timestamp from snapshots.
-                            # total_trades is owned by WhaleTradeDeriver which detects
-                            # actual trade events from position deltas — snapshots are
-                            # observations, not trades, so we don't increment trade count.
-                            activity_query = text("""
-                                INSERT INTO trader_market_activity
-                                (trader_id, market_id, total_trades, total_volume,
-                                 last_trade_timestamp, updated_at)
-                                VALUES
-                                (:trader_id, :market_id, 0, :total_volume,
-                                 :last_trade_timestamp, NOW())
-                                ON CONFLICT (trader_id, market_id)
-                                DO UPDATE SET
-                                    total_volume = GREATEST(trader_market_activity.total_volume, EXCLUDED.total_volume),
-                                    last_trade_timestamp = GREATEST(trader_market_activity.last_trade_timestamp, EXCLUDED.last_trade_timestamp),
-                                    updated_at = NOW()
-                            """)
-
-                            await self.session.execute(activity_query, {
-                                "trader_id": snapshot.whale_address,
-                                "market_id": numeric_market_id,
-                                "total_volume": activity["volume"],
-                                "last_trade_timestamp": snapshot_timestamp,
-                            })
-
-                        await self.session.commit()
-                        break  # Success
-                    except Exception as retry_err:
-                        await self.session.rollback()
-                        err_msg = str(retry_err).lower()
-                        if "deadlock" in err_msg and attempt < max_retries - 1:
-                            import asyncio
-                            await asyncio.sleep(0.5 * (attempt + 1))
-                            self.logger.debug(
-                                "tma_deadlock_retry",
-                                address=snapshot.whale_address[:10],
-                                attempt=attempt + 1,
-                            )
+                # Upsert TMA under shared lock to prevent deadlocks with
+                # WhaleTradeDeriver.sync_to_trader_market_activity().
+                async with self._tma_lock:
+                    for condition_id, activity in market_activity.items():
+                        numeric_market_id = condition_to_market_id.get(condition_id)
+                        if not numeric_market_id:
+                            # Market not in our DB — skip to prevent FK constraint violations
                             continue
-                        # Non-deadlock error or final attempt — give up
-                        self.logger.debug(
-                            "trader_market_activity_update_skipped",
-                            address=snapshot.whale_address[:10],
-                            reason=str(retry_err)[:100],
-                        )
-                        break
+
+                        # Upsert TMA: only update volume and timestamp from snapshots.
+                        # total_trades is owned by WhaleTradeDeriver which detects
+                        # actual trade events from position deltas — snapshots are
+                        # observations, not trades, so we don't increment trade count.
+                        activity_query = text("""
+                            INSERT INTO trader_market_activity
+                            (trader_id, market_id, total_trades, total_volume,
+                             last_trade_timestamp, updated_at)
+                            VALUES
+                            (:trader_id, :market_id, 0, :total_volume,
+                             :last_trade_timestamp, NOW())
+                            ON CONFLICT (trader_id, market_id)
+                            DO UPDATE SET
+                                total_volume = GREATEST(trader_market_activity.total_volume, EXCLUDED.total_volume),
+                                last_trade_timestamp = GREATEST(trader_market_activity.last_trade_timestamp, EXCLUDED.last_trade_timestamp),
+                                updated_at = NOW()
+                        """)
+
+                        await self.session.execute(activity_query, {
+                            "trader_id": snapshot.whale_address,
+                            "market_id": numeric_market_id,
+                            "total_volume": activity["volume"],
+                            "last_trade_timestamp": snapshot_timestamp,
+                        })
+
+                    await self.session.commit()
             except Exception as activity_err:
                 # trader_market_activity update is best-effort, don't fail the snapshot
                 # Rollback to reset transaction state and prevent cascading savepoint errors

@@ -27,7 +27,7 @@ from decimal import Decimal
 from typing import Any, Optional, Tuple, TYPE_CHECKING
 
 from polytrader.core.config import get_settings
-from polytrader.core.logging import get_logger, sampled_debug
+from polytrader.core.logging import get_logger, sampled_debug, sampled_warning
 from polytrader.core.models import Order, Signal
 from polytrader.core.models_polymarket import Market, OrderbookSnapshot
 from polytrader.core.types import OrderSide, OrderStatus, OrderType, SignalDirection
@@ -1716,7 +1716,7 @@ class TradePlanner:
 
         if not selected_strategies:
             skip_counters["no_strategies_match_preferences"] += 1
-            logger.warning(
+            logger.debug(
                 "no_strategies_match_market_preferences",
                 market_id=market.id,
                 skip_counter_value=skip_counters["no_strategies_match_preferences"],
@@ -1772,7 +1772,7 @@ class TradePlanner:
                         use_cache=True,
                     )
                 except Exception as e:
-                    logger.warning("market_context_enrichment_failed", market_id=market.id, error=str(e))
+                    sampled_warning(logger, "market_context_enrichment_failed", market_id=market.id, error=str(e))
 
             elif self.exploitability_service and self.exploitability_service.is_initialized():
                 try:
@@ -1783,7 +1783,7 @@ class TradePlanner:
                         category=getattr(market, 'category', None),
                     )
                 except Exception as e:
-                    logger.warning("exploitability_enrichment_failed", market_id=market.id, error=str(e))
+                    sampled_warning(logger, "exploitability_enrichment_failed", market_id=market.id, error=str(e))
 
             return market_ctx, exploit_metrics
 
@@ -1805,7 +1805,7 @@ class TradePlanner:
                     current_price=current_price,
                 )
             except Exception as e:
-                logger.warning("oi_factor_enrichment_failed", market_id=market.id, error=str(e))
+                sampled_warning(logger, "oi_factor_enrichment_failed", market_id=market.id, error=str(e))
                 return None
 
         # Run both enrichment calls in PARALLEL

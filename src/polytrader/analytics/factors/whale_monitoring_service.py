@@ -26,7 +26,7 @@ from typing import Dict, List, Optional
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import text
 
-from polytrader.core.logging import get_logger
+from polytrader.core.logging import get_logger, sampled_warning
 from polytrader.data.storage import Database, get_database
 
 logger = get_logger(__name__)
@@ -83,6 +83,7 @@ class WhaleMonitoringService:
 
         self._whale_activity_tracker = None
         self._shutdown_event = asyncio.Event()
+        self._tma_write_lock = asyncio.Lock()  # Serializes trader_market_activity writes
         self.is_running = False
 
         # Stats tracking
@@ -392,7 +393,8 @@ class WhaleMonitoringService:
         )
 
         logger.info(
-            f"whale_{tier}_batch_starting",
+            "whale_monitoring_batch_starting",
+            tier=tier,
             whale_count=len(whale_addresses),
         )
 
@@ -400,7 +402,7 @@ class WhaleMonitoringService:
         tracker = await self._get_whale_activity_tracker()
 
         async with self.database.async_session() as session:
-            monitor = WhalePositionMonitor(session)
+            monitor = WhalePositionMonitor(session, tma_lock=self._tma_write_lock)
 
             for address in whale_addresses:
                 try:
@@ -420,8 +422,10 @@ class WhaleMonitoringService:
                             )
 
                 except Exception as whale_err:
-                    logger.warning(
-                        f"whale_{tier}_individual_failed",
+                    sampled_warning(
+                        logger,
+                        "whale_monitoring_individual_failed",
+                        tier=tier,
                         address=address[:10],
                         error=str(whale_err)[:100],
                     )
@@ -430,7 +434,8 @@ class WhaleMonitoringService:
                 await asyncio.sleep(0.1)
 
         logger.info(
-            f"whale_{tier}_batch_completed",
+            "whale_monitoring_batch_completed",
+            tier=tier,
             whale_count=len(whale_addresses),
             changes_detected=changes_detected,
         )
@@ -449,7 +454,7 @@ class WhaleMonitoringService:
             logger.info("whale_trade_derivation_starting")
 
             async with self.database.async_session() as session:
-                deriver = WhaleTradeDeriver(session)
+                deriver = WhaleTradeDeriver(session, tma_lock=self._tma_write_lock)
 
                 # Process snapshots from the last 2 hours (with overlap for safety)
                 # Snapshots are bucketed at 15-minute intervals, so 2h gives ~8 timestamps
