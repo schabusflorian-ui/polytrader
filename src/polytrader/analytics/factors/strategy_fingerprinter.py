@@ -170,14 +170,14 @@ class StrategyFingerprinter:
             SELECT DISTINCT trader_address
             FROM wallet_trades
             WHERE market_id = :market_id
-              AND timestamp > NOW() - INTERVAL :lookback || ' days'
+              AND timestamp > NOW() - INTERVAL '1 day' * :lookback
             LIMIT 200
         """)
 
         try:
             result = await self.session.execute(
                 query,
-                {"market_id": market_id, "lookback": str(lookback_days)},
+                {"market_id": market_id, "lookback": int(lookback_days)},
             )
             addresses = [row.trader_address for row in result.fetchall()]
         except Exception as e:
@@ -229,7 +229,7 @@ class StrategyFingerprinter:
                 SUM(size_usd) as total_volume
             FROM wallet_trades
             WHERE market_id = :market_id
-              AND timestamp > NOW() - INTERVAL :lookback || ' days'
+              AND timestamp > NOW() - INTERVAL '1 day' * :lookback
             GROUP BY trader_address
             HAVING COUNT(*) >= :min_trades
             ORDER BY total_volume DESC
@@ -241,7 +241,7 @@ class StrategyFingerprinter:
                 volume_query,
                 {
                     "market_id": market_id,
-                    "lookback": str(lookback_days),
+                    "lookback": int(lookback_days),
                     "min_trades": self.MIN_TRADES,
                 },
             )
@@ -331,13 +331,13 @@ class StrategyFingerprinter:
             SELECT COUNT(*) as cnt
             FROM wallet_trades
             WHERE trader_address = :address
-              AND timestamp > NOW() - INTERVAL :lookback || ' days'
+              AND timestamp > NOW() - INTERVAL '1 day' * :lookback
         """)
 
         try:
             result = await self.session.execute(
                 count_query,
-                {"address": wallet_address, "lookback": str(lookback_days)},
+                {"address": wallet_address, "lookback": int(lookback_days)},
             )
             row = result.fetchone()
             metrics["sample_size"] = row.cnt if row else 0
@@ -425,7 +425,7 @@ class StrategyFingerprinter:
                     ) as prev_price
                 FROM wallet_trades
                 WHERE trader_address = :address
-                  AND timestamp > NOW() - INTERVAL :lookback || ' days'
+                  AND timestamp > NOW() - INTERVAL '1 day' * :lookback
                 ORDER BY timestamp
             )
             SELECT
@@ -443,7 +443,7 @@ class StrategyFingerprinter:
         try:
             result = await self.session.execute(
                 query,
-                {"address": wallet_address, "lookback": str(lookback_days)},
+                {"address": wallet_address, "lookback": int(lookback_days)},
             )
             row = result.fetchone()
             if row and row.direction_price_correlation is not None:
@@ -469,7 +469,7 @@ class StrategyFingerprinter:
                     COUNT(*) as trade_count
                 FROM wallet_trades
                 WHERE trader_address = :address
-                  AND timestamp > NOW() - INTERVAL :lookback || ' days'
+                  AND timestamp > NOW() - INTERVAL '1 day' * :lookback
                 GROUP BY market_id
             )
             SELECT
@@ -481,7 +481,7 @@ class StrategyFingerprinter:
         try:
             result = await self.session.execute(
                 query,
-                {"address": wallet_address, "lookback": str(lookback_days)},
+                {"address": wallet_address, "lookback": int(lookback_days)},
             )
             row = result.fetchone()
             if row and row.total_markets and row.total_markets > 0:
@@ -509,14 +509,14 @@ class StrategyFingerprinter:
                 SELECT market_id, outcome_id, side, timestamp
                 FROM wallet_trades
                 WHERE trader_address = :address
-                  AND timestamp > NOW() - INTERVAL :lookback || ' days'
+                  AND timestamp > NOW() - INTERVAL '1 day' * :lookback
             ),
             whale_trades AS (
                 SELECT wt.market_id, wt.outcome_id, wt.side, wt.timestamp
                 FROM wallet_trades wt
                 JOIN trader_profiles tp ON wt.trader_address = tp.trader_id
                 WHERE tp.trader_tier = 'whale'
-                  AND wt.timestamp > NOW() - INTERVAL :lookback || ' days'
+                  AND wt.timestamp > NOW() - INTERVAL '1 day' * :lookback
             ),
             follows AS (
                 SELECT tt.market_id
@@ -539,7 +539,7 @@ class StrategyFingerprinter:
                 query,
                 {
                     "address": wallet_address,
-                    "lookback": str(lookback_days),
+                    "lookback": int(lookback_days),
                     "window": str(self.WHALE_FOLLOW_WINDOW_MINUTES),
                 },
             )
@@ -567,7 +567,7 @@ class StrategyFingerprinter:
                     )) as interval_seconds
                 FROM wallet_trades
                 WHERE trader_address = :address
-                  AND timestamp > NOW() - INTERVAL :lookback || ' days'
+                  AND timestamp > NOW() - INTERVAL '1 day' * :lookback
                 ORDER BY timestamp
             )
             SELECT AVG(interval_seconds) as avg_interval
@@ -579,7 +579,7 @@ class StrategyFingerprinter:
         try:
             result = await self.session.execute(
                 query,
-                {"address": wallet_address, "lookback": str(lookback_days)},
+                {"address": wallet_address, "lookback": int(lookback_days)},
             )
             row = result.fetchone()
             if row and row.avg_interval is not None:
@@ -605,13 +605,13 @@ class StrategyFingerprinter:
                 COUNT(*) as total_count
             FROM wallet_trades
             WHERE trader_address = :address
-              AND timestamp > NOW() - INTERVAL :lookback || ' days'
+              AND timestamp > NOW() - INTERVAL '1 day' * :lookback
         """)
 
         try:
             result = await self.session.execute(
                 query,
-                {"address": wallet_address, "lookback": str(lookback_days)},
+                {"address": wallet_address, "lookback": int(lookback_days)},
             )
             row = result.fetchone()
             if row and row.total_count and row.total_count > 0:
