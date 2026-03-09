@@ -679,8 +679,9 @@ class TradingOrchestrator:
             # --- Monitoring ---
             {"task_id": "health_check",         "func": self.monitoring_tasks.health_check_task,
              "interval_seconds": s.health_check_interval_seconds, "timeout_seconds": 30},
-            {"task_id": "alert_delivery",       "func": self.monitoring_tasks.deliver_alerts_task,
-             "interval_seconds": 30,  "timeout_seconds": 15},
+            # alert_delivery disabled — no channels configured, was causing CancelledError timeouts
+            # {"task_id": "alert_delivery",       "func": self.monitoring_tasks.deliver_alerts_task,
+            #  "interval_seconds": 30,  "timeout_seconds": 15},
             {"task_id": "drawdown_protection",  "func": self.monitoring_tasks.check_drawdown_protection_task,
              "interval_seconds": 30,  "timeout_seconds": 60},
             {"task_id": "ohlcv_health_check",   "func": self.monitoring_tasks.check_ohlcv_health,
