@@ -198,19 +198,37 @@ class PositionPriceUpdateService:
                 and snapshot.midpoint > 0
                 and snapshot.timestamp >= now - timedelta(minutes=15)
             ):
-                fallback_price = Decimal(str(snapshot.midpoint)).quantize(
-                    Decimal("0.0001"), rounding=ROUND_HALF_UP
-                )
-                outcome.price = fallback_price
-                outcome.updated_at = now
-                logger.debug(
-                    "live_price_snapshot_fallback",
-                    outcome_id=outcome.id,
-                    market_id=outcome.market_id,
-                    price=str(fallback_price),
-                    snapshot_age_seconds=(now - snapshot.timestamp).total_seconds(),
-                )
-                return fallback_price
+                # Sanity check: reject snapshots with extreme spread (corrupted data).
+                # Normal Polymarket spreads are < 10%. Corrupted snapshots from
+                # complementary-outcome data have bid=0.001/ask=0.999 (spread=99.8%).
+                snapshot_spread = Decimal("0")
+                if snapshot.best_ask_price and snapshot.best_bid_price:
+                    snapshot_spread = snapshot.best_ask_price - snapshot.best_bid_price
+                if snapshot_spread > Decimal("0.20"):
+                    logger.warning(
+                        "live_price_snapshot_rejected_extreme_spread",
+                        outcome_id=outcome.id,
+                        market_id=outcome.market_id,
+                        bid=str(snapshot.best_bid_price),
+                        ask=str(snapshot.best_ask_price),
+                        spread=str(snapshot_spread),
+                        midpoint=str(snapshot.midpoint),
+                    )
+                    # Fall through to Tier 2 (OHLCV) instead
+                else:
+                    fallback_price = Decimal(str(snapshot.midpoint)).quantize(
+                        Decimal("0.0001"), rounding=ROUND_HALF_UP
+                    )
+                    outcome.price = fallback_price
+                    outcome.updated_at = now
+                    logger.debug(
+                        "live_price_snapshot_fallback",
+                        outcome_id=outcome.id,
+                        market_id=outcome.market_id,
+                        price=str(fallback_price),
+                        snapshot_age_seconds=(now - snapshot.timestamp).total_seconds(),
+                    )
+                    return fallback_price
 
             # Tier 2: OHLCV bar close (trade price approximation, hourly resolution)
             bars = ohlcv_repo.get_recent(
@@ -323,6 +341,30 @@ class PositionPriceUpdateService:
                                 outcome_updated_at=outcome.updated_at,
                                 raise_on_stale=False,
                             )
+
+                        # Sanity check: reject price updates that deviate wildly from
+                        # entry price. Corrupted orderbook data (e.g. depth from the
+                        # complementary outcome) can produce prices like 0.999 for
+                        # a position entered at 0.07, causing massive phantom PnL
+                        # swings that trigger bankruptcy protection.
+                        if (
+                            position.entry_price
+                            and position.entry_price > 0
+                            and outcome.price is not None
+                        ):
+                            price_ratio = outcome.price / position.entry_price
+                            if price_ratio > Decimal("5") or price_ratio < Decimal("0.05"):
+                                logger.warning(
+                                    "position_price_update_rejected_unreasonable",
+                                    position_id=position.id,
+                                    market_id=position.market_id,
+                                    entry_price=str(position.entry_price),
+                                    proposed_price=str(outcome.price),
+                                    ratio=str(price_ratio),
+                                )
+                                skipped_count += 1
+                                _position_price_updates_skipped.inc()
+                                continue
 
                         # Only update if price changed (avoid unnecessary writes)
                         if position.current_price != outcome.price:
