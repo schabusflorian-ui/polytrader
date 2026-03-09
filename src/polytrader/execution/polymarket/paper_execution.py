@@ -439,6 +439,7 @@ class PaperExecutionService:
                         transaction_type="TRADE",
                         reference_id=trade.id or order.id,
                         metadata={"order_id": order.id, "trade_id": trade.id, "market_id": market.id},
+                        session=session,
                     )
 
                 log_trading_decision(
