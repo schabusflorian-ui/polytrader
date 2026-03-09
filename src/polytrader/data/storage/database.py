@@ -280,7 +280,7 @@ class Database:
             except OperationalError as e:
                 err_str = str(e).lower()
                 if "connection" in err_str or "reset" in err_str or "peer" in err_str:
-                    logger.warning("session_acquire_retry_connection_reset", error=str(e))
+                    logger.debug("session_acquire_retry_connection_reset", error=str(e))
                     return self.SessionLocal()
                 raise
         session = self.circuit_breaker.call(_create_session)

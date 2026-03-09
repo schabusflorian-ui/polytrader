@@ -204,6 +204,11 @@ def setup_logging(log_level: str | None = None) -> None:
     for logger_name in noisy_loggers:
         logging.getLogger(logger_name).setLevel(logging.WARNING)
 
+    # SQLAlchemy pool pre-ping logs connection resets at WARNING when recycling
+    # stale connections. These are handled gracefully (pool_pre_ping=True) and
+    # not actionable — suppress to ERROR to avoid log spam on Railway.
+    logging.getLogger("sqlalchemy.pool").setLevel(logging.ERROR)
+
     # Configure structlog processors
     processors: list[Processor] = [
         filter_by_level,  # Drop DEBUG logs early on Railway (before other processors)
