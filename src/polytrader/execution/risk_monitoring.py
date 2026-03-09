@@ -299,7 +299,11 @@ class PositionMonitoringService:
         position,
         current_price: Decimal,
     ) -> Optional[str]:
-        """Place exit order to close position.
+        """Place and execute exit order to close position.
+
+        Creates a SELL order for the full position and executes it immediately
+        through the execution service (paper or live). The order is fully
+        executed before returning — no orphaned SUBMITTED orders.
 
         Args:
             session: Database session.
@@ -312,34 +316,19 @@ class PositionMonitoringService:
         """
         try:
             # Determine order side (opposite of position)
-            # If we're long (quantity > 0), we SELL to exit
-            # If we're short (quantity < 0), we BUY to exit
             order_side = OrderSide.SELL if position.quantity > 0 else OrderSide.BUY
             order_quantity = abs(position.quantity)
 
-            # Determine order type and price
-            # For stop-loss, use market order to ensure execution
-            # For take-profit, can use limit order at target
-            if control.control_type == RiskControlType.STOP_LOSS:
-                order_type = OrderType.MARKET
-                order_price = None  # Market order
-            elif control.control_type == RiskControlType.TRAILING_STOP:
-                order_type = OrderType.MARKET
-                order_price = None
-            else:
-                # Take profit - use limit order
-                order_type = OrderType.LIMIT
-                order_price = control.trigger_price or current_price
-
-            # Create order
+            # All risk-control exits use LIMIT at current price for paper trading
+            # (paper execution needs a price to simulate fill)
             order = Order(
                 id=str(uuid.uuid4()),
                 market_id=control.market_id,
                 outcome_id=control.outcome_id,
                 side=order_side,
-                order_type=order_type,
+                order_type=OrderType.LIMIT,
                 quantity=Decimal(str(order_quantity)),
-                price=order_price,
+                price=current_price,
                 status=OrderStatus.PENDING,
                 created_at=datetime.now(timezone.utc),
                 metadata={
@@ -347,29 +336,100 @@ class PositionMonitoringService:
                     "control_type": control.control_type.value,
                     "trigger_reason": control.trigger_reason,
                     "auto_exit": True,
+                    "is_exit": True,
+                    "exit_reason": f"risk_control_{control.control_type.value}",
                 },
             )
 
-            # Save order to database
-            order_repo = OrderRepository(session)
-            order_repo.create(order)
+            # Load market for execution service
+            from polytrader.data.storage.repositories import MarketRepository
+            from polytrader.core.models_polymarket import MarketStatus, MarketType
+
+            market_repo = MarketRepository(session)
+            db_market = market_repo.get(control.market_id)
+            if not db_market:
+                logger.error(
+                    "exit_order_market_not_found",
+                    market_id=control.market_id,
+                    control_id=control.control_id,
+                )
+                return None
+
+            from polytrader.core.models_polymarket import Market
+            market = Market(
+                id=db_market.id,
+                slug=db_market.slug,
+                question=db_market.question,
+                description=db_market.description,
+                category=db_market.category,
+                status=MarketStatus(db_market.status) if db_market.status else MarketStatus.OPEN,
+                market_type=MarketType(db_market.market_type) if db_market.market_type else MarketType.BINARY,
+                start_date=db_market.start_date,
+                end_date=db_market.end_date,
+                resolution_date=db_market.resolution_date,
+                resolved_outcome_id=db_market.resolved_outcome_id,
+                volume_total=db_market.volume_total,
+                volume_24h=db_market.volume_24h,
+                liquidity=db_market.liquidity,
+            )
+
+            # Fetch latest orderbook for fill simulation
+            orderbook = None
+            try:
+                from polytrader.data.storage.repositories import OrderbookSnapshotRepository
+                ob_repo = OrderbookSnapshotRepository(session)
+                orderbook = ob_repo.get_latest(
+                    market_id=control.market_id,
+                    outcome_id=control.outcome_id,
+                )
+            except Exception as e:
+                logger.debug("exit_order_no_orderbook", error=str(e))
 
             logger.info(
-                "exit_order_created",
+                "exit_order_executing",
                 order_id=order.id,
                 control_id=control.control_id,
+                control_type=control.control_type.value,
                 side=str(order_side),
                 quantity=float(order_quantity),
+                price=float(current_price),
+                market_id=control.market_id,
+            )
+
+            # Execute through the execution service (handles paper vs live)
+            # Must commit current session first — execution service opens its own
+            session.commit()
+
+            executed_order = self.execution_service.execute_order(
+                order=order,
+                market=market,
+                orderbook=orderbook,
+                current_price=current_price,
             )
 
             self.exit_orders_placed += 1
 
-            # Execute order (async) - will be picked up by execution service
-            # For now, just mark as submitted
-            order.status = OrderStatus.SUBMITTED
-            order_repo.update(order)
+            if executed_order.status == OrderStatus.FILLED:
+                logger.warning(
+                    "risk_control_exit_filled",
+                    order_id=executed_order.id,
+                    control_id=control.control_id,
+                    control_type=control.control_type.value,
+                    filled_price=str(executed_order.filled_price),
+                    filled_quantity=str(executed_order.filled_quantity),
+                    market_id=control.market_id,
+                )
+            else:
+                logger.warning(
+                    "risk_control_exit_not_filled",
+                    order_id=executed_order.id,
+                    control_id=control.control_id,
+                    status=str(executed_order.status),
+                    error=executed_order.error_message,
+                    market_id=control.market_id,
+                )
 
-            return order.id
+            return executed_order.id
 
         except Exception as e:
             logger.error(
@@ -405,7 +465,7 @@ class PositionMonitoringService:
             triggered_at=db_control.triggered_at,
             trigger_reason=db_control.trigger_reason,
             exit_order_id=db_control.exit_order_id,
-            metadata=db_control.metadata or {},
+            metadata=db_control.record_metadata or {},
         )
 
     def get_statistics(self) -> dict:
