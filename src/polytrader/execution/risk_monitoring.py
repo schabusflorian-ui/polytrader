@@ -267,20 +267,7 @@ class PositionMonitoringService:
         Returns:
             Current price or None if unavailable.
         """
-        # Try to get latest trade price
-        from polytrader.data.storage.repositories import TradeRepository
-
-        trade_repo = TradeRepository(session)
-        recent_trades = trade_repo.get_by_market(
-            market_id=market_id,
-            outcome_id=outcome_id,
-            limit=1,
-        )
-
-        if recent_trades:
-            return recent_trades[0].price
-
-        # Fallback: Try to get outcome price from database
+        # Get outcome price from database
         from polytrader.data.storage.repositories import OutcomeRepository
 
         outcome_repo = OutcomeRepository(session)
