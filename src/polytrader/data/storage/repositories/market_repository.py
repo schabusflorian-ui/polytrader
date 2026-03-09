@@ -1269,20 +1269,35 @@ class OrderbookSnapshotRepository:
     def get_latest(
         self, market_id: str, outcome_id: str
     ) -> Optional[OrderbookSnapshotModel]:
-        """Get latest orderbook snapshot for market/outcome.
+        """Get latest non-corrupted orderbook snapshot for market/outcome.
+
+        Skips snapshots where best_bid and best_ask are present but the spread
+        exceeds 0.50 — a reliable fingerprint of the corrupted "complement outcome"
+        snapshots (bid=0.001, ask=0.999) that the orderbook-collection service
+        occasionally writes for the wrong token ID.
 
         Args:
             market_id: Market ID.
             outcome_id: Outcome ID.
 
         Returns:
-            Latest snapshot or None if not found.
+            Latest valid snapshot or None if not found.
         """
+        from sqlalchemy import and_, or_
+
         return (
             self.session.query(OrderbookSnapshotModel)
             .filter(
                 OrderbookSnapshotModel.market_id == market_id,
                 OrderbookSnapshotModel.outcome_id == outcome_id,
+                # Reject corrupted snapshots: skip when both bid and ask are
+                # present but their spread exceeds 0.50 (bid=0.001/ask=0.999
+                # pattern from the complement outcome being mis-stored).
+                or_(
+                    OrderbookSnapshotModel.best_bid_price == None,
+                    OrderbookSnapshotModel.best_ask_price == None,
+                    (OrderbookSnapshotModel.best_ask_price - OrderbookSnapshotModel.best_bid_price) <= 0.50,
+                ),
             )
             .order_by(desc(OrderbookSnapshotModel.timestamp))
             .first()
