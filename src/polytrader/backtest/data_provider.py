@@ -92,6 +92,7 @@ class DataProvider:
         start_date: datetime,
         end_date: datetime,
         timeframes: Optional[list[Timeframe]] = None,
+        enable_orderbook_prefetch: bool = True,
     ) -> None:
         """Prefetch all market data for batch backtesting.
 
@@ -239,49 +240,50 @@ class DataProvider:
                         key=lambda b: b.timestamp
                     )
             
-            # BATCH QUERY 4: Load all orderbook snapshots
-            for market_id in market_ids:
-                if market_id not in self._prefetch_orderbook:
-                    self._prefetch_orderbook[market_id] = {}
-                
-                outcomes = self._prefetch_outcomes.get(market_id, [])
-                for outcome in outcomes:
-                    snapshots = orderbook_repo.get_recent(
-                        market_id=market_id,
-                        outcome_id=outcome.id,
-                        since=start_date,
-                        limit=1000,  # Reduced from 100000 - prevent DB overwhelm
-                    )
+            # BATCH QUERY 4: Load all orderbook snapshots (skip if disabled)
+            if enable_orderbook_prefetch:
+                for market_id in market_ids:
+                    if market_id not in self._prefetch_orderbook:
+                        self._prefetch_orderbook[market_id] = {}
                     
-                    # Filter and convert
-                    filtered_snapshots = []
-                    for s in snapshots:
-                        s_ts = _ensure_aware(s.timestamp)
-                        if s_ts >= start_date and s_ts <= end_date:
-                            filtered_snapshots.append(
-                                OrderbookSnapshot(
-                                    id=s.id,
-                                    market_id=s.market_id,
-                                    outcome_id=s.outcome_id,
-                                    timestamp=s.timestamp,
-                                    best_bid_price=s.best_bid_price,
-                                    best_bid_size=s.best_bid_size,
-                                    best_ask_price=s.best_ask_price,
-                                    best_ask_size=s.best_ask_size,
-                                    midpoint=s.midpoint,
-                                    spread=s.spread,
-                                    bids=s.bids,
-                                    asks=s.asks,
+                    outcomes = self._prefetch_outcomes.get(market_id, [])
+                    for outcome in outcomes:
+                        snapshots = orderbook_repo.get_recent(
+                            market_id=market_id,
+                            outcome_id=outcome.id,
+                            since=start_date,
+                            limit=1000,  # Reduced from 100000 - prevent DB overwhelm
+                        )
+                        
+                        # Filter and convert
+                        filtered_snapshots = []
+                        for s in snapshots:
+                            s_ts = _ensure_aware(s.timestamp)
+                            if s_ts >= start_date and s_ts <= end_date:
+                                filtered_snapshots.append(
+                                    OrderbookSnapshot(
+                                        id=s.id,
+                                        market_id=s.market_id,
+                                        outcome_id=s.outcome_id,
+                                        timestamp=s.timestamp,
+                                        best_bid_price=s.best_bid_price,
+                                        best_bid_size=s.best_bid_size,
+                                        best_ask_price=s.best_ask_price,
+                                        best_ask_size=s.best_ask_size,
+                                        midpoint=s.midpoint,
+                                        spread=s.spread,
+                                        bids=s.bids,
+                                        asks=s.asks,
+                                    )
                                 )
-                            )
-                    
-                    # Sort by timestamp
-                    filtered_snapshots.sort(key=lambda s: s.timestamp)
-                    # Complement prices for binary No outcomes (historical data stored in Yes terms)
-                    market = self._prefetch_markets.get(market_id)
-                    if market and is_binary_no_outcome(outcome.name, market.market_type):
-                        filtered_snapshots = [complement_orderbook(s) for s in filtered_snapshots]
-                    self._prefetch_orderbook[market_id][outcome.id] = filtered_snapshots
+                        
+                        # Sort by timestamp
+                        filtered_snapshots.sort(key=lambda s: s.timestamp)
+                        # Complement prices for binary No outcomes (historical data stored in Yes terms)
+                        market = self._prefetch_markets.get(market_id)
+                        if market and is_binary_no_outcome(outcome.name, market.market_type):
+                            filtered_snapshots = [complement_orderbook(s) for s in filtered_snapshots]
+                        self._prefetch_orderbook[market_id][outcome.id] = filtered_snapshots
         
         self._prefetched = True
         self._prefetch_start = start_date

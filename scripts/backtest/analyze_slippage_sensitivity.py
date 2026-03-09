@@ -89,6 +89,7 @@ def make_config(slippage_bps: int) -> BacktestConfig:
         enable_factors=False,
         enable_intelligence=False,
         enable_indicators=False,
+        enable_orderbook_prefetch=False,  # Skip 8834 orderbook queries; proxy derives from OHLCV
     )
 
 
@@ -101,6 +102,9 @@ def run_sweep(
 ) -> dict:
     """Run backtests for each strategy at each slippage level.
 
+    Reuses the same BacktestEngine (and its prefetched data) across all
+    slippage levels for a strategy — avoids re-loading 623k OHLCV bars 40x.
+
     Returns:
         {strategy_name: {slippage_bps: metrics_dict}}
     """
@@ -108,10 +112,11 @@ def run_sweep(
     registry = get_default_registry()
     results = {}
 
-    total_runs = len(strategy_names) * len(slippage_levels)
+    total_strategies = len(strategy_names)
+    total_runs = total_strategies * len(slippage_levels)
     run_count = 0
 
-    for strategy_name in strategy_names:
+    for strat_idx, strategy_name in enumerate(strategy_names, 1):
         # Resolve strategy
         try:
             strategy = registry.create_instance(strategy_name)
@@ -121,13 +126,19 @@ def run_sweep(
 
         results[strategy_name] = {}
 
+        # Build engine once per strategy — the prefetch is expensive (~30s, 623k bars)
+        # All slippage variants share the same prefetched data.
+        first_config = make_config(slippage_levels[0])
+        engine = BacktestEngine(database=db, config=first_config)
+
         for slippage_bps in slippage_levels:
             run_count += 1
             label = f"[{run_count}/{total_runs}]"
             print(f"  {label} {strategy_name} @ {slippage_bps}bps ... ", end="", flush=True)
 
-            config = make_config(slippage_bps)
-            engine = BacktestEngine(database=db, config=config)
+            # Patch slippage on existing engine (avoids re-prefetch)
+            engine.config.slippage_bps = slippage_bps
+            engine.simulator.slippage_bps = slippage_bps
 
             try:
                 result = engine.run_backtest(

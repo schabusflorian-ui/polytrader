@@ -125,6 +125,7 @@ class BacktestConfig:
     # use a lookback of 20-50 bars; passing 4000+ bars just to build a pandas
     # DataFrame every call is the primary backtest speed bottleneck.
     max_ohlcv_bars: int = 0  # 0 = no limit (full history). 200 recommended for smoke tests.
+    enable_orderbook_prefetch: bool = True  # Prefetch orderbook snapshots (disable to skip 8k+ queries for OHLCV-only runs)
 
 
 class BacktestEngine:
@@ -310,6 +311,7 @@ class BacktestEngine:
                 start_date=start_date,
                 end_date=end_date,
                 timeframes=[self.config.timeframe],
+                enable_orderbook_prefetch=self.config.enable_orderbook_prefetch,
             )
         except Exception as e:
             logger.warning(
