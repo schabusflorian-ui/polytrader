@@ -1642,7 +1642,7 @@ class TradePlanner:
         all_names = [s.strategy_name for s in strategy_selections] if strategy_selections else []
         top10_names = all_names[:10]
         insider_rank = all_names.index("insider_signal") + 1 if "insider_signal" in all_names else None
-        logger.warning(
+        logger.info(
             "strategies_selected_for_market",
             market_id=market.id,
             strategy_count=len(strategy_selections) if strategy_selections else 0,
@@ -1653,7 +1653,7 @@ class TradePlanner:
 
         if not strategy_selections:
             skip_counters["no_strategies_selected"] += 1
-            logger.warning(
+            logger.info(
                 "no_strategies_selected_for_market",
                 market_id=market.id,
                 skip_counter_value=skip_counters["no_strategies_selected"],
