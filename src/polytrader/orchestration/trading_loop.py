@@ -382,6 +382,21 @@ class TradingOrchestrator:
                     continuing_without_resolution_path=True,
                 )
 
+        # Weather Forecast Collector (Agent 23: NWP ensemble data for weather markets)
+        # Runs hourly to fetch GFS + ECMWF ensemble forecasts from Open-Meteo
+        self.weather_forecast_collector: Optional[Any] = None
+        if getattr(self.settings, 'weather_forecast_enabled', True):
+            try:
+                from polytrader.data.alternative.weather_forecast_collector import WeatherForecastCollector
+                self.weather_forecast_collector = WeatherForecastCollector(database=self.database)
+                logger.info("weather_forecast_collector_initialized")
+            except Exception as e:
+                logger.warning(
+                    "weather_forecast_collector_init_failed",
+                    error=str(e),
+                    continuing_without_weather=True,
+                )
+
         # Initialize SignalPipeline (hot path for signal generation)
         self.signal_pipeline: Optional[SignalPipeline] = None
         if self.trade_planner:
@@ -736,6 +751,14 @@ class TradingOrchestrator:
             tasks.append(
                 {"task_id": "ic_computation_daily", "func": self.monitoring_tasks.compute_daily_ic_task,
                  "interval_seconds": 86400},
+            )
+
+        # Conditional: Weather forecast collection (Agent 23)
+        if self.weather_forecast_collector:
+            tasks.append(
+                {"task_id": "weather_forecast_collection",
+                 "func": self.weather_forecast_collector.collect_forecasts_for_active_markets,
+                 "interval_seconds": 3600, "timeout_seconds": 300},
             )
 
         return tasks

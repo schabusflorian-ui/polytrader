@@ -473,4 +473,16 @@ def get_default_registry() -> StrategyRegistry:
         except Exception as e:
             logger.warning("technical_pattern_registration_failed", error=str(e))
 
+        # Weather Forecast Strategy (Agent 23) — NWP ensemble vs market prices
+        try:
+            from polytrader.signals.polymarket.strategies.weather_forecast_strategy import WeatherForecastStrategy
+            _default_registry_instance.register(
+                WeatherForecastStrategy,
+                default_config={},
+                description="Weather forecast strategy: NWP ensemble probabilities vs Polymarket prices for daily temperature markets",
+                tags=["weather", "value", "ensemble", "agent23"],
+            )
+        except Exception as e:
+            logger.warning("weather_forecast_registration_failed", error=str(e))
+
     return _default_registry_instance
