@@ -293,6 +293,12 @@ class FactorCalculator:
         try:
             cutoff_date = reference_date - timedelta(days=30)
 
+            # ohlcv_bars.timestamp is TIMESTAMP WITHOUT TIME ZONE — asyncpg requires
+            # naive (tz-stripped) datetimes for text() queries against this column type.
+            # (Migration 086 converts to TIMESTAMPTZ but may not be applied in all envs.)
+            reference_date_naive = reference_date.replace(tzinfo=None)
+            cutoff_date_naive = cutoff_date.replace(tzinfo=None)
+
             # Use CTE to get both metrics and price history in single query
             merged_query = text("""
                 WITH latest_metrics AS (
@@ -320,8 +326,8 @@ class FactorCalculator:
             result = await self.session.execute(merged_query, {
                 "market_id": market_id,
                 "outcome_id": outcome_id,
-                "reference_date": reference_date,
-                "cutoff_date": cutoff_date,
+                "reference_date": reference_date_naive,
+                "cutoff_date": cutoff_date_naive,
             })
             row = result.fetchone()
 
