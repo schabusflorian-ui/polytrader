@@ -1930,6 +1930,26 @@ class TradePlanner:
                     )
                     continue
 
+                # Guard: only exit the position we actually hold.
+                # current_positions is keyed by market_id — in a binary market you
+                # hold either Yes OR No. A SHORT signal for the OTHER outcome must
+                # not trigger an exit for the outcome we hold.
+                if (
+                    aggregated_signal.outcome_id
+                    and position.outcome_id
+                    and aggregated_signal.outcome_id != position.outcome_id
+                ):
+                    skip_counters["exit_signal_outcome_mismatch"] = (
+                        skip_counters.get("exit_signal_outcome_mismatch", 0) + 1
+                    )
+                    logger.debug(
+                        "short_signal_dropped_outcome_mismatch",
+                        market_id=market.id,
+                        signal_outcome_id=aggregated_signal.outcome_id,
+                        position_outcome_id=position.outcome_id,
+                    )
+                    continue
+
                 # Create exit order: SELL the full position quantity
                 exit_quantity = abs(position.quantity)
                 exit_price = (
@@ -1941,7 +1961,7 @@ class TradePlanner:
                 exit_order = Order(
                     id=str(uuid.uuid4()),
                     market_id=market.id,
-                    outcome_id=aggregated_signal.outcome_id or position.outcome_id or "",
+                    outcome_id=position.outcome_id or aggregated_signal.outcome_id or "",
                     side=OrderSide.SELL,
                     order_type=OrderType.LIMIT,
                     quantity=exit_quantity,
