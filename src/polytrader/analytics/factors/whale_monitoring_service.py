@@ -517,7 +517,7 @@ class WhaleMonitoringService:
 
             async with self.database.async_session() as session:
                 data_client = DataClient()
-                monitor = WhalePositionMonitor(session, data_client)
+                monitor = WhalePositionMonitor(session, data_client, tma_lock=self._tma_write_lock)
 
                 # Collect snapshots for all tracked whales
                 stats = await monitor.save_historical_snapshots(
