@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from typing import Optional, TYPE_CHECKING
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import uuid
 
 from polytrader.core.account_service import AccountService
@@ -415,6 +415,7 @@ class PaperExecutionService:
                                 trade=trade,
                                 market_id=market.id,
                                 outcome_id=order.outcome_id or "",
+                                market=market,
                             )
                         except Exception as e:
                             logger.warning(
@@ -590,13 +591,17 @@ class PaperExecutionService:
         trade: Trade,
         market_id: str,
         outcome_id: str,
+        market=None,
     ) -> None:
         """Create risk controls after order fill.
 
-        Handles two sources of risk controls with a single position lookup:
+        Handles three sources of risk controls with a single position lookup:
         1. Strategy-specific (stop-loss, take-profit, trailing stop) via
            get_risk_controls_for_signal()
         2. Time-based exit from order metadata (recommend_exit_time)
+        3. Default time-based exit from market.end_date (fallback when no
+           strategy-specific controls exist — every position must have at
+           least one risk control)
 
         All controls are monitored continuously by PositionMonitoringService.
 
@@ -606,6 +611,7 @@ class PaperExecutionService:
             trade: Executed trade (has actual fill price).
             market_id: Market ID.
             outcome_id: Outcome ID.
+            market: Market object (for end_date fallback).
         """
         # Single position lookup shared by both strategy and time-based controls
         position_repo = PositionRepository(session)
@@ -616,6 +622,7 @@ class PaperExecutionService:
 
         position_id = str(db_position.id)
         risk_repo = RiskControlRepository(session)
+        has_strategy_controls = False
 
         # --- 1. Strategy-specific risk controls ---
         strategy_name = order.strategy_id or (order.metadata or {}).get("strategy_name")
@@ -623,8 +630,18 @@ class PaperExecutionService:
             self._create_strategy_type_controls(
                 risk_repo, strategy_name, order, trade, market_id, outcome_id, position_id,
             )
+            has_strategy_controls = True
+        else:
+            logger.warning(
+                "risk_controls_no_strategy_id",
+                order_id=order.id,
+                market_id=market_id,
+                has_order_strategy_id=bool(order.strategy_id),
+                has_metadata_strategy_name=bool((order.metadata or {}).get("strategy_name")),
+            )
 
         # --- 2. Time-based exit from recommend_exit_time metadata ---
+        has_time_exit = False
         order_meta = getattr(order, "metadata", None) or {}
         exit_time_str = order_meta.get("recommend_exit_time")
         if exit_time_str:
@@ -645,6 +662,7 @@ class PaperExecutionService:
                     },
                 )
                 risk_repo.create(control)
+                has_time_exit = True
                 logger.info(
                     "recommend_exit_time_risk_control_created",
                     market_id=market_id,
@@ -656,6 +674,55 @@ class PaperExecutionService:
                     "recommend_exit_time_risk_control_skip",
                     market_id=market_id,
                     error=str(e),
+                )
+
+        # --- 3. Default time-based exit (fallback) ---
+        # Every position must have at least one risk control. If neither strategy
+        # controls nor an explicit exit time were created, fall back to market end_date.
+        if not has_strategy_controls and not has_time_exit:
+            market_end = getattr(market, "end_date", None) if market else None
+            if market_end:
+                # Exit 1 hour before market end to avoid resolution-period illiquidity
+                if hasattr(market_end, "tzinfo") and market_end.tzinfo is None:
+                    market_end = market_end.replace(tzinfo=timezone.utc)
+                exit_at = market_end - timedelta(hours=1)
+                # Only create if exit is still in the future
+                if exit_at > datetime.now(timezone.utc):
+                    control = RiskControl(
+                        control_id=str(uuid.uuid4()),
+                        position_id=position_id,
+                        market_id=market_id,
+                        outcome_id=outcome_id,
+                        control_type=RiskControlType.TIME_BASED_EXIT,
+                        time_based_exit_at=exit_at,
+                        status=RiskControlStatus.ACTIVE,
+                        created_at=datetime.now(timezone.utc),
+                        metadata={
+                            "source": "default_market_end",
+                            "reason": "no_strategy_controls_fallback",
+                        },
+                    )
+                    risk_repo.create(control)
+                    logger.warning(
+                        "default_risk_control_created",
+                        market_id=market_id,
+                        outcome_id=outcome_id,
+                        time_based_exit_at=exit_at.isoformat(),
+                        reason="no strategy_id on order, using market end_date as fallback",
+                    )
+                else:
+                    logger.warning(
+                        "default_risk_control_skipped_past_exit",
+                        market_id=market_id,
+                        exit_at=exit_at.isoformat(),
+                    )
+            else:
+                logger.warning(
+                    "position_has_no_risk_controls",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    position_id=position_id,
+                    reason="no strategy_id, no recommend_exit_time, no market end_date",
                 )
 
     def _create_strategy_type_controls(

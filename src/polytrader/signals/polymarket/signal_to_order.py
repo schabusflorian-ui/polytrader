@@ -342,6 +342,22 @@ class SignalToOrderPipeline:
         # Build order metadata (e.g. max_hold_hours -> recommend_exit_time for execution)
         order_metadata = _order_metadata_from_strategy_result(strategy_result)
 
+        # Extract strategy_id from signal (primary contributing strategy)
+        strategy_id = None
+        if signal.contributing_strategies:
+            if signal.strategy_weights:
+                strategy_id = max(signal.strategy_weights.items(), key=lambda x: x[1])[0]
+            else:
+                strategy_id = signal.contributing_strategies[0]
+        elif strategy_result and hasattr(strategy_result, 'strategy_name'):
+            strategy_id = strategy_result.strategy_name
+        elif strategy_result and hasattr(strategy_result, 'source'):
+            strategy_id = strategy_result.source
+
+        # Also store in metadata as fallback for risk control creation
+        if strategy_id:
+            order_metadata["strategy_name"] = strategy_id
+
         # Create order (use best execution market if found)
         order = Order(
             id=str(uuid.uuid4()),
@@ -351,6 +367,7 @@ class SignalToOrderPipeline:
             order_type=OrderType.LIMIT,
             quantity=position_size,
             price=Decimal(str(entry_price)),
+            strategy_id=strategy_id,
             metadata=order_metadata,
         )
 
