@@ -262,8 +262,8 @@ class TestKellyFraction:
         
         kelly = calculator.calculate_binary_kelly_fraction(edge_calc, SignalDirection.LONG)
         
-        # Kelly = (2p - 1) * price / (1 - price)
-        # = (2*0.6 - 1) * 0.5 / 0.5 = 0.2 * 1 = 0.2
+        # Kelly = (p - P) / (1 - P)
+        # = (0.6 - 0.5) / (1 - 0.5) = 0.1 / 0.5 = 0.2
         assert kelly == pytest.approx(0.2, rel=0.01)
     
     def test_kelly_long_no_edge(self):
@@ -294,9 +294,9 @@ class TestKellyFraction:
         
         kelly = calculator.calculate_binary_kelly_fraction(edge_calc, SignalDirection.SHORT)
         
-        # Kelly for SHORT = (1 - 2p) * (1 - price) / price
-        # = (1 - 0.6) * 0.5 / 0.5 = 0.4 * 1 = 0.4
-        expected = (1.0 - 2.0 * 0.3) * 0.5 / 0.5
+        # Kelly for SHORT = (P - p) / P
+        # = (0.5 - 0.3) / 0.5 = 0.2 / 0.5 = 0.4
+        expected = (0.5 - 0.3) / 0.5
         assert kelly == pytest.approx(expected, rel=0.01)
     
     def test_kelly_clamped_to_one(self):
@@ -328,6 +328,56 @@ class TestKellyFraction:
         kelly = calculator.calculate_binary_kelly_fraction(edge_calc, SignalDirection.LONG)
         
         assert kelly >= 0.0
+
+    def test_kelly_long_low_price_positive_edge(self):
+        """Regression test: Kelly must be positive for LONG with edge on low-priced markets.
+
+        The old formula (2p-1)*P/(1-P) gave 0 for markets priced below 0.50
+        even with significant edge, blocking all trades on cheap outcomes.
+        Correct formula: (p - P) / (1 - P).
+        """
+        calculator = EdgeCalculator()
+
+        # Market priced at 0.12, strategy estimates 0.2112 probability
+        edge_calc = calculator.calculate_edge(
+            strategy_probability=0.2112,
+            market_price=Decimal("0.12"),
+            direction=SignalDirection.LONG,
+        )
+
+        kelly = calculator.calculate_binary_kelly_fraction(edge_calc, SignalDirection.LONG)
+
+        # Correct: (0.2112 - 0.12) / (1 - 0.12) = 0.0912 / 0.88 ≈ 0.1036
+        assert kelly == pytest.approx(0.1036, rel=0.01)
+        assert kelly > 0, "Kelly must be positive when there is positive edge"
+
+    def test_kelly_short_high_price_positive_edge(self):
+        """Regression test: Kelly for SHORT at non-0.50 prices."""
+        calculator = EdgeCalculator()
+
+        # SHORT at price 0.70, probability 0.50 (market overpriced)
+        edge_calc = calculator.calculate_edge(
+            strategy_probability=0.50,
+            market_price=Decimal("0.70"),
+            direction=SignalDirection.SHORT,
+        )
+
+        kelly = calculator.calculate_binary_kelly_fraction(edge_calc, SignalDirection.SHORT)
+
+        # Correct: (P - p) / P = (0.70 - 0.50) / 0.70 ≈ 0.2857
+        assert kelly == pytest.approx(0.2857, rel=0.01)
+
+    def test_kelly_matches_active_bet_model(self):
+        """Binary Kelly fallback must match ActiveBet.calculate_kelly_fraction()."""
+        calculator = EdgeCalculator()
+
+        prob, price = 0.35, Decimal("0.20")
+        edge_calc = calculator.calculate_edge(prob, price, SignalDirection.LONG)
+        binary_kelly = calculator.calculate_binary_kelly_fraction(edge_calc, SignalDirection.LONG)
+
+        # ActiveBet formula: (p - c) / (1 - c)
+        active_bet_kelly = (prob - float(price)) / (1.0 - float(price))
+        assert binary_kelly == pytest.approx(active_bet_kelly, rel=0.01)
 
 
 class TestBoundaryConditions:

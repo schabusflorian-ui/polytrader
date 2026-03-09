@@ -652,6 +652,7 @@ class ParameterOptimizer:
             realized_pnl=Decimal("0"),
             unrealized_pnl=Decimal("0"),
             total_fees=Decimal("0"),
+            total_gas_fees=Decimal("0"),
             sharpe_ratio=0.0,
             sortino_ratio=0.0,
             max_drawdown=Decimal("0"),

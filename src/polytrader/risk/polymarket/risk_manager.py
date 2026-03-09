@@ -10,7 +10,7 @@ Handles unique risk considerations for prediction markets:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -326,7 +326,10 @@ class PolymarketRiskManager:
             RiskLimitExceededError: If time decay risk is too high.
         """
         if reference_time is not None and market.end_date is not None:
-            time_to_close = (market.end_date - reference_time).total_seconds()
+            # Normalize both to UTC-aware to avoid naive/aware subtraction errors
+            end = market.end_date if market.end_date.tzinfo else market.end_date.replace(tzinfo=timezone.utc)
+            ref = reference_time if reference_time.tzinfo else reference_time.replace(tzinfo=timezone.utc)
+            time_to_close = (end - ref).total_seconds()
         else:
             time_to_close = market.time_until_close()
         if time_to_close is None:
