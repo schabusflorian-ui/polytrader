@@ -485,4 +485,23 @@ def get_default_registry() -> StrategyRegistry:
         except Exception as e:
             logger.warning("weather_forecast_registration_failed", error=str(e))
 
+        # Counter Strategy (Agent 22) — competitive intelligence, fades crowded archetypes
+        try:
+            from polytrader.signals.polymarket.strategies.counter_strategy import CounterStrategy
+            _default_registry_instance.register(
+                CounterStrategy,
+                default_config={
+                    "min_confidence": 0.55,
+                    "regime_confirmation_required": True,
+                },
+                description=(
+                    "Fades predictable participant strategies: momentum bots in mean-reverting "
+                    "regimes, overcrowded archetypes with high squeeze risk, and bot-driven "
+                    "exhausted cascades. Requires strategy concentration data in market_data."
+                ),
+                tags=["contrarian", "mean-reversion", "competitive-intelligence", "agent22"],
+            )
+        except Exception as e:
+            logger.warning("counter_strategy_registration_failed", error=str(e))
+
     return _default_registry_instance
