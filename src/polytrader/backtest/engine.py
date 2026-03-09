@@ -248,6 +248,10 @@ class BacktestEngine:
         Returns:
             BacktestResult with performance metrics.
         """
+        # Ensure all dates are timezone-aware (UTC) to prevent naive/aware comparison errors
+        start_date = _ensure_aware(start_date) or start_date
+        end_date = _ensure_aware(end_date) or end_date
+
         logger.info(
             "backtest_started",
             start_date=start_date.isoformat(),
@@ -257,7 +261,7 @@ class BacktestEngine:
             markets_override=markets_override is not None,
             max_markets=max_markets,
         )
-        
+
         # Validate strategies for parameter overfitting risk
         self._validate_strategy_parameters(strategies)
 
@@ -1226,6 +1230,10 @@ class BacktestEngine:
         Returns:
             Sorted, deduplicated list of timestamps in [start_date, end_date].
         """
+        # Ensure start/end are tz-aware for all comparisons in this method
+        start_date = _ensure_aware(start_date) or start_date
+        end_date = _ensure_aware(end_date) or end_date
+
         ts_set: set[datetime] = set()
 
         # 1. Bar timestamps from prefetch (ensure all are tz-aware)

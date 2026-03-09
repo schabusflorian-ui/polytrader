@@ -11,7 +11,7 @@ PERFORMANCE OPTIMIZATION:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from functools import lru_cache
 from typing import Optional
@@ -34,6 +34,16 @@ from polytrader.data.storage import (
 from polytrader.backtest.ohlcv_preprocessor import fill_ohlcv_gaps, should_fill_gaps
 
 logger = get_logger(__name__)
+
+
+def _ensure_aware(dt: datetime | None) -> datetime | None:
+    """Ensure a datetime is timezone-aware (assume UTC if naive)."""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
 
 # Memory limits for prefetch data
 DEFAULT_MAX_PREFETCH_MB = 2000  # 2GB max prefetch memory
@@ -246,7 +256,8 @@ class DataProvider:
                     # Filter and convert
                     filtered_snapshots = []
                     for s in snapshots:
-                        if s.timestamp >= start_date and s.timestamp <= end_date:
+                        s_ts = _ensure_aware(s.timestamp)
+                        if s_ts >= start_date and s_ts <= end_date:
                             filtered_snapshots.append(
                                 OrderbookSnapshot(
                                     id=s.id,
@@ -321,25 +332,29 @@ class DataProvider:
         if not self._prefetched:
             logger.warning("get_prefetched_called_without_prefetch")
             return self.get_market_state_at_timestamp(market_id, timestamp, timeframe)
-        
+
+        # Ensure timestamp is tz-aware for consistent comparisons with bar timestamps
+        timestamp = _ensure_aware(timestamp) or timestamp
+
         market = self._prefetch_markets.get(market_id)
         if not market:
             return None
-        
+
         outcomes = self._prefetch_outcomes.get(market_id, [])
-        
+
         # Get OHLCV bars up to timestamp
         ohlcv_bars = []
         ohlcv_by_timeframe: dict[str, list[OHLCVBar]] = {}
         ohlcv_by_outcome: dict[str, list[OHLCVBar]] = {}
-        
+
         for outcome in outcomes:
             outcome_bars = self._prefetch_ohlcv.get(market_id, {}).get(outcome.id, [])
 
             # Filter by timestamp and timeframe
             filtered_bars = [
                 bar for bar in outcome_bars
-                if bar.timestamp <= timestamp and bar.timeframe == timeframe
+                if (_ensure_aware(bar.timestamp) or bar.timestamp) <= timestamp
+                and bar.timeframe == timeframe
             ]
 
             # Apply gap filling to handle sparse time series
@@ -358,7 +373,7 @@ class DataProvider:
         if outcomes:
             all_bars = self._prefetch_ohlcv.get(market_id, {}).get(outcomes[0].id, [])
             for bar in all_bars:
-                if bar.timestamp <= timestamp:
+                if (_ensure_aware(bar.timestamp) or bar.timestamp) <= timestamp:
                     tf_key = bar.timeframe.value
                     if tf_key not in ohlcv_by_timeframe:
                         ohlcv_by_timeframe[tf_key] = []
@@ -370,7 +385,7 @@ class DataProvider:
         
         for outcome in outcomes:
             outcome_snapshots = self._prefetch_orderbook.get(market_id, {}).get(outcome.id, [])
-            filtered_snapshots = [s for s in outcome_snapshots if s.timestamp <= timestamp]
+            filtered_snapshots = [s for s in outcome_snapshots if (_ensure_aware(s.timestamp) or s.timestamp) <= timestamp]
             
             if filtered_snapshots:
                 orderbook_history = filtered_snapshots
@@ -439,9 +454,10 @@ class DataProvider:
         for market_id, outcome_map in self._prefetch_ohlcv.items():
             for outcome_bars in outcome_map.values():
                 for bar in outcome_bars:
-                    if bar.timestamp not in index:
-                        index[bar.timestamp] = set()
-                    index[bar.timestamp].add(market_id)
+                    ts = _ensure_aware(bar.timestamp) or bar.timestamp
+                    if ts not in index:
+                        index[ts] = set()
+                    index[ts].add(market_id)
 
         logger.debug(
             "bar_timestamp_index_built",
@@ -732,7 +748,9 @@ class DataProvider:
             cached_bars = self._ohlcv_cache[cache_key]
             filtered = [
                 bar for bar in cached_bars
-                if bar.timestamp >= start_date and bar.timestamp <= end_date and bar.timestamp <= max_ts
+                if _ensure_aware(bar.timestamp) >= start_date
+                and _ensure_aware(bar.timestamp) <= end_date
+                and _ensure_aware(bar.timestamp) <= max_ts
             ]
             return filtered
 
@@ -750,9 +768,9 @@ class DataProvider:
             filtered_bars = [
                 bar
                 for bar in bars
-                if bar.timestamp >= start_date
-                and bar.timestamp <= end_date
-                and bar.timestamp <= max_ts
+                if _ensure_aware(bar.timestamp) >= start_date
+                and _ensure_aware(bar.timestamp) <= end_date
+                and _ensure_aware(bar.timestamp) <= max_ts
             ]
 
             # Convert to OHLCVBar models and sort by timestamp
@@ -818,7 +836,9 @@ class DataProvider:
             cached_snapshots = self._orderbook_cache[cache_key]
             filtered = [
                 s for s in cached_snapshots
-                if s.timestamp >= start_date and s.timestamp <= end_date and s.timestamp <= max_ts
+                if _ensure_aware(s.timestamp) >= start_date
+                and _ensure_aware(s.timestamp) <= end_date
+                and _ensure_aware(s.timestamp) <= max_ts
             ]
             return filtered
 
@@ -835,9 +855,9 @@ class DataProvider:
             filtered_snapshots = [
                 snapshot
                 for snapshot in snapshots
-                if snapshot.timestamp >= start_date
-                and snapshot.timestamp <= end_date
-                and snapshot.timestamp <= max_ts
+                if _ensure_aware(snapshot.timestamp) >= start_date
+                and _ensure_aware(snapshot.timestamp) <= end_date
+                and _ensure_aware(snapshot.timestamp) <= max_ts
             ]
 
             # Convert to OrderbookSnapshot models and sort by timestamp
@@ -1015,10 +1035,10 @@ class DataProvider:
                 # Market is active if:
                 # - start_date is None or start_date <= end_date
                 # - end_date is None or end_date >= start_date
-                market_start = db_market.start_date or datetime.min.replace(tzinfo=start_date.tzinfo)
-                market_end = db_market.end_date or datetime.max.replace(tzinfo=end_date.tzinfo)
+                market_start = _ensure_aware(db_market.start_date) or datetime.min.replace(tzinfo=timezone.utc)
+                market_end = _ensure_aware(db_market.end_date) or datetime.max.replace(tzinfo=timezone.utc)
 
-                if market_start <= end_date and market_end >= start_date:
+                if market_start <= _ensure_aware(end_date) and market_end >= _ensure_aware(start_date):
                     markets.append(
                         Market(
                             id=db_market.id,
@@ -1149,11 +1169,12 @@ class DataProvider:
                 return None
 
             # Check if market was resolved in the time range
+            res_date = _ensure_aware(db_market.resolution_date)
             if (
-                db_market.resolution_date
-                and db_market.resolution_date >= start_date
-                and db_market.resolution_date <= end_date
-                and db_market.resolution_date <= max_ts
+                res_date
+                and res_date >= _ensure_aware(start_date)
+                and res_date <= _ensure_aware(end_date)
+                and res_date <= _ensure_aware(max_ts)
             ):
                 market = Market(
                     id=db_market.id,

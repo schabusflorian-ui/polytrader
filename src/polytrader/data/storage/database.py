@@ -10,7 +10,9 @@ import time
 from contextlib import contextmanager, asynccontextmanager
 from typing import Generator, AsyncGenerator
 
-from sqlalchemy import create_engine, text
+from datetime import datetime as _datetime, timezone as _tz
+
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from sqlalchemy.exc import OperationalError
@@ -139,6 +141,12 @@ class Database:
         
         engine_kwargs["connect_args"] = connect_args
         self.engine = create_engine(database_url, **engine_kwargs)
+        
+        # Fix: DB columns are TIMESTAMP WITHOUT TIME ZONE but all values are UTC.
+        # psycopg2 returns naive datetimes for these columns. Register a connect
+        # event that installs a custom adapter so all timestamps come back UTC-aware.
+        if is_postgres:
+            self._register_utc_timestamps(self.engine)
         self.SessionLocal = sessionmaker(
             autocommit=False,
             autoflush=False,
@@ -195,6 +203,49 @@ class Database:
         )
         
         logger.info("database_initialized", url=self.get_safe_url())
+
+
+    @staticmethod
+    def _register_utc_timestamps(engine) -> None:
+        """Register psycopg2 type casters so TIMESTAMP columns return UTC-aware datetimes.
+
+        The database uses TIMESTAMP WITHOUT TIME ZONE columns but all stored
+        values are implicitly UTC. psycopg2 returns naive datetimes for these
+        columns. This method registers custom type casters on each new
+        connection so that all TIMESTAMP and TIMESTAMPTZ values come back as
+        timezone-aware UTC datetimes.
+        """
+        @event.listens_for(engine, "connect")
+        def _on_connect(dbapi_conn, connection_record):
+            try:
+                import psycopg2.extensions
+
+                utc_tz = _tz.utc
+
+                def _cast_timestamp_utc(value, cursor):
+                    if value is None:
+                        return None
+                    # Use psycopg2 built-in parser first
+                    dt = psycopg2.extensions.PYDATETIME(value, cursor)
+                    if dt is not None and dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=utc_tz)
+                    return dt
+
+                # OIDs: 1114 = TIMESTAMP, 1184 = TIMESTAMPTZ
+                TIMESTAMP_OID = 1114
+                TIMESTAMPTZ_OID = 1184
+
+                timestamp_caster = psycopg2.extensions.new_type(
+                    (TIMESTAMP_OID,), "TIMESTAMP_UTC", _cast_timestamp_utc
+                )
+                timestamptz_caster = psycopg2.extensions.new_type(
+                    (TIMESTAMPTZ_OID,), "TIMESTAMPTZ_UTC", _cast_timestamp_utc
+                )
+
+                psycopg2.extensions.register_type(timestamp_caster, dbapi_conn)
+                psycopg2.extensions.register_type(timestamptz_caster, dbapi_conn)
+            except ImportError:
+                pass  # Not using psycopg2 (e.g. in tests with SQLite)
 
     def get_safe_url(self) -> str:
         """Get database URL with credentials masked.
