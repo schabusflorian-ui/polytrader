@@ -130,7 +130,18 @@ class WhaleQualityScorer:
             0.15 * conviction_score +     # Position sizing discipline
             0.10 * timing_score           # Entry/exit timing skill
         )
-        
+
+        # Apply deception penalty (reduces score for whales that trap followers)
+        deception_penalty = self._get_deception_penalty(whale_address)
+        if deception_penalty > 0:
+            overall_score = overall_score * (1.0 - deception_penalty)
+            logger.info(
+                "deception_penalty_applied",
+                whale=whale_address[:12],
+                penalty=deception_penalty,
+                adjusted_score=overall_score,
+            )
+
         # Calculate raw metrics
         win_rate_30d = self._calculate_win_rate(trades_30d)
         win_rate_90d = self._calculate_win_rate(trades_90d)
@@ -143,7 +154,16 @@ class WhaleQualityScorer:
         
         # Assign tier
         tier = self._assign_tier(overall_score, win_rate_90d, sharpe_ratio)
-        
+
+        # Force "noise" tier for highly deceptive whales regardless of quality
+        if deception_penalty > 0.56:  # deception_score > 0.7 * 0.8 cap = 0.56
+            tier = "noise"
+            logger.warning(
+                "whale_tier_forced_to_noise_by_deception",
+                whale=whale_address[:12],
+                deception_penalty=deception_penalty,
+            )
+
         return WhaleQualityMetrics(
             whale_address=whale_address,
             overall_quality_score=overall_score,
@@ -424,6 +444,32 @@ class WhaleQualityScorer:
         # Noise: losing money or very poor performance
         return "noise"
     
+    def _get_deception_penalty(self, whale_address: str) -> float:
+        """Get deception-based penalty for a whale.
+
+        Uses WhaleDeceptionCache to look up pre-computed deception score.
+        Penalty = deception_score * 0.8 (capped so quality is never fully zeroed).
+
+        Returns 0.0 on any error (fail open — don't penalize if scorer unavailable).
+        """
+        try:
+            from polytrader.analytics.factors.whale_deception_scorer import (
+                get_whale_deception_scorer,
+            )
+
+            scorer = get_whale_deception_scorer()
+            deception_score = scorer.get_deception_score(whale_address)
+
+            # Cap at 0.8 to never fully zero out quality
+            return min(0.8, deception_score * 0.8)
+        except Exception as e:
+            logger.debug(
+                "deception_penalty_unavailable",
+                whale=whale_address[:12],
+                error=str(e),
+            )
+            return 0.0
+
     def _get_whale_trades(
         self,
         whale_address: str,
