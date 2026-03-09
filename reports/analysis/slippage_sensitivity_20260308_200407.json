@@ -1,0 +1,169 @@
+{
+  "analysis": "slippage_sensitivity",
+  "timestamp": "2026-03-08T19:04:07.555624+00:00",
+  "config": {
+    "start_date": "2024-10-01T00:00:00+00:00",
+    "end_date": "2025-03-01T00:00:00+00:00",
+    "initial_capital": 10000.0,
+    "slippage_levels_bps": [
+      20,
+      50,
+      100,
+      200
+    ],
+    "strategies": [
+      "time_decay_strategy",
+      "sentiment_mean_reversion_enhanced",
+      "statistical_arbitrage",
+      "predictive_orderflow",
+      "tail_risk_taleb_style",
+      "whale_following_enhanced",
+      "time_decay_value_strategy",
+      "momentum_value_strategy",
+      "spread_capture_strategy",
+      "liquidity_farming_strategy"
+    ]
+  },
+  "results": {
+    "time_decay_strategy": {
+      "20": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "50": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "100": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "200": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      }
+    },
+    "sentiment_mean_reversion_enhanced": {
+      "20": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "50": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "100": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "200": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      }
+    },
+    "statistical_arbitrage": {
+      "20": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "50": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "100": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "200": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      }
+    },
+    "predictive_orderflow": {
+      "20": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "50": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "100": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "200": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      }
+    },
+    "tail_risk_taleb_style": {
+      "20": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "50": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "100": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "200": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      }
+    },
+    "whale_following_enhanced": {
+      "20": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "50": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "100": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "200": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      }
+    },
+    "time_decay_value_strategy": {
+      "20": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "50": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "100": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "200": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      }
+    },
+    "momentum_value_strategy": {
+      "20": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "50": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "100": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "200": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      }
+    },
+    "spread_capture_strategy": {
+      "20": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "50": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "100": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "200": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      }
+    },
+    "liquidity_farming_strategy": {
+      "20": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "50": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "100": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      },
+      "200": {
+        "error": "can't compare offset-naive and offset-aware datetimes"
+      }
+    }
+  }
+}

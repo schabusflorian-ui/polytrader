@@ -1,0 +1,231 @@
+{
+  "strategy_name": "systematic_risk_parity",
+  "timestamp": "2026-03-06T15:39:06.125051+00:00",
+  "baseline": {
+    "sharpe_ratio": 0.27294715160202454,
+    "sortino_ratio": 2.891711457376818,
+    "total_return_pct": 385462.402350034,
+    "max_drawdown_pct": 0.17227285735240203,
+    "win_rate": 0.3321134492223239,
+    "profit_factor": 0.38398990123930565,
+    "total_trades": 1093
+  },
+  "sensitivity": {
+    "baseline_score": 0.27294715160202454,
+    "top_params": [
+      "lookback_bars",
+      "max_sharpe_for_strength",
+      "min_abs_return_for_signal",
+      "min_bars",
+      "min_sharpe_for_signal"
+    ],
+    "rankings": [
+      {
+        "name": "lookback_bars",
+        "default_value": 20,
+        "impact": 0.004680281118101093,
+        "best_direction": "higher",
+        "scores": {
+          "default": 0.27294715160202454,
+          "lower": 0.2716057922006865,
+          "upper": 0.2762860733187876
+        }
+      },
+      {
+        "name": "max_sharpe_for_strength",
+        "default_value": 2.0,
+        "impact": 0.0035938090282455204,
+        "best_direction": "lower",
+        "scores": {
+          "default": 0.27294715160202454,
+          "lower": 0.27161633493929244,
+          "upper": 0.269353342573779
+        }
+      },
+      {
+        "name": "min_abs_return_for_signal",
+        "default_value": 0.015,
+        "impact": 0.001246803226674642,
+        "best_direction": "lower",
+        "scores": {
+          "default": 0.27294715160202454,
+          "lower": 0.2741939548286992,
+          "upper": 0.2739552495195923
+        }
+      },
+      {
+        "name": "min_bars",
+        "default_value": 10,
+        "impact": 0.0,
+        "best_direction": "lower",
+        "scores": {
+          "default": 0.27294715160202454,
+          "lower": 0.27294715160202454,
+          "upper": 0.27294715160202454
+        }
+      },
+      {
+        "name": "min_sharpe_for_signal",
+        "default_value": 0.0,
+        "impact": 0.0,
+        "best_direction": "lower",
+        "scores": {
+          "default": 0.27294715160202454,
+          "lower": 0.27294715160202454,
+          "upper": 0.27294715160202454
+        }
+      },
+      {
+        "name": "require_medium_alignment",
+        "default_value": true,
+        "impact": 0.0,
+        "best_direction": "lower",
+        "scores": {
+          "default": 0.27294715160202454,
+          "lower": 0.27294715160202454,
+          "upper": 0.27294715160202454
+        }
+      },
+      {
+        "name": "stop_loss_pct",
+        "default_value": -0.1,
+        "impact": 0.0,
+        "best_direction": "lower",
+        "scores": {
+          "default": 0.27294715160202454,
+          "lower": 0.27294715160202454,
+          "upper": 0.27294715160202454
+        }
+      },
+      {
+        "name": "take_profit_pct",
+        "default_value": 0.4,
+        "impact": 0.0,
+        "best_direction": "lower",
+        "scores": {
+          "default": 0.27294715160202454,
+          "lower": 0.27294715160202454,
+          "upper": 0.27294715160202454
+        }
+      },
+      {
+        "name": "time_exit_hours",
+        "default_value": 24.0,
+        "impact": 0.0,
+        "best_direction": "lower",
+        "scores": {
+          "default": 0.27294715160202454,
+          "lower": 0.27294715160202454,
+          "upper": 0.27294715160202454
+        }
+      },
+      {
+        "name": "use_trailing_stop",
+        "default_value": true,
+        "impact": 0.0,
+        "best_direction": "lower",
+        "scores": {
+          "default": 0.27294715160202454,
+          "lower": 0.27294715160202454,
+          "upper": 0.27294715160202454
+        }
+      },
+      {
+        "name": "trailing_distance_pct",
+        "default_value": 0.08,
+        "impact": 0.0,
+        "best_direction": "lower",
+        "scores": {
+          "default": 0.27294715160202454,
+          "lower": 0.27294715160202454,
+          "upper": 0.27294715160202454
+        }
+      }
+    ]
+  },
+  "optimization": {
+    "best_params": {},
+    "best_score": 0.5559135908889715,
+    "metrics": {
+      "sharpe_ratio": 0.5559135908889715,
+      "sortino_ratio": 4.77761074311842,
+      "total_return_pct": 633245.2112264553,
+      "max_drawdown_pct": 0.10890446766272381,
+      "win_rate": 0.30758327427356486,
+      "profit_factor": 0.3519538727238593,
+      "total_trades": 1411
+    },
+    "improvement": {
+      "sharpe_delta": 0.282966439286947,
+      "win_rate_delta": -0.02453017494875903
+    },
+    "trials_count": 1,
+    "all_trials": [
+      {
+        "params": {},
+        "score": 0.5559135908889715,
+        "sharpe_ratio": 0.5559135908889715,
+        "total_return_pct": 633245.2112264553,
+        "win_rate": 0.30758327427356486,
+        "profit_factor": 0.3519538727238593,
+        "total_trades": 1411
+      }
+    ]
+  },
+  "validation": {
+    "passed": false,
+    "holdout_sharpe": 3.3150137943277262,
+    "holdout_trades": 1054,
+    "overfitting_score": 6.652714159616392,
+    "consistency_score": 1.0,
+    "degradation_detected": false,
+    "rejection_reasons": [
+      "Overfitting score 6.65 > 1.5"
+    ],
+    "walk_forward_avg_oos_sharpe": 2.253976996318838,
+    "sharpe_trend_slope": 0.0,
+    "sharpe_trend_r2": 0.0,
+    "train_test_pvalue": 0.0,
+    "permutation_pvalue": 1.0,
+    "confidence_intervals": {
+      "train_return": [
+        90884527.91701762,
+        90884527.91701762
+      ],
+      "test_return": [
+        13661270.53356794,
+        13661270.53356794
+      ],
+      "train_sharpe": [
+        0.7935280172342011,
+        0.7935280172342011
+      ],
+      "test_sharpe": [
+        2.253976996318838,
+        2.253976996318838
+      ]
+    },
+    "walk_forward_windows": [
+      {
+        "window": 0,
+        "train_start": "2024-10-02T00:00:00",
+        "train_end": "2024-11-11T00:00:00",
+        "test_start": "2024-11-11T00:00:00",
+        "test_end": "2024-12-01T00:00:00",
+        "train_metrics": {
+          "sharpe_ratio": 0.7935280172342011,
+          "total_return_pct": 908845.2791701762,
+          "win_rate": 0.30165289256198347,
+          "total_trades": 1694
+        },
+        "test_metrics": {
+          "sharpe_ratio": 2.253976996318838,
+          "total_return_pct": 136612.7053356794,
+          "win_rate": 0.3408662900188324,
+          "total_trades": 1062
+        }
+      }
+    ]
+  },
+  "recommendation": "PAPER_TRADE"
+}

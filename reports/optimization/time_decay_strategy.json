@@ -1,0 +1,17 @@
+{
+  "strategy_name": "time_decay_strategy",
+  "timestamp": "2026-03-01T07:02:08.247884+00:00",
+  "baseline": {
+    "sharpe_ratio": 0.0,
+    "sortino_ratio": 0.0,
+    "total_return_pct": 0.0,
+    "max_drawdown_pct": 0.0,
+    "win_rate": 0.0,
+    "profit_factor": 0.0,
+    "total_trades": 0
+  },
+  "sensitivity": null,
+  "optimization": null,
+  "validation": null,
+  "recommendation": "NOT_RUN"
+}
