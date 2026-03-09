@@ -108,6 +108,12 @@ class Settings(BaseSettings):
         description="Broker API passphrase (auto-redacted in logs)",
     )
     
+    # Feature Flags — Agent Strategies
+    weather_forecast_enabled: bool = Field(
+        default=True,
+        description="Enable Agent 23 weather forecast collector (polls Open-Meteo hourly, no API key required)",
+    )
+
     # Alternative Data Configuration
     enable_news_feeds: bool = Field(
         default=False,

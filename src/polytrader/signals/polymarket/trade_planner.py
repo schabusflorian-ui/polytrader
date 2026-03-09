@@ -591,6 +591,35 @@ class TradePlanner:
             except Exception as e:
                 logger.warning("failed_to_register_microstructure_strategies", error=str(e))
 
+            # Counter Strategy (Agent 22) — fades momentum bots and crowded archetypes
+            try:
+                from polytrader.signals.polymarket.strategies.counter_strategy import CounterStrategy
+                self.strategy_registry.register(
+                    CounterStrategy,
+                    default_config={
+                        "min_confidence": 0.55,
+                        "regime_confirmation_required": True,
+                    },
+                    description="Fades predictable participant strategies: momentum bots in mean-reverting regimes and overcrowded archetypes",
+                    tags=["contrarian", "mean-reversion", "competitive-intelligence", "agent22"],
+                )
+                logger.info("counter_strategy_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_counter_strategy", error=str(e))
+
+            # Weather Forecast Strategy (Agent 23) — NWP ensemble vs market prices
+            try:
+                from polytrader.signals.polymarket.strategies.weather_forecast_strategy import WeatherForecastStrategy
+                self.strategy_registry.register(
+                    WeatherForecastStrategy,
+                    default_config={},
+                    description="NWP ensemble probabilities vs Polymarket prices for daily temperature markets",
+                    tags=["weather", "value", "ensemble", "agent23"],
+                )
+                logger.info("weather_forecast_strategy_registered_for_planner")
+            except Exception as e:
+                logger.warning("failed_to_register_weather_forecast_strategy", error=str(e))
+
             self.market_condition_analyzer = MarketConditionAnalyzer()
             
             # Initialize IC calculator for Agent 12 integration
