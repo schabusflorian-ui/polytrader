@@ -136,6 +136,9 @@ class FactorScores:
     effective_spread: Optional[float] = None
     toxicity_score: Optional[float] = None
     
+    # Competitive intelligence factors (Agent 22)
+    strategy_concentration_hhi: Optional[float] = None  # Herfindahl-Hirschman Index (0-1); higher = more crowded
+
     # Percentiles and composites
     liquidity_percentile: Optional[float] = None
     volume_percentile: Optional[float] = None

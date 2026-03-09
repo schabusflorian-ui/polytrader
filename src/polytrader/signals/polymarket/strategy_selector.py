@@ -235,7 +235,16 @@ class StrategySelector:
         if market_conditions.arbitrage_opportunities:
             if "arbitrage" in (strategy_tags or []):
                 fit_score += 0.3
-        
+
+        # Crowding penalty/boost (Agent 22 competitive intelligence)
+        # Penalise momentum strategies in crowded markets; reward contrarian ones.
+        crowding_hhi = getattr(market_conditions, "crowding_hhi", None)
+        if crowding_hhi is not None and crowding_hhi > 0.5:
+            if "momentum" in tags:
+                fit_score -= 0.20  # momentum likely to revert when crowded
+            if "contrarian" in tags or "competitive-intelligence" in tags:
+                fit_score += 0.15  # counter-strategy benefits from crowding
+
         # Normalize to [0.0, 1.0]
         fit_score = max(0.0, min(1.0, fit_score))
         
