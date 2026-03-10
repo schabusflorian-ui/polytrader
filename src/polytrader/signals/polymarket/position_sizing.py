@@ -569,28 +569,31 @@ def calculate_signal_strength(
     whale_following_count: int,
     avg_whale_quality: float,
     order_flow_imbalance: float,
-    information_score: float
+    information_score: float,
+    total_whale_volume_usd: float = 0.0,
 ) -> float:
     """
     Calculate signal strength from multiple factors.
-    
+
     This combines:
-    - Number of whales following
+    - Number of whales following (consensus trigger)
+    - Total whale volume in USD (volume trigger)
     - Average quality of those whales
     - Order flow imbalance
     - Information edge score
-    
+
     Args:
         whale_following_count: Number of whales in position
         avg_whale_quality: Average quality score of whales (0-1)
         order_flow_imbalance: Order flow imbalance (-1 to 1)
         information_score: Information edge score (0-1)
-        
+        total_whale_volume_usd: Total directional whale volume in USD
+
     Returns:
         Signal strength (0-1), where 0.65 means 65% confidence
     """
-    # Base signal from whale count
-    # 1 whale = 0.52, 3 whales = 0.60, 5+ whales = 0.70+
+    # Base signal from whale count or volume (use whichever is stronger)
+    # Count-based: 1 whale = 0.52, 3 whales = 0.60, 5+ whales = 0.70+
     if whale_following_count >= 5:
         whale_signal = 0.70
     elif whale_following_count >= 3:
@@ -599,6 +602,20 @@ def calculate_signal_strength(
         whale_signal = 0.50 + (whale_following_count * 0.02)
     else:
         whale_signal = 0.50  # No edge
+
+    # Volume-based signal (calibrated from H3 game theory study)
+    # $5K-$10K = 0.60, $10K-$50K = 0.65, $50K+ = 0.70
+    if total_whale_volume_usd >= 50000:
+        volume_signal = 0.70
+    elif total_whale_volume_usd >= 10000:
+        volume_signal = 0.65
+    elif total_whale_volume_usd >= 5000:
+        volume_signal = 0.60
+    else:
+        volume_signal = 0.50
+
+    # Use the stronger of count-based or volume-based signal
+    whale_signal = max(whale_signal, volume_signal)
     
     # Adjust for whale quality
     # High quality whales (0.8) add +0.10 to signal

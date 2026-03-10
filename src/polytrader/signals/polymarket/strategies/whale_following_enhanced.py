@@ -22,8 +22,11 @@ from decimal import Decimal
 from typing import Optional, List
 import uuid
 
+from sqlalchemy import text
+
 from polytrader.core.logging import get_logger
 from polytrader.core.models import RiskControl, Signal
+from polytrader.data.storage import get_database
 from polytrader.core.models_polymarket import Market
 from polytrader.core.types import RiskControlStatus, RiskControlType, SignalDirection
 from polytrader.signals.polymarket.strategies.base_strategy import BaseStrategy
@@ -111,7 +114,8 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
     def __init__(
         self,
         min_whale_quality: float = 0.40,          # Minimum quality score
-        min_whale_count: int = 2,                 # Minimum whales for consensus
+        min_whale_count: int = 5,                 # Consensus trigger (H4: 82% at 5+)
+        min_whale_volume_usd: float = 5000.0,     # Volume trigger (H3: $5K+)
         base_position_size: Decimal = Decimal("0.05"),  # 5% base
         max_position_size: Decimal = Decimal("0.10"),   # 10% max
         fractional_kelly: float = 0.25,           # Conservative Kelly
@@ -120,10 +124,11 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
     ):
         """
         Initialize enhanced whale following strategy.
-        
+
         Args:
             min_whale_quality: Minimum quality score to follow (0-1)
-            min_whale_count: Minimum number of quality whales for signal
+            min_whale_count: Minimum whales for consensus trigger (gate A)
+            min_whale_volume_usd: Minimum directional volume for volume trigger (gate B)
             base_position_size: Base position size (fraction of capital)
             max_position_size: Maximum position size
             fractional_kelly: Fraction of Kelly to use (0.25 = quarter Kelly)
@@ -131,13 +136,17 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             enable_adaptive_sizing: Enable adaptive position sizing
         """
         super().__init__()
-        
+
         # Configuration
         self.min_whale_quality = min_whale_quality
         self.min_whale_count = min_whale_count
+        self.min_whale_volume_usd = min_whale_volume_usd
         self.enable_smart_timing = enable_smart_timing
         self.enable_adaptive_sizing = enable_adaptive_sizing
-        
+
+        # Database access (for whale_position_snapshots queries)
+        self.db = get_database()
+
         # Phase 1 components
         self.quality_scorer = get_whale_quality_scorer()
         self.position_sizer = AdaptivePositionSizer(
@@ -152,6 +161,8 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             logger.info(
                 "enhanced_whale_following_initialized",
                 min_quality=min_whale_quality,
+                min_whale_count=min_whale_count,
+                min_whale_volume_usd=min_whale_volume_usd,
                 kelly_fraction=fractional_kelly,
                 timing=enable_smart_timing,
                 adaptive_sizing=enable_adaptive_sizing,
@@ -166,7 +177,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
     @property
     def version(self) -> str:
         """Strategy version."""
-        return "2.0.0"  # Phase 1 enhanced
+        return "2.1.0"  # Dual trigger: count OR volume gate
     
     @property
     def description(self) -> str:
@@ -204,22 +215,46 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             if quality.overall_quality_score >= self.min_whale_quality
         ]
         
-        if len(quality_whales) < self.min_whale_count:
+        # Step 3b: Dual gate — consensus count (A) OR directional volume (B)
+        count_gate = len(quality_whales) >= self.min_whale_count
+
+        buy_volume = sum(
+            pos["position_size"] for pos, _q in quality_whales
+            if pos["direction"] == "BUY"
+        )
+        sell_volume = sum(
+            pos["position_size"] for pos, _q in quality_whales
+            if pos["direction"] == "SELL"
+        )
+        total_directional_volume = max(buy_volume, sell_volume)
+        volume_gate = total_directional_volume >= self.min_whale_volume_usd
+
+        if not count_gate and not volume_gate:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                reason=f"Only {len(quality_whales)} quality whales "
-                       f"(need {self.min_whale_count})"
+                reason=(
+                    f"Gate failed: {len(quality_whales)} whales "
+                    f"(need {self.min_whale_count}) and "
+                    f"${total_directional_volume:,.0f} volume "
+                    f"(need ${self.min_whale_volume_usd:,.0f})"
+                ),
             )
-        
+
+        trigger_type = "consensus" if count_gate else "volume"
+
         logger.info(
-            f"Quality whales: {len(quality_whales)}/{len(whale_positions)} "
-            f"(filtered {len(whale_positions) - len(quality_whales)} low-quality)"
+            "whale_gate_passed",
+            trigger=trigger_type,
+            quality_whales=len(quality_whales),
+            total_whales=len(whale_positions),
+            directional_volume=total_directional_volume,
         )
-        
+
         # Step 4: Determine signal direction and strength
         signal_direction, signal_strength, avg_quality = self._calculate_weighted_signal(
             quality_whales,
-            market_data
+            market_data,
+            total_directional_volume=total_directional_volume,
         )
         
         if signal_direction == SignalDirection.HOLD:
@@ -285,6 +320,8 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
                 "whale_count": len(quality_whales),
                 "avg_whale_quality": avg_quality,
                 "position_size": position_size,
+                "trigger_type": trigger_type,
+                "total_directional_volume": total_directional_volume,
                 "timing_strategy": timing_decision.strategy.value if timing_decision else "immediate",
                 "timing_delay_minutes": timing_decision.delay_minutes if timing_decision else 0,
                 "entry_price": str(self._get_current_price(market_data)),
@@ -311,31 +348,82 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         market_data: MarketData,
         context: StrategyContext
     ) -> List[dict]:
-        """Get active whale positions from market data."""
-        # Get whale addresses from curated list
+        """Get active whale positions from whale_position_snapshots.
+
+        Queries the database for real whale positions in this market (24h lookback).
+        Falls back to factor-based estimation if no snapshot data is available.
+        """
+        condition_id = (
+            market_data.market.condition_id
+            if market_data.market and market_data.market.condition_id
+            else None
+        )
+
+        # Try real position data from whale_position_snapshots
+        if condition_id:
+            positions = self._query_whale_snapshots(condition_id)
+            if positions:
+                return positions
+            logger.debug(
+                "whale_snapshots_empty_fallback",
+                condition_id=condition_id,
+            )
+
+        # Fallback: estimate from factors (keeps strategy functional without snapshots)
+        return self._estimate_positions_from_factors(market_data)
+
+    def _query_whale_snapshots(self, condition_id: str) -> List[dict]:
+        """Query whale_position_snapshots for real positions in a market."""
+        query = text("""
+            SELECT DISTINCT ON (whale_address)
+                whale_address, outcome_id, shares,
+                position_value_usd, current_price, trader_tier
+            FROM whale_position_snapshots
+            WHERE market_id = :condition_id
+              AND snapshot_timestamp >= NOW() - INTERVAL '24 hours'
+              AND position_value_usd > 0
+            ORDER BY whale_address, snapshot_timestamp DESC
+        """)
+
+        positions = []
+        try:
+            with self.db.session() as session:
+                result = session.execute(query, {"condition_id": condition_id})
+                for row in result.fetchall():
+                    positions.append({
+                        "whale_address": row.whale_address,
+                        "position_size": float(row.position_value_usd),
+                        "direction": "BUY" if row.shares > 0 else "SELL",
+                        "outcome_id": row.outcome_id,
+                        "current_price": float(row.current_price) if row.current_price else None,
+                        "trader_tier": row.trader_tier,
+                    })
+        except Exception as e:
+            logger.warning(
+                "whale_snapshot_query_failed",
+                condition_id=condition_id,
+                error=str(e),
+            )
+        return positions
+
+    def _estimate_positions_from_factors(self, market_data: MarketData) -> List[dict]:
+        """Estimate whale positions from pre-computed factors (fallback)."""
         from polytrader.analytics.factors.curated_whales import get_all_whale_addresses
         whale_addresses = get_all_whale_addresses()
-        
-        # In production, query database for positions
-        # For now, create placeholder data from factors
+
         positions = []
-        
         if market_data.factors:
-            # Use smart money factor as proxy
             smart_money = market_data.factors.smart_money_factor
             whale_activity = market_data.factors.whale_activity_factor
-            
+
             if smart_money > 0.5 and whale_activity > 0.3:
-                # Estimate number of whales
                 estimated_whale_count = int(whale_activity * 10) + 1
-                
                 for i in range(min(estimated_whale_count, len(whale_addresses))):
                     positions.append({
                         "whale_address": whale_addresses[i],
-                        "position_size": 10000 * (smart_money + 0.5),  # Estimate
-                        "direction": "BUY" if smart_money > 0.5 else "SELL"
+                        "position_size": 10000 * (smart_money + 0.5),
+                        "direction": "BUY" if smart_money > 0.5 else "SELL",
                     })
-        
         return positions
     
     def _score_whale_quality(
@@ -373,27 +461,28 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
     def _calculate_weighted_signal(
         self,
         quality_whales: List[tuple],
-        market_data: MarketData
+        market_data: MarketData,
+        total_directional_volume: float = 0.0,
     ) -> tuple[SignalDirection, float, float]:
         """
         Calculate signal direction and strength, weighted by whale quality.
-        
+
         This replaces simple majority vote with quality-weighted consensus.
         """
         # Tally votes weighted by quality
         buy_weight = 0.0
         sell_weight = 0.0
         total_quality = 0.0
-        
+
         for position, quality in quality_whales:
             weight = quality.overall_quality_score
             total_quality += weight
-            
+
             if position["direction"] == "BUY":
                 buy_weight += weight
             else:
                 sell_weight += weight
-        
+
         # Determine direction
         if buy_weight > sell_weight * 1.5:  # Strong buy consensus
             direction = SignalDirection.LONG
@@ -401,19 +490,20 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             direction = SignalDirection.SHORT
         else:
             direction = SignalDirection.HOLD  # No clear consensus
-        
+
         # Calculate signal strength
         avg_quality = total_quality / len(quality_whales)
         whale_count = len(quality_whales)
-        
+
         # Use helper function to calculate strength
         signal_strength = calculate_signal_strength(
             whale_following_count=whale_count,
             avg_whale_quality=avg_quality,
             order_flow_imbalance=market_data.factors.flow_imbalance_factor if market_data.factors else 0.0,
-            information_score=market_data.factors.smart_money_factor if market_data.factors else 0.0
+            information_score=market_data.factors.smart_money_factor if market_data.factors else 0.0,
+            total_whale_volume_usd=total_directional_volume,
         )
-        
+
         return direction, signal_strength, avg_quality
     
     def _calculate_adaptive_position_size(

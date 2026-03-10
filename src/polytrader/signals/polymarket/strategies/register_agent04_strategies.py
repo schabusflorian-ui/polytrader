@@ -138,14 +138,15 @@ def register_agent04_strategies(registry: StrategyRegistry) -> int:
             EnhancedWhaleFollowingStrategy,
             default_config={
                 "min_whale_quality": 0.40,
-                "min_whale_count": 2,
+                "min_whale_count": 5,
+                "min_whale_volume_usd": 5000,
                 "base_position_size": 0.05,
                 "max_position_size": 0.10,
                 "fractional_kelly": 0.25,
                 "enable_smart_timing": True,
                 "enable_adaptive_sizing": True,
             },
-            description="Follow high-performing whale traders with quality scoring and adaptive sizing",
+            description="Follow whale traders with dual gate: 5+ consensus OR $5K+ directional volume",
             tags=["whale", "following", "smart-money", "agent04", "enhanced"],
         )
         registered_count += 1
@@ -213,5 +214,5 @@ if __name__ == "__main__":
     print("  1. information_asymmetry - Detect information before priced in")
     print("  2. information_flow - Detect trader cascades")
     print("  3. predictive_orderflow - Predict from order flow")
-    print("  4. enhanced_whale_following - Whale following with quality scoring")
+    print("  4. enhanced_whale_following - Dual gate: 5+ consensus OR $5K+ volume")
     print("  5. insider_signal - Fresh wallet insider detection")
