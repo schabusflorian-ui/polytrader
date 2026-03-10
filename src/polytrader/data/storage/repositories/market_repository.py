@@ -875,6 +875,7 @@ class MarketRepository:
         query = self.session.query(MarketModel).filter(
             and_(
                 MarketModel.status == "open",
+                ~MarketModel.id.like("0x%"),
                 # Exclude markets that have passed their end_date
                 # Markets with NULL end_date are included (no expiry)
                 (MarketModel.end_date.is_(None)) | (MarketModel.end_date > now),
@@ -904,6 +905,7 @@ class MarketRepository:
         query = self.session.query(MarketModel).filter(
             and_(
                 MarketModel.status == "open",
+                ~MarketModel.id.like("0x%"),
                 (MarketModel.end_date.is_(None)) | (MarketModel.end_date > now),
             )
         )
@@ -936,6 +938,7 @@ class MarketRepository:
         query = self.session.query(MarketModel).filter(
             and_(
                 MarketModel.status == "open",
+                ~MarketModel.id.like("0x%"),
                 or_(MarketModel.end_date.is_(None), MarketModel.end_date > now),
                 MarketModel.volume_24h >= min_volume_24h,
                 MarketModel.liquidity >= min_liquidity,

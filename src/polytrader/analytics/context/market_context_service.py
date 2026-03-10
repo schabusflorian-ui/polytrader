@@ -548,6 +548,7 @@ class MarketContextService:
                 SELECT m.*
                 FROM markets m
                 WHERE m.resolved_outcome_id IS NULL
+                  AND m.id NOT LIKE '0x%'
                 ORDER BY COALESCE(m.volume_24h, 0) DESC
                 LIMIT :limit
             """)
@@ -617,6 +618,7 @@ class MarketContextService:
                 LEFT JOIN position_markets pm ON m.id = pm.market_id
                 LEFT JOIN recent_activity ra ON m.id = ra.market_id
                 WHERE m.resolved_outcome_id IS NULL
+                  AND m.id NOT LIKE '0x%'
                 ORDER BY priority_score DESC, COALESCE(m.volume_24h, 0) DESC
                 {limit_clause}
             """)
