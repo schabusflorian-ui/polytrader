@@ -315,7 +315,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             direction=signal_direction,
             strength=signal_strength,
             source=self.name,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=context.current_time or datetime.now(timezone.utc),
             metadata={
                 "whale_count": len(quality_whales),
                 "avg_whale_quality": avg_quality,
@@ -329,11 +329,12 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
                 "fair_value": str(self.estimate_fair_value(float(self._get_current_price(market_data)), signal_direction, signal_strength)),
             }
         )
-        
+
+        now = context.current_time or datetime.now(timezone.utc)
         return StrategyResult(
             signals=[signal],
             metadata={
-                "analysis_timestamp": datetime.now(timezone.utc).isoformat(),
+                "analysis_timestamp": now.isoformat(),
                 "whales_analyzed": len(whale_positions),
                 "quality_whales": len(quality_whales),
                 "signal_strength": signal_strength,
@@ -360,8 +361,9 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         )
 
         # Try real position data from whale_position_snapshots
+        current_time = context.current_time or datetime.now(timezone.utc)
         if condition_id:
-            positions = self._query_whale_snapshots(condition_id)
+            positions = self._query_whale_snapshots(condition_id, current_time)
             if positions:
                 return positions
             logger.debug(
@@ -372,23 +374,51 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         # Fallback: estimate from factors (keeps strategy functional without snapshots)
         return self._estimate_positions_from_factors(market_data)
 
-    def _query_whale_snapshots(self, condition_id: str) -> List[dict]:
-        """Query whale_position_snapshots for real positions in a market."""
-        query = text("""
-            SELECT DISTINCT ON (whale_address)
-                whale_address, outcome_id, shares,
-                position_value_usd, current_price, trader_tier
-            FROM whale_position_snapshots
-            WHERE market_id = :condition_id
-              AND snapshot_timestamp >= NOW() - INTERVAL '24 hours'
-              AND position_value_usd > 0
-            ORDER BY whale_address, snapshot_timestamp DESC
-        """)
+    def _query_whale_snapshots(
+        self, condition_id: str, current_time: Optional[datetime] = None,
+    ) -> List[dict]:
+        """Query whale_position_snapshots for real positions in a market.
+
+        Args:
+            condition_id: Market condition ID.
+            current_time: Reference timestamp (simulation time in backtests,
+                defaults to NOW() for live/paper trading).
+        """
+        # Use parameterised timestamp so backtests query the correct window
+        if current_time is not None:
+            query = text("""
+                SELECT DISTINCT ON (whale_address)
+                    whale_address, outcome_id, shares,
+                    position_value_usd, current_price, trader_tier
+                FROM whale_position_snapshots
+                WHERE market_id = :condition_id
+                  AND snapshot_timestamp >= :cutoff
+                  AND snapshot_timestamp <= :as_of
+                  AND position_value_usd > 0
+                ORDER BY whale_address, snapshot_timestamp DESC
+            """)
+            params = {
+                "condition_id": condition_id,
+                "cutoff": current_time - timedelta(hours=24),
+                "as_of": current_time,
+            }
+        else:
+            query = text("""
+                SELECT DISTINCT ON (whale_address)
+                    whale_address, outcome_id, shares,
+                    position_value_usd, current_price, trader_tier
+                FROM whale_position_snapshots
+                WHERE market_id = :condition_id
+                  AND snapshot_timestamp >= NOW() - INTERVAL '24 hours'
+                  AND position_value_usd > 0
+                ORDER BY whale_address, snapshot_timestamp DESC
+            """)
+            params = {"condition_id": condition_id}
 
         positions = []
         try:
             with self.db.session() as session:
-                result = session.execute(query, {"condition_id": condition_id})
+                result = session.execute(query, params)
                 for row in result.fetchall():
                     positions.append({
                         "whale_address": row.whale_address,
