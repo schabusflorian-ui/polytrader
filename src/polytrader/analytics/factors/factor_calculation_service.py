@@ -36,6 +36,19 @@ logging.getLogger("apscheduler.executors.default").setLevel(logging.ERROR)
 logging.getLogger("apscheduler.scheduler").setLevel(logging.ERROR)
 
 
+def _is_transient_db_error(e: Exception) -> bool:
+    """Detect transient database errors that are worth retrying with a fresh session."""
+    err_str = str(e).lower()
+    return any(phrase in err_str for phrase in (
+        "connection is closed",
+        "cannot switch to state",
+        "invalid transaction",
+        "terminating connection",
+        "connection reset",
+        "connection refused",
+    ))
+
+
 class FactorCalculationService:
     """
     Tiered factor calculation service with independent scheduling.
@@ -294,12 +307,23 @@ class FactorCalculationService:
         if not factors_dict:
             return
 
-        # Factor names to check (most important ones)
+        # Factor names to check — includes Phase 3-5 risk management factors
+        # that are CRITICAL for safe trading (crowding, divergence, etc.)
         check_factors = [
+            # Phase 1: Core factors
             "momentum_factor", "volatility_factor", "liquidity_factor",
             "volume_factor", "time_to_close_factor", "market_age_factor",
+            # Phase 2: Trading behavior + cross-market
             "smart_money_factor", "whale_activity_factor",
             "flow_imbalance_factor", "orderbook_pressure_factor",
+            # Phase 3: Professional whale risk factors
+            "sentiment_divergence_factor", "crowding_risk_factor",
+            "smart_money_momentum_factor", "tier_performance_factor",
+            # Phase 4: Microstructure
+            "price_impact_asymmetry_factor", "liquidity_score_micro_factor",
+            "toxicity_score_micro_factor",
+            # Phase 5: Sharp money intelligence
+            "steam_move_factor", "reverse_line_factor",
         ]
 
         total = len(factors_dict)
@@ -503,38 +527,55 @@ class FactorCalculationService:
             latency_tracker = get_latency_tracker()
 
             async def calc_single_market(market, outcome_id):
-                """Calculate factors for a single market with concurrency limit."""
+                """Calculate factors for a single market with concurrency limit.
+
+                Uses AUTOCOMMIT sessions to avoid idle-in-transaction timeouts
+                and retries once on transient DB errors for data availability.
+                """
                 nonlocal skipped_count
                 async with semaphore:
-                    try:
-                        async with self.database.async_session() as market_session:
-                            # Phase 4: Check if recalculation needed (incremental updates)
-                            # Checks both OHLCV and TMA freshness
-                            needs_calc = await self._needs_recalculation(
-                                market.id, outcome_id, market_session,
-                                tma_freshness=tma_freshness,
-                            )
-
-                            if not needs_calc:
-                                # Cache hit - no new data since last calculation
-                                return (market.id, None, None, True)  # skipped=True
-
-                            # Cache miss - proceed with calculation
-                            calc = FactorCalculator(market_session)
-
-                            # Track latency for individual market calculation
-                            with latency_tracker.measure(
-                                "tier1_single_market",
-                                metadata={"market_id": market.id}
-                            ):
-                                factors = await calc.calculate_factors(
-                                    market=market,
-                                    outcome_id=outcome_id,
-                                    include_phase2_factors=True
+                    last_error = None
+                    for attempt in range(2):  # 1 retry on transient DB errors
+                        try:
+                            # AUTOCOMMIT: each query is its own micro-transaction,
+                            # preventing idle-in-transaction timeouts under concurrency
+                            async with self.database.async_readonly_session() as market_session:
+                                # Phase 4: Check if recalculation needed (incremental updates)
+                                # Checks both OHLCV and TMA freshness
+                                needs_calc = await self._needs_recalculation(
+                                    market.id, outcome_id, market_session,
+                                    tma_freshness=tma_freshness,
                                 )
-                            return (market.id, factors, None, False)  # skipped=False
-                    except Exception as e:
-                        return (market.id, None, e, False)
+
+                                if not needs_calc:
+                                    # Cache hit - no new data since last calculation
+                                    return (market.id, None, None, True)  # skipped=True
+
+                                # Cache miss - proceed with calculation
+                                calc = FactorCalculator(market_session)
+
+                                # Track latency for individual market calculation
+                                with latency_tracker.measure(
+                                    "tier1_single_market",
+                                    metadata={"market_id": market.id}
+                                ):
+                                    factors = await calc.calculate_factors(
+                                        market=market,
+                                        outcome_id=outcome_id,
+                                        include_phase2_factors=True
+                                    )
+                                return (market.id, factors, None, False)  # skipped=False
+                        except Exception as e:
+                            last_error = e
+                            if attempt == 0 and _is_transient_db_error(e):
+                                logger.warning(
+                                    "tier1_factor_calc_retry",
+                                    market_id=market.id,
+                                    error=str(e)[:200],
+                                )
+                                continue  # Retry with fresh session
+                            return (market.id, None, e, False)
+                    return (market.id, None, last_error, False)
 
             # Run all calculations in parallel
             tasks = [calc_single_market(m, oid) for m, oid in market_pairs]
@@ -726,38 +767,53 @@ class FactorCalculationService:
             latency_tracker = get_latency_tracker()
 
             async def calc_single_market(market, outcome_id):
-                """Calculate factors for a single market with concurrency limit."""
+                """Calculate factors for a single market with concurrency limit.
+
+                Uses AUTOCOMMIT sessions to avoid idle-in-transaction timeouts
+                and retries once on transient DB errors for data availability.
+                """
                 nonlocal skipped_count
                 async with semaphore:
-                    try:
-                        async with self.database.async_session() as market_session:
-                            # Phase 4: Check if recalculation needed (incremental updates)
-                            # Checks both OHLCV and TMA freshness
-                            needs_calc = await self._needs_recalculation(
-                                market.id, outcome_id, market_session,
-                                tma_freshness=tma_freshness,
-                            )
-
-                            if not needs_calc:
-                                # Cache hit - no new data since last calculation
-                                return (market.id, None, None, True)  # skipped=True
-
-                            # Cache miss - proceed with calculation
-                            calc = FactorCalculator(market_session)
-
-                            # Track latency for individual market calculation
-                            with latency_tracker.measure(
-                                "tier2_single_market",
-                                metadata={"market_id": market.id}
-                            ):
-                                factors = await calc.calculate_factors(
-                                    market=market,
-                                    outcome_id=outcome_id,
-                                    include_phase2_factors=True
+                    last_error = None
+                    for attempt in range(2):  # 1 retry on transient DB errors
+                        try:
+                            async with self.database.async_readonly_session() as market_session:
+                                # Phase 4: Check if recalculation needed (incremental updates)
+                                # Checks both OHLCV and TMA freshness
+                                needs_calc = await self._needs_recalculation(
+                                    market.id, outcome_id, market_session,
+                                    tma_freshness=tma_freshness,
                                 )
-                            return (market.id, factors, None, False)  # skipped=False
-                    except Exception as e:
-                        return (market.id, None, e, False)
+
+                                if not needs_calc:
+                                    # Cache hit - no new data since last calculation
+                                    return (market.id, None, None, True)  # skipped=True
+
+                                # Cache miss - proceed with calculation
+                                calc = FactorCalculator(market_session)
+
+                                # Track latency for individual market calculation
+                                with latency_tracker.measure(
+                                    "tier2_single_market",
+                                    metadata={"market_id": market.id}
+                                ):
+                                    factors = await calc.calculate_factors(
+                                        market=market,
+                                        outcome_id=outcome_id,
+                                        include_phase2_factors=True
+                                    )
+                                return (market.id, factors, None, False)  # skipped=False
+                        except Exception as e:
+                            last_error = e
+                            if attempt == 0 and _is_transient_db_error(e):
+                                logger.warning(
+                                    "tier2_factor_calc_retry",
+                                    market_id=market.id,
+                                    error=str(e)[:200],
+                                )
+                                continue  # Retry with fresh session
+                            return (market.id, None, e, False)
+                    return (market.id, None, last_error, False)
 
             # Run all calculations in parallel
             tasks = [calc_single_market(m, oid) for m, oid in market_pairs]

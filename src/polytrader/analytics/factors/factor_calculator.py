@@ -572,17 +572,37 @@ class FactorCalculator:
         # For external services that can't use batch data, we still call them sequentially
         if include_phase2_factors:
             try:
-                # Helper to safely await factor calculation.
-                # On exception, rollback the session to clear any "aborted"
-                # transaction state so subsequent queries can still succeed.
+                # Flag: set True when the underlying connection is known-dead.
+                # Avoids cascading failures — once a connection dies, all
+                # subsequent queries on the same session will fail. Skip them
+                # immediately so the outer retry logic can use a fresh session.
+                _session_dead = False
+
                 async def safe_calc(coro) -> Optional[float]:
+                    nonlocal _session_dead
+                    if _session_dead:
+                        return None  # Connection dead — skip, don't waste time
                     try:
                         return await coro
-                    except Exception:
-                        try:
-                            await self.session.rollback()
-                        except Exception:
-                            pass
+                    except Exception as e:
+                        err_str = str(e).lower()
+                        if any(phrase in err_str for phrase in (
+                            "connection is closed",
+                            "cannot switch to state",
+                            "invalid transaction",
+                            "terminating connection",
+                        )):
+                            _session_dead = True
+                            self.logger.warning(
+                                "factor_session_dead",
+                                market_id=market.id,
+                                trigger_error=str(e)[:200],
+                            )
+                        else:
+                            try:
+                                await self.session.rollback()
+                            except Exception:
+                                _session_dead = True
                         return None
 
                 # Trading behavior factors - USE BATCH DATA (no additional queries!)

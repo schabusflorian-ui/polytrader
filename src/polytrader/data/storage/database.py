@@ -171,12 +171,23 @@ class Database:
                 pool_recycle = int(os.environ["DB_POOL_RECYCLE_SECONDS"])
 
             pool_timeout = int(os.environ.get("DB_POOL_TIMEOUT", DEFAULT_POOL_TIMEOUT))
+            # asyncpg uses server_settings dict (not psycopg2's options string).
+            # Override database-level idle_in_transaction_session_timeout (60s from
+            # migration 087) with a higher value for async workloads where concurrent
+            # tasks may legitimately idle while other tasks execute queries.
+            async_idle_timeout = os.environ.get("DB_ASYNC_IDLE_IN_TX_TIMEOUT_MS", "300000")
             async_engine_kwargs.update({
                 "pool_pre_ping": True,
                 "pool_size": async_pool_size,
                 "max_overflow": async_max_overflow,
                 "pool_timeout": pool_timeout,  # Configurable via DB_POOL_TIMEOUT
                 "pool_recycle": pool_recycle,  # Recycle before server idle timeout (Railway ~10–20 min)
+                "connect_args": {
+                    "server_settings": {
+                        "statement_timeout": "300000",  # 5 min (matches sync engine)
+                        "idle_in_transaction_session_timeout": async_idle_timeout,
+                    },
+                },
             })
             logger.info(
                 "postgres_async_pool_configured",
@@ -368,6 +379,33 @@ class Database:
             raise
         finally:
             await session.close()
+
+    @asynccontextmanager
+    async def async_readonly_session(self) -> AsyncGenerator[AsyncSession, None]:
+        """Get async session with AUTOCOMMIT isolation for read-only workloads.
+
+        Eliminates idle-in-transaction timeouts in concurrent async scenarios
+        by running each query as its own auto-committed micro-transaction.
+        The connection is never in "idle in transaction" state between queries,
+        so PostgreSQL's idle_in_transaction_session_timeout never triggers.
+
+        Only use for pure read operations — writes will auto-commit individually
+        without transactional atomicity.
+
+        Implementation note: Must set AUTOCOMMIT on the raw connection BEFORE
+        binding it to a session. Using session.connection() would trigger
+        autobegin, making isolation_level changes impossible.
+
+        Yields:
+            SQLAlchemy async session in AUTOCOMMIT mode.
+        """
+        async with self.async_engine.connect() as conn:
+            await conn.execution_options(isolation_level="AUTOCOMMIT")
+            session = AsyncSession(bind=conn, expire_on_commit=False, autoflush=False)
+            try:
+                yield session
+            finally:
+                await session.close()
 
     def create_tables(self) -> None:
         """Create all database tables."""
