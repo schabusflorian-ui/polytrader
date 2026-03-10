@@ -261,6 +261,9 @@ class SignalFunnelTracer:
     exits_take_profit: int = 0
     exits_end_of_backtest: int = 0
 
+    # Pre-fill quality gates
+    spread_rejected: int = 0  # Markets skipped due to wide proxy spread (>20%)
+
     # Proxy usage
     proxy_orderbook_activations: int = 0
 
@@ -296,6 +299,7 @@ class SignalFunnelTracer:
             exits_stop_loss=self.exits_stop_loss,
             exits_take_profit=self.exits_take_profit,
             exits_end_of_backtest=self.exits_end_of_backtest,
+            spread_rejected=self.spread_rejected,
             proxy_orderbook_activations=self.proxy_orderbook_activations,
             min_confidence_used=self.min_confidence_used,
             rejection_reasons=dict(self.rejection_reasons) if self.rejection_reasons else {},
@@ -319,6 +323,7 @@ class SignalFunnelTracer:
             "exits_stop_loss": self.exits_stop_loss,
             "exits_take_profit": self.exits_take_profit,
             "exits_end_of_backtest": self.exits_end_of_backtest,
+            "spread_rejected": self.spread_rejected,
             "proxy_orderbook_activations": self.proxy_orderbook_activations,
             "min_confidence_used": self.min_confidence_used,
             "rejection_reasons": dict(self.rejection_reasons),
@@ -401,6 +406,19 @@ class ResultsCalculator:
         unrealized_pnl = total_pnl - realized_pnl
         total_fees = sum(t.fee for t in trades)
         total_gas_fees = sum(t.gas_fee for t in trades)
+
+        # Reconciliation check: trade PnL should match equity change
+        # final_equity = initial_capital + sum(trade_pnl) - total_fees
+        expected_pnl = final_equity - initial_capital + total_fees
+        pnl_delta = float(expected_pnl - total_pnl)
+        if total_trades > 0 and abs(pnl_delta) > 1.0:
+            logger.warning(
+                "pnl_reconciliation_mismatch",
+                expected_pnl=float(expected_pnl),
+                recorded_pnl=float(total_pnl),
+                delta=pnl_delta,
+                total_trades=total_trades,
+            )
 
         # Average win/loss
         average_win = (

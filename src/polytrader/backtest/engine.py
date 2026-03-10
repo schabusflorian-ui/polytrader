@@ -575,6 +575,17 @@ class BacktestEngine:
                 if orderbook is None and market_data.orderbook is not None:
                     orderbook = market_data.orderbook
 
+                # Skip markets with excessively wide spread (>20%).
+                # Paper trading rejects these via execution_validator;
+                # without this gate the backtest fills at unrealistic mid-prices.
+                if market_data.orderbook and market_data.orderbook_is_proxy:
+                    ob = market_data.orderbook
+                    if ob.spread is not None and ob.midpoint is not None and ob.midpoint > 0:
+                        spread_pct = float(ob.spread / ob.midpoint)
+                        if spread_pct > 0.20:
+                            funnel.spread_rejected += 1
+                            continue  # skip this market at this timestep
+
                 # Log first 3 market data samples for debugging signal generation
                 if funnel.strategy_calls < 3:
                     outcome_prices = []
@@ -693,7 +704,7 @@ class BacktestEngine:
 
                     # Skip if we already have a position in the same direction
                     # Use (market_id, outcome_id) as position key
-                    pos_key = (market.id, signal.outcome_id) if signal.outcome_id else (market.id, None)
+                    pos_key = (market.id, signal.outcome_id or "")
                     if self.config.skip_duplicate_positions and pos_key in positions:
                         existing = positions[pos_key]
                         if existing.quantity > 0 and signal.direction.value > 0:
@@ -1565,7 +1576,7 @@ class BacktestEngine:
             Updated position.
         """
         market_id = trade.market_id or market.id
-        outcome_id = trade.outcome_id
+        outcome_id = trade.outcome_id or ""
         # Use (market_id, outcome_id) tuple as key to support multiple outcomes per market
         pos_key = (market_id, outcome_id)
 
