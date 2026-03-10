@@ -22,7 +22,7 @@ import os
 import time
 import uuid
 import warnings
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional, Tuple, TYPE_CHECKING
 
@@ -1141,6 +1141,40 @@ class TradePlanner:
                 remaining=len(markets),
             )
 
+        # Pre-filter: Only evaluate markets with recent orderbook data.
+        # Markets without orderbook snapshots will be rejected at execution
+        # (paper_execution.py Gate 4: "No orderbook or price data") — skip
+        # them early to avoid wasted strategy evaluation and doomed orders.
+        pre_ob_count = len(markets)
+        markets_without_ob: list[str] = []
+        try:
+            with self.database.session() as session:
+                ob_repo = OrderbookSnapshotRepository(session)
+                ob_coverage = ob_repo.get_latest_batch([m.id for m in markets])
+                # Filter out stale snapshots (>30 min = OB collection no longer tracking)
+                cutoff = datetime.now(timezone.utc) - timedelta(minutes=30)
+                ob_coverage = {
+                    mid: snap for mid, snap in ob_coverage.items()
+                    if snap.timestamp and (
+                        snap.timestamp.replace(tzinfo=timezone.utc)
+                        if snap.timestamp.tzinfo is None
+                        else snap.timestamp
+                    ) >= cutoff
+                }
+                markets_without_ob = [m.id for m in markets if m.id not in ob_coverage]
+                markets = [m for m in markets if m.id in ob_coverage]
+                if markets_without_ob:
+                    logger.info(
+                        "markets_skipped_no_orderbook",
+                        skipped=len(markets_without_ob),
+                        remaining=len(markets),
+                        total_before=pre_ob_count,
+                        sample_ids=markets_without_ob[:5],
+                    )
+        except Exception as e:
+            logger.warning("orderbook_prefilter_failed", error=str(e))
+            # On failure, proceed with all markets (graceful degradation)
+
         # Apply factor-based sorting if enabled
         # Markets WITH factors are prioritized (sorted to top) but markets WITHOUT
         # factors are NOT excluded — only 6 of ~35 strategies use factors, and those
@@ -1181,6 +1215,8 @@ class TradePlanner:
 
         logger.info(
             "market_filter_funnel",
+            pre_orderbook_count=pre_ob_count,
+            skipped_no_orderbook=len(markets_without_ob),
             pre_factor_count=pre_factor_count,
             post_factor_count=len(markets),
         )
