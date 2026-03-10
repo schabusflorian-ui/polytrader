@@ -80,16 +80,17 @@ class FreshWalletAlerter:
     3. Conviction level (position size vs portfolio)
     4. Timing patterns
     
-    Thresholds (calibrated to market where top ~0.5% trades are >$500):
-        Large trade: > $500 (minimum for alert)
-        Very large trade: > $2,000 (high conviction)
+    Thresholds (calibrated from insider_signal_diagnostic study 2026-03-10):
+        Large trade: > $2,000 (minimum for alert — raised from $500)
+        Very large trade: > $10,000 (high conviction)
         Fresh wallet: < 336 hours (14 days)
         Very fresh wallet: < 72 hours (3 days)
     """
-    
-    # Thresholds - calibrated to actual market (top ~0.5% trades are >$500)
-    LARGE_TRADE_USD = Decimal("500")  # Minimum to generate alert
-    VERY_LARGE_TRADE_USD = Decimal("2000")  # High conviction
+
+    # Thresholds — raised from $500/$2K based on diagnostic study showing
+    # $500-$1K alerts are pure noise (52.1% win rate, n=673)
+    LARGE_TRADE_USD = Decimal("2000")  # Minimum to generate alert
+    VERY_LARGE_TRADE_USD = Decimal("10000")  # High conviction
     FRESH_WALLET_HOURS = 336  # 14 days - catch patient insiders
     VERY_FRESH_WALLET_HOURS = 72  # 3 days
     
