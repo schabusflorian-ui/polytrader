@@ -2970,20 +2970,11 @@ class TradePlanner:
                         session.expunge(orderbook)
 
                 if not orderbook:
-                    # On-demand orderbook fetch: the orderbook-collection service
-                    # only covers the top ~200 markets by volume, but the trading
-                    # loop can discover markets via insider signals, arbitrage, or
-                    # rotation that fall outside that window. Fetch directly so we
-                    # don't reject orders due to missing orderbook data.
-                    orderbook = self._fetch_orderbook_on_demand(
-                        order.market_id or "", order.outcome_id or ""
+                    logger.warning(
+                        "no_orderbook_for_execution",
+                        market_id=order.market_id,
+                        outcome_id=order.outcome_id,
                     )
-                    if not orderbook:
-                        logger.warning(
-                            "no_orderbook_for_execution",
-                            market_id=order.market_id,
-                            outcome_id=order.outcome_id,
-                        )
             except Exception as e:
                 logger.warning(
                     "orderbook_fetch_failed_for_execution",
@@ -3086,87 +3077,6 @@ class TradePlanner:
             logger.warning("execution_trace_store_failed", error=str(e))
 
         return executed_orders
-
-    def _fetch_orderbook_on_demand(
-        self,
-        market_id: str,
-        outcome_id: str,
-    ) -> Optional[OrderbookSnapshot]:
-        """Fetch orderbook on demand when pre-collected snapshot is missing.
-
-        The orderbook-collection service covers the top ~200 markets by volume.
-        Markets discovered via insider signals, arbitrage, or rotation may not
-        have pre-collected snapshots. This method fetches directly from the CLOB
-        and Gamma APIs, persists to DB, then returns the snapshot.
-
-        Args:
-            market_id: DB market ID.
-            outcome_id: DB outcome ID.
-
-        Returns:
-            OrderbookSnapshot or None if fetch failed.
-        """
-        try:
-            # Look up the outcome's clob_token_id (needed for the CLOB API)
-            from polytrader.data.storage.models import OutcomeModel
-            clob_token_id: Optional[str] = None
-            with self.database.session() as session:
-                outcome = session.query(OutcomeModel).filter(
-                    OutcomeModel.id == outcome_id
-                ).first()
-                if outcome:
-                    clob_token_id = outcome.clob_token_id
-
-            if not clob_token_id:
-                logger.info(
-                    "on_demand_orderbook_skip_no_clob_token",
-                    market_id=market_id,
-                    outcome_id=outcome_id,
-                )
-                return None
-
-            # Ingest snapshot via the standard pipeline (CLOB + Gamma price correction)
-            from polytrader.data.ingestion.orderbook_ingestion import OrderbookIngestionService
-            ingestion = OrderbookIngestionService(database=self.database)
-            result = ingestion.ingest_snapshot(market_id, clob_token_id)
-
-            if result != "ok":
-                logger.info(
-                    "on_demand_orderbook_fetch_failed",
-                    market_id=market_id,
-                    outcome_id=outcome_id,
-                    result=result,
-                )
-                return None
-
-            # Re-read the freshly-written snapshot
-            with self.database.session() as session:
-                repo = OrderbookSnapshotRepository(session)
-                snapshot = repo.get_latest(
-                    market_id=market_id,
-                    outcome_id=outcome_id,
-                )
-                if snapshot:
-                    session.refresh(snapshot)
-                    session.expunge(snapshot)
-                    logger.info(
-                        "on_demand_orderbook_fetched",
-                        market_id=market_id,
-                        outcome_id=outcome_id,
-                        best_ask=str(snapshot.best_ask_price) if snapshot.best_ask_price else None,
-                        best_bid=str(snapshot.best_bid_price) if snapshot.best_bid_price else None,
-                    )
-                    return snapshot
-
-            return None
-        except Exception as e:
-            logger.warning(
-                "on_demand_orderbook_error",
-                market_id=market_id,
-                outcome_id=outcome_id,
-                error=str(e),
-            )
-            return None
 
     def _apply_hrp_reweighting(
         self,
