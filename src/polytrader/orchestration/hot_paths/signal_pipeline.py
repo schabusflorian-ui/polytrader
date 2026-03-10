@@ -410,7 +410,8 @@ class SignalPipeline:
     ) -> list:
         """Filter orders using parallel resolution path analysis.
 
-        Performance optimization: Analyzes multiple orders concurrently.
+        Performance optimization: Batch-loads market data in a single query
+        then analyzes orders concurrently without per-order DB sessions.
 
         Args:
             orders: List of planned orders.
@@ -421,23 +422,34 @@ class SignalPipeline:
         if not self.resolution_path_service:
             return orders
 
-        # Analyze all orders in parallel
-        async def analyze_order(order: Any) -> tuple[Any, bool, Optional[Any]]:
-            """Analyze single order and return (order, should_include, analysis)."""
-            try:
-                market_price = 0.5  # Default
-                category = None
-
-                # Get market details
-                with self.database.session() as session:
-                    market_repo = MarketRepository(session)
-                    db_market = market_repo.get(order.market_id)
+        # Batch-load all market data in ONE sync session (not N sessions)
+        # This eliminates the pool contention bomb from the old per-order pattern.
+        market_data: dict[str, tuple[float, Optional[str]]] = {}  # {market_id: (price, category)}
+        try:
+            market_ids = list({o.market_id for o in orders})
+            with self.database.session() as session:
+                market_repo = MarketRepository(session)
+                for mid in market_ids:
+                    db_market = market_repo.get(mid)
                     if db_market:
+                        price = 0.5
                         if hasattr(db_market, "last_price") and db_market.last_price:
-                            market_price = float(db_market.last_price)
-                        category = db_market.category
+                            price = float(db_market.last_price)
+                        market_data[mid] = (price, db_market.category)
+        except Exception as e:
+            logger.warning("resolution_path_batch_load_failed", error=str(e))
+            # Fail open — include all orders if we can't load market data
+            return orders
 
-                # Analyze resolution path
+        # Analyze all orders in parallel (no DB access needed — pure CPU)
+        async def analyze_order(order: Any) -> tuple[Any, bool, Optional[Any]]:
+            """Analyze single order using pre-loaded market data."""
+            try:
+                market_price, category = market_data.get(
+                    order.market_id, (0.5, None)
+                )
+
+                # Analyze resolution path (CPU-only, no DB)
                 analysis = self.resolution_path_service.analyze_market(
                     market_id=order.market_id,
                     current_price=market_price,
@@ -455,7 +467,7 @@ class SignalPipeline:
                 )
                 return (order, True, None)  # Include on failure (fail open)
 
-        # Run all analyses in parallel
+        # Run all analyses in parallel (safe — no DB sessions involved)
         tasks = [analyze_order(order) for order in orders]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 

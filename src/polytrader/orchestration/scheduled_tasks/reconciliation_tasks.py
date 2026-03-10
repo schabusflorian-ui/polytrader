@@ -147,22 +147,15 @@ class ReconciliationTasks:
             )
 
     async def monitor_resolutions_task(self) -> None:
-        """Scheduled task for resolution monitoring with timeout protection."""
-        timeout_seconds = 300  # 5 minute timeout
-        try:
-            await asyncio.wait_for(
-                self.monitor_resolutions(),
-                timeout=timeout_seconds,
-            )
-        except asyncio.TimeoutError:
-            logger.warning(
-                "resolution_monitoring_timeout",
-                timeout_seconds=timeout_seconds,
-                message="Task timed out - will retry next scheduled run",
-            )
-        except asyncio.CancelledError:
-            logger.info("resolution_monitoring_cancelled_gracefully")
-            raise
+        """Scheduled task for resolution monitoring.
+
+        Note: Timeout protection is handled by the scheduler wrapper
+        (non-cancelling soft timeout + hard timeout). Do NOT add
+        asyncio.wait_for() here — it cancels asyncio.to_thread()
+        coroutines without stopping the underlying thread, leaking
+        database connections from the pool.
+        """
+        await self.monitor_resolutions()
 
     async def reconcile_orders_task(self) -> None:
         """Scheduled task for order reconciliation."""
