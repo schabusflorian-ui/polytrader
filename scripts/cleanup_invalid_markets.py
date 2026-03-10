@@ -95,6 +95,7 @@ class CleanupStats:
     skipped_not_found: int = 0
     skipped_duplicate: int = 0
     skipped_api_invalid: int = 0
+    skipped_lock_timeout: int = 0
     errors: int = 0
 
     elapsed_seconds: float = 0.0
@@ -257,6 +258,9 @@ async def migrate_market_id(
 
     async with db.async_session() as session:
         async with session.begin():
+            # Fast-fail if rows are locked by production services
+            await session.execute(text("SET LOCAL lock_timeout = '3000'"))
+
             # Step 1: Create new market with temp slug
             await session.execute(
                 text("""
@@ -310,6 +314,7 @@ async def mark_as_legacy(db, market_id: str) -> None:
     """Mark a market as legacy/unmigrateable."""
     async with db.async_session() as session:
         async with session.begin():
+            await session.execute(text("SET LOCAL lock_timeout = '3000'"))
             await session.execute(
                 text("""
                     UPDATE markets
@@ -325,6 +330,7 @@ async def delete_market(db, market_id: str) -> None:
     """Delete a market and its related records via cascade."""
     async with db.async_session() as session:
         async with session.begin():
+            await session.execute(text("SET LOCAL lock_timeout = '3000'"))
             await session.execute(
                 text("DELETE FROM markets WHERE id = :id"),
                 {"id": market_id},
@@ -344,7 +350,43 @@ async def process_single_market(
     Returns:
         Dict with status and details.
     """
-    # Try to migrate if we have a slug
+    # Fast path: check if a numeric market with the same slug already exists in DB.
+    # This avoids an API call for the ~90% of hex markets that were already
+    # canonicalized (numeric row exists, hex row is just a leftover).
+    if slug:
+        async with db.async_session() as session:
+            result = await session.execute(
+                text(
+                    "SELECT id FROM markets WHERE slug = :slug AND id NOT LIKE '0x%' AND id NOT LIKE '%-%' LIMIT 1"
+                ),
+                {"slug": slug},
+            )
+            existing_numeric = result.scalar()
+
+        if existing_numeric:
+            if dry_run:
+                return {
+                    "status": "would_delete",
+                    "reason": "duplicate",
+                    "old_id": old_id,
+                    "numeric_id": existing_numeric,
+                    "slug": slug,
+                }
+            try:
+                await delete_market(db, old_id)
+            except Exception as e:
+                if "lock timeout" in str(e).lower() or "LockNotAvailable" in str(e):
+                    return {"status": "skipped", "reason": "lock_timeout", "old_id": old_id}
+                raise
+            return {
+                "status": "deleted",
+                "reason": "duplicate",
+                "old_id": old_id,
+                "numeric_id": existing_numeric,
+                "slug": slug,
+            }
+
+    # Slow path: look up numeric ID via Gamma API
     if slug:
         try:
             market_data = gamma_client.get_market_by_slug(slug, use_cache=False)
@@ -399,8 +441,9 @@ async def process_single_market(
                         "slug": slug,
                     }
                 except Exception as migrate_error:
+                    err_str = str(migrate_error).lower()
                     # Handle race condition: numeric ID was inserted between check and migrate
-                    if "duplicate key" in str(migrate_error).lower() or "UniqueViolation" in str(migrate_error):
+                    if "duplicate key" in err_str or "UniqueViolation" in str(migrate_error):
                         logger.info(
                             "duplicate_detected_during_migration",
                             old_id=old_id[:30],
@@ -416,7 +459,19 @@ async def process_single_market(
                             "numeric_id": numeric_id,
                             "slug": slug,
                         }
-                    raise  # Re-raise if not a duplicate key error
+                    # Handle lock timeout — skip and retry on next run
+                    if "lock timeout" in err_str or "LockNotAvailable" in str(migrate_error):
+                        logger.info(
+                            "migration_lock_timeout",
+                            old_id=old_id[:30],
+                            numeric_id=numeric_id,
+                        )
+                        return {
+                            "status": "skipped",
+                            "reason": "lock_timeout",
+                            "old_id": old_id,
+                        }
+                    raise  # Re-raise if not a duplicate key or lock error
 
         except (DataError, DataNotFoundError):
             pass  # Market not found on API, handle below
@@ -437,7 +492,12 @@ async def process_single_market(
                 "old_id": old_id,
                 "reason": "has_related_records",
             }
-        await mark_as_legacy(db, old_id)
+        try:
+            await mark_as_legacy(db, old_id)
+        except Exception as e:
+            if "lock timeout" in str(e).lower() or "LockNotAvailable" in str(e):
+                return {"status": "skipped", "reason": "lock_timeout", "old_id": old_id}
+            raise
         return {"status": "marked_legacy", "old_id": old_id}
     else:
         if dry_run:
@@ -446,7 +506,12 @@ async def process_single_market(
                 "old_id": old_id,
                 "reason": "no_related_records",
             }
-        await delete_market(db, old_id)
+        try:
+            await delete_market(db, old_id)
+        except Exception as e:
+            if "lock timeout" in str(e).lower() or "LockNotAvailable" in str(e):
+                return {"status": "skipped", "reason": "lock_timeout", "old_id": old_id}
+            raise
         return {"status": "deleted", "old_id": old_id}
 
 
@@ -641,10 +706,17 @@ async def run_cleanup(
 
     try:
         processed = 0
+        skipped_ids: set[str] = set()  # Track lock-timeout skips to avoid infinite loop
         while True:
             # Always fetch from offset 0 since we're modifying data
             markets = await get_invalid_markets(db, limit=batch_size, offset=0)
             if not markets:
+                break
+
+            # Filter out markets we already skipped due to lock timeout
+            markets = [(oid, cid, s) for oid, cid, s in markets if oid not in skipped_ids]
+            if not markets:
+                print(f"\nAll remaining markets locked by production services ({len(skipped_ids)} skipped). Done for now.")
                 break
 
             print(f"\nProcessing batch ({len(markets)} markets)...")
@@ -677,6 +749,9 @@ async def run_cleanup(
                             )
                         elif reason == "api_invalid":
                             stats.skipped_api_invalid += 1
+                        elif reason == "lock_timeout":
+                            stats.skipped_lock_timeout += 1
+                            skipped_ids.add(old_id)
 
                     processed += 1
                     if processed % 100 == 0:
@@ -757,6 +832,7 @@ def print_stats(stats: CleanupStats) -> None:
     print(f"  - Not found on API: {stats.skipped_not_found}")
     print(f"  - Duplicate ID: {stats.skipped_duplicate}")
     print(f"  - API returned invalid: {stats.skipped_api_invalid}")
+    print(f"  - Lock timeout (retry later): {stats.skipped_lock_timeout}")
     print(f"\nErrors: {stats.errors}")
     if stats.elapsed_seconds > 0:
         print(f"\nElapsed time: {stats.elapsed_seconds:.1f} seconds")
