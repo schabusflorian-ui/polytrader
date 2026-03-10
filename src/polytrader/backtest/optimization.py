@@ -155,92 +155,86 @@ class ParameterOptimizer:
             params=param_names,
         )
 
+        # Pre-load markets and prefetch data ONCE for all combos.
+        # All combos use the same date range — only strategy params differ.
+        # This eliminates N-1 redundant load_markets() DB queries and
+        # prevents Railway proxy timeouts from connection pool exhaustion.
+        markets = self.engine.data_provider.load_markets(
+            start_date,
+            end_date,
+            max_markets=max_markets,
+            require_ohlcv_data=True,
+            min_liquidity=self.engine.config.min_liquidity,
+            min_price_levels=self.engine.config.min_price_levels,
+        )
+        if markets:
+            market_ids = [m.id for m in markets]
+            try:
+                self.engine.data_provider.prefetch_market_data(
+                    market_ids=market_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                    timeframes=[self.engine.config.timeframe],
+                    enable_orderbook_prefetch=self.engine.config.enable_orderbook_prefetch,
+                )
+            except Exception as e:
+                logger.warning("grid_search_prefetch_failed", error=str(e))
+        logger.info(
+            "grid_search_data_preloaded",
+            market_count=len(markets),
+        )
+
         all_results = []
         best_score = float("-inf")
         best_params = None
         best_result = None
 
-        # Check if we should use parallel execution
-        use_parallel = len(combinations) > 10
-        if use_parallel:
-            from concurrent.futures import ThreadPoolExecutor, as_completed
-            import os
+        # Sequential execution with pre-loaded data.
+        # Parallel execution is disabled: with prefetched data backtests
+        # are CPU-bound, and ThreadPoolExecutor creates concurrent DB
+        # connections that exhaust the pool on Railway.
+        for i, combo in enumerate(combinations):
+            params = dict(zip(param_names, combo))
 
-            max_workers = min(os.cpu_count() or 4, len(combinations))
-            with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                futures = {}
-                for i, combo in enumerate(combinations):
-                    params = dict(zip(param_names, combo))
-                    future = executor.submit(
-                        self._evaluate_combination,
-                        strategy_class,
-                        params,
-                        start_date,
-                        end_date,
-                        initial_capital,
-                        objective,
-                        max_markets,
-                    )
-                    futures[future] = (i, params)
+            try:
+                # Create strategy instance with parameters
+                strategy = self._create_strategy_with_params(strategy_class, params)
 
-                for future in as_completed(futures):
-                    i, params = futures[future]
-                    try:
-                        result, score = future.result()
-                        all_results.append((params, result, score))
-                        if score > best_score:
-                            best_score = score
-                            best_params = params
-                            best_result = result
-                    except Exception as e:
-                        logger.warning(
-                            "grid_search_combination_failed",
-                            params=params,
-                            error=str(e),
-                        )
-        else:
-            # Sequential execution
-            for i, combo in enumerate(combinations):
-                params = dict(zip(param_names, combo))
+                # Run backtest with pre-loaded markets (skips load_markets DB query)
+                result = self.engine.run_backtest(
+                    strategies=[strategy],
+                    start_date=start_date,
+                    end_date=end_date,
+                    initial_capital=initial_capital,
+                    markets_override=markets if markets else None,
+                    max_markets=max_markets,
+                )
 
-                try:
-                    # Create strategy instance with parameters
-                    strategy = self._create_strategy_with_params(strategy_class, params)
+                # Calculate objective score
+                score = self._calculate_objective(result, objective)
 
-                    # Run backtest
-                    result = self.engine.run_backtest(
-                        strategies=[strategy],
-                        start_date=start_date,
-                        end_date=end_date,
-                        initial_capital=initial_capital,
-                        max_markets=max_markets,
+                all_results.append((params, result, score))
+
+                if score > best_score:
+                    best_score = score
+                    best_params = params
+                    best_result = result
+
+                if (i + 1) % 5 == 0 or (i + 1) == len(combinations):
+                    logger.info(
+                        "grid_search_progress",
+                        completed=i + 1,
+                        total=len(combinations),
+                        best_score=best_score,
                     )
 
-                    # Calculate objective score
-                    score = self._calculate_objective(result, objective)
-
-                    all_results.append((params, result, score))
-
-                    if score > best_score:
-                        best_score = score
-                        best_params = params
-                        best_result = result
-
-                    if (i + 1) % 10 == 0:
-                        logger.debug(
-                            "grid_search_progress",
-                            completed=i + 1,
-                            total=len(combinations),
-                            best_score=best_score,
-                        )
-
-                except Exception as e:
-                    logger.warning(
-                        "grid_search_combination_failed",
-                        params=params,
-                        error=str(e),
-                    )
-                    continue
+            except Exception as e:
+                logger.warning(
+                    "grid_search_combination_failed",
+                    params=params,
+                    error=str(e),
+                )
+                continue
 
         logger.info(
             "grid_search_completed",
@@ -531,6 +525,30 @@ class ParameterOptimizer:
             perturbation=perturbation,
         )
 
+        # Pre-load markets and prefetch data ONCE for all perturbations.
+        # All runs use the same date range — only one param changes at a time.
+        markets = self.engine.data_provider.load_markets(
+            start_date,
+            end_date,
+            max_markets=max_markets,
+            require_ohlcv_data=True,
+            min_liquidity=self.engine.config.min_liquidity,
+            min_price_levels=self.engine.config.min_price_levels,
+        )
+        markets_arg = markets if markets else None
+        if markets:
+            market_ids = [m.id for m in markets]
+            try:
+                self.engine.data_provider.prefetch_market_data(
+                    market_ids=market_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                    timeframes=[self.engine.config.timeframe],
+                    enable_orderbook_prefetch=self.engine.config.enable_orderbook_prefetch,
+                )
+            except Exception as e:
+                logger.warning("sensitivity_prefetch_failed", error=str(e))
+
         # Baseline score
         try:
             strategy = self._create_strategy_with_params(strategy_class, default_params)
@@ -539,6 +557,7 @@ class ParameterOptimizer:
                 start_date=start_date,
                 end_date=end_date,
                 initial_capital=initial_capital,
+                markets_override=markets_arg,
                 max_markets=max_markets,
             )
             baseline_score = self._calculate_objective(baseline_result, objective)
@@ -585,6 +604,7 @@ class ParameterOptimizer:
                         start_date=start_date,
                         end_date=end_date,
                         initial_capital=initial_capital,
+                        markets_override=markets_arg,
                         max_markets=max_markets,
                     )
                     scores[label] = self._calculate_objective(result, objective)

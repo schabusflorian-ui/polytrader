@@ -976,6 +976,7 @@ class BacktestEngine:
                             is_winning=False,
                             kelly_fraction=kelly_fraction,
                             strategy_name=order.strategy_id if order else None,  # Track which strategy generated this trade
+                            market_category=market.category or "unknown",
                         )
                         trades.append(trade_record)
 

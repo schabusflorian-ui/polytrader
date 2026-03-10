@@ -410,6 +410,17 @@ class StrategyOptimizationPipeline:
             "win_rate": baseline.win_rate,
             "profit_factor": baseline.profit_factor,
             "total_trades": baseline.total_trades,
+            "category_performance": {
+                cat: {
+                    "total_trades": cp.total_trades,
+                    "winning_trades": cp.winning_trades,
+                    "win_rate": cp.win_rate,
+                    "total_pnl": float(cp.total_pnl),
+                    "avg_pnl": float(cp.avg_pnl),
+                    "profit_factor": cp.profit_factor,
+                }
+                for cat, cp in baseline.category_performance.items()
+            } if baseline.category_performance else {},
         }
 
         sensitivity_dict = None
@@ -434,6 +445,17 @@ class StrategyOptimizationPipeline:
                     "win_rate": opt_result.win_rate if opt_result else 0.0,
                     "profit_factor": opt_result.profit_factor if opt_result else 0.0,
                     "total_trades": opt_result.total_trades if opt_result else 0,
+                    "category_performance": {
+                        cat: {
+                            "total_trades": cp.total_trades,
+                            "winning_trades": cp.winning_trades,
+                            "win_rate": cp.win_rate,
+                            "total_pnl": float(cp.total_pnl),
+                            "avg_pnl": float(cp.avg_pnl),
+                            "profit_factor": cp.profit_factor,
+                        }
+                        for cat, cp in opt_result.category_performance.items()
+                    } if opt_result and opt_result.category_performance else {},
                 },
                 "improvement": {
                     "sharpe_delta": (

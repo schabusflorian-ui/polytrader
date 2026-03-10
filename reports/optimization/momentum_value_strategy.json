@@ -1,287 +1,361 @@
 {
   "strategy_name": "momentum_value_strategy",
-  "timestamp": "2026-03-05T14:48:49.694968+00:00",
+  "timestamp": "2026-03-09T19:10:45.775766+00:00",
   "baseline": {
-    "sharpe_ratio": -3.2897715743108344,
-    "sortino_ratio": -2.029694085430878,
-    "total_return_pct": -0.0006151351930123244,
-    "max_drawdown_pct": 8.133213611176329,
-    "win_rate": 0.36363636363636365,
-    "profit_factor": 21.907755548879116,
-    "total_trades": 33
+    "sharpe_ratio": -3.834029942929952,
+    "sortino_ratio": -3.521140373934846,
+    "total_return_pct": 12.468641755543485,
+    "max_drawdown_pct": 2.6236938118201465,
+    "win_rate": 0.07142857142857142,
+    "profit_factor": 0.014442290728654515,
+    "total_trades": 14
   },
   "sensitivity": {
-    "baseline_score": -3.2897715743108344,
+    "baseline_score": -3.8324664676016336,
     "top_params": [
       "min_momentum_consistency",
       "min_confidence",
-      "lookback_period",
       "min_momentum_strength",
+      "lookback_period",
       "min_volume_confirmation"
     ],
     "rankings": [
       {
         "name": "min_momentum_consistency",
         "default_value": 0.6,
-        "impact": 1.116648971171808,
+        "impact": 3.5916678984404373,
         "best_direction": "lower",
         "scores": {
-          "default": -3.2897715743108344,
-          "lower": -2.756512355149797,
-          "upper": -3.873161326321605
+          "default": -3.8324664676016336,
+          "lower": -3.35450470186958,
+          "upper": -6.9461726003100175
         }
       },
       {
         "name": "min_confidence",
         "default_value": 0.6,
-        "impact": 0.6964983001969225,
-        "best_direction": "higher",
+        "impact": 2.1083315034536496,
+        "best_direction": "lower",
         "scores": {
-          "default": -3.2897715743108344,
-          "lower": -3.2784436033896474,
-          "upper": -2.593273274113912
-        }
-      },
-      {
-        "name": "lookback_period",
-        "default_value": 10,
-        "impact": 0.4816649248901408,
-        "best_direction": "higher",
-        "scores": {
-          "default": -3.2897715743108344,
-          "lower": -2.978480524234026,
-          "upper": -2.8081066494206937
+          "default": -3.8324664676016336,
+          "lower": -3.8242563710084814,
+          "upper": -5.932587874462131
         }
       },
       {
         "name": "min_momentum_strength",
         "default_value": 0.015,
-        "impact": 0.45310701734436964,
+        "impact": 1.0420961897929182,
         "best_direction": "lower",
         "scores": {
-          "default": -3.2897715743108344,
-          "lower": -3.253740275449568,
-          "upper": -3.7068472927939378
+          "default": -3.8324664676016336,
+          "lower": -3.458074128611175,
+          "upper": -4.500170318404093
+        }
+      },
+      {
+        "name": "lookback_period",
+        "default_value": 10,
+        "impact": 1.018427033312467,
+        "best_direction": "lower",
+        "scores": {
+          "default": -3.8324664676016336,
+          "lower": -3.818801544603842,
+          "upper": -4.837228577916309
         }
       },
       {
         "name": "min_volume_confirmation",
         "default_value": 1.2,
-        "impact": 0.14533933013199363,
+        "impact": 0.007627555089664728,
         "best_direction": "lower",
         "scores": {
-          "default": -3.2897715743108344,
-          "lower": -3.1852757601504416,
-          "upper": -3.330615090282435
+          "default": -3.8324664676016336,
+          "lower": -3.824838912511969,
+          "upper": -3.824838912511969
         }
       },
       {
         "name": "min_edge_threshold",
         "default_value": 0.03,
-        "impact": 0.08566174885158251,
+        "impact": 0.007627555089664728,
         "best_direction": "lower",
         "scores": {
-          "default": -3.2897715743108344,
-          "lower": -3.288562522752465,
-          "upper": -3.3742242716040476
+          "default": -3.8324664676016336,
+          "lower": -3.824838912511969,
+          "upper": -3.824838912511969
         }
       },
       {
         "name": "min_liquidity",
         "default_value": 500,
-        "impact": 0.0,
+        "impact": 0.007535217309489806,
         "best_direction": "lower",
         "scores": {
-          "default": -3.2897715743108344,
-          "lower": -3.2897715743108344,
-          "upper": -3.2897715743108344
+          "default": -3.8324664676016336,
+          "lower": -3.8249312502921438,
+          "upper": -3.8249312502921438
         }
       }
     ]
   },
   "optimization": {
     "best_params": {
-      "min_momentum_consistency": 0.5,
-      "lookback_period": 5
+      "min_momentum_strength": 0.01,
+      "min_momentum_consistency": 0.6,
+      "min_confidence": 0.7
     },
-    "best_score": -1.5842607931914603,
+    "best_score": 0.017436399575025317,
     "metrics": {
-      "sharpe_ratio": -1.5842607931914603,
-      "sortino_ratio": -1.428825049950685,
-      "total_return_pct": -1.357662038743528,
-      "max_drawdown_pct": 16.962253021392307,
-      "win_rate": 0.3253012048192771,
-      "profit_factor": 24.605147572572065,
-      "total_trades": 83
+      "sharpe_ratio": 0.017436399575025317,
+      "sortino_ratio": 1.7988488648655132,
+      "total_return_pct": 542.7177105075239,
+      "max_drawdown_pct": 4.397276114500985,
+      "win_rate": 0.21875,
+      "profit_factor": 14.588453117352774,
+      "total_trades": 32
     },
     "improvement": {
-      "sharpe_delta": 1.7055107811193742,
-      "win_rate_delta": -0.038335158817086545
+      "sharpe_delta": 3.8514663425049775,
+      "win_rate_delta": 0.14732142857142858
     },
-    "trials_count": 9,
+    "trials_count": 14,
     "all_trials": [
       {
         "params": {
-          "min_momentum_consistency": 0.5,
-          "lookback_period": 5
-        },
-        "score": -1.5842607931914603,
-        "sharpe_ratio": -1.5842607931914603,
-        "total_return_pct": -1.357662038743528,
-        "win_rate": 0.3253012048192771,
-        "profit_factor": 24.605147572572065,
-        "total_trades": 83
-      },
-      {
-        "params": {
+          "min_momentum_strength": 0.01,
           "min_momentum_consistency": 0.6,
-          "lookback_period": 5
+          "min_confidence": 0.7
         },
-        "score": -1.5843230485351956,
-        "sharpe_ratio": -1.5843230485351956,
-        "total_return_pct": -1.229495796510138,
-        "win_rate": 0.3253012048192771,
-        "profit_factor": 24.63050917741917,
-        "total_trades": 83
+        "score": 0.017436399575025317,
+        "sharpe_ratio": 0.017436399575025317,
+        "total_return_pct": 542.7177105075239,
+        "win_rate": 0.21875,
+        "profit_factor": 14.588453117352774,
+        "total_trades": 32
       },
       {
         "params": {
-          "min_momentum_consistency": 0.5,
-          "lookback_period": 15
-        },
-        "score": -2.101361514493594,
-        "sharpe_ratio": -2.101361514493594,
-        "total_return_pct": -3.895912474340744,
-        "win_rate": 0.30303030303030304,
-        "profit_factor": 57.92494574671828,
-        "total_trades": 33
-      },
-      {
-        "params": {
+          "min_momentum_strength": 0.01,
           "min_momentum_consistency": 0.7,
-          "lookback_period": 10
+          "min_confidence": 0.6
         },
-        "score": -2.1378429880315157,
-        "sharpe_ratio": -2.1378429880315157,
-        "total_return_pct": 8.749309512475474,
-        "win_rate": 0.4230769230769231,
-        "profit_factor": 107.8093547264912,
-        "total_trades": 26
+        "score": -0.04564082325091385,
+        "sharpe_ratio": -0.04564082325091385,
+        "total_return_pct": 317.7434711272444,
+        "win_rate": 0.375,
+        "profit_factor": 21.112144440093893,
+        "total_trades": 24
       },
       {
         "params": {
+          "min_momentum_strength": 0.025,
+          "min_momentum_consistency": 0.5,
+          "min_confidence": 0.6
+        },
+        "score": -0.8242386600902941,
+        "sharpe_ratio": -0.8242386600902941,
+        "total_return_pct": 24.533206252159392,
+        "win_rate": 0.14285714285714285,
+        "profit_factor": 2.928236124367076,
+        "total_trades": 14
+      },
+      {
+        "params": {
+          "min_momentum_strength": 0.015,
+          "min_momentum_consistency": 0.7,
+          "min_confidence": 0.5
+        },
+        "score": -0.8743237205871319,
+        "sharpe_ratio": -0.8743237205871319,
+        "total_return_pct": 41.70863566463981,
+        "win_rate": 0.3,
+        "profit_factor": 2.933994117327079,
+        "total_trades": 20
+      },
+      {
+        "params": {
+          "min_momentum_strength": 0.015,
           "min_momentum_consistency": 0.6,
-          "lookback_period": 15
+          "min_confidence": 0.6
         },
-        "score": -2.1587394622119076,
-        "sharpe_ratio": -2.1587394622119076,
-        "total_return_pct": 3.3502865744134156,
-        "win_rate": 0.391304347826087,
-        "profit_factor": 94.55615447901475,
-        "total_trades": 23
+        "score": -0.8808986817454888,
+        "sharpe_ratio": -0.8808986817454888,
+        "total_return_pct": 40.46380988218346,
+        "win_rate": 0.20833333333333334,
+        "profit_factor": 2.523021809124294,
+        "total_trades": 24
       },
       {
         "params": {
-          "min_momentum_consistency": 0.7,
-          "lookback_period": 5
-        },
-        "score": -2.347875686140299,
-        "sharpe_ratio": -2.347875686140299,
-        "total_return_pct": -2.048165021526297,
-        "win_rate": 0.2692307692307692,
-        "profit_factor": 0.3851315621051407,
-        "total_trades": 52
-      },
-      {
-        "params": {
+          "min_momentum_strength": 0.01,
           "min_momentum_consistency": 0.5,
-          "lookback_period": 10
+          "min_confidence": 0.6
         },
-        "score": -2.365896981738969,
-        "sharpe_ratio": -2.365896981738969,
-        "total_return_pct": -8.702430325916039,
-        "win_rate": 0.29411764705882354,
-        "profit_factor": 10.115136927433475,
-        "total_trades": 51
+        "score": -2.740002952667782,
+        "sharpe_ratio": -2.740002952667782,
+        "total_return_pct": 13.408646123752215,
+        "win_rate": 0.2,
+        "profit_factor": 0.3786718644344972,
+        "total_trades": 40
       },
       {
         "params": {
-          "min_momentum_consistency": 0.7,
-          "lookback_period": 15
+          "min_momentum_strength": 0.01,
+          "min_momentum_consistency": 0.6,
+          "min_confidence": 0.5
         },
-        "score": -2.475229504713717,
-        "sharpe_ratio": -2.475229504713717,
-        "total_return_pct": 3.816056028953545,
-        "win_rate": 0.36363636363636365,
-        "profit_factor": 1.0830410321808177,
+        "score": -2.8509423633764945,
+        "sharpe_ratio": -2.8509423633764945,
+        "total_return_pct": 19.720359076793898,
+        "win_rate": 0.2702702702702703,
+        "profit_factor": 0.6419758704384375,
+        "total_trades": 37
+      },
+      {
+        "params": {
+          "min_momentum_strength": 0.01,
+          "min_momentum_consistency": 0.5,
+          "min_confidence": 0.7
+        },
+        "score": -3.0395548502205196,
+        "sharpe_ratio": -3.0395548502205196,
+        "total_return_pct": 16.176128252173314,
+        "win_rate": 0.17142857142857143,
+        "profit_factor": 0.29086421791836176,
+        "total_trades": 35
+      },
+      {
+        "params": {
+          "min_momentum_strength": 0.015,
+          "min_momentum_consistency": 0.6,
+          "min_confidence": 0.7
+        },
+        "score": -3.2852492305472825,
+        "sharpe_ratio": -3.2852492305472825,
+        "total_return_pct": 8.521455548120692,
+        "win_rate": 0.23809523809523808,
+        "profit_factor": 0.48921037045681726,
+        "total_trades": 21
+      },
+      {
+        "params": {
+          "min_momentum_strength": 0.025,
+          "min_momentum_consistency": 0.7,
+          "min_confidence": 0.6
+        },
+        "score": -9.118139136096973,
+        "sharpe_ratio": -9.118139136096973,
+        "total_return_pct": 3.540017510255187,
+        "win_rate": 0.18181818181818182,
+        "profit_factor": 0.6040039046847457,
         "total_trades": 11
       },
       {
         "params": {
-          "min_momentum_consistency": 0.6,
-          "lookback_period": 10
+          "min_momentum_strength": 0.025,
+          "min_momentum_consistency": 0.7,
+          "min_confidence": 0.7
         },
-        "score": -2.875143714806988,
-        "sharpe_ratio": -2.875143714806988,
-        "total_return_pct": -5.481113401450924,
-        "win_rate": 0.2926829268292683,
-        "profit_factor": 14.250581426199448,
-        "total_trades": 41
+        "score": -9.336010953431744,
+        "sharpe_ratio": -9.336010953431744,
+        "total_return_pct": 0.7091699605407841,
+        "win_rate": 0.18181818181818182,
+        "profit_factor": 0.3806891798837374,
+        "total_trades": 11
+      },
+      {
+        "params": {
+          "min_momentum_strength": 0.025,
+          "min_momentum_consistency": 0.6,
+          "min_confidence": 0.7
+        },
+        "score": -10.816110328598484,
+        "sharpe_ratio": -10.816110328598484,
+        "total_return_pct": -2.046763330731765,
+        "win_rate": 0.08333333333333333,
+        "profit_factor": 0.05031502667767724,
+        "total_trades": 12
+      },
+      {
+        "params": {
+          "min_momentum_strength": 0.025,
+          "min_momentum_consistency": 0.7,
+          "min_confidence": 0.5
+        },
+        "score": -12.474034986232757,
+        "sharpe_ratio": -12.474034986232757,
+        "total_return_pct": -0.519503398128726,
+        "win_rate": 0.1,
+        "profit_factor": 0.0674276673527739,
+        "total_trades": 10
+      },
+      {
+        "params": {
+          "min_momentum_strength": 0.025,
+          "min_momentum_consistency": 0.6,
+          "min_confidence": 0.6
+        },
+        "score": -13.225502509655186,
+        "sharpe_ratio": -13.225502509655186,
+        "total_return_pct": 0.032256188400792925,
+        "win_rate": 0.1,
+        "profit_factor": 0.07686221409287644,
+        "total_trades": 10
       }
     ]
   },
   "validation": {
     "passed": false,
-    "holdout_sharpe": -0.12615008930534716,
-    "holdout_trades": 88,
-    "overfitting_score": 58.20537875979547,
+    "holdout_sharpe": -0.5097345646502841,
+    "holdout_trades": 47,
+    "overfitting_score": 0.5928450915669727,
     "consistency_score": 1.0,
     "degradation_detected": false,
     "rejection_reasons": [
-      "Overfitting score 58.21 > 1.5",
-      "Negative holdout Sharpe: -0.13"
+      "Negative holdout Sharpe: -0.51"
     ],
-    "walk_forward_avg_oos_sharpe": -0.033168522377422904,
+    "walk_forward_avg_oos_sharpe": -0.746907791403097,
     "sharpe_trend_slope": 0.0,
     "sharpe_trend_r2": 0.0,
     "train_test_pvalue": 0.0,
     "permutation_pvalue": 1.0,
     "confidence_intervals": {
       "train_return": [
-        -323.88451440697395,
-        -323.88451440697395
+        1818.53874072846,
+        1818.53874072846
       ],
       "test_return": [
-        2752.036248101696,
-        2752.036248101696
+        3067.477097468762,
+        3067.477097468762
       ],
       "train_sharpe": [
-        -1.930586407880652,
-        -1.930586407880652
+        -2.54209898406283,
+        -2.54209898406283
       ],
       "test_sharpe": [
-        -0.033168522377422904,
-        -0.033168522377422904
+        -0.746907791403097,
+        -0.746907791403097
       ]
     },
     "walk_forward_windows": [
       {
         "window": 0,
-        "train_start": "2024-11-01T00:00:00",
-        "train_end": "2024-11-21T00:00:00",
-        "test_start": "2024-11-21T00:00:00",
+        "train_start": "2024-10-02T00:00:00",
+        "train_end": "2024-11-11T00:00:00",
+        "test_start": "2024-11-11T00:00:00",
         "test_end": "2024-12-01T00:00:00",
         "train_metrics": {
-          "sharpe_ratio": -1.930586407880652,
-          "total_return_pct": -3.2388451440697397,
-          "win_rate": 0.40540540540540543,
-          "total_trades": 74
+          "sharpe_ratio": -2.54209898406283,
+          "total_return_pct": 18.1853874072846,
+          "win_rate": 0.09090909090909091,
+          "total_trades": 33
         },
         "test_metrics": {
-          "sharpe_ratio": -0.033168522377422904,
-          "total_return_pct": 27.52036248101696,
-          "win_rate": 0.3037974683544304,
-          "total_trades": 79
+          "sharpe_ratio": -0.746907791403097,
+          "total_return_pct": 30.67477097468762,
+          "win_rate": 0.30158730158730157,
+          "total_trades": 63
         }
       }
     ]

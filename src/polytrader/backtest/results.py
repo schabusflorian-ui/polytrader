@@ -54,6 +54,21 @@ class TradeRecord:
     """Gas fee paid for this trade."""
     clv: Optional[Decimal] = None
     """Closing Line Value for this trade."""
+    market_category: Optional[str] = None
+    """Market category (e.g. 'crypto', 'politics', 'sports')."""
+
+
+@dataclass
+class CategoryPerformance:
+    """Performance metrics for a single market category."""
+
+    category: str
+    total_trades: int = 0
+    winning_trades: int = 0
+    win_rate: float = 0.0
+    total_pnl: Decimal = Decimal("0")
+    avg_pnl: Decimal = Decimal("0")
+    profit_factor: float = 0.0
 
 
 @dataclass
@@ -148,6 +163,8 @@ class BacktestResult:
     trades: list[TradeRecord] = field(default_factory=list)
     positions_history: list[PositionSnapshot] = field(default_factory=list)
     strategy_performance: dict[str, StrategyPerformance] = field(default_factory=dict)
+    category_performance: dict[str, CategoryPerformance] = field(default_factory=dict)
+    """Per-category performance metrics (keyed by category name)."""
 
     # Market resolution metrics
     resolutions_processed: int = 0
@@ -440,6 +457,29 @@ class ResultsCalculator:
         clv_win_rate = sum(1 for clv in clv_values if clv > 0) / len(clv_values) if clv_values else 0.0
         total_clv = Decimal(str(sum(clv_values))) if clv_values else Decimal("0")
 
+        # Per-category performance
+        from collections import defaultdict
+        trades_by_cat: dict[str, list[TradeRecord]] = defaultdict(list)
+        for t in trades:
+            trades_by_cat[t.market_category or "unknown"].append(t)
+
+        category_perf: dict[str, CategoryPerformance] = {}
+        for cat, cat_trades in trades_by_cat.items():
+            cat_wins = [t for t in cat_trades if t.is_winning]
+            cat_losses = [t for t in cat_trades if not t.is_winning]
+            cat_profits = sum(t.pnl for t in cat_wins) if cat_wins else Decimal("0")
+            cat_losses_total = abs(sum(t.pnl for t in cat_losses)) if cat_losses else Decimal("0")
+            cat_total_pnl = sum(t.pnl for t in cat_trades)
+            category_perf[cat] = CategoryPerformance(
+                category=cat,
+                total_trades=len(cat_trades),
+                winning_trades=len(cat_wins),
+                win_rate=len(cat_wins) / len(cat_trades) if cat_trades else 0.0,
+                total_pnl=cat_total_pnl,
+                avg_pnl=cat_total_pnl / len(cat_trades) if cat_trades else Decimal("0"),
+                profit_factor=float(cat_profits / cat_losses_total) if cat_losses_total > 0 else 0.0,
+            )
+
         # Strategy names
         strategies_tested = list(strategy_performance.keys())
 
@@ -488,6 +528,7 @@ class ResultsCalculator:
             equity_curve=equity_curve,
             trades=trades,
             strategy_performance=strategy_performance,
+            category_performance=category_perf,
             start_date=start_date,
             end_date=end_date,
             strategies_tested=strategies_tested,

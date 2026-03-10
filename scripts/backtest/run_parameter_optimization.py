@@ -87,16 +87,16 @@ PARAMETER_SPACES = {
     # Agent 05 - Timing strategies
     "time_decay_strategy": {
         "grid": {
-            "min_signal_strength": [0.5, 0.6, 0.7],
-            "min_time_to_close_hours": [1.0, 2.0, 4.0],
-            "early_entry_days": [3.0, 5.0, 7.0],
-            "time_decay_threshold": [0.5, 0.6, 0.7],
+            "min_signal_strength": [0.3, 0.5, 0.7],
+            "min_time_to_close_hours": [1.0, 4.0, 12.0],
+            "early_entry_days": [14.0, 30.0, 60.0],
+            "time_decay_threshold": [0.4, 0.6, 0.8],
         },
         "bayesian": {
-            "min_signal_strength": (0.4, 0.8),
-            "min_time_to_close_hours": (0.5, 8.0),
-            "early_entry_days": (1.0, 14.0),
-            "time_decay_threshold": (0.4, 0.8),
+            "min_signal_strength": (0.2, 0.8),
+            "min_time_to_close_hours": (0.5, 24.0),
+            "early_entry_days": (7.0, 90.0),
+            "time_decay_threshold": (0.3, 0.9),
         },
     },
     "optimal_timing_strategy": {

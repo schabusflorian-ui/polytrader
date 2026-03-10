@@ -82,17 +82,20 @@ def register_value_hunter_strategies(registry: StrategyRegistry) -> int:
         )
 
     # Register Mean Reversion Value Strategy
+    # Params optimized via grid search + walk-forward validation (2026-03-09)
+    # Holdout Sharpe: +0.16, overfitting score: 0.27, recommendation: PROMOTE
+    # See reports/optimization/mean_reversion_value_strategy.json
     try:
         registry.register(
             strategy_class=MeanReversionValueStrategy,
             default_config={
-                "min_deviation_zscore": 1.5,  # Lowered from 2.0 for more signals
+                "min_deviation_zscore": 1.5,
                 "max_volume_spike": 2.5,
-                "mean_reversion_pct": 0.8,
-                "min_edge_threshold": 0.03,  # Lowered from 0.05 for more signals
-                "min_confidence": 0.60,  # Lowered from 0.65 for more signals
+                "mean_reversion_pct": 0.9,  # Optimized: was 0.8, higher reversion target
+                "min_edge_threshold": 3.0,  # Optimized: was 0.03, percent form (3.0 = 3%)
+                "min_confidence": 0.60,
                 "min_liquidity": 500,
-                "lookback_period": 10,  # Increased from 5 for stability
+                "lookback_period": 10,
             },
             description="Mean reversion value strategy - fade overreactions",
             tags=["value-based", "value-hunter", "mean-reversion", "agent01"],
