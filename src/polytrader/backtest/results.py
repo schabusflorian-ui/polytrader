@@ -412,7 +412,7 @@ class ResultsCalculator:
         expected_pnl = final_equity - initial_capital + total_fees
         pnl_delta = float(expected_pnl - total_pnl)
         if total_trades > 0 and abs(pnl_delta) > 1.0:
-            logger.warning(
+            _get_logger().warning(
                 "pnl_reconciliation_mismatch",
                 expected_pnl=float(expected_pnl),
                 recorded_pnl=float(total_pnl),

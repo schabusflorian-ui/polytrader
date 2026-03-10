@@ -295,6 +295,88 @@ PARAMETER_SPACES = {
             "max_toxicity_for_entry": (0.2, 0.6),
         },
     },
+
+    # Agent 09 - Regime Adaptive Systematic
+    "regime_adaptive_systematic": {
+        "grid": {
+            "high_vol_threshold": [0.03, 0.05, 0.08],
+            "high_vol_confidence_scale": [0.4, 0.6, 0.8],
+            "trend_strength_threshold": [0.3, 0.5, 0.7],
+            "min_abs_return_for_signal": [0.01, 0.015, 0.025],
+            "max_sharpe_for_strength": [1.5, 2.0, 3.0],
+        },
+        "bayesian": {
+            "high_vol_threshold": (0.02, 0.10),
+            "high_vol_confidence_scale": (0.3, 0.9),
+            "trend_strength_threshold": (0.2, 0.8),
+            "min_abs_return_for_signal": (0.005, 0.04),
+            "max_sharpe_for_strength": (1.0, 4.0),
+        },
+    },
+
+    # Agent 09 - Thorp Quantitative (Kelly-style)
+    "thorp_quantitative": {
+        "grid": {
+            "kelly_fraction": [0.15, 0.25, 0.35],
+            "max_edge_for_cap": [0.10, 0.15, 0.25],
+            "min_abs_return_for_signal": [0.002, 0.01, 0.02],
+            "max_strength": [0.5, 0.65, 0.8],
+            "lookback_bars": [10, 20, 30],
+        },
+        "bayesian": {
+            "kelly_fraction": (0.05, 0.50),
+            "max_edge_for_cap": (0.05, 0.30),
+            "min_abs_return_for_signal": (0.001, 0.03),
+            "max_strength": (0.3, 0.9),
+            "lookback_bars": (5, 40),
+        },
+    },
+
+    # Agent 01 - Value Based Market Selection
+    "value_based_market_selection": {
+        "grid": {
+            "margin_of_safety": [0.10, 0.15, 0.25],
+            "min_edge_threshold": [0.03, 0.05, 0.08],
+            "min_confidence": [0.4, 0.5, 0.65],
+            "lookback_period": [5, 10, 15],
+        },
+        "bayesian": {
+            "margin_of_safety": (0.05, 0.35),
+            "min_edge_threshold": (0.01, 0.12),
+            "min_confidence": (0.3, 0.8),
+            "lookback_period": (3, 20),
+        },
+    },
+
+    # Agent 01 - Clear Win Detection
+    "clear_win_detection": {
+        "grid": {
+            "max_margin": [0.40, 0.60, 0.80],
+            "min_probability": [0.70, 0.75, 0.85],
+            "min_edge_threshold": [0.03, 0.05, 0.08],
+        },
+        "bayesian": {
+            "max_margin": (0.30, 0.90),
+            "min_probability": (0.60, 0.90),
+            "min_edge_threshold": (0.01, 0.12),
+        },
+    },
+
+    # Agent 08 - Favorite Overpricing
+    "favorite_overpricing": {
+        "grid": {
+            "favorite_overpricing_threshold": [0.82, 0.88, 0.93],
+            "min_underdog_price": [0.03, 0.05, 0.08],
+            "max_underdog_price": [0.15, 0.20, 0.30],
+            "base_strength": [0.3, 0.4, 0.5],
+        },
+        "bayesian": {
+            "favorite_overpricing_threshold": (0.75, 0.95),
+            "min_underdog_price": (0.02, 0.12),
+            "max_underdog_price": (0.10, 0.40),
+            "base_strength": (0.2, 0.7),
+        },
+    },
 }
 
 
