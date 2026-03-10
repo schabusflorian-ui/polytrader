@@ -1,5 +1,5 @@
 {
-  "run_timestamp": "2026-03-09T15:15:15.509013+00:00",
+  "run_timestamp": "2026-03-09T20:57:16.374171+00:00",
   "parameters": {
     "suspicion_buckets": [
       [
@@ -75,26 +75,26 @@
     }
   },
   "timing": {
-    "lookups_seconds": 153.2,
-    "h1_seconds": 0.3,
-    "h2_h3_h4_seconds": 78.5,
-    "h5_seconds": 0.9,
-    "total_seconds": 236.3
+    "lookups_seconds": 10.3,
+    "h1_seconds": 1.2,
+    "h2_h3_h4_seconds": 55.9,
+    "h5_seconds": 52.2,
+    "total_seconds": 120.0
   },
   "hypotheses": {
     "h1_fresh_wallet": {
       "hypothesis": "H1: Fresh Wallet Signal Validation",
       "question": "Do high-suspicion fresh wallet alerts predict winning outcomes?",
-      "total_alerts": 184,
-      "matched_to_resolution": 0,
-      "with_trade_side": 0,
-      "evaluated": 0,
-      "profitable": 0,
-      "unprofitable": 0,
-      "overall_win_rate": 0.0,
-      "avg_suspicion_correct": 0.0,
-      "avg_suspicion_incorrect": 0.0,
-      "suspicion_score_lift": 0.0,
+      "total_alerts": 52777,
+      "matched_to_resolution": 1940,
+      "with_trade_side": 1463,
+      "evaluated": 1463,
+      "profitable": 747,
+      "unprofitable": 716,
+      "overall_win_rate": 0.5105946684894054,
+      "avg_suspicion_correct": 0.6703748326639881,
+      "avg_suspicion_incorrect": 0.6712150837988817,
+      "suspicion_score_lift": -0.0008402511348936104,
       "bucket_results": {
         "low": {
           "range": "0.0-0.5",
@@ -105,17 +105,17 @@
         },
         "medium": {
           "range": "0.5-0.7",
-          "total": 0,
-          "correct": 0,
-          "incorrect": 0,
-          "win_rate": null
+          "total": 1123,
+          "correct": 571,
+          "incorrect": 552,
+          "win_rate": 0.5084594835262689
         },
         "high": {
           "range": "0.7-0.9",
-          "total": 0,
-          "correct": 0,
-          "incorrect": 0,
-          "win_rate": null
+          "total": 340,
+          "correct": 176,
+          "incorrect": 164,
+          "win_rate": 0.5176470588235295
         },
         "very_high": {
           "range": "0.9-1.0",
@@ -125,57 +125,92 @@
           "win_rate": null
         }
       },
-      "high_suspicion_win_rate": 0.0,
-      "high_suspicion_sample": 0,
+      "high_suspicion_win_rate": 0.5176470588235295,
+      "high_suspicion_sample": 340,
       "decision": "SKIP",
-      "reason": "High-suspicion win rate 0.0% (need >= 58%) with 0 samples (need >= 30)"
+      "reason": "High-suspicion win rate 51.8% (need >= 58%) with 340 samples (need >= 30)"
     },
     "h2_smart_timing": {
       "hypothesis": "H2: Smart Entry Timing",
       "question": "Do higher-quality traders enter markets earlier than retail?",
-      "n_observations": 0,
+      "n_observations": 176,
+      "smart_direction_win_rate": 0.6761363636363636,
+      "median_time_advantage_hours": 0.0,
+      "mean_time_advantage_hours": -0.223568454949495,
+      "smart_enters_first_pct": 0.2159090909090909,
       "decision": "SKIP",
-      "reason": "No observations with both smart and retail entries"
+      "reason": "Smart win rate 67.6% (need 58%), median advantage 0.0h (need 4.0h), n=176 (need 30)"
     },
     "h3_size_info": {
       "hypothesis": "H3: Trade Size Information Content",
       "question": "Do larger trades carry more directional information?",
-      "n_observations": 0,
-      "decision": "SKIP",
-      "reason": "No observations"
+      "n_observations": 392,
+      "bucket_win_rates": {
+        "small": null,
+        "medium": 0.6077348066298343,
+        "large": 0.65,
+        "whale": 0.8431372549019608
+      },
+      "bucket_counts": {
+        "small": 0,
+        "medium": 181,
+        "large": 160,
+        "whale": 51
+      },
+      "is_monotonic": true,
+      "information_ratio": null,
+      "decision": "PROCEED",
+      "reason": "Whale win rate 84.3% >= 58% and monotonically increasing"
     },
     "h4_consensus": {
       "hypothesis": "H4: Multi-Trader Consensus",
-      "question": "When multiple smart traders agree, is the signal stronger?",
-      "n_observations": 0,
+      "question": "When multiple smart traders agree on direction, is the signal stronger?",
+      "n_observations": 182,
+      "bucket_results": {
+        "1": {
+          "n": 28,
+          "win_rate": 0.6428571428571429
+        },
+        "2-4": {
+          "n": 68,
+          "win_rate": 0.5588235294117647
+        },
+        "5+": {
+          "n": 86,
+          "win_rate": 0.8372093023255814
+        }
+      },
+      "wr_1_smart": 0.6428571428571429,
+      "wr_2plus_smart": 0.7142857142857143,
+      "consensus_multiplier": 1.1111111111111112,
       "decision": "SKIP",
-      "reason": "No observations"
+      "reason": "2+ consensus win rate 71.4% (need 62%), multiplier 1.11x (need 1.15x)"
     },
     "h5_flow_persistence": {
       "hypothesis": "H5: Flow Direction Persistence",
       "question": "Does early flow predict later flow direction?",
-      "n_outcomes_processed": 2,
+      "n_outcomes_processed": 4139,
       "n_skipped": 0,
-      "q1_q4_agreement": 2,
-      "q1_q4_disagreement": 0,
-      "q1_q4_agreement_rate": 1.0,
-      "smart_q1_retail_q4_cascade_agree": 0,
-      "smart_q1_retail_q4_cascade_disagree": 0,
-      "smart_q1_retail_q4_cascade_na": 2,
-      "cascade_rate": 0.0,
-      "price_direction_align": 1,
-      "price_direction_misalign": 1,
+      "q1_q4_agreement": 2832,
+      "q1_q4_disagreement": 1307,
+      "q1_q4_agreement_rate": 0.684223242329065,
+      "smart_q1_retail_q4_cascade_agree": 1959,
+      "smart_q1_retail_q4_cascade_disagree": 1840,
+      "smart_q1_retail_q4_cascade_na": 340,
+      "cascade_rate": 0.5156620163200842,
+      "price_direction_align": 2453,
+      "price_direction_misalign": 1686,
       "price_direction_na": 0,
-      "price_alignment_rate": 0.5,
+      "price_alignment_rate": 0.5926552307320608,
       "decision": "SKIP",
-      "reason": "Q1-Q4 agreement 100.0% (need 60%), cascade rate 0.0% (need 55%)"
+      "reason": "Q1-Q4 agreement 68.4% (need 60%), cascade rate 51.6% (need 55%)"
     }
   },
   "summary": {
     "decisions": {
       "h1": "SKIP",
       "h2": "SKIP",
-      "h3": "SKIP",
+      "h3": "PROCEED",
       "h4": "SKIP",
       "h5": "SKIP"
     }

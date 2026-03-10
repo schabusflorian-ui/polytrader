@@ -66,6 +66,14 @@ def get_session():
         pool_recycle=280,
         pool_pre_ping=True,
         echo=False,
+        connect_args={
+            "keepalives": 1,
+            "keepalives_idle": 30,
+            "keepalives_interval": 10,
+            "keepalives_count": 3,
+            "connect_timeout": 10,
+            "options": "-c statement_timeout=300000",  # 300s global fallback
+        },
     )
     Session = sessionmaker(bind=engine)
     session = Session()
@@ -961,8 +969,9 @@ def run_h5_flow_persistence(session, trader_lookup: dict) -> dict:
 
     print(f"  Found {len(outcome_counts)} outcome_ids with >= {MIN_TRADES_FOR_FLOW} trades", flush=True)
 
-    # Process each outcome
-    session.execute(text("SET LOCAL statement_timeout = '5s'"))
+    # Process in batches of 50 outcome_ids to reduce round-trips
+    BATCH_SIZE = 50
+    session.execute(text("SET LOCAL statement_timeout = '30s'"))
 
     agreements = 0
     disagreements = 0
@@ -976,96 +985,109 @@ def run_h5_flow_persistence(session, trader_lookup: dict) -> dict:
     skipped = 0
     scan_start = _time.monotonic()
 
-    for oc in outcome_counts:
-        oid = oc.outcome_id
+    all_oids = [oc.outcome_id for oc in outcome_counts]
+
+    for batch_start in range(0, len(all_oids), BATCH_SIZE):
+        batch_oids = all_oids[batch_start:batch_start + BATCH_SIZE]
 
         try:
-            rows = session.execute(text("""
-                SELECT trader_address, side, size_usd, price, timestamp
+            placeholders = ", ".join(f":oid_{i}" for i in range(len(batch_oids)))
+            params = {f"oid_{i}": oid for i, oid in enumerate(batch_oids)}
+            all_rows = session.execute(text(f"""
+                SELECT outcome_id, trader_address, side, size_usd, price, timestamp
                 FROM wallet_trades
-                WHERE outcome_id = :oid
-                ORDER BY timestamp
-            """), {"oid": oid}).fetchall()
+                WHERE outcome_id IN ({placeholders})
+                ORDER BY outcome_id, timestamp
+            """), params).fetchall()
         except Exception:
-            skipped += 1
+            skipped += len(batch_oids)
             session.rollback()
-            session.execute(text("SET LOCAL statement_timeout = '5s'"))
+            session.execute(text("SET LOCAL statement_timeout = '30s'"))
             continue
 
-        if len(rows) < MIN_TRADES_FOR_FLOW:
-            continue
+        # Group rows by outcome_id
+        from itertools import groupby
+        rows_by_oid = {}
+        for oid, grp in groupby(all_rows, key=lambda r: r.outcome_id):
+            rows_by_oid[oid] = list(grp)
 
-        # Split into quartiles
-        n = len(rows)
-        q_size = n // 4
-        if q_size < 1:
-            continue
+        for oid in batch_oids:
+            rows = rows_by_oid.get(oid, [])
 
-        q1 = rows[:q_size]
-        q4 = rows[-q_size:]
+            if len(rows) < MIN_TRADES_FOR_FLOW:
+                continue
 
-        # Net direction per quartile (by volume)
-        def net_direction(trades):
-            buy = sum(float(t.size_usd) for t in trades
-                      if t.side and t.side.lower() == "buy" and t.size_usd)
-            sell = sum(float(t.size_usd) for t in trades
-                       if t.side and t.side.lower() == "sell" and t.size_usd)
-            return "buy" if buy >= sell else "sell"
+            # Split into quartiles
+            n = len(rows)
+            q_size = n // 4
+            if q_size < 1:
+                continue
 
-        q1_dir = net_direction(q1)
-        q4_dir = net_direction(q4)
+            q1 = rows[:q_size]
+            q4 = rows[-q_size:]
 
-        if q1_dir == q4_dir:
-            agreements += 1
-        else:
-            disagreements += 1
+            # Net direction per quartile (by volume)
+            def net_direction(trades):
+                buy = sum(float(t.size_usd) for t in trades
+                          if t.side and t.side.lower() == "buy" and t.size_usd)
+                sell = sum(float(t.size_usd) for t in trades
+                           if t.side and t.side.lower() == "sell" and t.size_usd)
+                return "buy" if buy >= sell else "sell"
 
-        # Smart-Q1 → retail-Q4 cascade
-        smart_q1_buy = sum(float(t.size_usd) for t in q1
-                           if t.side and t.side.lower() == "buy" and t.size_usd
-                           and is_smart_trader(trader_lookup.get(t.trader_address)))
-        smart_q1_sell = sum(float(t.size_usd) for t in q1
-                            if t.side and t.side.lower() == "sell" and t.size_usd
-                            and is_smart_trader(trader_lookup.get(t.trader_address)))
-        retail_q4_buy = sum(float(t.size_usd) for t in q4
-                            if t.side and t.side.lower() == "buy" and t.size_usd
-                            and not is_smart_trader(trader_lookup.get(t.trader_address)))
-        retail_q4_sell = sum(float(t.size_usd) for t in q4
-                             if t.side and t.side.lower() == "sell" and t.size_usd
-                             and not is_smart_trader(trader_lookup.get(t.trader_address)))
+            q1_dir = net_direction(q1)
+            q4_dir = net_direction(q4)
 
-        if smart_q1_buy + smart_q1_sell > 0 and retail_q4_buy + retail_q4_sell > 0:
-            smart_q1_dir = "buy" if smart_q1_buy >= smart_q1_sell else "sell"
-            retail_q4_dir = "buy" if retail_q4_buy >= retail_q4_sell else "sell"
-            if smart_q1_dir == retail_q4_dir:
-                cascade_agree += 1
+            if q1_dir == q4_dir:
+                agreements += 1
             else:
-                cascade_disagree += 1
-        else:
-            cascade_na += 1
+                disagreements += 1
 
-        # Price direction alignment
-        first_price = float(q1[0].price) if q1[0].price else None
-        last_price = float(q4[-1].price) if q4[-1].price else None
-        if first_price and last_price and first_price > 0:
-            price_moved = "buy" if last_price > first_price else "sell"
-            if q1_dir == price_moved:
-                price_direction_agree += 1
+            # Smart-Q1 → retail-Q4 cascade
+            smart_q1_buy = sum(float(t.size_usd) for t in q1
+                               if t.side and t.side.lower() == "buy" and t.size_usd
+                               and is_smart_trader(trader_lookup.get(t.trader_address)))
+            smart_q1_sell = sum(float(t.size_usd) for t in q1
+                                if t.side and t.side.lower() == "sell" and t.size_usd
+                                and is_smart_trader(trader_lookup.get(t.trader_address)))
+            retail_q4_buy = sum(float(t.size_usd) for t in q4
+                                if t.side and t.side.lower() == "buy" and t.size_usd
+                                and not is_smart_trader(trader_lookup.get(t.trader_address)))
+            retail_q4_sell = sum(float(t.size_usd) for t in q4
+                                 if t.side and t.side.lower() == "sell" and t.size_usd
+                                 and not is_smart_trader(trader_lookup.get(t.trader_address)))
+
+            if smart_q1_buy + smart_q1_sell > 0 and retail_q4_buy + retail_q4_sell > 0:
+                smart_q1_dir = "buy" if smart_q1_buy >= smart_q1_sell else "sell"
+                retail_q4_dir = "buy" if retail_q4_buy >= retail_q4_sell else "sell"
+                if smart_q1_dir == retail_q4_dir:
+                    cascade_agree += 1
+                else:
+                    cascade_disagree += 1
             else:
-                price_direction_disagree += 1
-        else:
-            price_direction_na += 1
+                cascade_na += 1
 
-        processed += 1
-        if processed % 500 == 0:
-            elapsed = _time.monotonic() - scan_start
-            total_oids = len(outcome_counts)
-            eta = (total_oids - processed) / (processed / elapsed) if processed > 0 else 0
-            print(f"  Progress: {processed}/{total_oids} "
-                  f"({processed/total_oids*100:.0f}%) | "
-                  f"agree={agreements} disagree={disagreements} | "
-                  f"skipped={skipped} | "
-                  f"ETA={eta:.0f}s", flush=True)
+            # Price direction alignment
+            first_price = float(q1[0].price) if q1[0].price else None
+            last_price = float(q4[-1].price) if q4[-1].price else None
+            if first_price and last_price and first_price > 0:
+                price_moved = "buy" if last_price > first_price else "sell"
+                if q1_dir == price_moved:
+                    price_direction_agree += 1
+                else:
+                    price_direction_disagree += 1
+            else:
+                price_direction_na += 1
+
+            processed += 1
+            if processed % 500 == 0:
+                elapsed = _time.monotonic() - scan_start
+                total_oids = len(outcome_counts)
+                eta = (total_oids - processed) / (processed / elapsed) if processed > 0 else 0
+                print(f"  Progress: {processed}/{total_oids} "
+                      f"({processed/total_oids*100:.0f}%) | "
+                      f"agree={agreements} disagree={disagreements} | "
+                      f"skipped={skipped} | "
+                      f"ETA={eta:.0f}s", flush=True)
 
     # Reset timeout
     session.execute(text("SET LOCAL statement_timeout = '30s'"))
