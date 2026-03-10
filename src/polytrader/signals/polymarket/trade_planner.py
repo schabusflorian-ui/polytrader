@@ -186,7 +186,7 @@ def _request_orderbook_coverage(
     with database.session() as session:
         session.execute(sa_text("""
             INSERT INTO orderbook_coverage_requests (market_id, outcome_ids, requested_at, source)
-            SELECT unnest(:mids::text[]), unnest(:oids::jsonb[]), NOW(), 'trading_loop'
+            SELECT unnest(CAST(:mids AS text[])), unnest(CAST(:oids AS jsonb[])), NOW(), 'trading_loop'
             ON CONFLICT (market_id) DO UPDATE SET requested_at = NOW()
         """), {"mids": mids, "oids": oids})
         session.commit()
