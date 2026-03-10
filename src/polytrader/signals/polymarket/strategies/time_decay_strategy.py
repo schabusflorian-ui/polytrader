@@ -267,8 +267,15 @@ class TimeDecayStrategy(BaseStrategy):
             else:
                 end_date = market.end_date
 
+            # Ensure timezone-aware for safe subtraction (backtest timelines are UTC-aware)
+            if end_date.tzinfo is None:
+                end_date = end_date.replace(tzinfo=timezone.utc)
+
             # Use market_data.timestamp for backtesting compatibility (not datetime.now(timezone.utc))
             current_time = market_data.timestamp
+            if current_time.tzinfo is None:
+                current_time = current_time.replace(tzinfo=timezone.utc)
+
             time_to_close = end_date - current_time
             hours_to_close = time_to_close.total_seconds() / 3600
             days_to_close = hours_to_close / 24

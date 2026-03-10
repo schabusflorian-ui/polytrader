@@ -135,12 +135,15 @@ class TimeDecayAnalyzer:
             ConvergenceModel with convergence parameters
         """
         now = as_of_time or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
         # Get category
         category = (market.category or "default").lower()
-        
+
         # Time remaining
         if market.end_date:
-            time_remaining = market.end_date - now
+            _end = market.end_date if market.end_date.tzinfo else market.end_date.replace(tzinfo=timezone.utc)
+            time_remaining = _end - now
             hours_remaining = time_remaining.total_seconds() / 3600
         else:
             hours_remaining = 24  # Default assumption
@@ -214,25 +217,29 @@ class TimeDecayAnalyzer:
             OptimalTiming recommendation
         """
         now = as_of_time or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
         convergence_model = self.calculate_convergence_rate(market, market_data, as_of_time)
-        
+
         # Get category-specific entry window
         category = (market.category or "default").lower()
         earliest_entry, latest_entry = self._get_entry_window(category)
-        
+
         # Calculate time to close
         if market.end_date:
-            time_to_close = market.end_date - now
+            _end = market.end_date if market.end_date.tzinfo else market.end_date.replace(tzinfo=timezone.utc)
+            time_to_close = _end - now
         else:
             time_to_close = timedelta(days=1)  # Default
-        
+
         # If we're already in the optimal window, enter now
         if time_to_close <= earliest_entry:
             recommended_entry = now
             entry_rationale = "Already in optimal entry window"
         else:
             # Wait until we enter the window
-            recommended_entry = market.end_date - earliest_entry if market.end_date else now + timedelta(hours=1)
+            _end = market.end_date if market.end_date.tzinfo else market.end_date.replace(tzinfo=timezone.utc) if market.end_date else None
+            recommended_entry = _end - earliest_entry if _end else now + timedelta(hours=1)
             entry_rationale = f"Wait for optimal window ({earliest_entry} before expiry)"
         
         # Exit timing: before acceleration phase
@@ -357,6 +364,11 @@ class TimeDecayAnalyzer:
         if not market.end_date:
             return False
         now = as_of_time or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        end_date = market.end_date
+        if end_date.tzinfo is None:
+            end_date = end_date.replace(tzinfo=timezone.utc)
         convergence_model = self.calculate_convergence_rate(market, as_of_time=now)
-        time_to_close = market.end_date - now
+        time_to_close = end_date - now
         return time_to_close < convergence_model.acceleration_threshold
