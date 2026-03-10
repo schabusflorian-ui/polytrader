@@ -32,9 +32,10 @@ logger = get_logger(__name__)
 STRATEGIES = [
     "mean_reversion_value_strategy",
     "systematic_risk_parity",
+    "whale_following_enhanced",
 ]
-DAYS = 60
-END_DATE = datetime(2025, 3, 1)
+DAYS = 30
+END_DATE = datetime(2026, 3, 1)
 CAPITAL = Decimal("10000")
 MAX_MARKETS = 200
 
