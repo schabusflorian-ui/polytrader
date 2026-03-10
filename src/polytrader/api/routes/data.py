@@ -232,6 +232,7 @@ def _list_orders_sync(market_id: Optional[str], status: Optional[str], limit: in
                 price=order.price,
                 status=order.status,
                 filled_quantity=order.filled_quantity or 0,
+                error_message=getattr(order, "error_message", None),
                 timestamp=order.created_at,
                 filled_at=getattr(order, 'filled_at', None),
             )
@@ -247,6 +248,54 @@ async def list_orders(
 ):
     """List orders with optional filters."""
     return await asyncio.to_thread(_list_orders_sync, market_id, status, limit)
+
+
+def _order_rejection_summary_sync(hours: int) -> dict:
+    """Synchronous helper for order rejection summary."""
+    from sqlalchemy import func
+    from polytrader.data.storage.models import OrderModel
+
+    database = _get_db()
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    with database.session() as session:
+        # Total orders by status
+        status_counts = (
+            session.query(OrderModel.status, func.count())
+            .filter(OrderModel.created_at >= since)
+            .group_by(OrderModel.status)
+            .all()
+        )
+        by_status = {status: count for status, count in status_counts}
+        total = sum(by_status.values())
+        rejected = by_status.get("REJECTED", 0)
+
+        # Rejection reasons (group by error_message)
+        reason_counts = (
+            session.query(OrderModel.error_message, func.count())
+            .filter(OrderModel.created_at >= since, OrderModel.status == "REJECTED")
+            .group_by(OrderModel.error_message)
+            .order_by(func.count().desc())
+            .all()
+        )
+        rejection_reasons = {
+            (reason or "unknown"): count for reason, count in reason_counts
+        }
+
+        return {
+            "total_orders": total,
+            "by_status": by_status,
+            "rejection_reasons": rejection_reasons,
+            "rejection_rate_pct": round(rejected / total * 100, 1) if total > 0 else 0.0,
+            "period_hours": hours,
+        }
+
+
+@router.get("/orders/rejection-summary")
+async def order_rejection_summary(
+    hours: int = Query(24, ge=1, le=168, description="Lookback period in hours"),
+):
+    """Get summary of order rejections with grouped error reasons."""
+    return await asyncio.to_thread(_order_rejection_summary_sync, hours)
 
 
 def _list_trades_sync(market_id: Optional[str], limit: int, since: Optional[datetime]) -> list[TradeResponse]:

@@ -103,6 +103,7 @@ class OrderResponse(BaseModel):
     price: Optional[Decimal] = None
     status: str
     filled_quantity: Decimal = Decimal("0")
+    error_message: Optional[str] = None
     timestamp: datetime
     filled_at: Optional[datetime] = None
 

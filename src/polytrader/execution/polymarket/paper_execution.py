@@ -326,6 +326,51 @@ class PaperExecutionService:
                     order_repo.create(order)
                 return order
 
+            # For LIMIT orders: adjust price to current market if within tolerance.
+            # The order's limit price was set from an earlier orderbook snapshot (during
+            # signal generation). By execution time, the market may have moved slightly.
+            # A real CLOB fills "in the money" limits at the better price — we replicate
+            # that by bumping the limit to the current ask/bid when the gap is small.
+            if (
+                order.order_type == OrderType.LIMIT
+                and orderbook is not None
+                and order.price is not None
+            ):
+                ob_market_price = (
+                    orderbook.best_ask_price
+                    if order.side == OrderSide.BUY
+                    else orderbook.best_bid_price
+                )
+                if ob_market_price is not None and ob_market_price > 0:
+                    if order.side == OrderSide.BUY and order.price < ob_market_price:
+                        price_gap_pct = float(
+                            (ob_market_price - order.price) / ob_market_price
+                        ) * 100
+                        if price_gap_pct <= 5.0:
+                            logger.info(
+                                "paper_limit_price_adjusted_to_market",
+                                order_id=order.id,
+                                side="BUY",
+                                original_price=str(order.price),
+                                market_ask=str(ob_market_price),
+                                gap_pct=round(price_gap_pct, 2),
+                            )
+                            order.price = ob_market_price
+                    elif order.side == OrderSide.SELL and order.price > ob_market_price:
+                        price_gap_pct = float(
+                            (order.price - ob_market_price) / ob_market_price
+                        ) * 100
+                        if price_gap_pct <= 5.0:
+                            logger.info(
+                                "paper_limit_price_adjusted_to_market",
+                                order_id=order.id,
+                                side="SELL",
+                                original_price=str(order.price),
+                                market_bid=str(ob_market_price),
+                                gap_pct=round(price_gap_pct, 2),
+                            )
+                            order.price = ob_market_price
+
             # Simulate order fill
             fill_result = self.simulator.simulate_fill(
                 order=order,
@@ -334,24 +379,54 @@ class PaperExecutionService:
             )
 
             if not fill_result.trade:
-                # Order couldn't be filled - provide specific reason
+                # Order couldn't be filled - provide specific, actionable reason
                 order.status = OrderStatus.REJECTED
-                # Check if we can provide specific liquidity error
                 if orderbook:
+                    ob_ask = orderbook.best_ask_price
+                    ob_bid = orderbook.best_bid_price
                     if order.side == OrderSide.BUY:
                         avail_liq = sum(Decimal(str(a.get("size", 0))) for a in (orderbook.asks or []))
                     else:
                         avail_liq = sum(Decimal(str(b.get("size", 0))) for b in (orderbook.bids or []))
-                    if order.quantity > avail_liq:
-                        order.error_message = f"Insufficient liquidity: needed {order.quantity}, available {avail_liq}"
+
+                    if order.quantity > avail_liq and avail_liq >= 0:
+                        order.error_message = (
+                            f"Insufficient liquidity: needed {order.quantity}, available {avail_liq}"
+                        )
+                    elif (
+                        order.price is not None
+                        and order.side == OrderSide.BUY
+                        and ob_ask is not None
+                        and order.price < ob_ask
+                    ):
+                        gap_pct = float((ob_ask - order.price) / ob_ask * 100) if ob_ask > 0 else 0
+                        order.error_message = (
+                            f"Limit BUY {order.price} < ask {ob_ask} (gap: {gap_pct:.1f}%)"
+                        )
+                    elif (
+                        order.price is not None
+                        and order.side == OrderSide.SELL
+                        and ob_bid is not None
+                        and order.price > ob_bid
+                    ):
+                        gap_pct = float((order.price - ob_bid) / ob_bid * 100) if ob_bid > 0 else 0
+                        order.error_message = (
+                            f"Limit SELL {order.price} > bid {ob_bid} (gap: {gap_pct:.1f}%)"
+                        )
                     else:
-                        order.error_message = "Order fill failed: price out of valid range after slippage"
+                        order.error_message = (
+                            f"Order fill failed: price out of valid range after slippage "
+                            f"(limit={order.price}, ask={ob_ask}, bid={ob_bid})"
+                        )
                 else:
                     order.error_message = "Order fill failed: no orderbook data available"
                 logger.warning(
                     "paper_order_rejected",
                     order_id=order.id,
                     reason=order.error_message,
+                    market_id=order.market_id,
+                    side=order.side.name,
+                    limit_price=str(order.price) if order.price else None,
                 )
 
                 # Save rejected order to database
