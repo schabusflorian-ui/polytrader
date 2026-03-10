@@ -32,6 +32,7 @@ Usage:
 
 import argparse
 import asyncio
+import json
 import sys
 from collections import deque
 from datetime import datetime, timedelta, timezone
@@ -198,6 +199,40 @@ class OrderbookCollectionService:
                         )
                     else:
                         logger.debug("orderbook_skip_list_load", error=str(e))
+                # Pick up coverage requests from trading loop (markets outside top-200).
+                # Trading loop writes markets it wants to trade but lack orderbook data.
+                # We append them to this cycle's market list so they get collected immediately.
+                try:
+                    with self.database.session() as session:
+                        requested_rows = session.execute(
+                            text("""
+                                SELECT market_id, outcome_ids FROM orderbook_coverage_requests
+                                WHERE requested_at > NOW() - INTERVAL '24 hours'
+                            """)
+                        ).fetchall()
+                        existing_ids = {mid for mid, _, _ in markets}
+                        added = 0
+                        for row in requested_rows:
+                            if row.market_id not in existing_ids:
+                                oids = json.loads(row.outcome_ids) if isinstance(row.outcome_ids, str) else row.outcome_ids
+                                markets.append((row.market_id, "[coverage-request]", oids))
+                                existing_ids.add(row.market_id)
+                                added += 1
+                        if added:
+                            print(f"[Cycle {cycle}] +{added} coverage-requested markets")
+                        # TTL cleanup: remove stale requests (>24h)
+                        session.execute(text("""
+                            DELETE FROM orderbook_coverage_requests
+                            WHERE requested_at < NOW() - INTERVAL '24 hours'
+                        """))
+                        session.commit()
+                except Exception as e:
+                    err_str = str(e).lower()
+                    if "orderbook_coverage_requests" in err_str and ("does not exist" in err_str or "relation" in err_str):
+                        pass  # Migration not yet applied — safe to ignore
+                    else:
+                        logger.warning("coverage_request_read_failed", error=str(e))
+
                 cycle_404_pairs: set[tuple[str, str]] = set()
 
                 cycle_success = 0

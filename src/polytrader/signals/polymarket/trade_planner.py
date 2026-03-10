@@ -146,6 +146,46 @@ def get_last_cycle_diagnostics() -> dict:
     }
 
 
+def _request_orderbook_coverage(
+    database: "Database", market_ids: list[str], all_markets: list["Market"]
+) -> int:
+    """Batch-write uncovered markets to orderbook_coverage_requests for OB collection to pick up.
+
+    When the trading loop discovers markets (via insider/arb/rotation signals) that lack
+    orderbook data, it writes them here. The orderbook-collection service reads this table
+    per-cycle and starts collecting snapshots. Markets graduate from "no data" to "tradeable"
+    within one OB collection cycle (~60s). See G-066, DL-045.
+
+    Returns:
+        Number of markets written.
+    """
+    from sqlalchemy import text as sa_text
+
+    market_map = {m.id: m for m in all_markets}
+    mids: list[str] = []
+    oids: list[str] = []
+    for mid in market_ids:
+        market = market_map.get(mid)
+        if not market or not market.outcomes:
+            continue
+        # clob_token_id is nullable — filter None values
+        outcome_ids = [o.clob_token_id for o in market.outcomes if o.clob_token_id]
+        if not outcome_ids:
+            continue
+        mids.append(mid)
+        oids.append(json.dumps(outcome_ids))
+    if not mids:
+        return 0
+    with database.session() as session:
+        session.execute(sa_text("""
+            INSERT INTO orderbook_coverage_requests (market_id, outcome_ids, requested_at, source)
+            SELECT unnest(:mids::text[]), unnest(:oids::jsonb[]), NOW(), 'trading_loop'
+            ON CONFLICT (market_id) DO UPDATE SET requested_at = NOW()
+        """), {"mids": mids, "oids": oids})
+        session.commit()
+    return len(mids)
+
+
 class TradePlanner:
     """Orchestrates the complete trade planning workflow."""
 
@@ -1145,7 +1185,10 @@ class TradePlanner:
         # Markets without orderbook snapshots will be rejected at execution
         # (paper_execution.py Gate 4: "No orderbook or price data") — skip
         # them early to avoid wasted strategy evaluation and doomed orders.
+        # Uncovered markets are written to orderbook_coverage_requests so
+        # orderbook-collection picks them up next cycle (~60s). See G-066.
         pre_ob_count = len(markets)
+        all_markets_snapshot = list(markets)  # snapshot before filtering
         markets_without_ob: list[str] = []
         try:
             with self.database.session() as session:
@@ -1164,11 +1207,22 @@ class TradePlanner:
                 markets_without_ob = [m.id for m in markets if m.id not in ob_coverage]
                 markets = [m for m in markets if m.id in ob_coverage]
                 if markets_without_ob:
-                    logger.info(
+                    # Request orderbook coverage so OB collection starts tracking
+                    coverage_requested = 0
+                    coverage_error = None
+                    try:
+                        coverage_requested = _request_orderbook_coverage(
+                            self.database, markets_without_ob, all_markets_snapshot,
+                        )
+                    except Exception as cov_err:
+                        coverage_error = str(cov_err)
+                    logger.warning(
                         "markets_skipped_no_orderbook",
                         skipped=len(markets_without_ob),
                         remaining=len(markets),
                         total_before=pre_ob_count,
+                        coverage_requested=coverage_requested,
+                        coverage_error=coverage_error,
                         sample_ids=markets_without_ob[:5],
                     )
         except Exception as e:
