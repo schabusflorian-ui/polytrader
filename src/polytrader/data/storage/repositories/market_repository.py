@@ -27,6 +27,24 @@ from polytrader.data.storage.models import (
 logger = get_logger(__name__)
 
 
+def _numeric_equal(db_val, new_val, tolerance=Decimal("0.0001")) -> bool:
+    """Compare numeric values with tolerance to handle float/Decimal coercion.
+
+    When SQLAlchemy loads a Numeric column it returns Decimal, but the API
+    may provide float. Direct ``!=`` can flag unchanged values as dirty due
+    to representation differences. Using a small tolerance avoids spurious
+    UPDATEs (and thus unnecessary row locks).
+    """
+    if db_val is None and new_val is None:
+        return True
+    if db_val is None or new_val is None:
+        return False
+    try:
+        return abs(Decimal(str(db_val)) - Decimal(str(new_val))) < tolerance
+    except Exception:
+        return db_val == new_val
+
+
 class MarketRepository:
     """Repository for market operations."""
 
@@ -390,6 +408,15 @@ class MarketRepository:
     def _update_market_fields(self, db_market: MarketModel, market: Market) -> MarketModel:
         """Update market fields from domain model.
 
+        Only assigns attributes whose values actually changed so that
+        SQLAlchemy's dirty-tracking can skip the UPDATE entirely when
+        nothing is different.  This prevents unnecessary row locks that
+        cause cross-service lock-timeout cascades.
+
+        The ``updated_at`` column has an ``onupdate`` trigger on the model
+        (models.py) that fires automatically whenever any other column is
+        dirty, so we do NOT set it explicitly here.
+
         Args:
             db_market: Existing database market model.
             market: Domain market model with updated data.
@@ -397,17 +424,29 @@ class MarketRepository:
         Returns:
             Updated market model.
         """
-        db_market.question = market.question
-        db_market.description = market.description
-        db_market.category = market.category
-        db_market.status = market.status.value
-        db_market.volume_total = market.volume_total
-        db_market.volume_24h = market.volume_24h
-        db_market.liquidity = market.liquidity
-        # Only update condition_id if we have a new value
-        if market.condition_id:
+        # String / enum fields — simple equality
+        if market.question and db_market.question != market.question:
+            db_market.question = market.question
+        if market.description is not None and db_market.description != market.description:
+            db_market.description = market.description
+        if market.category and db_market.category != market.category:
+            db_market.category = market.category
+        if market.status and db_market.status != market.status.value:
+            db_market.status = market.status.value
+
+        # Numeric fields — tolerance-based comparison for float/Decimal coercion
+        if market.volume_total is not None and not _numeric_equal(db_market.volume_total, market.volume_total):
+            db_market.volume_total = market.volume_total
+        if market.volume_24h is not None and not _numeric_equal(db_market.volume_24h, market.volume_24h):
+            db_market.volume_24h = market.volume_24h
+        if market.liquidity is not None and not _numeric_equal(db_market.liquidity, market.liquidity):
+            db_market.liquidity = market.liquidity
+
+        if market.condition_id and db_market.condition_id != market.condition_id:
             db_market.condition_id = market.condition_id
-        db_market.updated_at = datetime.now(timezone.utc)
+
+        # Do NOT explicitly set updated_at — the column's onupdate trigger
+        # handles it automatically when any field above is dirty.
         return db_market
 
     _TABLES_WITH_MARKET_ID_FK: list[tuple[str, str]] = [
@@ -669,12 +708,21 @@ class MarketRepository:
 
         return canonicalized_count
 
+    # Number of existing-market updates between intermediate commits.
+    # Keeps the row-lock window to ~50ms, preventing cross-service
+    # lock-timeout cascades when data-collection and trading loop overlap.
+    _UPDATE_COMMIT_CHUNK = 50
+
     def upsert_batch(self, markets: list[Market], batch_canonicalize: bool = True) -> list[MarketModel]:
         """Batch upsert multiple markets with optional batch canonicalization.
 
         This is a performance optimization over calling upsert() in a loop.
         When batch_canonicalize=True, markets needing canonicalization are grouped
         and processed together, reducing transaction overhead.
+
+        Existing-market updates commit every ``_UPDATE_COMMIT_CHUNK`` rows so
+        that row locks are released quickly, preventing lock-timeout cascades
+        when multiple services update the ``markets`` table concurrently.
 
         Args:
             markets: List of Market domain objects to upsert
@@ -688,6 +736,7 @@ class MarketRepository:
 
         results: list[MarketModel] = []
         markets_to_canonicalize: list[tuple[MarketModel, Market]] = []
+        _existing_update_count = 0
 
         for market in markets:
             # Validate ID format
@@ -696,8 +745,14 @@ class MarketRepository:
             # Check by ID first
             db_market = self.get(market.id)
             if db_market:
-                # Update existing market
+                # Update existing market (change detection in _update_market_fields
+                # avoids unnecessary UPDATEs for unchanged markets)
                 results.append(self._update_market_fields(db_market, market))
+                _existing_update_count += 1
+                # Intermediate commit: release row locks every N markets so
+                # concurrent writers don't wait for the entire batch.
+                if _existing_update_count % self._UPDATE_COMMIT_CHUNK == 0:
+                    self.session.commit()
                 continue
 
             # Check by slug (handles relisted markets / hex-to-numeric conversion)
@@ -790,7 +845,11 @@ class MarketRepository:
                     logger.error("market_upsert_batch_integrity_error_unknown", market_id=market.id)
                     raise
 
-        # Batch-canonicalize all accumulated markets
+        # Commit any remaining existing-market updates before canonicalization
+        if _existing_update_count % self._UPDATE_COMMIT_CHUNK != 0:
+            self.session.commit()
+
+        # Batch-canonicalize all accumulated markets (single transaction)
         if markets_to_canonicalize:
             self._canonicalize_market_id_batch(markets_to_canonicalize)
             logger.info(

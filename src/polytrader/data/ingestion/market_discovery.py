@@ -406,6 +406,7 @@ class MarketDiscoveryService:
         offset: int = 0,
         prioritize_date_ranges: bool = True,
         prioritize_missing_condition_id: bool = True,
+        lock_timeout_ms: Optional[int] = None,
     ) -> int:
         """Discover markets from Gamma API and sync to database.
 
@@ -418,6 +419,10 @@ class MarketDiscoveryService:
             offset: Starting offset for pagination.
             prioritize_date_ranges: If True, prioritize markets in date ranges with low coverage.
             prioritize_missing_condition_id: If True, prioritize markets missing condition_id.
+            lock_timeout_ms: Per-session lock timeout in milliseconds. When set,
+                overrides the connection-level default for this discovery run.
+                Use a short timeout (e.g. 500ms) for the trading loop so that
+                rows locked by data-collection are skipped instead of blocking.
 
         Returns:
             Number of markets discovered and synced.
@@ -498,6 +503,12 @@ class MarketDiscoveryService:
 
                 # Process batch
                 with self.database.session() as session:
+                    # Override lock timeout for this session if requested
+                    # (e.g. trading loop uses 500ms to fast-fail instead of
+                    # blocking 10s and cascading into pool exhaustion).
+                    if lock_timeout_ms is not None:
+                        session.execute(text(f"SET LOCAL lock_timeout = '{lock_timeout_ms}'"))
+
                     market_repo = MarketRepository(session)
                     outcome_repo = OutcomeRepository(session)
                     batch_synced = 0

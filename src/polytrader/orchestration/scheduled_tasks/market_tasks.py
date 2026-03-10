@@ -78,12 +78,21 @@ class MarketTasks:
             batch_size = getattr(self.settings, "market_discovery_batch_size", 50)
             if batch_size is None or batch_size == 0:  # None or 0 -> use default
                 batch_size = 100
+
+            # Use a short lock timeout so the trading loop fast-fails when
+            # overlapping with data-collection's longer discovery cycles.
+            # Rows locked by data-collection are skipped instead of blocking
+            # for 10s (the global default), which would cascade into pool
+            # exhaustion and starve signal_generation / position_valuation.
+            lock_timeout_ms = getattr(self.settings, "market_discovery_lock_timeout_ms", 500)
+
             count = await asyncio.to_thread(
                 self.market_discovery.discover_markets,
                 status="open",
                 limit=batch_size,
                 incremental=True,
                 max_markets=max_markets if max_markets and max_markets > 0 else None,
+                lock_timeout_ms=lock_timeout_ms,
             )
 
             # Subscribe to orderbook updates for discovered markets
