@@ -50,6 +50,25 @@ if _run_mode == "smoke":
         print(f"ERROR: Smoke test script not found at {_smoke_script}")
         sys.exit(1)
 
+if _run_mode == "validate":
+    print("=" * 80)
+    print("BACKTEST_RUN_MODE=validate detected")
+    print("=" * 80)
+
+    _run_migrations()
+
+    print("\nDelegating to validation backtests...")
+    print("=" * 80)
+
+    _validate_script = Path(__file__).parent.parent / "research" / "run_validation_backtests.py"
+    if _validate_script.exists():
+        sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
+        exec(open(_validate_script).read())
+        sys.exit(0)
+    else:
+        print(f"ERROR: Validation script not found at {_validate_script}")
+        sys.exit(1)
+
 if _run_mode == "research":
     print("=" * 80)
     print("BACKTEST_RUN_MODE=research detected")
