@@ -90,6 +90,8 @@ def make_config(slippage_bps: int) -> BacktestConfig:
         enable_intelligence=False,
         enable_indicators=False,
         enable_orderbook_prefetch=False,  # Skip 8834 orderbook queries; proxy derives from OHLCV
+        max_ohlcv_bars=100,  # Truncate bars per strategy call (most use <50 bar lookback)
+        force_market_orders=True,  # Force MARKET type so slippage_bps is not neutralised by LIMIT clamp
     )
 
 
@@ -99,11 +101,12 @@ def run_sweep(
     start_date: datetime,
     end_date: datetime,
     initial_capital: Decimal,
+    checkpoint_path: str | None = None,
 ) -> dict:
     """Run backtests for each strategy at each slippage level.
 
-    Reuses the same BacktestEngine (and its prefetched data) across all
-    slippage levels for a strategy — avoids re-loading 623k OHLCV bars 40x.
+    Saves incremental checkpoint after each strategy so partial results
+    are preserved if the run crashes mid-sweep.
 
     Returns:
         {strategy_name: {slippage_bps: metrics_dict}}
@@ -126,26 +129,28 @@ def run_sweep(
 
         results[strategy_name] = {}
 
-        # Build engine once per strategy — the prefetch is expensive (~30s, 623k bars)
-        # All slippage variants share the same prefetched data.
-        first_config = make_config(slippage_levels[0])
-        engine = BacktestEngine(database=db, config=first_config)
-
         for slippage_bps in slippage_levels:
             run_count += 1
             label = f"[{run_count}/{total_runs}]"
             print(f"  {label} {strategy_name} @ {slippage_bps}bps ... ", end="", flush=True)
 
-            # Patch slippage on existing engine (avoids re-prefetch)
-            engine.config.slippage_bps = slippage_bps
-            engine.simulator.slippage_bps = slippage_bps
+            # Fresh engine + strategy per slippage level to avoid shared-state issues.
+            # force_market_orders=True in config ensures LIMIT order clamp doesn't
+            # neutralise the slippage_bps variation (LIMIT fills are clamped to limit price).
+            fresh_strategy = registry.create_instance(strategy_name)
+            config = make_config(slippage_bps)
+            engine = BacktestEngine(database=db, config=config)
+            # Disable orderbook-depth-based slippage: the proxy has 1 level,
+            # so the depth walk always returns slippage=0 regardless of bps.
+            engine.simulator.slippage_model.use_orderbook_depth = False
 
             try:
                 result = engine.run_backtest(
-                    strategies=[strategy],
+                    strategies=[fresh_strategy],
                     start_date=start_date,
                     end_date=end_date,
                     initial_capital=initial_capital,
+                    max_markets=200,  # Sample 200 markets for speed; full universe ~4400
                 )
 
                 metrics = {
@@ -173,6 +178,23 @@ def run_sweep(
             except Exception as e:
                 print(f"FAILED: {e}")
                 results[strategy_name][slippage_bps] = {"error": str(e)}
+
+        # --- Checkpoint after each strategy ---
+        if checkpoint_path:
+            try:
+                Path(checkpoint_path).parent.mkdir(parents=True, exist_ok=True)
+                checkpoint_data = {
+                    "analysis": "slippage_sensitivity",
+                    "checkpoint": True,
+                    "strategies_completed": strat_idx,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "results": results,
+                }
+                with open(checkpoint_path, "w") as _f:
+                    json.dump(checkpoint_data, _f, indent=2, default=str)
+                print(f"  [checkpoint saved: {strat_idx}/{len(strategy_names)} strategies]")
+            except Exception as _e:
+                print(f"  [checkpoint FAILED: {_e}]")
 
     return results
 
@@ -313,22 +335,27 @@ def main():
     print(f"  Total runs: {len(strategy_names) * len(slippage_levels)}")
     print("=" * 80 + "\n")
 
+    # Determine output path upfront so checkpoint and final file share the same path.
+    output_path = args.output or f"reports/analysis/slippage_sensitivity_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    print(f"  Output:     {output_path}\n")
+
     results = run_sweep(
         strategy_names=strategy_names,
         slippage_levels=slippage_levels,
         start_date=start_date,
         end_date=end_date,
         initial_capital=initial_capital,
+        checkpoint_path=output_path,
     )
 
     print_summary_table(results, slippage_levels)
 
-    # Save results
-    output_path = args.output or f"reports/analysis/slippage_sensitivity_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    # Save final results (overwrite checkpoint with completed=True marker)
 
     output_data = {
         "analysis": "slippage_sensitivity",
+        "checkpoint": False,  # Final complete result
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "config": {
             "start_date": start_date.isoformat(),

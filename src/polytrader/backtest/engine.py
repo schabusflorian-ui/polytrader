@@ -21,7 +21,7 @@ import psutil
 from polytrader.core.logging import get_logger, sampled_debug
 from polytrader.core.models import Order, Position, Trade
 from polytrader.core.models_polymarket import Market
-from polytrader.core.types import OrderSide, OrderStatus, Timeframe
+from polytrader.core.types import OrderSide, OrderStatus, OrderType, Timeframe
 from polytrader.data.storage import Database, get_database
 from polytrader.risk.polymarket.kelly.config import KellyConfig
 
@@ -126,6 +126,7 @@ class BacktestConfig:
     # DataFrame every call is the primary backtest speed bottleneck.
     max_ohlcv_bars: int = 0  # 0 = no limit (full history). 200 recommended for smoke tests.
     enable_orderbook_prefetch: bool = True  # Prefetch orderbook snapshots (disable to skip 8k+ queries for OHLCV-only runs)
+    force_market_orders: bool = False  # Force all orders to MARKET type (for slippage sensitivity analysis)
 
 
 class BacktestEngine:
@@ -568,6 +569,12 @@ class BacktestEngine:
                 if market_data.orderbook_is_proxy:
                     funnel.proxy_orderbook_activations += 1
 
+                # Use proxy orderbook for fills if real orderbook is unavailable.
+                # _build_market_data generates a proxy from OHLCV but only stores
+                # it in market_data — the local 'orderbook' stays None without this.
+                if orderbook is None and market_data.orderbook is not None:
+                    orderbook = market_data.orderbook
+
                 # Log first 3 market data samples for debugging signal generation
                 if funnel.strategy_calls < 3:
                     outcome_prices = []
@@ -895,8 +902,14 @@ class BacktestEngine:
                         if bar_close is not None and float(bar_close) > 0:
                             order_entry_price = Decimal(str(bar_close))
 
+                    # Force MARKET order type for slippage sensitivity analysis.
+                    # LIMIT orders clamp fill price to the limit, neutralising slippage.
+                    fill_order = order
+                    if self.config.force_market_orders and order.order_type == OrderType.LIMIT:
+                        fill_order = order.model_copy(update={'order_type': OrderType.MARKET})
+
                     fill_result = self.simulator.simulate_fill(
-                        order, orderbook, order_entry_price, timestamp=current_time
+                        fill_order, orderbook, order_entry_price, timestamp=current_time
                     )
 
                     if not fill_result.trade:
