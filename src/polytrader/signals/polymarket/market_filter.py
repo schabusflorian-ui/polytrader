@@ -765,6 +765,27 @@ class MarketFilter:
                     max_age_hours=MAX_FACTOR_AGE_HOURS,
                 )
 
+                # Diagnostic: log query results to identify factor coverage gaps
+                if len(precomputed_factors) < len(market_ids) * 0.5:
+                    # Fewer than 50% found — log details for diagnosis
+                    found_ids = list(precomputed_factors.keys())[:5]
+                    queried_ids = market_ids[:5]
+                    # Check composite_score nullity
+                    null_composite = sum(
+                        1 for f in precomputed_factors.values()
+                        if getattr(f, "composite_score", None) is None
+                    )
+                    logger.warning(
+                        "factor_retrieval_gap_diagnostic",
+                        queried=len(market_ids),
+                        returned=len(precomputed_factors),
+                        null_composite_scores=null_composite,
+                        max_age_hours=MAX_FACTOR_AGE_HOURS,
+                        sample_queried_ids=queried_ids,
+                        sample_found_ids=found_ids,
+                        cache_enabled=getattr(factor_repo, "_enabled", "N/A"),
+                    )
+
                 now = datetime.now(timezone.utc)
                 for market in markets:
                     factor_score = precomputed_factors.get(market.id)

@@ -177,11 +177,17 @@ class FactorRepository:
             if r.market_id not in by_market or r.score_date > by_market[r.market_id].score_date:
                 by_market[r.market_id] = r
 
-        logger.debug(
+        # Temporarily at WARNING for production diagnosis of factor coverage gap
+        log_fn = logger.warning if len(by_market) < len(market_ids) * 0.5 else logger.debug
+        log_fn(
             "batch_factor_lookup_completed",
             requested=len(market_ids),
             found=len(by_market),
+            raw_rows=len(results),
             max_age_hours=max_age_hours,
+            cutoff=cutoff.isoformat(),
+            sample_requested=market_ids[:5],
+            sample_found=list(by_market.keys())[:5],
         )
 
         return by_market
