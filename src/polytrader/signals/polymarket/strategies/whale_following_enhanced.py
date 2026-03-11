@@ -711,7 +711,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         # Calculate time to resolution from market end_date
         time_to_resolution_days = None
         if market_data.market:
-            seconds_until_close = market_data.market.seconds_until_close()
+            seconds_until_close = market_data.market.time_until_close()
             if seconds_until_close is not None and seconds_until_close > 0:
                 time_to_resolution_days = seconds_until_close / (24 * 60 * 60)
         
