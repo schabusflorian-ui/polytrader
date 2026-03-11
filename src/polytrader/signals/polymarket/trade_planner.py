@@ -1814,7 +1814,7 @@ class TradePlanner:
                 whale_instance = self.strategy_registry.create_instance("whale_following_enhanced")
                 selected_strategies.append(whale_instance)
                 selected_names.add("whale_following_enhanced")
-                logger.info(
+                logger.debug(
                     "whale_strategy_force_included",
                     market_id=market.id,
                     total_strategies=len(selected_strategies),

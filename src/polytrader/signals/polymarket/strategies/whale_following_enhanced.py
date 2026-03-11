@@ -373,13 +373,22 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         if condition_id:
             positions = self._query_whale_snapshots(condition_id, current_time)
             if positions:
-                # Map direction from outcome (YES→BUY, NO→SELL).
+                # Map direction from outcome (YES/Over→BUY, NO/Under→SELL).
                 # shares > 0 is meaningless — both YES and NO holders have
                 # positive shares. Direction depends on WHICH outcome they hold.
                 yes_token_id = self._get_yes_outcome_token(market_data)
                 if yes_token_id:
                     for pos in positions:
                         pos["direction"] = "BUY" if pos["outcome_id"] == yes_token_id else "SELL"
+                else:
+                    # Multi-outcome or unrecognised market — can't determine direction.
+                    # Return empty so strategy produces no_signal instead of false LONG.
+                    logger.debug(
+                        "whale_direction_unmappable",
+                        condition_id=condition_id,
+                        reason="no YES/Over outcome found",
+                    )
+                    return []
                 return positions
             logger.debug(
                 "whale_snapshots_empty_fallback",
@@ -390,15 +399,22 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         return self._estimate_positions_from_factors(market_data)
 
     def _get_yes_outcome_token(self, market_data: MarketData) -> Optional[str]:
-        """Get the clob_token_id for the YES outcome of this market.
+        """Get the clob_token_id for the bullish/affirmative outcome.
 
-        Checks MarketData.all_outcomes first, falls back to DB query.
-        Returns None if YES outcome cannot be determined.
+        Maps outcome names to direction:
+        - Binary: "Yes" → BUY, "No" → SELL
+        - Range:  "Over" → BUY, "Under" → SELL
+
+        Returns None for multi-outcome or unrecognised markets (strategy
+        will produce NEUTRAL instead of a false directional signal).
         """
+        # Outcome names that count as "bullish" (holders are BUY)
+        BULLISH_NAMES = {"yes", "over"}
+
         # Try from MarketData (avoids DB hit)
         if market_data.all_outcomes:
             for outcome in market_data.all_outcomes:
-                if outcome.name and outcome.name.lower() == "yes":
+                if outcome.name and outcome.name.lower() in BULLISH_NAMES:
                     return outcome.clob_token_id
 
         # Fallback: query outcomes table
@@ -407,7 +423,11 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         try:
             with self.db.session() as session:
                 result = session.execute(
-                    text("SELECT clob_token_id FROM outcomes WHERE market_id = :mid AND LOWER(name) = 'yes' LIMIT 1"),
+                    text(
+                        "SELECT clob_token_id FROM outcomes "
+                        "WHERE market_id = :mid AND LOWER(name) IN ('yes', 'over') "
+                        "LIMIT 1"
+                    ),
                     {"mid": market_data.market.id},
                 )
                 row = result.fetchone()
@@ -567,7 +587,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
                 sell_weight += weight
 
         # Determine direction
-        logger.info(
+        logger.debug(
             "whale_direction_consensus",
             buy_weight=buy_weight,
             sell_weight=sell_weight,

@@ -138,7 +138,7 @@ class WhaleQualityScorer:
         deception_penalty = self._get_deception_penalty(whale_address)
         if deception_penalty > 0:
             overall_score = max(DECEPTION_FLOOR, overall_score * (1.0 - deception_penalty))
-            logger.info(
+            logger.debug(
                 "deception_penalty_applied",
                 whale=whale_address[:12],
                 penalty=deception_penalty,
@@ -849,7 +849,7 @@ class WhaleQualityCache:
                 return metrics
         
         # Calculate new score
-        logger.info(f"Calculating quality score for {whale_address[:10]}...")
+        logger.debug(f"Calculating quality score for {whale_address[:10]}...")
         metrics = self.scorer.calculate_quality_score(
             whale_address,
             market_category=market_category
