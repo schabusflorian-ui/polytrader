@@ -384,36 +384,48 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             current_time: Reference timestamp (simulation time in backtests,
                 defaults to NOW() for live/paper trading).
         """
-        # Use parameterised timestamp so backtests query the correct window
+        # Use parameterised timestamp so backtests query the correct window.
+        # Limit to top 50 whales by position size to keep scoring under the
+        # 120-second signal_generation timeout (~1s per whale for quality scoring).
+        MAX_WHALES_PER_MARKET = 50
         if current_time is not None:
             query = text("""
-                SELECT DISTINCT ON (whale_address)
-                    whale_address, outcome_id, shares,
-                    position_value_usd, current_price, trader_tier
-                FROM whale_position_snapshots
-                WHERE market_id = :condition_id
-                  AND snapshot_timestamp >= :cutoff
-                  AND snapshot_timestamp <= :as_of
-                  AND position_value_usd > 0
-                ORDER BY whale_address, snapshot_timestamp DESC
+                SELECT * FROM (
+                    SELECT DISTINCT ON (whale_address)
+                        whale_address, outcome_id, shares,
+                        position_value_usd, current_price, trader_tier
+                    FROM whale_position_snapshots
+                    WHERE market_id = :condition_id
+                      AND snapshot_timestamp >= :cutoff
+                      AND snapshot_timestamp <= :as_of
+                      AND position_value_usd > 0
+                    ORDER BY whale_address, snapshot_timestamp DESC
+                ) sub
+                ORDER BY position_value_usd DESC
+                LIMIT :max_whales
             """)
             params = {
                 "condition_id": condition_id,
                 "cutoff": current_time - timedelta(hours=24),
                 "as_of": current_time,
+                "max_whales": MAX_WHALES_PER_MARKET,
             }
         else:
             query = text("""
-                SELECT DISTINCT ON (whale_address)
-                    whale_address, outcome_id, shares,
-                    position_value_usd, current_price, trader_tier
-                FROM whale_position_snapshots
-                WHERE market_id = :condition_id
-                  AND snapshot_timestamp >= NOW() - INTERVAL '24 hours'
-                  AND position_value_usd > 0
-                ORDER BY whale_address, snapshot_timestamp DESC
+                SELECT * FROM (
+                    SELECT DISTINCT ON (whale_address)
+                        whale_address, outcome_id, shares,
+                        position_value_usd, current_price, trader_tier
+                    FROM whale_position_snapshots
+                    WHERE market_id = :condition_id
+                      AND snapshot_timestamp >= NOW() - INTERVAL '24 hours'
+                      AND position_value_usd > 0
+                    ORDER BY whale_address, snapshot_timestamp DESC
+                ) sub
+                ORDER BY position_value_usd DESC
+                LIMIT :max_whales
             """)
-            params = {"condition_id": condition_id}
+            params = {"condition_id": condition_id, "max_whales": MAX_WHALES_PER_MARKET}
 
         positions = []
         try:

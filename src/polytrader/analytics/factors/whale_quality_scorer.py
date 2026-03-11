@@ -131,10 +131,13 @@ class WhaleQualityScorer:
             0.10 * timing_score           # Entry/exit timing skill
         )
 
-        # Apply deception penalty (reduces score for whales that trap followers)
+        # Apply deception penalty (reduces score for whales that trap followers).
+        # Floor at 0.35 so deception alone can't completely zero out quality
+        # — prevents gate massacre when most whales have moderate deception.
+        DECEPTION_FLOOR = 0.35
         deception_penalty = self._get_deception_penalty(whale_address)
         if deception_penalty > 0:
-            overall_score = overall_score * (1.0 - deception_penalty)
+            overall_score = max(DECEPTION_FLOOR, overall_score * (1.0 - deception_penalty))
             logger.info(
                 "deception_penalty_applied",
                 whale=whale_address[:12],
