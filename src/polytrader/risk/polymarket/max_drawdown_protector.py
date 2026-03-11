@@ -436,7 +436,7 @@ class MaximumDrawdownProtector:
         """
         from polytrader.data.storage.models import PositionModel
 
-        reset_capital = Decimal("10000")
+        reset_capital = Decimal("50000")
         position_detail: list[dict] = []
         total_positions = 0
 
