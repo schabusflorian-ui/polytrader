@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, List, Dict
 
+from cachetools import TTLCache
+
 from polytrader.core.logging import get_logger
 from polytrader.core.models import Signal
 from polytrader.core.models_polymarket import OrderbookSnapshot
@@ -139,8 +141,11 @@ class ValidationResult:
     rejection_detail: Optional[dict] = None
     """Extra detail for rejected signals (actual value, threshold, etc.)."""
 
+    orderbook: Optional[OrderbookSnapshot] = None
+    """The orderbook used for validation (for downstream reuse)."""
+
     @classmethod
-    def reject(cls, reason: str, detail: Optional[dict] = None) -> "ValidationResult":
+    def reject(cls, reason: str, detail: Optional[dict] = None, orderbook: Optional[OrderbookSnapshot] = None) -> "ValidationResult":
         """Create a rejection result."""
         return cls(
             is_valid=False,
@@ -153,6 +158,7 @@ class ValidationResult:
             slippage_cost_pct=None,
             market_quality=None,
             rejection_detail=detail,
+            orderbook=orderbook,
         )
 
     @classmethod
@@ -165,6 +171,7 @@ class ValidationResult:
         fee_cost_pct: float,
         slippage_cost_pct: float = 0.0,
         market_quality: Optional[MarketQuality] = None,
+        orderbook: Optional[OrderbookSnapshot] = None,
     ) -> "ValidationResult":
         """Create an acceptance result."""
         return cls(
@@ -177,6 +184,7 @@ class ValidationResult:
             fee_cost_pct=fee_cost_pct,
             slippage_cost_pct=slippage_cost_pct,
             market_quality=market_quality,
+            orderbook=orderbook,
         )
 
 
@@ -381,6 +389,12 @@ class ExecutionValidator:
         # Lazy CLOB client for live orderbook fetches
         self._clob_client = None
 
+        # Orderbook TTLCache: avoids redundant CLOB calls within a planning cycle
+        # Key: (market_id, outcome_id), TTL=10s covers full 5-10s planning cycle
+        self._orderbook_cache: TTLCache = TTLCache(maxsize=50, ttl=10)
+        self._cache_hits = 0
+        self._cache_misses = 0
+
     def _get_clob_client(self):
         """Get or create a reusable CLOB client for live orderbook fetches."""
         if self._clob_client is None:
@@ -406,6 +420,15 @@ class ExecutionValidator:
         Returns:
             Latest orderbook snapshot or None if not available.
         """
+        # Check TTLCache first (eliminates redundant CLOB calls within a cycle)
+        cache_key = (market_id, outcome_id)
+        cached = self._orderbook_cache.get(cache_key)
+        if cached is not None:
+            self._cache_hits += 1
+            return cached
+
+        self._cache_misses += 1
+
         # Try CLOB API first for fresh data (eliminates staleness rejections)
         try:
             clob = self._get_clob_client()
@@ -416,6 +439,7 @@ class ExecutionValidator:
                     market_id=market_id,
                     outcome_id=outcome_id,
                 )
+                self._orderbook_cache[cache_key] = snapshot
                 return snapshot
         except Exception as e:
             logger.debug(
@@ -433,6 +457,8 @@ class ExecutionValidator:
                 if snapshot:
                     session.refresh(snapshot)
                     session.expunge(snapshot)
+                if snapshot:
+                    self._orderbook_cache[cache_key] = snapshot
                 return snapshot
         except Exception as e:
             logger.warning(
@@ -442,6 +468,20 @@ class ExecutionValidator:
                 error=str(e),
             )
             return None
+
+    def get_cache_stats(self) -> dict:
+        """Get orderbook cache hit/miss stats for observability."""
+        total = self._cache_hits + self._cache_misses
+        return {
+            "hits": self._cache_hits,
+            "misses": self._cache_misses,
+            "hit_rate": round(self._cache_hits / total, 2) if total > 0 else 0.0,
+        }
+
+    def reset_cache_stats(self) -> None:
+        """Reset cache counters (call after logging per-cycle stats)."""
+        self._cache_hits = 0
+        self._cache_misses = 0
 
     def estimate_slippage(
         self,
@@ -765,7 +805,7 @@ class ExecutionValidator:
                 direction=direction.name,
             )
             record_execution_validator_rejection("no_liquidity", signal.market_id)
-            return ValidationResult.reject("no_liquidity")
+            return ValidationResult.reject("no_liquidity", orderbook=orderbook)
 
         # Check orderbook staleness
         if estimate.is_stale:
@@ -777,7 +817,7 @@ class ExecutionValidator:
                 max_age=self.max_orderbook_age_seconds,
             )
             record_execution_validator_rejection("orderbook_stale", signal.market_id)
-            return ValidationResult.reject("orderbook_stale")
+            return ValidationResult.reject("orderbook_stale", orderbook=orderbook)
 
         # Check spread (skipped for market-making strategies that manage their own spread risk)
         if not skip_spread_check and estimate.spread_cost_pct > self.max_spread_pct:
@@ -795,7 +835,7 @@ class ExecutionValidator:
                 "spread_cost_pct": round(estimate.spread_cost_pct, 2),
                 "max_spread_pct": self.max_spread_pct,
                 "execution_price": float(estimate.execution_price),
-            })
+            }, orderbook=orderbook)
 
         # Check extreme prices (skipped for tail-risk and arbitrage strategies
         # that intentionally trade at extreme prices for asymmetric payoffs)
@@ -813,7 +853,7 @@ class ExecutionValidator:
             return ValidationResult.reject("price_too_low", detail={
                 "execution_price": exec_price_float,
                 "min_execution_price": self.min_execution_price,
-            })
+            }, orderbook=orderbook)
 
         if not skip_price_check and exec_price_float > self.max_execution_price:
             logger.info(
@@ -828,7 +868,7 @@ class ExecutionValidator:
             return ValidationResult.reject("price_too_high", detail={
                 "execution_price": exec_price_float,
                 "max_execution_price": self.max_execution_price,
-            })
+            }, orderbook=orderbook)
 
         # Check market quality
         if estimate.quality and estimate.quality.overall_score < self.min_market_quality:
@@ -841,7 +881,7 @@ class ExecutionValidator:
                 tier=estimate.quality.tier,
             )
             record_execution_validator_rejection("market_quality_too_low", signal.market_id)
-            return ValidationResult.reject("market_quality_too_low")
+            return ValidationResult.reject("market_quality_too_low", orderbook=orderbook)
 
         # Check liquidity depth vs order size (Priority 2)
         if order_size is not None and order_size > 0:
@@ -857,7 +897,7 @@ class ExecutionValidator:
                     min_ratio=self.min_liquidity_ratio,
                 )
                 record_execution_validator_rejection("insufficient_liquidity_depth", signal.market_id)
-                return ValidationResult.reject("insufficient_liquidity_depth")
+                return ValidationResult.reject("insufficient_liquidity_depth", orderbook=orderbook)
 
         # Check slippage (Priority 3)
         slippage_cost_pct = 0.0
@@ -874,7 +914,7 @@ class ExecutionValidator:
                     levels_consumed=estimate.slippage.levels_consumed,
                 )
                 record_execution_validator_rejection("slippage_too_high", signal.market_id)
-                return ValidationResult.reject("slippage_too_high")
+                return ValidationResult.reject("slippage_too_high", orderbook=orderbook)
 
             if estimate.slippage.partial_fill:
                 logger.debug(
@@ -965,7 +1005,7 @@ class ExecutionValidator:
                 "fee_cost_pct": round(fee_cost_pct, 3),
                 "slippage_cost_pct": round(slippage_cost_pct, 3),
                 "execution_price": exec_price_float,
-            })
+            }, orderbook=orderbook)
 
         # Log successful validation
         logger.info(
@@ -1002,4 +1042,5 @@ class ExecutionValidator:
             fee_cost_pct=fee_cost_pct,
             slippage_cost_pct=slippage_cost_pct,
             market_quality=estimate.quality,
+            orderbook=orderbook,
         )

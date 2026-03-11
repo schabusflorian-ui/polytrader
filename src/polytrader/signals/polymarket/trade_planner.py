@@ -1073,6 +1073,9 @@ class TradePlanner:
             use_new_framework=self.use_new_framework,
         )
 
+        # Reset per-cycle orderbook collection (reused by execution to avoid re-fetch)
+        self._validated_orderbooks: dict[tuple[str, str], object] = {}
+
         # Step 0: Guarantee markets with active insider signals are in the pool.
         # These markets may not rank in the top-100 by volume/liquidity but have
         # a concrete directional signal we want to trade — always include them.
@@ -2295,7 +2298,7 @@ class TradePlanner:
                     slippage_validation = self.execution_validator.validate(
                         signal=aggregated_signal,
                         fair_value=getattr(aggregated_signal, "fair_value", None),
-                        orderbook=None,
+                        orderbook=validation_result.orderbook,  # Reuse checkpoint 1 orderbook
                         order_size=order.quantity,
                     )
 
@@ -2334,6 +2337,10 @@ class TradePlanner:
                     if exit_time:
                         order.metadata["recommend_exit_time"] = exit_time.isoformat()
                         order.metadata["recommend_exit_reason"] = "exit_before_acceleration"
+                # Stash validated orderbook for execution (avoids re-fetch)
+                if validation_result.orderbook is not None:
+                    self._validated_orderbooks[(market.id, aggregated_signal.outcome_id)] = validation_result.orderbook
+
                 planned_orders.append(order)
                 skip_counters["signals_processed"] += 1
                 logger.info(
@@ -2758,6 +2765,12 @@ class TradePlanner:
                 **rejection_reasons,
                 total_rejected=sum(rejection_reasons.values()),
             )
+
+        # ─── Orderbook cache stats ───
+        cache_stats = self.execution_validator.get_cache_stats()
+        if cache_stats["hits"] > 0 or cache_stats["misses"] > 0:
+            logger.info("orderbook_cache_stats", **cache_stats)
+        self.execution_validator.reset_cache_stats()
 
         logger.info(
             "trade_planning_completed",

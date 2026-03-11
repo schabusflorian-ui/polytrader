@@ -144,11 +144,17 @@ class SignalPipeline:
                     missing_markets=missing_markets,
                 )
 
-                # Pre-fetch FRESH orderbooks from CLOB API (async, before
-                # entering the sync thread). This eliminates the 60-120s
-                # staleness of DB-cached orderbook snapshots that was causing
-                # 96%+ order rejections ("No orderbook or price data").
-                fresh_orderbooks = await self._fetch_fresh_orderbooks(orders)
+                # Reuse orderbooks validated during planning (avoids redundant
+                # CLOB API calls). Fall back to async pre-fetch if planner
+                # didn't collect any (e.g. code path changes).
+                fresh_orderbooks = getattr(self.trade_planner, '_validated_orderbooks', None) or {}
+                if fresh_orderbooks:
+                    logger.info(
+                        "using_validated_orderbooks",
+                        count=len(fresh_orderbooks),
+                    )
+                else:
+                    fresh_orderbooks = await self._fetch_fresh_orderbooks(orders)
 
                 # Execute orders with explicit error capture
                 try:
