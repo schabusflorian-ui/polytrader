@@ -42,6 +42,15 @@ class SafetyConfig:
     max_position_size_ceiling: float = 50000.0
     """Absolute ceiling per market (USD). Catastrophe guard regardless of portfolio size."""
 
+    max_add_to_loser_pnl_pct: float = -0.20
+    """Maximum unrealized loss (%) before blocking additional buys in the same market.
+    E.g., -0.20 = block adding to a position that's down 20% or more.
+    Set to None or a very negative value to disable."""
+
+    default_stop_loss_pct: float = 0.25
+    """Default stop-loss for positions without strategy-specific risk controls.
+    E.g., 0.25 = exit if position drops 25% from entry."""
+
     # ========================================================================
     # Drawdown Limits (Circuit Breaker)
     # ========================================================================
@@ -149,6 +158,9 @@ class SafetyConfig:
             min_volume_24h=500.0,  # $500 min volume (higher)
             min_time_to_close_hours=6.0,  # 6 hours (more buffer)
             max_spread_pct=0.03,  # 3% max spread (tighter)
+            # Anti-martingale
+            max_add_to_loser_pnl_pct=-0.15,  # Block adding to positions down 15%+
+            default_stop_loss_pct=0.20,  # 20% default stop-loss
             # Safety defaults
             kill_switch_enabled=False,
             require_manual_restart=True,
@@ -182,6 +194,9 @@ class SafetyConfig:
             min_volume_24h=50.0,
             min_time_to_close_hours=1.0,
             max_spread_pct=0.10,  # 10% max spread
+            # Anti-martingale
+            max_add_to_loser_pnl_pct=-0.30,  # Block adding to positions down 30%+ (relaxed for testing)
+            default_stop_loss_pct=0.30,  # 30% default stop-loss (relaxed for testing)
             # Testing defaults
             kill_switch_enabled=False,
             require_manual_restart=False,  # Auto-restart for testing
@@ -220,6 +235,9 @@ class SafetyConfig:
             min_volume_24h=100.0,  # $100 min volume (low - Gamma API limitation)
             min_time_to_close_hours=2.0,  # 2 hours buffer
             max_spread_pct=2.0,  # 200% max spread ratio for extreme price markets
+            # Anti-martingale
+            max_add_to_loser_pnl_pct=-0.20,  # Block adding to positions down 20%+
+            default_stop_loss_pct=0.25,  # 25% default stop-loss
             # Paper trading defaults
             kill_switch_enabled=False,
             require_manual_restart=False,  # Auto-restart for paper trading

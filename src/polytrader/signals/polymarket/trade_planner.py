@@ -1787,6 +1787,7 @@ class TradePlanner:
 
         # Filter markets per strategy and check preferences
         selected_strategies = []
+        selected_names: set[str] = set()
         # NOTE: Increased from 3 to 10 for paper trading to allow more strategy diversity
         for selection in strategy_selections[:10]:  # Top 10 strategies
             metadata = self.strategy_registry.get_metadata(selection.strategy_name)
@@ -1796,10 +1797,22 @@ class TradePlanner:
                 if filtered:  # If market passes strategy filters
                     strategy_instance = self.strategy_registry.create_instance(selection.strategy_name)
                     selected_strategies.append(strategy_instance)
+                    selected_names.add(selection.strategy_name)
             else:
                 # No metadata, use strategy anyway (backward compatibility)
                 strategy_instance = self.strategy_registry.create_instance(selection.strategy_name)
                 selected_strategies.append(strategy_instance)
+                selected_names.add(selection.strategy_name)
+
+        # Always include whale_following_enhanced so it can build signal history.
+        # Without this, the bandit ranks it low (no data) and it never runs.
+        if "whale_following_enhanced" not in selected_names:
+            try:
+                whale_instance = self.strategy_registry.create_instance("whale_following_enhanced")
+                selected_strategies.append(whale_instance)
+                selected_names.add("whale_following_enhanced")
+            except Exception:
+                pass  # Strategy not registered — skip silently
 
         # DIAGNOSTIC: Log filtered strategy results
         logger.info(
@@ -2964,11 +2977,10 @@ class TradePlanner:
             current_positions = account_service.get_all_positions("default")
             portfolio_value = account_service.calculate_equity("default")
 
-            # Convert positions to safety check format
-            # Use cost-basis (entry_price * abs(quantity)) instead of mark-to-market
-            # to prevent the martingale trap: when a position loses value, mark-to-market
-            # exposure shrinks, freeing capacity to buy MORE of the same loser. Cost-basis
-            # ensures the original capital committed is always counted against limits.
+            # Convert positions to safety check format using mark-to-market.
+            # MtM reflects actual current risk. The anti-martingale concern (buying
+            # more of losers) is handled by PositionLimits._check_add_to_loser()
+            # using per-market entry_price vs current_price comparison.
             # abs(quantity) ensures SHORT positions count as positive exposure.
             positions_for_safety = [
                 {
@@ -2976,9 +2988,11 @@ class TradePlanner:
                     "outcome_id": pos.outcome_id,
                     "value": float(
                         abs(pos.quantity)
-                        * (pos.entry_price if pos.entry_price is not None else (pos.current_price or Decimal("0")))
+                        * (pos.current_price if pos.current_price is not None else (pos.entry_price or Decimal("0")))
                     ),
                     "category": markets.get(pos.market_id).category if markets.get(pos.market_id) else "unknown",
+                    "entry_price": float(pos.entry_price) if pos.entry_price is not None else None,
+                    "current_price": float(pos.current_price) if pos.current_price is not None else None,
                 }
                 for pos in current_positions
             ]
