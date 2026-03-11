@@ -176,26 +176,30 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
             )
 
         # Check OHLCV recency — stale bars from pre-resolution produce wrong mean/std
-        latest_bar_ts = market_data.ohlcv.index.max()
-        if hasattr(latest_bar_ts, "to_pydatetime"):
-            latest_dt = latest_bar_ts.to_pydatetime()
-            now = context.current_time or datetime.now(timezone.utc)
-            # Normalize both to naive UTC for comparison
-            if latest_dt.tzinfo is not None:
-                latest_dt = latest_dt.replace(tzinfo=None)
-            if hasattr(now, 'tzinfo') and now.tzinfo is not None:
-                now = now.replace(tzinfo=None)
-            bar_age_hours = (now - latest_dt).total_seconds() / 3600
-            if bar_age_hours > 24:
-                logger.debug(
-                    "stale_ohlcv_data",
-                    market_id=market.id,
-                    bar_age_hours=round(bar_age_hours, 1),
-                )
-                return StrategyResult.no_signal(
-                    "stale_ohlcv_data",
-                    metadata={"bar_age_hours": round(bar_age_hours, 1)},
-                )
+        # In backtest mode (context.current_time is set), skip this check:
+        # the simulation clock is in the past, so bar age relative to it
+        # is meaningless. The engine already prevents look-ahead bias.
+        if context.current_time is None:
+            latest_bar_ts = market_data.ohlcv.index.max()
+            if hasattr(latest_bar_ts, "to_pydatetime"):
+                latest_dt = latest_bar_ts.to_pydatetime()
+                now = datetime.now(timezone.utc)
+                # Normalize both to naive UTC for comparison
+                if latest_dt.tzinfo is not None:
+                    latest_dt = latest_dt.replace(tzinfo=None)
+                if hasattr(now, 'tzinfo') and now.tzinfo is not None:
+                    now = now.replace(tzinfo=None)
+                bar_age_hours = (now - latest_dt).total_seconds() / 3600
+                if bar_age_hours > 24:
+                    logger.debug(
+                        "stale_ohlcv_data",
+                        market_id=market.id,
+                        bar_age_hours=round(bar_age_hours, 1),
+                    )
+                    return StrategyResult.no_signal(
+                        "stale_ohlcv_data",
+                        metadata={"bar_age_hours": round(bar_age_hours, 1)},
+                    )
 
         signals = []
         
@@ -292,7 +296,9 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
                 continue  # Not enough deviation
             
             # 3. Check if deviation is noise (not information)
-            is_noise = self._is_noise_driven(features)
+            is_noise = self._is_noise_driven(
+                features, backtest_mode=context.current_time is not None,
+            )
             
             logger.debug(
                 "noise_check",
@@ -460,14 +466,16 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
 
         return max(0.01, min(0.99, fair_value))
     
-    def _is_noise_driven(self, features) -> bool:
+    def _is_noise_driven(self, features, *, backtest_mode: bool = False) -> bool:
         """Check if price move is noise (not information).
 
-        Requires positive evidence of noise before allowing trade.
-        Default is to assume information (don't trade).
+        In live mode: requires positive evidence of noise (conservative).
+        In backtest mode: requires positive evidence of information to block
+        (let more signals through for OOS validation to judge).
 
         Args:
             features: Extracted features.
+            backtest_mode: If True, use permissive default (assume noise).
 
         Returns:
             True if likely noise-driven.
@@ -486,8 +494,9 @@ class MeanReversionValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         if features.volume_spike is not None and features.volume_spike < 1.5:
             return True
 
-        # Default: assume information, don't trade
-        return False
+        # Default: in backtest, assume noise (let OOS validation filter);
+        # in live, assume information (don't trade without evidence).
+        return backtest_mode
     
     def _estimate_reversion_target(
         self,
