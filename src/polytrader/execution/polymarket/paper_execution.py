@@ -47,6 +47,7 @@ class PaperExecutionService:
         kelly_engine: Optional["KellyBetSizingEngine"] = None,
         clv_service: Optional[CLVService] = None,
         bankruptcy_threshold_pct: float = 0.10,
+        default_stop_loss_pct: float = 0.25,
     ) -> None:
         """Initialize paper execution service.
 
@@ -57,6 +58,7 @@ class PaperExecutionService:
             kelly_engine: Optional Kelly bet sizing engine for CLV tracking.
             clv_service: Optional CLV service (uses global if None and kelly_engine provided).
             bankruptcy_threshold_pct: Halt trading if equity falls below this % of initial capital (default 10%).
+            default_stop_loss_pct: Default stop-loss % for positions without strategy controls (0.25 = 25%).
         """
         self.database = database or get_database()
         self.account_service = AccountService(database=self.database)
@@ -78,6 +80,9 @@ class PaperExecutionService:
         self.bankruptcy_threshold_pct = Decimal(str(bankruptcy_threshold_pct))
         self._initial_capital: Optional[Decimal] = None
         self._bankruptcy_triggered = False
+
+        # Default stop-loss for positions without strategy-specific risk controls
+        self.default_stop_loss_pct = default_stop_loss_pct
 
     def execute_order(
         self,
@@ -751,7 +756,43 @@ class PaperExecutionService:
                     error=str(e),
                 )
 
-        # --- 3. Default time-based exit (fallback) ---
+        # --- 3. Default stop-loss (when no strategy controls) ---
+        # Every position should have downside protection. If no strategy-specific
+        # controls were created, add a default stop-loss based on P&L %.
+        if not has_strategy_controls and self.default_stop_loss_pct > 0:
+            try:
+                control = RiskControl(
+                    control_id=str(uuid.uuid4()),
+                    position_id=position_id,
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    control_type=RiskControlType.STOP_LOSS,
+                    trigger_pnl_pct=-self.default_stop_loss_pct,
+                    status=RiskControlStatus.ACTIVE,
+                    created_at=datetime.now(timezone.utc),
+                    metadata={
+                        "source": "default_stop_loss",
+                        "reason": "no_strategy_controls_fallback",
+                        "entry_price": str(trade.price),
+                        "stop_pct": str(self.default_stop_loss_pct),
+                    },
+                )
+                risk_repo.create(control)
+                logger.warning(
+                    "default_stop_loss_created",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    entry_price=float(trade.price),
+                    trigger_pnl_pct=-self.default_stop_loss_pct,
+                )
+            except Exception as e:
+                logger.error(
+                    "default_stop_loss_creation_failed",
+                    market_id=market_id,
+                    error=str(e),
+                )
+
+        # --- 4. Default time-based exit (fallback) ---
         # Every position must have at least one risk control. If neither strategy
         # controls nor an explicit exit time were created, fall back to market end_date.
         if not has_strategy_controls and not has_time_exit:

@@ -83,6 +83,15 @@ class PositionLimits:
             return False, 0.0, reason
         remaining = min(remaining, market_remaining)
 
+        # Anti-martingale: block adding to losing positions
+        loser_remaining, reason = self._check_add_to_loser(
+            signal_market_id,
+            current_positions,
+        )
+        if loser_remaining < self.config.min_order_size:
+            return False, 0.0, reason
+        remaining = min(remaining, loser_remaining)
+
         # Total exposure limit
         exposure_remaining, reason = self._check_total_exposure(
             current_positions,
@@ -296,3 +305,46 @@ class PositionLimits:
             )
 
         return max_position, ""
+
+    def _check_add_to_loser(
+        self,
+        signal_market_id: str,
+        current_positions: list[dict],
+    ) -> tuple[float, str]:
+        """Anti-martingale: block adding to positions with large unrealized losses.
+
+        Prevents the dangerous behavior of averaging down on losers. This is the
+        targeted replacement for portfolio-level cost-basis exposure (which caused
+        equity death spirals by locking the entire portfolio).
+
+        Args:
+            signal_market_id: Market ID for proposed trade.
+            current_positions: List of current positions with optional keys:
+                - entry_price: float (original entry price)
+                - current_price: float (current mark-to-market price)
+
+        Returns:
+            (remaining_capacity, reason) - inf if no existing position or position
+            is within loss threshold, 0.0 if position is a loser beyond threshold.
+        """
+        threshold = self.config.max_add_to_loser_pnl_pct
+
+        for pos in current_positions:
+            if pos["market_id"] != signal_market_id:
+                continue
+
+            entry = pos.get("entry_price")
+            current = pos.get("current_price")
+            if entry is None or current is None or entry <= 0:
+                continue
+
+            pnl_pct = (current - entry) / entry
+
+            if pnl_pct < threshold:
+                return 0.0, (
+                    f"Anti-martingale: {signal_market_id} position down "
+                    f"{pnl_pct:.1%} (threshold {threshold:.0%}), "
+                    f"blocking additional exposure"
+                )
+
+        return float("inf"), ""
