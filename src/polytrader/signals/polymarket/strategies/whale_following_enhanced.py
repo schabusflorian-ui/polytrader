@@ -257,7 +257,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
             total_directional_volume=total_directional_volume,
         )
         
-        if signal_direction == SignalDirection.HOLD:
+        if signal_direction == SignalDirection.NEUTRAL:
             return StrategyResult.no_signal(
                 strategy_name=self.name,
                 reason="No consensus direction"
@@ -571,7 +571,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         elif sell_weight > buy_weight * 1.5:  # Strong sell consensus
             direction = SignalDirection.SHORT
         else:
-            direction = SignalDirection.HOLD  # No clear consensus
+            direction = SignalDirection.NEUTRAL  # No clear consensus
 
         # Calculate signal strength
         avg_quality = total_quality / len(quality_whales)
