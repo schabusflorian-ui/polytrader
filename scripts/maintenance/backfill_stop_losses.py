@@ -78,7 +78,7 @@ def backfill_stop_losses(dry_run: bool = True, stop_pct: float = 0.25) -> None:
                     ) VALUES (
                         :control_id, :position_id, :market_id, :outcome_id,
                         'stop_loss', :trigger_pnl_pct, 'active', :created_at,
-                        :metadata::jsonb
+                        CAST(:metadata AS jsonb)
                     )
                 """), {
                     "control_id": control_id,
