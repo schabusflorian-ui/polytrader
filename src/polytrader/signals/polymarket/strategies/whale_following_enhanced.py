@@ -332,7 +332,14 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
 
         now = context.current_time or datetime.now(timezone.utc)
         return StrategyResult(
+            strategy_name=self.name,
             signals=[signal],
+            confidence=signal_strength,
+            market_conditions={
+                "whale_consensus": trigger_type,
+                "quality_whales": len(quality_whales),
+                "direction": str(signal_direction),
+            },
             metadata={
                 "analysis_timestamp": now.isoformat(),
                 "whales_analyzed": len(whale_positions),
@@ -340,8 +347,9 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
                 "signal_strength": signal_strength,
                 "avg_whale_quality": avg_quality,
                 "position_size": position_size,
-                "timing_decision": timing_decision.__dict__ if timing_decision else None
-            }
+                "timing_decision": timing_decision.__dict__ if timing_decision else None,
+            },
+            timestamp=now,
         )
     
     def _get_active_whale_positions(
