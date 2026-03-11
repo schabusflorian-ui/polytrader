@@ -436,11 +436,15 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
         logger.error("no_strategies_found", spec=config.strategies_spec)
         return []
 
+    print(f"[RESEARCH] Strategies resolved: {strategy_names}", flush=True)
+
     # Initialize checkpoint (database-backed for persistence across restarts)
     checkpoint = Checkpoint(db)
+    print(f"[RESEARCH] Checkpoint loaded: {len(checkpoint.completed_strategies)} completed", flush=True)
 
     # Filter out already completed strategies
     remaining = [s for s in strategy_names if not checkpoint.is_completed(s)]
+    print(f"[RESEARCH] Remaining: {len(remaining)} of {len(strategy_names)} — {remaining}", flush=True)
     logger.info(
         "checkpoint_status",
         total=len(strategy_names),
@@ -448,10 +452,15 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
         remaining=len(remaining),
     )
 
+    if not remaining:
+        print("[RESEARCH] All strategies already completed (checkpoint). Clear checkpoint to re-run.", flush=True)
+        return []
+
     # Parse dates
     start_date = datetime.strptime(config.start_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     end_date = datetime.strptime(config.end_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     initial_capital = Decimal(str(config.capital))
+    print(f"[RESEARCH] Period: {start_date.date()} to {end_date.date()}, capital=${initial_capital}", flush=True)
 
     # Research configuration (memory-optimized)
     research_config = ResearchConfig(
