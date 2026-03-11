@@ -582,15 +582,16 @@ class FactorCalculationService:
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
             # Collect results
-            failed_market_ids = []
+            failed_markets = []  # List of (market_id, error_str)
             for result in results:
                 if isinstance(result, Exception):
                     failed_count += 1
+                    failed_markets.append(("unknown", str(result)[:200]))
                     continue
                 market_id, factors, error, skipped = result
                 if error:
                     failed_count += 1
-                    failed_market_ids.append(market_id)
+                    failed_markets.append((market_id, str(error)[:200]))
                 elif skipped:
                     # Cache hit - no new data
                     skipped_count += 1
@@ -602,11 +603,19 @@ class FactorCalculationService:
                     self._incremental_cache_misses += 1
 
             # Log failures as a single summary (not per-market) to stay under Railway 500 logs/sec
-            if failed_market_ids:
+            if failed_markets:
+                # Deduplicate error messages to show distinct failure modes
+                error_types: dict[str, int] = {}
+                for _, err_str in failed_markets:
+                    # Normalize: take first 80 chars as key
+                    key = err_str[:80]
+                    error_types[key] = error_types.get(key, 0) + 1
                 logger.warning(
                     "tier1_factor_calculations_failed",
-                    failed_count=len(failed_market_ids),
-                    sample_market_ids=failed_market_ids[:5],
+                    failed_count=len(failed_markets),
+                    sample_market_ids=[m for m, _ in failed_markets[:5]],
+                    error_types={k: v for k, v in list(error_types.items())[:5]},
+                    sample_errors=[e for _, e in failed_markets[:3]],
                 )
 
             # Calculate percentile rankings (in memory, no DB needed)
@@ -820,15 +829,16 @@ class FactorCalculationService:
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
             # Collect results
-            failed_market_ids = []
+            failed_markets = []  # List of (market_id, error_str)
             for result in results:
                 if isinstance(result, Exception):
                     failed_count += 1
+                    failed_markets.append(("unknown", str(result)[:200]))
                     continue
                 market_id, factors, error, skipped = result
                 if error:
                     failed_count += 1
-                    failed_market_ids.append(market_id)
+                    failed_markets.append((market_id, str(error)[:200]))
                 elif skipped:
                     # Cache hit - no new data
                     skipped_count += 1
@@ -840,11 +850,17 @@ class FactorCalculationService:
                     self._incremental_cache_misses += 1
 
             # Log failures as a single summary (not per-market) to stay under Railway 500 logs/sec
-            if failed_market_ids:
+            if failed_markets:
+                error_types: dict[str, int] = {}
+                for _, err_str in failed_markets:
+                    key = err_str[:80]
+                    error_types[key] = error_types.get(key, 0) + 1
                 logger.warning(
                     "tier2_factor_calculations_failed",
-                    failed_count=len(failed_market_ids),
-                    sample_market_ids=failed_market_ids[:5],
+                    failed_count=len(failed_markets),
+                    sample_market_ids=[m for m, _ in failed_markets[:5]],
+                    error_types={k: v for k, v in list(error_types.items())[:5]},
+                    sample_errors=[e for _, e in failed_markets[:3]],
                 )
 
             # Calculate percentile rankings (in memory, no DB needed)

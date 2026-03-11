@@ -2928,12 +2928,21 @@ class TradePlanner:
         logger.debug("trade_planning_completed", planned_count=len(planned_orders))
         return planned_orders
 
-    def execute_planned_trades(self, orders: list[Order], markets: dict[str, Market]) -> list[Order]:
+    def execute_planned_trades(
+        self,
+        orders: list[Order],
+        markets: dict[str, Market],
+        fresh_orderbooks: Optional[dict] = None,
+    ) -> list[Order]:
         """Execute a list of planned orders.
 
         Args:
             orders: List of orders to execute.
             markets: Dictionary of market_id -> Market for lookup.
+            fresh_orderbooks: Pre-fetched orderbooks from CLOB API, keyed by
+                (market_id, outcome_id). When provided, these are used instead
+                of stale DB snapshots. Falls back to DB if a specific pair is
+                missing from this dict.
 
         Returns:
             List of executed orders.
@@ -3051,31 +3060,51 @@ class TradePlanner:
                     execution_trace.append({"market_id": order.market_id, "result": "safety_exception", "error": str(e)})
                     continue
 
-            # Fetch orderbook for better fill simulation and liquidity checks
+            # Fetch orderbook for fill simulation and liquidity checks.
+            # Priority: pre-fetched CLOB data (fresh) > DB snapshot (stale).
             orderbook = None
-            try:
-                with self.database.session() as session:
-                    orderbook_repo = OrderbookSnapshotRepository(session)
-                    orderbook = orderbook_repo.get_latest(
-                        market_id=order.market_id or "",
-                        outcome_id=order.outcome_id or "",
-                    )
-                    if orderbook:
-                        # Eagerly load before session closes
-                        session.refresh(orderbook)
-                        session.expunge(orderbook)
+            ob_source = "none"
+            ob_key = (order.market_id or "", order.outcome_id or "")
 
-                if not orderbook:
+            if fresh_orderbooks and ob_key in fresh_orderbooks:
+                orderbook = fresh_orderbooks[ob_key]
+                ob_source = "clob_live"
+            else:
+                # Fall back to DB snapshot (stale but better than nothing)
+                try:
+                    with self.database.session() as session:
+                        orderbook_repo = OrderbookSnapshotRepository(session)
+                        orderbook = orderbook_repo.get_latest(
+                            market_id=order.market_id or "",
+                            outcome_id=order.outcome_id or "",
+                        )
+                        if orderbook:
+                            session.refresh(orderbook)
+                            session.expunge(orderbook)
+                            ob_source = "db_snapshot"
+                except Exception as e:
                     logger.warning(
-                        "no_orderbook_for_execution",
+                        "orderbook_fetch_failed_for_execution",
                         market_id=order.market_id,
-                        outcome_id=order.outcome_id,
+                        error=str(e),
                     )
-            except Exception as e:
+
+            if not orderbook:
                 logger.warning(
-                    "orderbook_fetch_failed_for_execution",
+                    "no_orderbook_for_execution",
                     market_id=order.market_id,
-                    error=str(e),
+                    outcome_id=order.outcome_id,
+                    fresh_available=bool(fresh_orderbooks),
+                )
+            else:
+                logger.info(
+                    "orderbook_for_execution",
+                    market_id=order.market_id,
+                    outcome_id=order.outcome_id,
+                    source=ob_source,
+                    best_bid=str(orderbook.best_bid_price) if orderbook.best_bid_price else None,
+                    best_ask=str(orderbook.best_ask_price) if orderbook.best_ask_price else None,
+                    spread=str(orderbook.spread) if orderbook.spread else None,
                 )
 
             # Execute the order with orderbook data

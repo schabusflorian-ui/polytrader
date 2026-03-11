@@ -144,12 +144,19 @@ class SignalPipeline:
                     missing_markets=missing_markets,
                 )
 
+                # Pre-fetch FRESH orderbooks from CLOB API (async, before
+                # entering the sync thread). This eliminates the 60-120s
+                # staleness of DB-cached orderbook snapshots that was causing
+                # 96%+ order rejections ("No orderbook or price data").
+                fresh_orderbooks = await self._fetch_fresh_orderbooks(orders)
+
                 # Execute orders with explicit error capture
                 try:
                     executed_orders = await asyncio.to_thread(
                         self.trade_planner.execute_planned_trades,
                         orders=orders,
                         markets=markets,
+                        fresh_orderbooks=fresh_orderbooks,
                     )
                 except Exception as exec_err:
                     # Store the error immediately before it's caught by outer handler
@@ -403,6 +410,78 @@ class SignalPipeline:
                     markets[market_id] = market
 
         return markets
+
+    async def _fetch_fresh_orderbooks(self, orders: list) -> dict:
+        """Fetch fresh orderbooks from CLOB API for all orders (async).
+
+        Eliminates the 60-120s staleness of DB-cached orderbook snapshots.
+        Called in the async context BEFORE entering asyncio.to_thread() so
+        that execute_planned_trades receives live data.
+
+        Args:
+            orders: List of orders needing orderbook data.
+
+        Returns:
+            Dictionary mapping (market_id, outcome_id) -> OrderbookSnapshot.
+            Missing entries mean the CLOB API returned no data for that pair.
+        """
+        from polytrader.data.polymarket.clob_client import CLOBClient
+
+        fresh_orderbooks: dict = {}
+
+        # Collect unique (market_id, outcome_id) pairs
+        pairs: list[tuple[str, str]] = list({
+            (o.market_id, o.outcome_id)
+            for o in orders
+            if o.market_id and o.outcome_id
+        })
+
+        if not pairs:
+            return fresh_orderbooks
+
+        # Create a short-lived CLOB client for the batch fetch
+        clob_client = CLOBClient()
+
+        async def fetch_one(market_id: str, outcome_id: str) -> None:
+            try:
+                ob = await clob_client.get_orderbook_async(
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                )
+                if ob:
+                    fresh_orderbooks[(market_id, outcome_id)] = ob
+            except Exception as e:
+                logger.warning(
+                    "fresh_orderbook_fetch_failed",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                    error=str(e),
+                    error_type=type(e).__name__,
+                )
+                # Fail open — execute_planned_trades will fall back to DB
+
+        # Fetch all orderbooks concurrently (bounded by CLOB rate limiter)
+        tasks = [fetch_one(mid, oid) for mid, oid in pairs]
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+        logger.warning(
+            "fresh_orderbooks_fetched",
+            requested=len(pairs),
+            fetched=len(fresh_orderbooks),
+            missing=[
+                f"{mid[:8]}:{oid[:8]}"
+                for mid, oid in pairs
+                if (mid, oid) not in fresh_orderbooks
+            ],
+        )
+
+        # Clean up the async HTTP client
+        try:
+            await clob_client.close_async()
+        except Exception:
+            pass
+
+        return fresh_orderbooks
 
     async def _filter_orders_by_resolution_path_parallel(
         self,

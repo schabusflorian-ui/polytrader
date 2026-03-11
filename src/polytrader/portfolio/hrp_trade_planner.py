@@ -682,16 +682,18 @@ class HRPTradePlanner:
         self,
         orders: list[Order],
         markets: dict[str, Market],
+        fresh_orderbooks: Optional[dict] = None,
     ) -> list[Order]:
         """Execute planned trades.
-        
+
         Delegates to base planner's execution service.
-        
+
         Args:
             orders: Planned orders.
             markets: Dictionary of markets.
-        
+            fresh_orderbooks: Pre-fetched CLOB orderbooks (passed through).
+
         Returns:
             Executed orders.
         """
-        return self.base_planner.execute_planned_trades(orders, markets)
+        return self.base_planner.execute_planned_trades(orders, markets, fresh_orderbooks=fresh_orderbooks)
