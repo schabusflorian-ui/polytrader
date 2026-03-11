@@ -378,12 +378,26 @@ class ExecutionValidator:
         # Analytics tracking
         self.analytics = ExecutionAnalytics()
 
+        # Lazy CLOB client for live orderbook fetches
+        self._clob_client = None
+
+    def _get_clob_client(self):
+        """Get or create a reusable CLOB client for live orderbook fetches."""
+        if self._clob_client is None:
+            from polytrader.data.polymarket.clob_client import CLOBClient
+
+            self._clob_client = CLOBClient()
+        return self._clob_client
+
     def get_orderbook(
         self,
         market_id: str,
         outcome_id: str,
     ) -> Optional[OrderbookSnapshot]:
         """Get latest orderbook snapshot for a market/outcome.
+
+        Fetches LIVE data from CLOB API first (sub-second freshness).
+        Falls back to DB snapshot if CLOB call fails.
 
         Args:
             market_id: Market ID.
@@ -392,12 +406,31 @@ class ExecutionValidator:
         Returns:
             Latest orderbook snapshot or None if not available.
         """
+        # Try CLOB API first for fresh data (eliminates staleness rejections)
+        try:
+            clob = self._get_clob_client()
+            snapshot = clob.get_orderbook(market_id=market_id, outcome_id=outcome_id)
+            if snapshot:
+                logger.debug(
+                    "orderbook_from_clob",
+                    market_id=market_id,
+                    outcome_id=outcome_id,
+                )
+                return snapshot
+        except Exception as e:
+            logger.debug(
+                "clob_orderbook_failed_falling_back_to_db",
+                market_id=market_id,
+                outcome_id=outcome_id,
+                error=str(e),
+            )
+
+        # Fall back to DB snapshot
         try:
             with self.database.session() as session:
                 repo = OrderbookSnapshotRepository(session)
                 snapshot = repo.get_latest(market_id=market_id, outcome_id=outcome_id)
                 if snapshot:
-                    # Eagerly load all attributes before session closes
                     session.refresh(snapshot)
                     session.expunge(snapshot)
                 return snapshot
