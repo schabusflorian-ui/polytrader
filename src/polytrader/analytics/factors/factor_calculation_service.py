@@ -438,13 +438,23 @@ class FactorCalculationService:
         limit: int = 100
     ) -> List[tuple[MarketModel, str]]:
         """Get top N markets by 24h volume with their primary outcome.
-        
+
+        Excludes expired markets (end_date in the past) and hex IDs to match
+        the trading loop's list_open() filter. Without this, zombie markets
+        (status='open' but expired) occupy top-volume slots and the factor
+        service wastes compute on markets the trading loop will never evaluate.
+
         Returns:
             List of (market, outcome_id) tuples
         """
+        now = datetime.now(timezone.utc)
         query = (
             select(MarketModel)
-            .where(MarketModel.status == 'open')
+            .where(
+                MarketModel.status == 'open',
+                ~MarketModel.id.like('0x%'),
+                (MarketModel.end_date.is_(None)) | (MarketModel.end_date > now),
+            )
             .order_by(MarketModel.volume_24h.desc())
             .limit(limit)
             .options(joinedload(MarketModel.outcomes))
@@ -467,15 +477,20 @@ class FactorCalculationService:
         min_liquidity: float = 100.0
     ) -> List[tuple[MarketModel, str]]:
         """Get all active markets above minimum liquidity.
-        
+
+        Excludes expired markets and hex IDs (same as _get_top_markets).
+
         Returns:
             List of (market, outcome_id) tuples
         """
+        now = datetime.now(timezone.utc)
         query = (
             select(MarketModel)
             .where(
                 MarketModel.status == 'open',
-                MarketModel.liquidity >= min_liquidity
+                ~MarketModel.id.like('0x%'),
+                (MarketModel.end_date.is_(None)) | (MarketModel.end_date > now),
+                MarketModel.liquidity >= min_liquidity,
             )
             .options(joinedload(MarketModel.outcomes))
         )
