@@ -456,7 +456,7 @@ class AdaptivePositionSizer:
                 return 1.0
             elif position_pct <= Decimal("0.20"):  # 10-20% of liquidity
                 # Linear scale from 1.0 to 0.5
-                return float(1.0 - (position_pct - Decimal("0.10")) * 5)
+                return float(Decimal("1.0") - (position_pct - Decimal("0.10")) * 5)
             else:  # >20% of liquidity
                 return 0.5  # Max 50% reduction
         else:
