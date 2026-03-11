@@ -640,29 +640,41 @@ class WhaleQualityScorer:
         sizes = [abs(t['size']) for t in trades]
         return Decimal(str(np.mean(sizes)))
     
+    # Default quality score for whales with positions but no trade history.
+    # 0.45 = just above the 0.40 filter so they contribute to count/volume
+    # gates, but are weighted below whales with proven track records.
+    # 93.8% of snapshot whales lack derived trade history; scoring them 0.0
+    # was silently killing all whale signals.
+    DEFAULT_UNKNOWN_QUALITY = 0.45
+
     def _create_default_metrics(
         self,
         whale_address: str,
         lookback_days: int
     ) -> WhaleQualityMetrics:
-        """Create default metrics for whale with no data."""
+        """Create default metrics for whale with no trade history.
+
+        Uses a neutral score (DEFAULT_UNKNOWN_QUALITY) rather than 0.0 so
+        that whales with active positions still contribute to consensus
+        counts and volume gates while being weighted below proven whales.
+        """
         return WhaleQualityMetrics(
             whale_address=whale_address,
-            overall_quality_score=0.0,
-            recent_win_rate_score=0.0,
-            sharpe_ratio_score=0.0,
+            overall_quality_score=self.DEFAULT_UNKNOWN_QUALITY,
+            recent_win_rate_score=0.5,
+            sharpe_ratio_score=0.5,
             market_expertise_score=0.0,
-            conviction_score=0.0,
-            timing_accuracy_score=0.0,
-            win_rate_30d=0.0,
-            win_rate_90d=0.0,
+            conviction_score=0.5,
+            timing_accuracy_score=0.5,
+            win_rate_30d=0.5,
+            win_rate_90d=0.5,
             sharpe_ratio=0.0,
             total_trades=0,
             profitable_trades=0,
             avg_position_size=Decimal("0"),
             recent_pnl_30d=Decimal("0"),
             recent_pnl_90d=Decimal("0"),
-            tier="noise",
+            tier="unknown",
             calculated_at=datetime.now(timezone.utc),
             lookback_days=lookback_days
         )

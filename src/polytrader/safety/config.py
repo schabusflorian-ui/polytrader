@@ -204,7 +204,7 @@ class SafetyConfig:
         return cls(
             # Position limits (percentage-based, scales with portfolio)
             max_position_size_pct=0.15,  # 15% per market (aligned with Kelly max_bet_fraction)
-            max_total_exposure_pct=0.50,  # 50% total
+            max_total_exposure_pct=0.60,  # 60% total (raised from 50% to allow whale signals through)
             max_category_exposure_pct=0.35,  # 35% max per category
             max_single_position_pct=0.10,  # 10% max per position
             # Moderate drawdown limits
