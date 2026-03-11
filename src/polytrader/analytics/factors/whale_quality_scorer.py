@@ -581,21 +581,21 @@ class WhaleQualityScorer:
         """Get whale's performance in specific market category."""
         try:
             with self.db.session() as session:
-                from polytrader.data.storage.models import TraderMarketActivity
-                
-                query = select(TraderMarketActivity).where(
-                    TraderMarketActivity.trader_id == whale_address
+                from polytrader.data.storage.trader_models import TraderMarketActivityModel
+
+                query = select(TraderMarketActivityModel).where(
+                    TraderMarketActivityModel.trader_id == whale_address
                 )
-                
+
                 results = session.execute(query).scalars().all()
-                
+
                 # Filter by category (would need market metadata)
                 # For now, return aggregate
                 if not results:
                     return None
-                
+
                 total_trades = len(results)
-                winning_trades = sum(1 for r in results if r.total_pnl and r.total_pnl > 0)
+                winning_trades = sum(1 for r in results if r.realized_pnl and r.realized_pnl > 0)
                 
                 return {
                     'win_rate': winning_trades / total_trades if total_trades > 0 else 0.0,

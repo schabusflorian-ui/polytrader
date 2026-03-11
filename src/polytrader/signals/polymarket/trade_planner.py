@@ -1814,8 +1814,17 @@ class TradePlanner:
                 whale_instance = self.strategy_registry.create_instance("whale_following_enhanced")
                 selected_strategies.append(whale_instance)
                 selected_names.add("whale_following_enhanced")
-            except Exception:
-                pass  # Strategy not registered — skip silently
+                logger.info(
+                    "whale_strategy_force_included",
+                    market_id=market.id,
+                    total_strategies=len(selected_strategies),
+                )
+            except Exception as e:
+                logger.warning(
+                    "whale_strategy_force_include_failed",
+                    market_id=market.id,
+                    error=str(e),
+                )
 
         # DIAGNOSTIC: Log filtered strategy results
         logger.info(
