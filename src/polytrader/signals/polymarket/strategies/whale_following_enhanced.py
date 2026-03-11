@@ -365,6 +365,13 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         if condition_id:
             positions = self._query_whale_snapshots(condition_id, current_time)
             if positions:
+                # Map direction from outcome (YES→BUY, NO→SELL).
+                # shares > 0 is meaningless — both YES and NO holders have
+                # positive shares. Direction depends on WHICH outcome they hold.
+                yes_token_id = self._get_yes_outcome_token(market_data)
+                if yes_token_id:
+                    for pos in positions:
+                        pos["direction"] = "BUY" if pos["outcome_id"] == yes_token_id else "SELL"
                 return positions
             logger.debug(
                 "whale_snapshots_empty_fallback",
@@ -373,6 +380,32 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
 
         # Fallback: estimate from factors (keeps strategy functional without snapshots)
         return self._estimate_positions_from_factors(market_data)
+
+    def _get_yes_outcome_token(self, market_data: MarketData) -> Optional[str]:
+        """Get the clob_token_id for the YES outcome of this market.
+
+        Checks MarketData.all_outcomes first, falls back to DB query.
+        Returns None if YES outcome cannot be determined.
+        """
+        # Try from MarketData (avoids DB hit)
+        if market_data.all_outcomes:
+            for outcome in market_data.all_outcomes:
+                if outcome.name and outcome.name.lower() == "yes":
+                    return outcome.clob_token_id
+
+        # Fallback: query outcomes table
+        if not market_data.market or not market_data.market.id:
+            return None
+        try:
+            with self.db.session() as session:
+                result = session.execute(
+                    text("SELECT clob_token_id FROM outcomes WHERE market_id = :mid AND LOWER(name) = 'yes' LIMIT 1"),
+                    {"mid": market_data.market.id},
+                )
+                row = result.fetchone()
+                return row.clob_token_id if row else None
+        except Exception:
+            return None
 
     def _query_whale_snapshots(
         self, condition_id: str, current_time: Optional[datetime] = None,
@@ -526,6 +559,13 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
                 sell_weight += weight
 
         # Determine direction
+        logger.info(
+            "whale_direction_consensus",
+            buy_weight=buy_weight,
+            sell_weight=sell_weight,
+            total_quality=total_quality,
+            quality_whale_count=len(quality_whales),
+        )
         if buy_weight > sell_weight * 1.5:  # Strong buy consensus
             direction = SignalDirection.LONG
         elif sell_weight > buy_weight * 1.5:  # Strong sell consensus
