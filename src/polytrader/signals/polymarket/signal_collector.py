@@ -321,9 +321,23 @@ class SignalCollector:
                 return None
 
             # Extract whale-related factors
-            whale_activity = factor_data.get("whale_activity_factor") or 0.0
-            smart_money = factor_data.get("smart_money_factor") or 0.0
-            sentiment_divergence = factor_data.get("sentiment_divergence_factor") or 0.0
+            whale_activity = factor_data.get("whale_activity_factor")
+            smart_money = factor_data.get("smart_money_factor")
+            sentiment_divergence = factor_data.get("sentiment_divergence_factor")
+
+            # If ALL factors are None, there's no real whale data — return None
+            # so the fusion engine doesn't count this as a valid signal source
+            if whale_activity is None and smart_money is None and sentiment_divergence is None:
+                self.logger.debug(
+                    "precomputed_whale_factors_all_null",
+                    market_id=market_id,
+                )
+                return None
+
+            # Convert remaining Nones to 0.0 for arithmetic
+            whale_activity = whale_activity or 0.0
+            smart_money = smart_money or 0.0
+            sentiment_divergence = sentiment_divergence or 0.0
 
             # Weighted combination: activity is primary, others support
             combined_score = (
@@ -341,7 +355,7 @@ class SignalCollector:
                 },
                 "age_seconds": age_seconds,
                 "timestamp": score_date,
-                "source": "precomputed",  # Track that this came from pre-computed factors
+                "source": "precomputed",
             }
 
         except Exception as e:
@@ -441,9 +455,22 @@ class SignalCollector:
             self._factor_calc_breaker._on_success()
 
             # Extract whale-related signals
-            whale_activity = factors.whale_activity_factor or 0.0
-            smart_money = factors.smart_money_factor or 0.0
-            sentiment_divergence = factors.sentiment_divergence_factor or 0.0
+            whale_activity = factors.whale_activity_factor
+            smart_money = factors.smart_money_factor
+            sentiment_divergence = factors.sentiment_divergence_factor
+
+            # If ALL factors are None, there's no real whale data — return None
+            if whale_activity is None and smart_money is None and sentiment_divergence is None:
+                self.logger.debug(
+                    "ondemand_whale_factors_all_null",
+                    market_id=market_id,
+                )
+                return None
+
+            # Convert remaining Nones to 0.0 for arithmetic
+            whale_activity = whale_activity or 0.0
+            smart_money = smart_money or 0.0
+            sentiment_divergence = sentiment_divergence or 0.0
 
             # Weighted combination: activity is primary, others support
             combined_score = (
@@ -459,10 +486,9 @@ class SignalCollector:
                     "smart_money": smart_money,
                     "sentiment_divergence": sentiment_divergence,
                 },
-                # age_seconds: 0.0 means freshly calculated factors
                 "age_seconds": 0.0,
                 "timestamp": datetime.now(timezone.utc),
-                "source": "on_demand",  # Track that this was calculated fresh
+                "source": "on_demand",
             }
 
         except Exception as e:
@@ -551,10 +577,12 @@ class SignalCollector:
                 from polytrader.signals.polymarket.orderbook_analyzer import OrderbookAnalyzer
                 self.orderbook_analyzer = OrderbookAnalyzer(database=self.database)
             
-            # Get comprehensive orderbook signals
-            orderbook_signals = self.orderbook_analyzer.analyze_order_book(
-                market_id=market_id,
-                outcome_id=outcome_id,
+            # analyze_order_book is sync with DB I/O — run in thread
+            # to avoid blocking the event loop during parallel collection
+            orderbook_signals = await asyncio.to_thread(
+                self.orderbook_analyzer.analyze_order_book,
+                market_id,
+                outcome_id,
             )
             
             if not orderbook_signals:
@@ -719,12 +747,14 @@ class SignalCollector:
             # Create signal generator
             generator = PolymarketSignalGenerator(database=self.database)
             
-            # Generate momentum signal
-            signal = generator.generate_momentum_signal(
-                market_id=market_id,
-                outcome_id=outcome_id,
-                lookback_periods=10,
-                min_momentum=0.02,
+            # generate_momentum_signal is sync with DB I/O — run in thread
+            # to avoid blocking the event loop during parallel collection
+            signal = await asyncio.to_thread(
+                generator.generate_momentum_signal,
+                market_id,
+                outcome_id,
+                10,   # lookback_periods
+                0.02, # min_momentum
             )
             
             if not signal:
