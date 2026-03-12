@@ -609,8 +609,8 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         signal_strength = calculate_signal_strength(
             whale_following_count=whale_count,
             avg_whale_quality=avg_quality,
-            order_flow_imbalance=market_data.factors.flow_imbalance_factor if market_data.factors else 0.0,
-            information_score=market_data.factors.smart_money_factor if market_data.factors else 0.0,
+            order_flow_imbalance=(market_data.factors.flow_imbalance_factor or 0.0) if market_data.factors else 0.0,
+            information_score=(market_data.factors.smart_money_factor or 0.0) if market_data.factors else 0.0,
             total_whale_volume_usd=total_directional_volume,
         )
 
