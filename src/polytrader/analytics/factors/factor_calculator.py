@@ -634,10 +634,13 @@ class FactorCalculator:
                             market.id, batch_whale_data
                         )
                     else:
-                        # Fallback: per-market DB queries (backward compatible)
-                        sentiment_divergence = await safe_calc(self._calculate_sentiment_divergence_factor(market.id))
-                        crowding_risk = await safe_calc(self._calculate_crowding_risk_factor(market.id))
-                        smart_money_momentum = await safe_calc(self._calculate_smart_money_momentum_factor(market.id))
+                        # No batch whale data — skip expensive per-market queries.
+                        # Whale factors have zero weight in composite (disabled in
+                        # factor_analysis.yaml due to 0.03% data coverage), so
+                        # returning None has no scoring impact. The deprecated
+                        # fallback queries scanned the 8.9GB whale_position_snapshots
+                        # table per market, causing DB saturation and API 502s.
+                        pass
                 # Tier performance — always runs (uses trader_profiles, relatively fast)
                 tier_performance = await safe_calc(self._calculate_tier_performance_factor(market.id, market.category))
 
