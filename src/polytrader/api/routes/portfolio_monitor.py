@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import get_database
 from polytrader.data.storage.expert_models import PortfolioCorrelationModel
-from polytrader.data.storage.models import PositionModel
+from polytrader.data.storage.models import MarketModel, PositionModel
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/analytics/portfolio", tags=["portfolio"])
@@ -79,16 +79,23 @@ async def get_active_positions(
     Shows current portfolio holdings with unrealized P&L.
     """
     try:
-        query = select(PositionModel).filter(PositionModel.quantity > 0)
+        query = (
+            select(PositionModel, MarketModel.category)
+            .outerjoin(MarketModel, PositionModel.market_id == MarketModel.id)
+            .filter(PositionModel.quantity > 0)
+        )
 
         if strategy_name:
             query = query.filter(PositionModel.strategy_id == strategy_name)
-        # category filter not available in PositionModel — silently ignored
+        if category:
+            query = query.filter(MarketModel.category == category)
 
         query = query.order_by(PositionModel.quantity.desc())
 
         result = await session.execute(query)
-        positions = result.scalars().all()
+        rows = result.all()
+        positions = [row[0] for row in rows]
+        cat_map = {row[0].id: row[1] for row in rows}
 
         def _pnl(p) -> Optional[float]:
             if p.entry_price is None or p.current_price is None:
@@ -110,7 +117,7 @@ async def get_active_positions(
                 current_price=float(p.current_price) if p.current_price else None,
                 unrealized_pnl=_pnl(p),
                 position_std=None,
-                category=None,
+                category=cat_map.get(p.id),
                 strategy_name=p.strategy_id,
                 opened_at=p.updated_at,
                 last_updated=p.updated_at,
@@ -134,10 +141,15 @@ async def get_portfolio_summary(
     """
     try:
         # Read from real positions table (active positions only: quantity > 0)
+        # JOIN markets to get category data
         result = await session.execute(
-            select(PositionModel).filter(PositionModel.quantity > 0)
+            select(PositionModel, MarketModel.category)
+            .outerjoin(MarketModel, PositionModel.market_id == MarketModel.id)
+            .filter(PositionModel.quantity > 0)
         )
-        positions = result.scalars().all()
+        rows = result.all()
+        positions = [row[0] for row in rows]
+        category_by_position_id = {row[0].id: row[1] for row in rows}
 
         def _pnl(p) -> float:
             if p.entry_price is None or p.current_price is None:
@@ -175,8 +187,15 @@ async def get_portfolio_summary(
             by_strategy[strat]["total_value"] += _size(pos)
             by_strategy[strat]["unrealized_pnl"] += _pnl(pos)
 
-        # category not stored in PositionModel — group by market_id prefix as proxy
+        # Group by category (from market JOIN)
         by_category: dict = {}
+        for pos in positions:
+            cat = category_by_position_id.get(pos.id) or "Unknown"
+            if cat not in by_category:
+                by_category[cat] = {"count": 0, "total_value": 0.0, "unrealized_pnl": 0.0}
+            by_category[cat]["count"] += 1
+            by_category[cat]["total_value"] += _size(pos)
+            by_category[cat]["unrealized_pnl"] += _pnl(pos)
 
         # Get largest positions
         largest = sorted(positions, key=_size, reverse=True)[:5]

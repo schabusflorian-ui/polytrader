@@ -369,6 +369,7 @@ class PositionPriceUpdateService:
                         # Only update if price changed (avoid unnecessary writes)
                         if position.current_price != outcome.price:
                             position.current_price = outcome.price
+                            position.updated_at = datetime.now(timezone.utc)
                             updated_count += 1
                             _position_price_updates_success.inc()
                             logger.debug(
@@ -495,6 +496,7 @@ class PositionPriceUpdateService:
                 # Update if price changed
                 if position.current_price != outcome.price:
                     position.current_price = outcome.price
+                    position.updated_at = datetime.now(timezone.utc)
                     try:
                         session.commit()
                     except Exception as commit_err:

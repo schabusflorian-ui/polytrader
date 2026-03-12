@@ -168,11 +168,15 @@ class PositionMonitoringService:
                         outcome_id=control.outcome_id
                     )
                     if not db_position:
-                        logger.warning(
-                            "position_not_found_for_control",
+                        # Position deleted/missing — cancel orphaned control
+                        risk_repo.cancel(control.control_id)
+                        logger.info(
+                            "orphan_control_cancelled",
                             position_id=control.position_id,
                             control_id=control.control_id,
+                            reason="position_not_found",
                         )
+                        session.commit()
                         continue
 
                     # Check if position is still open (quantity == 0 means closed)

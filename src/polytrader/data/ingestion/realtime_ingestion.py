@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import OrderedDict
+from datetime import datetime, timezone
 from typing import Callable, Optional
 
 from polytrader.core.config import get_settings
@@ -427,6 +428,7 @@ class RealtimeIngestionService:
                 if position.outcome_id == outcome_id:
                     if position.current_price != price_decimal:
                         position.current_price = price_decimal
+                        position.updated_at = datetime.now(timezone.utc)
                         logger.debug(
                             "position_price_updated_from_websocket",
                             position_id=position.id,
