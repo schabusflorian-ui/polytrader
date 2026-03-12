@@ -92,7 +92,7 @@ class SentimentDivergenceCalculator:
         # Get retail trades/position changes
         retail_flow, retail_count = await self._calculate_tier_flow(
             market_id,
-            tiers=['novice', 'active'],
+            tiers=['casual', 'active'],
             cutoff_time=cutoff_time
         )
         
@@ -163,7 +163,7 @@ class SentimentDivergenceCalculator:
 
         Args:
             market_id: Market to analyze
-            tiers: List of trader tiers ('whale', 'profitable', 'active', 'novice')
+            tiers: List of trader tiers ('whale', 'profitable', 'active', 'casual')
             cutoff_time: Only consider changes after this time
 
         Returns:
@@ -233,7 +233,7 @@ class SentimentDivergenceCalculator:
         Args:
             changes: Pre-loaded position changes for a single market.
                 Each item must have trader_tier and size_delta attributes.
-                Expected tiers: 'whale', 'profitable', 'novice', 'active'.
+                Expected tiers: 'whale', 'profitable', 'casual', 'active'.
 
         Returns:
             SentimentDivergence with metrics.
@@ -242,7 +242,7 @@ class SentimentDivergenceCalculator:
 
         # Separate whale/smart money vs retail flows
         whale_tiers = {"whale", "profitable"}
-        retail_tiers = {"novice", "active"}
+        retail_tiers = {"casual", "active"}
 
         whale_flow = Decimal("0")
         retail_flow = Decimal("0")

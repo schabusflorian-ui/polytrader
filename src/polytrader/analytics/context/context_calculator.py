@@ -258,13 +258,13 @@ class ContextCalculator:
                 category_sports=market_factors.is_sports,
                 smart_money_factor=market_factors.smart_money_factor,
                 whale_activity_factor=market_factors.whale_activity_factor,
-                market_profitability_factor=market_factors.market_profitability_factor,
-                quality_factor=market_factors.quality_factor,
+                market_profitability_factor=None,  # Removed: market_success_metrics empty
+                quality_factor=None,  # Removed: constant 0.5 for unresolved markets
                 manipulation_risk_factor=market_factors.manipulation_risk_factor,
                 flow_imbalance_factor=market_factors.flow_imbalance_factor,
                 orderbook_pressure_factor=market_factors.orderbook_pressure_factor,
-                steam_move_factor=market_factors.steam_move_factor,
-                reverse_line_factor=market_factors.reverse_line_factor,
+                steam_move_factor=None,  # Removed: 9 queries/market, no strategy consumers
+                reverse_line_factor=None,  # Removed: 8 queries/market, no strategy consumers
                 sentiment_divergence_factor=market_factors.sentiment_divergence_factor,
                 crowding_risk_factor=market_factors.crowding_risk_factor,
                 smart_money_momentum_factor=market_factors.smart_money_momentum_factor,

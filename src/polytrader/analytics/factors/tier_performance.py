@@ -24,7 +24,7 @@ logger = get_logger(__name__)
 class TierStats:
     """Performance statistics for a trader tier."""
     
-    tier: str  # 'whale', 'profitable', 'active', 'novice'
+    tier: str  # 'whale', 'profitable', 'active', 'casual'
     avg_win_rate: float  # Average win rate for this tier
     avg_pnl: Decimal  # Average P&L per trader
     trader_count: int  # Number of traders in tier

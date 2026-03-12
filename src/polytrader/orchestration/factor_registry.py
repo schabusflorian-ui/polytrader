@@ -110,20 +110,6 @@ FACTOR_REGISTRY: Dict[str, FactorMetadata] = {
         description="Bid vs ask depth imbalance",
     ),
 
-    # Sharp Money factors (sports betting inspired)
-    "steam_move_factor": FactorMetadata(
-        name="steam_move_factor",
-        category="sharp_money",
-        default_weight=0.05,
-        description="Rapid price movement (sharp action)",
-    ),
-    "reverse_line_factor": FactorMetadata(
-        name="reverse_line_factor",
-        category="sharp_money",
-        default_weight=0.05,
-        description="Price vs public flow divergence",
-    ),
-
     # Microstructure factors
     "toxicity_score": FactorMetadata(
         name="toxicity_score",
@@ -131,12 +117,6 @@ FACTOR_REGISTRY: Dict[str, FactorMetadata] = {
         default_weight=0.02,
         higher_is_better=False,  # Lower toxicity = better
         description="Flow toxicity/adverse selection",
-    ),
-    "liquidity_score": FactorMetadata(
-        name="liquidity_score",
-        category="microstructure",
-        default_weight=0.02,
-        description="Overall liquidity quality",
     ),
     "price_impact_asymmetry": FactorMetadata(
         name="price_impact_asymmetry",
@@ -147,24 +127,12 @@ FACTOR_REGISTRY: Dict[str, FactorMetadata] = {
     ),
 
     # Quality factors
-    "quality_factor": FactorMetadata(
-        name="quality_factor",
-        category="quality",
-        default_weight=0.03,
-        description="Market resolution quality",
-    ),
     "manipulation_risk_factor": FactorMetadata(
         name="manipulation_risk_factor",
         category="quality",
         default_weight=0.02,
         higher_is_better=False,
         description="Suspicious pattern detection",
-    ),
-    "market_profitability_factor": FactorMetadata(
-        name="market_profitability_factor",
-        category="quality",
-        default_weight=0.02,
-        description="Historical edge in this market",
     ),
 
     # Cross-market factors

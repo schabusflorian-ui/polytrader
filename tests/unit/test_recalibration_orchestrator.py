@@ -419,7 +419,7 @@ class TestFactorRegistry:
         """Test factor registry covers all factor categories."""
         categories = set(meta.category for meta in FACTOR_REGISTRY.values())
         
-        expected = {"core", "whale", "flow", "sharp_money", "microstructure", "quality", "cross_market"}
+        expected = {"core", "whale", "flow", "microstructure", "quality", "cross_market"}
         assert categories == expected
     
     def test_factor_registry_core_factors(self):
@@ -439,12 +439,10 @@ class TestFactorRegistry:
         assert "whale_activity_factor" in whale_factors
         assert "sentiment_divergence_factor" in whale_factors
     
-    def test_factor_registry_sharp_money_factors(self):
-        """Test sharp money factors (sports betting inspired) are present."""
+    def test_factor_registry_sharp_money_factors_removed(self):
+        """Sharp money factors (steam_move, reverse_line) were removed — no strategy consumers."""
         sharp_factors = get_factors_by_category("sharp_money")
-        
-        assert "steam_move_factor" in sharp_factors
-        assert "reverse_line_factor" in sharp_factors
+        assert len(sharp_factors) == 0
     
     def test_get_ic_trackable_factors(self):
         """Test getting factors that can have IC calculated."""

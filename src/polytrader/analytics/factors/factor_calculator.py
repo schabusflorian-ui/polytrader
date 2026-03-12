@@ -76,14 +76,14 @@ class BatchWhaleData:
 class MarketDataAvailability:
     """Pre-screened data availability for batch factor calculation.
 
-    Populated by a single set of 3 DISTINCT queries BEFORE the per-market loop.
+    Populated by 2 DISTINCT queries BEFORE the per-market loop.
     Markets NOT in a given set skip the corresponding expensive factor calculations
     entirely — no DB queries are issued for those factors.
     """
 
     whale_markets: set[str] = field(default_factory=set)   # Markets with whale_position_snapshots (last 30d)
     flow_markets: set[str] = field(default_factory=set)    # Markets with market_flow_metrics (last 1h)
-    trade_markets: set[str] = field(default_factory=set)   # Markets with recent trades (last 4h)
+    trade_markets: set[str] = field(default_factory=set)   # Kept for backward compat, no longer queried
 
 
 @dataclass
@@ -170,12 +170,16 @@ def _json_to_market_metrics(json_data: dict) -> MarketMetricsModel:
 class MarketFactors:
     """Factor exposures for a single market.
 
-    Data availability (as of Feb 2026 audit):
-      FUNCTIONAL (>90% coverage): liquidity, volume, time_to_close, categories,
-        momentum, volatility, market_age
-      NON-FUNCTIONAL (<1% coverage): smart_money, whale_activity, sentiment_divergence,
-        crowding_risk, smart_money_momentum, orderbook_pressure, flow_imbalance
-      NOT IMPLEMENTED: manipulation_risk, Phase 4 microstructure stubs
+    Data availability (as of Mar 2026 audit):
+      ALWAYS COMPUTED: liquidity, volume, time_to_close, categories,
+        momentum, volatility, market_age, smart_money, whale_activity,
+        orderbook_pressure, manipulation_risk, correlation, category_momentum
+      CONDITIONAL: flow_imbalance (~18%), crowding_risk (~14%), tier_performance (~29%),
+        sentiment_divergence (fixed: novice→casual), smart_money_momentum (fixed),
+        price_impact_asymmetry, toxicity_score
+      REMOVED (Mar 2026): quality_factor (constant 0.5), market_profitability_factor
+        (empty table), liquidity_score_micro (never persisted), steam_move_factor
+        (9 queries, no consumers), reverse_line_factor (8 queries, no consumers)
     """
 
     market_id: str
@@ -596,8 +600,6 @@ class FactorCalculator:
         # Initialize Phase 2 factors as None
         smart_money = None
         whale_activity = None
-        market_profitability = None
-        quality = None
         manipulation_risk = None
         flow_imbalance = None
         orderbook_pressure = None
@@ -609,10 +611,6 @@ class FactorCalculator:
         crowding_risk = None
         smart_money_momentum = None
         tier_performance = None
-
-        # Initialize Phase 5 Sharp Money Intelligence factors as None
-        steam_move = None
-        reverse_line = None
 
         # Calculate Phase 2+ factors using batch-loaded data where possible
         # For external services that can't use batch data, we still call them sequentially
@@ -654,19 +652,17 @@ class FactorCalculator:
                 # Determine data availability for this market
                 has_whale = data_availability is None or market.id in data_availability.whale_markets
                 has_flow = data_availability is None or market.id in data_availability.flow_markets
-                has_trades = data_availability is None or market.id in data_availability.trade_markets
+                # has_trades no longer needed — steam_move + reverse_line removed
 
                 # Trading behavior factors - USE BATCH DATA (no additional queries!)
                 smart_money = self._calculate_smart_money_from_batch(batch_data)
                 whale_activity = self._calculate_whale_activity_from_batch(batch_data)
-                market_profitability = self._calculate_profitability_from_batch(batch_data)
 
                 # Cross-market factors - USE BATCH DATA (no additional queries!)
                 correlation = batch_data.avg_correlation
                 category_momentum = batch_data.category_momentum
 
-                # Quality factors - still need external service (2 queries)
-                quality = await safe_calc(self._calculate_quality_factor(market.id))
+                # Manipulation risk - 1 per-market query via quality_tracker
                 manipulation_risk = await safe_calc(self._calculate_manipulation_risk_factor(market.id))
 
                 # Flow factors — skip flow_imbalance if no flow_metrics data
@@ -697,15 +693,9 @@ class FactorCalculator:
                 # Tier performance — always runs (uses trader_profiles, relatively fast)
                 tier_performance = await safe_calc(self._calculate_tier_performance_factor(market.id, market.category))
 
-                # Phase 4 microstructure factors - run in thread pool (3 queries)
+                # Phase 4 microstructure factors (2 queries — liquidity_score_micro removed, never persisted)
                 price_impact_asym = await safe_calc(self._calculate_price_impact_asymmetry(market.id, outcome_id))
-                liquidity_score_micro = await safe_calc(self._calculate_liquidity_score_microstructure(market.id, outcome_id))
                 toxicity_score_micro = await safe_calc(self._calculate_toxicity_score_microstructure(market.id, outcome_id))
-
-                # Phase 5 Sharp Money Intelligence factors — skip if no trade data
-                if has_trades:
-                    steam_move = await safe_calc(self._calculate_steam_move_factor(market.id, outcome_id))
-                    reverse_line = await safe_calc(self._calculate_reverse_line_factor(market.id, outcome_id))
 
             except Exception as e:
                 self.logger.warning(
@@ -714,18 +704,16 @@ class FactorCalculator:
                     error=str(e)
                 )
                 # Set all factors to None if execution failed
-                smart_money = whale_activity = market_profitability = None
-                quality = manipulation_risk = None
+                smart_money = whale_activity = None
+                manipulation_risk = None
                 flow_imbalance = orderbook_pressure = None
                 correlation = category_momentum = None
                 sentiment_divergence = crowding_risk = smart_money_momentum = tier_performance = None
-                price_impact_asym = liquidity_score_micro = toxicity_score_micro = None
-                steam_move = reverse_line = None
+                price_impact_asym = toxicity_score_micro = None
 
         # Initialize microstructure factors as None if Phase 2 disabled
         else:
             price_impact_asym = None
-            liquidity_score_micro = None
             toxicity_score_micro = None
         
         return MarketFactors(
@@ -741,8 +729,6 @@ class FactorCalculator:
             # Phase 2 factors
             smart_money_factor=smart_money,
             whale_activity_factor=whale_activity,
-            market_profitability_factor=market_profitability,
-            quality_factor=quality,
             manipulation_risk_factor=manipulation_risk,
             flow_imbalance_factor=flow_imbalance,
             orderbook_pressure_factor=orderbook_pressure,
@@ -753,13 +739,9 @@ class FactorCalculator:
             crowding_risk_factor=crowding_risk,
             smart_money_momentum_factor=smart_money_momentum,
             tier_performance_factor=tier_performance,
-            # NEW: Phase 4 microstructure factors (Agent 15)
+            # Phase 4 microstructure factors
             price_impact_asymmetry=price_impact_asym if 'price_impact_asym' in locals() else None,
-            liquidity_score=liquidity_score_micro if 'liquidity_score_micro' in locals() else None,
             toxicity_score=toxicity_score_micro if 'toxicity_score_micro' in locals() else None,
-            # NEW: Phase 5 Sharp Money Intelligence factors (Cross-Domain Alpha)
-            steam_move_factor=steam_move,
-            reverse_line_factor=reverse_line,
             # Market structure factors
             market_age_factor=self._calculate_market_age_factor(market, reference_date or datetime.now(timezone.utc)),
         )
@@ -2677,9 +2659,9 @@ class FactorCalculator:
                 # Phase 2 Trading Behavior Factors
                 "smart_money_factor": factors.smart_money_factor,
                 "whale_activity_factor": factors.whale_activity_factor,
-                "market_profitability_factor": factors.market_profitability_factor,
+                "market_profitability_factor": None,  # Removed: market_success_metrics empty
                 # Phase 2 Quality Factors
-                "quality_factor": factors.quality_factor,
+                "quality_factor": None,  # Removed: constant 0.5 for unresolved markets
                 "manipulation_risk_factor": factors.manipulation_risk_factor,
                 # Phase 2 Flow Factors
                 "flow_imbalance_factor": factors.flow_imbalance_factor,

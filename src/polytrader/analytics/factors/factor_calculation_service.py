@@ -223,26 +223,13 @@ class FactorCalculationService:
         except Exception as e:
             logger.warning("pre_screen_flow_failed", error=str(e)[:200])
 
-        try:
-            # Query 3: Markets with recent trades (last 4 hours)
-            # Uses idx_trades_market_outcome_timestamp(market_id, ...)
-            trade_query = text("""
-                SELECT DISTINCT market_id
-                FROM trades
-                WHERE market_id = ANY(:market_ids)
-                  AND timestamp >= NOW() - INTERVAL '4 hours'
-            """)
-            result = await session.execute(trade_query, {"market_ids": market_ids})
-            availability.trade_markets = {row[0] for row in result.fetchall()}
-        except Exception as e:
-            logger.warning("pre_screen_trades_failed", error=str(e)[:200])
+        # Query 3 (trades) removed — steam_move + reverse_line factors removed
 
         logger.info(
             "data_availability_pre_screened",
             total_markets=len(market_ids),
             whale_markets=len(availability.whale_markets),
             flow_markets=len(availability.flow_markets),
-            trade_markets=len(availability.trade_markets),
         )
 
         return availability
@@ -353,7 +340,7 @@ class FactorCalculationService:
                     JOIN trader_profiles tp ON wps.whale_address = tp.trader_id
                     WHERE wps.market_id = ANY(:whale_market_ids)
                       AND wps.snapshot_timestamp >= NOW() - INTERVAL '24 hours'
-                      AND tp.trader_tier = ANY(ARRAY['whale', 'profitable', 'novice', 'active'])
+                      AND tp.trader_tier = ANY(ARRAY['whale', 'profitable', 'casual', 'active'])
                     GROUP BY wps.whale_address, wps.market_id, tp.trader_tier, wps.snapshot_timestamp
                 ),
                 with_lag AS (
