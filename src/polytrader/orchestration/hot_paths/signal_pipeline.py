@@ -334,7 +334,7 @@ class SignalPipeline:
                 repo = SystemStateRepository(session)
                 repo.set(
                     key="pipeline_diagnostics",
-                    value=json.dumps(diagnostics),
+                    value=json.dumps(diagnostics, default=str),
                     value_type="json",
                     updated_by="signal_pipeline",
                 )

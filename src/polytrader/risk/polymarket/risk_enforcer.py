@@ -300,7 +300,8 @@ class RiskEnforcer:
                 price = position.current_price if position.current_price else (
                     position.entry_price if position.entry_price else Decimal("0")
                 )
-                position_value = abs(position.quantity * price)
+                quantity = position.quantity if position.quantity is not None else Decimal("0")
+                position_value = abs(quantity * price)
                 total += position_value
 
             return total
@@ -379,7 +380,8 @@ class RiskEnforcer:
                 price = pos.current_price if pos.current_price else (
                     pos.entry_price if pos.entry_price else Decimal("0")
                 )
-                position_value = abs(pos.quantity * price)
+                quantity = pos.quantity if pos.quantity is not None else Decimal("0")
+                position_value = abs(quantity * price)
                 total += position_value
 
             return total
