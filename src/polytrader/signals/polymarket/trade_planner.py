@@ -923,6 +923,7 @@ class TradePlanner:
         # Determine environment and use appropriate config
         # Check for paper trading mode first (PAPER_TRADING=true in Railway)
         paper_trading = os.environ.get("PAPER_TRADING", "").lower() == "true"
+        self.paper_trading = paper_trading
         environment = os.environ.get("ENVIRONMENT", "development")
 
         if paper_trading:
@@ -1791,8 +1792,10 @@ class TradePlanner:
         # Filter markets per strategy and check preferences
         selected_strategies = []
         selected_names: set[str] = set()
-        # NOTE: Increased from 3 to 10 for paper trading to allow more strategy diversity
-        for selection in strategy_selections[:10]:  # Top 10 strategies
+        # Paper trading: evaluate ALL strategies to maximize learning.
+        # CANARY/LIVE: restrict to top 10 to control compute cost.
+        top_n = len(strategy_selections) if self.paper_trading else 10
+        for selection in strategy_selections[:top_n]:
             metadata = self.strategy_registry.get_metadata(selection.strategy_name)
             if metadata:
                 # Filter this single market through strategy preferences
@@ -1807,9 +1810,9 @@ class TradePlanner:
                 selected_strategies.append(strategy_instance)
                 selected_names.add(selection.strategy_name)
 
-        # Always include whale_following_enhanced so it can build signal history.
-        # Without this, the bandit ranks it low (no data) and it never runs.
-        if "whale_following_enhanced" not in selected_names:
+        # Force-include whale_following_enhanced when using top-N cutoff (CANARY/LIVE)
+        # so it can build signal history. In paper trading all strategies evaluate anyway.
+        if not self.paper_trading and "whale_following_enhanced" not in selected_names:
             try:
                 whale_instance = self.strategy_registry.create_instance("whale_following_enhanced")
                 selected_strategies.append(whale_instance)

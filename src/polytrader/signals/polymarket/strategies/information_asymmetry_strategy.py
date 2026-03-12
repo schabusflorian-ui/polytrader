@@ -137,16 +137,16 @@ class InformationAsymmetryStrategy(BaseStrategy):
         # Data-quality gate: do not signal when critical factors are missing (avoid fallback-only signals)
         if factors.smart_money_factor is None or factors.whale_activity_factor is None:
             logger.debug(
-                "data_quality_gate_rejected",
+                "enhanced_factors_unavailable",
                 strategy=self.name,
                 market_id=market.id,
                 smart_money_present=factors.smart_money_factor is not None,
                 whale_activity_present=factors.whale_activity_factor is not None,
             )
             return StrategyResult.no_signal(
-                reason="Critical factors missing (smart_money or whale_activity); require real data",
+                reason="Enhanced factors unavailable (smart_money/whale_activity NULL — 0.03% data coverage)",
                 strategy_name=self.name,
-                metadata={"market_id": market.id},
+                metadata={"market_id": market.id, "gate": "enhanced_factors_unavailable"},
             )
         
         # Filter 1: Check smart money factor (whale presence)

@@ -141,25 +141,27 @@ class InformationFlowStrategy(BaseStrategy):
         # Data-quality gate: require flow and whale/smart_money (avoid fallback-only signals)
         if factors.flow_imbalance_factor is None:
             logger.debug(
-                "data_quality_gate_rejected_no_flow",
+                "enhanced_factors_unavailable",
                 strategy=self.name,
                 market_id=market.id,
+                missing_factor="flow_imbalance",
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                metadata={"market_id": market.id},
-                reason="Flow imbalance not available; require real flow data (market_flow_metrics)",
+                metadata={"market_id": market.id, "gate": "enhanced_factors_unavailable"},
+                reason="Enhanced factors unavailable (flow_imbalance NULL — <1% data coverage)",
             )
         if factors.smart_money_factor is None or factors.whale_activity_factor is None:
             logger.debug(
-                "data_quality_gate_rejected",
+                "enhanced_factors_unavailable",
                 strategy=self.name,
                 market_id=market.id,
+                missing_factor="smart_money_or_whale_activity",
             )
             return StrategyResult.no_signal(
                 strategy_name=self.name,
-                metadata={"market_id": market.id},
-                reason="Critical factors missing (smart_money or whale_activity); require real data",
+                metadata={"market_id": market.id, "gate": "enhanced_factors_unavailable"},
+                reason="Enhanced factors unavailable (smart_money/whale_activity NULL — 0.03% data coverage)",
             )
         
         # Filter 1: Check momentum factor (cascade strength)
