@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -21,7 +22,12 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from polytrader.analytics.factors.factor_calculator import FactorCalculator, MarketFactors
+from polytrader.analytics.factors.factor_calculator import (
+    BatchWhaleData,
+    FactorCalculator,
+    MarketDataAvailability,
+    MarketFactors,
+)
 from polytrader.core.latency_tracker import get_latency_tracker
 from polytrader.core.logging import get_logger
 from polytrader.data.storage import Database, get_database
@@ -165,6 +171,240 @@ class FactorCalculationService:
                 market_count=len(market_ids),
             )
             return {}
+
+    async def _pre_screen_data_availability(
+        self,
+        market_ids: List[str],
+        session: AsyncSession,
+    ) -> MarketDataAvailability:
+        """Batch-determine which markets have whale/flow/trade data.
+
+        Runs 3 lightweight DISTINCT queries ONCE before the per-market loop.
+        Markets without data for a given factor skip those factor calculations
+        entirely, avoiding expensive full-table scans on empty results.
+
+        Args:
+            market_ids: All market IDs in this tier run.
+            session: Database session.
+
+        Returns:
+            MarketDataAvailability with sets of market IDs that have data.
+        """
+        if not market_ids:
+            return MarketDataAvailability()
+
+        availability = MarketDataAvailability()
+
+        try:
+            # Query 1: Markets with whale_position_snapshots (last 30 days)
+            # Uses idx_whale_snapshots_market(market_id, snapshot_timestamp DESC)
+            whale_query = text("""
+                SELECT DISTINCT market_id
+                FROM whale_position_snapshots
+                WHERE market_id = ANY(:market_ids)
+                  AND snapshot_timestamp >= NOW() - INTERVAL '30 days'
+            """)
+            result = await session.execute(whale_query, {"market_ids": market_ids})
+            availability.whale_markets = {row[0] for row in result.fetchall()}
+        except Exception as e:
+            logger.warning("pre_screen_whale_failed", error=str(e)[:200])
+
+        try:
+            # Query 2: Markets with market_flow_metrics (last 1 hour)
+            # Uses idx_flow_market_time(market_id, timestamp DESC)
+            flow_query = text("""
+                SELECT DISTINCT market_id
+                FROM market_flow_metrics
+                WHERE market_id = ANY(:market_ids)
+                  AND timestamp >= NOW() - INTERVAL '1 hour'
+            """)
+            result = await session.execute(flow_query, {"market_ids": market_ids})
+            availability.flow_markets = {row[0] for row in result.fetchall()}
+        except Exception as e:
+            logger.warning("pre_screen_flow_failed", error=str(e)[:200])
+
+        try:
+            # Query 3: Markets with recent trades (last 4 hours)
+            # Uses idx_trades_market_outcome_timestamp(market_id, ...)
+            trade_query = text("""
+                SELECT DISTINCT market_id
+                FROM trades
+                WHERE market_id = ANY(:market_ids)
+                  AND timestamp >= NOW() - INTERVAL '4 hours'
+            """)
+            result = await session.execute(trade_query, {"market_ids": market_ids})
+            availability.trade_markets = {row[0] for row in result.fetchall()}
+        except Exception as e:
+            logger.warning("pre_screen_trades_failed", error=str(e)[:200])
+
+        logger.info(
+            "data_availability_pre_screened",
+            total_markets=len(market_ids),
+            whale_markets=len(availability.whale_markets),
+            flow_markets=len(availability.flow_markets),
+            trade_markets=len(availability.trade_markets),
+        )
+
+        return availability
+
+    async def _batch_load_whale_data(
+        self,
+        whale_market_ids: List[str],
+        session: AsyncSession,
+    ) -> BatchWhaleData:
+        """Batch-load whale positions and position changes for all whale markets.
+
+        Runs 2 queries scanning whale_position_snapshots ONCE across all markets,
+        replacing N×5 per-market scans of the 8.9GB table. The old per-market queries
+        in sentiment_divergence, crowding_detector, and smart_money_momentum scanned
+        the ENTIRE table without market_id WHERE filters — this batch version uses
+        market_id = ANY(:ids) for a targeted scan.
+
+        Args:
+            whale_market_ids: Market IDs that have whale data (from pre-screening).
+            session: Database session.
+
+        Returns:
+            BatchWhaleData with positions and changes keyed by market_id.
+        """
+        from collections import defaultdict
+        from decimal import Decimal
+
+        from polytrader.analytics.factors.crowding_detector import WhalePosition
+        from polytrader.analytics.factors.smart_money_momentum import PositionChange
+
+        result = BatchWhaleData()
+
+        if not whale_market_ids:
+            return result
+
+        # --- Batch Query A: Latest whale positions (for crowding_detector) ---
+        # Replaces the N+1 correlated subquery in crowding_detector._get_whale_positions()
+        try:
+            positions_query = text("""
+                WITH latest_snapshot AS (
+                    SELECT whale_address, market_id,
+                           MAX(snapshot_timestamp) AS max_ts
+                    FROM whale_position_snapshots
+                    WHERE market_id = ANY(:whale_market_ids)
+                      AND snapshot_timestamp >= NOW() - INTERVAL '30 days'
+                    GROUP BY whale_address, market_id
+                )
+                SELECT
+                    tp.trader_id,
+                    ls.market_id,
+                    tma.total_volume,
+                    COALESCE(tma.total_volume / NULLIF(tma.total_trades, 0), 0) AS avg_position_value,
+                    tma.last_trade_timestamp AS last_activity,
+                    CASE WHEN COALESCE(SUM(wps.shares), 0) > 0 THEN 'LONG' ELSE 'SHORT' END AS direction
+                FROM latest_snapshot ls
+                JOIN whale_position_snapshots wps
+                    ON wps.whale_address = ls.whale_address
+                   AND wps.market_id = ls.market_id
+                   AND wps.snapshot_timestamp = ls.max_ts
+                JOIN trader_profiles tp ON ls.whale_address = tp.trader_id
+                JOIN trader_market_activity tma
+                    ON tp.trader_id = tma.trader_id AND tma.market_id = ls.market_id
+                WHERE tp.trader_tier = 'whale'
+                  AND tp.api_last_updated > NOW() - INTERVAL '7 days'
+                  AND tma.last_trade_timestamp > NOW() - INTERVAL '30 days'
+                  AND tma.total_volume > 0
+                GROUP BY tp.trader_id, ls.market_id, tma.total_volume, tma.total_trades,
+                         tma.last_trade_timestamp
+            """)
+            rows = await session.execute(
+                positions_query, {"whale_market_ids": whale_market_ids}
+            )
+            positions_by_market: dict[str, list] = defaultdict(list)
+            for row in rows.fetchall():
+                if row.direction:
+                    positions_by_market[row.market_id].append(
+                        WhalePosition(
+                            trader_id=row.trader_id,
+                            volume=Decimal(str(row.total_volume)),
+                            position_size=Decimal(str(row.avg_position_value)),
+                            direction=row.direction,
+                            entry_time=row.last_activity,
+                        )
+                    )
+            result.positions = dict(positions_by_market)
+            logger.info(
+                "batch_whale_positions_loaded",
+                markets_with_positions=len(result.positions),
+                total_positions=sum(len(v) for v in result.positions.values()),
+            )
+        except Exception as e:
+            logger.warning("batch_whale_positions_failed", error=str(e)[:200])
+
+        # --- Batch Query B: Position changes (for sentiment_divergence + smart_money_momentum) ---
+        # Replaces the per-market queries that scanned ALL snapshots globally
+        # (no market_id filter) using CASE WHEN in SELECT. This version filters
+        # by market_id = ANY(:ids) and runs ONCE instead of N×3 times.
+        try:
+            changes_query = text("""
+                WITH position_snapshots AS (
+                    SELECT
+                        wps.whale_address AS trader_id,
+                        wps.market_id,
+                        tp.trader_tier,
+                        wps.snapshot_timestamp,
+                        SUM(wps.shares) AS position_size
+                    FROM whale_position_snapshots wps
+                    JOIN trader_profiles tp ON wps.whale_address = tp.trader_id
+                    WHERE wps.market_id = ANY(:whale_market_ids)
+                      AND wps.snapshot_timestamp >= NOW() - INTERVAL '24 hours'
+                      AND tp.trader_tier = ANY(ARRAY['whale', 'profitable', 'novice', 'active'])
+                    GROUP BY wps.whale_address, wps.market_id, tp.trader_tier, wps.snapshot_timestamp
+                ),
+                with_lag AS (
+                    SELECT *,
+                        LAG(position_size) OVER (
+                            PARTITION BY trader_id, market_id ORDER BY snapshot_timestamp
+                        ) AS prev_size
+                    FROM position_snapshots
+                )
+                SELECT
+                    market_id,
+                    trader_id,
+                    trader_tier,
+                    snapshot_timestamp,
+                    COALESCE(position_size, 0) - COALESCE(prev_size, 0) AS size_delta,
+                    CASE
+                        WHEN prev_size IS NULL AND position_size > 0 THEN 'new_position'
+                        WHEN prev_size > 0 AND position_size > prev_size THEN 'increase'
+                        WHEN prev_size > 0 AND position_size < prev_size AND position_size > 0 THEN 'decrease'
+                        WHEN prev_size > 0 AND (position_size IS NULL OR position_size = 0) THEN 'closed'
+                        ELSE 'no_change'
+                    END AS change_type
+                FROM with_lag
+                WHERE prev_size IS NOT NULL
+                  AND COALESCE(position_size, 0) != COALESCE(prev_size, 0)
+                ORDER BY market_id, trader_id, snapshot_timestamp
+            """)
+            rows = await session.execute(
+                changes_query, {"whale_market_ids": whale_market_ids}
+            )
+            changes_by_market: dict[str, list] = defaultdict(list)
+            for row in rows.fetchall():
+                changes_by_market[row.market_id].append(
+                    PositionChange(
+                        trader_id=row.trader_id,
+                        trader_tier=row.trader_tier,
+                        size_delta=Decimal(str(row.size_delta)),
+                        timestamp=row.snapshot_timestamp,
+                        change_type=row.change_type,
+                    )
+                )
+            result.changes = dict(changes_by_market)
+            logger.info(
+                "batch_whale_changes_loaded",
+                markets_with_changes=len(result.changes),
+                total_changes=sum(len(v) for v in result.changes.values()),
+            )
+        except Exception as e:
+            logger.warning("batch_whale_changes_failed", error=str(e)[:200])
+
+        return result
 
     async def _needs_recalculation(
         self,
@@ -513,12 +753,18 @@ class FactorCalculationService:
         max_concurrent = self.tier1_max_concurrent  # Configurable concurrency
 
         try:
-            # First, get the list of markets and batch TMA freshness using one session
+            # First, get the list of markets, TMA freshness, data availability, and batch whale data
             async with self.database.async_session() as session:
                 market_pairs = await self._get_top_markets(session, self.tier1_count)
                 # Batch pre-fetch TMA freshness (1 query for all markets)
                 market_ids = [m.id for m, _ in market_pairs]
                 tma_freshness = await self._batch_fetch_tma_freshness(market_ids, session)
+                # Pre-screen which markets have whale/flow/trade data (3 queries)
+                data_availability = await self._pre_screen_data_availability(market_ids, session)
+                # Batch-load whale positions + changes for markets that have whale data (2 queries)
+                batch_whale_data = await self._batch_load_whale_data(
+                    list(data_availability.whale_markets), session
+                )
 
             if not market_pairs:
                 logger.warning(
@@ -577,7 +823,9 @@ class FactorCalculationService:
                                     factors = await calc.calculate_factors(
                                         market=market,
                                         outcome_id=outcome_id,
-                                        include_phase2_factors=True
+                                        include_phase2_factors=True,
+                                        data_availability=data_availability,
+                                        batch_whale_data=batch_whale_data,
                                     )
                                 return (market.id, factors, None, False)  # skipped=False
                         except Exception as e:
@@ -762,12 +1010,18 @@ class FactorCalculationService:
         max_concurrent = self.tier2_max_concurrent  # Configurable: 20 → 25 → 30 gradual rollout
 
         try:
-            # First, get the list of markets and batch TMA freshness using one session
+            # First, get the list of markets, TMA freshness, data availability, and batch whale data
             async with self.database.async_session() as session:
                 market_pairs = await self._get_all_active_markets(session, min_liquidity=100.0)
                 # Batch pre-fetch TMA freshness (1 query for all markets)
                 market_ids = [m.id for m, _ in market_pairs]
                 tma_freshness = await self._batch_fetch_tma_freshness(market_ids, session)
+                # Pre-screen which markets have whale/flow/trade data (3 queries)
+                data_availability = await self._pre_screen_data_availability(market_ids, session)
+                # Batch-load whale positions + changes for markets that have whale data (2 queries)
+                batch_whale_data = await self._batch_load_whale_data(
+                    list(data_availability.whale_markets), session
+                )
 
             if not market_pairs:
                 logger.warning(
@@ -824,7 +1078,9 @@ class FactorCalculationService:
                                     factors = await calc.calculate_factors(
                                         market=market,
                                         outcome_id=outcome_id,
-                                        include_phase2_factors=True
+                                        include_phase2_factors=True,
+                                        data_availability=data_availability,
+                                        batch_whale_data=batch_whale_data,
                                     )
                                 return (market.id, factors, None, False)  # skipped=False
                         except Exception as e:

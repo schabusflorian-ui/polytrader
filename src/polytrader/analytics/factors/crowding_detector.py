@@ -7,6 +7,7 @@ Professional quant approach: Avoid crowded trades, exit before forced liquidatio
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -185,19 +186,116 @@ class CrowdingDetector:
             largest_position_pct=largest_position_pct
         )
     
+    @staticmethod
+    def compute_from_positions(
+        positions: List[WhalePosition],
+        min_whale_count: int = 3,
+    ) -> CrowdingScore:
+        """Pure computation from pre-loaded whale positions. No DB access.
+
+        This is the batch-friendly version of calculate_crowding_score().
+        Used when whale positions have been pre-fetched by a batch query
+        across all markets.
+
+        Args:
+            positions: Pre-loaded whale positions for a single market.
+            min_whale_count: Minimum whales required for analysis.
+
+        Returns:
+            CrowdingScore with risk metrics.
+        """
+        if len(positions) < min_whale_count:
+            return CrowdingScore(
+                score=0.0,
+                risk_level="LOW",
+                whale_count=len(positions),
+                hhi=0.0,
+                direction_ratio=0.0,
+                top5_concentration=0.0,
+                largest_position_pct=0.0,
+            )
+
+        total_volume = sum(w.volume for w in positions)
+
+        if total_volume == 0:
+            return CrowdingScore(
+                score=0.0,
+                risk_level="LOW",
+                whale_count=len(positions),
+                hhi=0.0,
+                direction_ratio=0.0,
+                top5_concentration=0.0,
+                largest_position_pct=0.0,
+            )
+
+        # Metric 1: HHI (concentration)
+        market_shares = [float(w.volume / total_volume) for w in positions]
+        hhi = sum(share ** 2 for share in market_shares)
+
+        # Metric 2: Direction similarity
+        long_volume = sum(w.volume for w in positions if w.direction == "LONG")
+        long_ratio = float(long_volume / total_volume)
+        direction_ratio = abs(long_ratio - 0.5) * 2
+
+        # Metric 3: Top 5 concentration
+        sorted_positions = sorted(positions, key=lambda w: w.volume, reverse=True)
+        top5_volume = sum(w.volume for w in sorted_positions[:5])
+        top5_concentration = float(top5_volume / total_volume)
+
+        # Metric 4: Largest position
+        largest_position_pct = float(sorted_positions[0].volume / total_volume)
+
+        # Composite: HHI 30%, direction 30%, top5 25%, largest 15%
+        crowding_score = (
+            hhi * 0.30
+            + direction_ratio * 0.30
+            + top5_concentration * 0.25
+            + largest_position_pct * 0.15
+        )
+
+        if crowding_score > 0.7:
+            risk_level = "HIGH"
+        elif crowding_score > 0.4:
+            risk_level = "MODERATE"
+        else:
+            risk_level = "LOW"
+
+        return CrowdingScore(
+            score=crowding_score,
+            risk_level=risk_level,
+            whale_count=len(positions),
+            hhi=hhi,
+            direction_ratio=direction_ratio,
+            top5_concentration=top5_concentration,
+            largest_position_pct=largest_position_pct,
+        )
+
     async def _get_whale_positions(
         self,
         market_id: str
     ) -> List[WhalePosition]:
-        """
-        Get current whale positions in a market.
-        
+        """Get current whale positions in a market.
+
+        .. deprecated::
+            For factor calculations, use ``compute_from_positions()`` with
+            batch-loaded data from ``FactorCalculationService._batch_load_whale_data()``.
+            This per-market query has an N+1 correlated subquery on
+            whale_position_snapshots and should only be used by non-factor callers
+            (e.g. ``should_reduce_position``, ``get_crowding_trend``).
+
         Args:
             market_id: Market to query
-            
+
         Returns:
             List of whale positions
         """
+        warnings.warn(
+            "CrowdingDetector._get_whale_positions() issues a per-market correlated "
+            "subquery on whale_position_snapshots. For factor calculations, use "
+            "compute_from_positions() with batch-loaded data instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         query = text("""
             SELECT
                 tp.trader_id,

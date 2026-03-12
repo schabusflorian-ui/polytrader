@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -54,6 +54,36 @@ from polytrader.analytics.factors.steam_move_detector import SteamMoveDetector
 from polytrader.analytics.factors.flow_tracker import ReverseLineMovementDetector
 
 logger = get_logger(__name__)
+
+
+@dataclass
+class BatchWhaleData:
+    """Pre-computed whale data for batch factor calculation.
+
+    Populated by batch queries that scan whale_position_snapshots ONCE
+    for all markets, instead of N times per market. Each field is keyed
+    by market_id.
+    """
+
+    # For crowding_detector: latest whale positions per market
+    positions: dict = field(default_factory=dict)  # market_id -> list[WhalePosition]
+
+    # For sentiment_divergence + smart_money_momentum: position changes per market
+    changes: dict = field(default_factory=dict)  # market_id -> list[PositionChange]
+
+
+@dataclass
+class MarketDataAvailability:
+    """Pre-screened data availability for batch factor calculation.
+
+    Populated by a single set of 3 DISTINCT queries BEFORE the per-market loop.
+    Markets NOT in a given set skip the corresponding expensive factor calculations
+    entirely — no DB queries are issued for those factors.
+    """
+
+    whale_markets: set[str] = field(default_factory=set)   # Markets with whale_position_snapshots (last 30d)
+    flow_markets: set[str] = field(default_factory=set)    # Markets with market_flow_metrics (last 1h)
+    trade_markets: set[str] = field(default_factory=set)   # Markets with recent trades (last 4h)
 
 
 @dataclass
@@ -456,9 +486,13 @@ class FactorCalculator:
                 ) msm ON true
                 LEFT JOIN LATERAL (
                     SELECT AVG(ABS(correlation_30d)) as avg_correlation
-                    FROM cross_market_correlations
-                    WHERE (market_id_1 = :market_id OR market_id_2 = :market_id)
-                      AND correlation_30d IS NOT NULL
+                    FROM (
+                        SELECT correlation_30d FROM cross_market_correlations
+                        WHERE market_id_1 = :market_id AND correlation_30d IS NOT NULL
+                        UNION ALL
+                        SELECT correlation_30d FROM cross_market_correlations
+                        WHERE market_id_2 = :market_id AND correlation_30d IS NOT NULL
+                    ) combined
                 ) corr ON true
                 LEFT JOIN LATERAL (
                     SELECT AVG(momentum_factor) as avg_momentum
@@ -507,17 +541,29 @@ class FactorCalculator:
         outcome_id: str,
         reference_date: Optional[datetime] = None,
         include_phase2_factors: bool = True,
+        data_availability: Optional[MarketDataAvailability] = None,
+        batch_whale_data: Optional[BatchWhaleData] = None,
     ) -> MarketFactors:
         """
         Calculate all factors for a market at a specific date.
 
         OPTIMIZED: Uses batch-loading to reduce database queries from ~17 to ~4.
+        Phase 1 optimization: data_availability pre-screening skips expensive whale/flow/trade
+        factor queries for markets that have no data in those tables.
+        Phase 2 optimization: batch_whale_data provides pre-computed whale positions/changes,
+        allowing crowding/sentiment/momentum to be computed in pure Python without per-market
+        DB queries on the 8.9GB whale_position_snapshots table.
 
         Args:
             market: Market model from database
             outcome_id: Outcome ID to analyze
             reference_date: Date for factor calculation (default: now)
             include_phase2_factors: Whether to calculate Phase 2 factors (default: True)
+            data_availability: Pre-screened data availability from batch queries.
+                If None, all factors are calculated (backward compatible).
+            batch_whale_data: Pre-computed whale positions and changes from batch queries.
+                If provided, crowding/sentiment_divergence/smart_money_momentum use pure
+                Python computation instead of per-market DB queries.
 
         Returns:
             MarketFactors with all calculated factors
@@ -605,6 +651,11 @@ class FactorCalculator:
                                 _session_dead = True
                         return None
 
+                # Determine data availability for this market
+                has_whale = data_availability is None or market.id in data_availability.whale_markets
+                has_flow = data_availability is None or market.id in data_availability.flow_markets
+                has_trades = data_availability is None or market.id in data_availability.trade_markets
+
                 # Trading behavior factors - USE BATCH DATA (no additional queries!)
                 smart_money = self._calculate_smart_money_from_batch(batch_data)
                 whale_activity = self._calculate_whale_activity_from_batch(batch_data)
@@ -618,14 +669,32 @@ class FactorCalculator:
                 quality = await safe_calc(self._calculate_quality_factor(market.id))
                 manipulation_risk = await safe_calc(self._calculate_manipulation_risk_factor(market.id))
 
-                # Flow factors - still need external service (2 queries)
-                flow_imbalance = await safe_calc(self._calculate_flow_imbalance_factor(market.id, outcome_id))
+                # Flow factors — skip flow_imbalance if no flow_metrics data
+                if has_flow:
+                    flow_imbalance = await safe_calc(self._calculate_flow_imbalance_factor(market.id, outcome_id))
+                # Orderbook pressure — always runs (LIMIT 1 on indexed table, fast)
                 orderbook_pressure = await safe_calc(self._calculate_orderbook_pressure_factor(market.id, outcome_id))
 
-                # Phase 3 professional whale factors - still need external services (4 queries)
-                sentiment_divergence = await safe_calc(self._calculate_sentiment_divergence_factor(market.id))
-                crowding_risk = await safe_calc(self._calculate_crowding_risk_factor(market.id))
-                smart_money_momentum = await safe_calc(self._calculate_smart_money_momentum_factor(market.id))
+                # Phase 3 professional whale factors — skip if no whale data
+                # These are the most expensive queries (scan 8.9GB whale_position_snapshots)
+                if has_whale:
+                    if batch_whale_data:
+                        # Use pre-computed batch data (pure Python, no DB per market)
+                        crowding_risk = self._compute_crowding_from_batch(
+                            market.id, batch_whale_data
+                        )
+                        sentiment_divergence = self._compute_sentiment_divergence_from_batch(
+                            market.id, batch_whale_data
+                        )
+                        smart_money_momentum = self._compute_smart_money_momentum_from_batch(
+                            market.id, batch_whale_data
+                        )
+                    else:
+                        # Fallback: per-market DB queries (backward compatible)
+                        sentiment_divergence = await safe_calc(self._calculate_sentiment_divergence_factor(market.id))
+                        crowding_risk = await safe_calc(self._calculate_crowding_risk_factor(market.id))
+                        smart_money_momentum = await safe_calc(self._calculate_smart_money_momentum_factor(market.id))
+                # Tier performance — always runs (uses trader_profiles, relatively fast)
                 tier_performance = await safe_calc(self._calculate_tier_performance_factor(market.id, market.category))
 
                 # Phase 4 microstructure factors - run in thread pool (3 queries)
@@ -633,9 +702,10 @@ class FactorCalculator:
                 liquidity_score_micro = await safe_calc(self._calculate_liquidity_score_microstructure(market.id, outcome_id))
                 toxicity_score_micro = await safe_calc(self._calculate_toxicity_score_microstructure(market.id, outcome_id))
 
-                # Phase 5 Sharp Money Intelligence factors (2 queries)
-                steam_move = await safe_calc(self._calculate_steam_move_factor(market.id, outcome_id))
-                reverse_line = await safe_calc(self._calculate_reverse_line_factor(market.id, outcome_id))
+                # Phase 5 Sharp Money Intelligence factors — skip if no trade data
+                if has_trades:
+                    steam_move = await safe_calc(self._calculate_steam_move_factor(market.id, outcome_id))
+                    reverse_line = await safe_calc(self._calculate_reverse_line_factor(market.id, outcome_id))
 
             except Exception as e:
                 self.logger.warning(
@@ -693,6 +763,89 @@ class FactorCalculator:
             # Market structure factors
             market_age_factor=self._calculate_market_age_factor(market, reference_date or datetime.now(timezone.utc)),
         )
+
+    def _compute_crowding_from_batch(
+        self,
+        market_id: str,
+        batch_whale_data: BatchWhaleData,
+    ) -> Optional[float]:
+        """Compute crowding risk from pre-loaded batch whale positions.
+
+        Uses CrowdingDetector.compute_from_positions() (pure Python, no DB).
+        """
+        positions = batch_whale_data.positions.get(market_id, [])
+        if not positions:
+            return None
+        try:
+            crowding = CrowdingDetector.compute_from_positions(positions)
+            if crowding.whale_count < 3:
+                return None
+            return crowding.score
+        except Exception as e:
+            self.logger.warning(
+                "batch_crowding_computation_failed",
+                market_id=market_id,
+                error=str(e)[:200],
+            )
+            return None
+
+    def _compute_sentiment_divergence_from_batch(
+        self,
+        market_id: str,
+        batch_whale_data: BatchWhaleData,
+    ) -> Optional[float]:
+        """Compute sentiment divergence from pre-loaded batch whale changes.
+
+        Uses SentimentDivergenceCalculator.compute_from_changes() (pure Python, no DB).
+        """
+        changes = batch_whale_data.changes.get(market_id, [])
+        if not changes:
+            return None
+        try:
+            div = SentimentDivergenceCalculator.compute_from_changes(changes)
+            if div.confidence < 0.2:
+                return None
+            return div.divergence * div.confidence
+        except Exception as e:
+            self.logger.warning(
+                "batch_sentiment_divergence_failed",
+                market_id=market_id,
+                error=str(e)[:200],
+            )
+            return None
+
+    def _compute_smart_money_momentum_from_batch(
+        self,
+        market_id: str,
+        batch_whale_data: BatchWhaleData,
+    ) -> Optional[float]:
+        """Compute smart money momentum from pre-loaded batch whale changes.
+
+        Uses SmartMoneyMomentumCalculator.compute_from_changes() (pure Python, no DB).
+        Filters to whale/profitable tiers before computing.
+        """
+        all_changes = batch_whale_data.changes.get(market_id, [])
+        if not all_changes:
+            return None
+        try:
+            # Filter to smart money tiers only (same as original query)
+            smart_money_tiers = {"whale", "profitable"}
+            smart_changes = [
+                c for c in all_changes if c.trader_tier in smart_money_tiers
+            ]
+            if not smart_changes:
+                return None
+            mom = SmartMoneyMomentumCalculator.compute_from_changes(smart_changes)
+            if mom.confidence < 0.2:
+                return None
+            return mom.momentum * mom.confidence
+        except Exception as e:
+            self.logger.warning(
+                "batch_smart_money_momentum_failed",
+                market_id=market_id,
+                error=str(e)[:200],
+            )
+            return None
 
     async def _get_market_metrics(
         self,
@@ -2003,9 +2156,13 @@ class FactorCalculator:
         try:
             query = text("""
                 SELECT AVG(ABS(correlation_30d)) as avg_correlation
-                FROM cross_market_correlations
-                WHERE (market_id_1 = :market_id OR market_id_2 = :market_id)
-                  AND correlation_30d IS NOT NULL
+                FROM (
+                    SELECT correlation_30d FROM cross_market_correlations
+                    WHERE market_id_1 = :market_id AND correlation_30d IS NOT NULL
+                    UNION ALL
+                    SELECT correlation_30d FROM cross_market_correlations
+                    WHERE market_id_2 = :market_id AND correlation_30d IS NOT NULL
+                ) combined
             """)
             
             result = await self.session.execute(query, {"market_id": market_id})

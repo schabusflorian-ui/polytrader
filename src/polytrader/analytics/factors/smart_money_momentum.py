@@ -7,6 +7,7 @@ Professional quant approach: Recent whale entry > stale positions.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -165,19 +166,30 @@ class SmartMoneyMomentumCalculator:
         cutoff_time: datetime,
         tier_filter: List[str]
     ) -> List[PositionChange]:
-        """
-        Get recent position changes from whale_position_snapshots.
-        
-        Detects changes by comparing consecutive snapshots.
-        
+        """Get recent position changes from whale_position_snapshots.
+
+        .. deprecated::
+            For factor calculations, use ``compute_from_changes()`` with
+            batch-loaded data from ``FactorCalculationService._batch_load_whale_data()``.
+            This per-market query scans ALL whale_position_snapshots globally
+            (no market_id WHERE filter) and should only be used by non-factor callers
+            (e.g. ``get_momentum_with_decay``, ``get_momentum_trend``).
+
         Args:
             market_id: Market to analyze
             cutoff_time: Only include changes after this time
             tier_filter: Trader tiers to include
-            
+
         Returns:
             List of position changes
         """
+        warnings.warn(
+            "SmartMoneyMomentumCalculator._get_position_changes() scans ALL "
+            "whale_position_snapshots globally (no market_id WHERE filter). "
+            "For factor calculations, use compute_from_changes() with batch data.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         query = text("""
             WITH snapshots AS (
                 SELECT 
@@ -243,6 +255,59 @@ class SmartMoneyMomentumCalculator:
             for row in rows
         ]
     
+    @staticmethod
+    def compute_from_changes(
+        changes: List[PositionChange],
+    ) -> SmartMoneyMomentum:
+        """Pure computation from pre-loaded position changes. No DB access.
+
+        This is the batch-friendly version of calculate_momentum().
+        Used when position changes have been pre-fetched by a batch query
+        across all markets. Input should already be filtered to
+        whale/profitable tiers.
+
+        Args:
+            changes: Pre-loaded position changes for a single market,
+                filtered to whale/profitable tiers.
+
+        Returns:
+            SmartMoneyMomentum with metrics.
+        """
+        if not changes:
+            return SmartMoneyMomentum(
+                momentum=0.0,
+                confidence=0.0,
+                net_flow=Decimal("0"),
+                whale_actions=0,
+                increases=0,
+                decreases=0,
+                consensus=0.0,
+            )
+
+        net_flow = sum(change.size_delta for change in changes)
+
+        increases = len([c for c in changes if c.size_delta > 0])
+        decreases = len([c for c in changes if c.size_delta < 0])
+
+        if increases + decreases > 0:
+            consensus = (increases - decreases) / (increases + decreases)
+        else:
+            consensus = 0.0
+
+        magnitude = min(abs(float(net_flow)) / 50000, 1.0)
+        momentum = consensus * magnitude
+        confidence = min(len(changes) / 10, 1.0)
+
+        return SmartMoneyMomentum(
+            momentum=momentum,
+            confidence=confidence,
+            net_flow=net_flow,
+            whale_actions=len(changes),
+            increases=increases,
+            decreases=decreases,
+            consensus=consensus,
+        )
+
     async def get_momentum_factor(
         self,
         market_id: str,

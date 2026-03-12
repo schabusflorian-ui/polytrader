@@ -7,6 +7,7 @@ Professional quant approach: Trade when smart money disagrees with the crowd.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -151,20 +152,30 @@ class SentimentDivergenceCalculator:
         tiers: List[str],
         cutoff_time: datetime
     ) -> tuple[Decimal, int]:
-        """
-        Calculate net flow for a group of trader tiers.
-        
-        Uses whale_position_snapshots to detect position changes.
-        Positive flow = net buying, negative = net selling.
-        
+        """Calculate net flow for a group of trader tiers.
+
+        .. deprecated::
+            For factor calculations, use ``compute_from_changes()`` with
+            batch-loaded data from ``FactorCalculationService._batch_load_whale_data()``.
+            This per-market query scans ALL whale_position_snapshots globally
+            (no market_id WHERE filter) and should only be used by non-factor callers
+            (e.g. ``get_divergence_history``, ``real_time_aggregator``).
+
         Args:
             market_id: Market to analyze
             tiers: List of trader tiers ('whale', 'profitable', 'active', 'novice')
             cutoff_time: Only consider changes after this time
-            
+
         Returns:
             (net_flow, trader_count) tuple
         """
+        warnings.warn(
+            "SentimentDivergenceCalculator._calculate_tier_flow() scans ALL "
+            "whale_position_snapshots globally (no market_id WHERE filter). "
+            "For factor calculations, use compute_from_changes() with batch data.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         # Query position changes from whale_position_snapshots
         # We need to detect changes by comparing consecutive snapshots
         query = text("""
@@ -209,6 +220,80 @@ class SentimentDivergenceCalculator:
         
         return net_flow, trader_count
     
+    @staticmethod
+    def compute_from_changes(
+        changes: list,
+    ) -> SentimentDivergence:
+        """Pure computation from pre-loaded position changes. No DB access.
+
+        This is the batch-friendly version of calculate_divergence().
+        Used when position changes have been pre-fetched by a batch query
+        across all markets.
+
+        Args:
+            changes: Pre-loaded position changes for a single market.
+                Each item must have trader_tier and size_delta attributes.
+                Expected tiers: 'whale', 'profitable', 'novice', 'active'.
+
+        Returns:
+            SentimentDivergence with metrics.
+        """
+        from decimal import Decimal
+
+        # Separate whale/smart money vs retail flows
+        whale_tiers = {"whale", "profitable"}
+        retail_tiers = {"novice", "active"}
+
+        whale_flow = Decimal("0")
+        retail_flow = Decimal("0")
+        whale_traders: set[str] = set()
+        retail_traders: set[str] = set()
+
+        for change in changes:
+            tier = getattr(change, "trader_tier", None)
+            trader_id = getattr(change, "trader_id", None)
+            delta = getattr(change, "size_delta", Decimal("0"))
+
+            if tier in whale_tiers:
+                whale_flow += delta
+                if trader_id:
+                    whale_traders.add(trader_id)
+            elif tier in retail_tiers:
+                retail_flow += delta
+                if trader_id:
+                    retail_traders.add(trader_id)
+
+        whale_count = len(whale_traders)
+        retail_count = len(retail_traders)
+        total_volume = abs(whale_flow) + abs(retail_flow)
+
+        if total_volume == 0:
+            return SentimentDivergence(
+                divergence=0.0,
+                confidence=0.0,
+                whale_flow=Decimal("0"),
+                retail_flow=Decimal("0"),
+                total_volume=Decimal("0"),
+                whale_count=0,
+                retail_count=0,
+            )
+
+        divergence = float((whale_flow - retail_flow) / total_volume)
+
+        volume_confidence = min(float(total_volume) / 10000, 1.0)
+        participant_confidence = min((whale_count + retail_count) / 20, 1.0)
+        confidence = volume_confidence * 0.7 + participant_confidence * 0.3
+
+        return SentimentDivergence(
+            divergence=divergence,
+            confidence=confidence,
+            whale_flow=whale_flow,
+            retail_flow=retail_flow,
+            total_volume=total_volume,
+            whale_count=whale_count,
+            retail_count=retail_count,
+        )
+
     async def get_divergence_history(
         self,
         market_id: str,
