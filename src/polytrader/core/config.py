@@ -416,8 +416,8 @@ class Settings(BaseSettings):
         description="Signal generation task interval in minutes",
     )
     max_factor_age_minutes: float = Field(
-        default=75.0,
-        description="Maximum age of factor scores (minutes) before staleness circuit breaker nullifies them. Aligned to Tier 2 calculation interval (60 min) + 15 min buffer.",
+        default=90.0,
+        description="Maximum age of factor scores (minutes) before staleness circuit breaker nullifies them. Aligned to Tier 2 calculation interval (60 min) + 30 min buffer for execution time.",
     )
     max_trades_per_cycle: int = Field(
         default=10,

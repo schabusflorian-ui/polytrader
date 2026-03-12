@@ -38,7 +38,6 @@ from polytrader.data.storage.models import MarketModel, OHLCVBarModel
 
 # Import new Phase 2 services
 from polytrader.analytics.factors.trader_profiler import TraderProfiler
-from polytrader.analytics.factors.success_tracker import MarketSuccessTracker
 from polytrader.analytics.factors.flow_tracker import FlowTracker
 from polytrader.analytics.factors.quality_tracker import MarketQualityTracker
 
@@ -105,7 +104,6 @@ class MarketFactorData:
     historical_accuracy: float = 0.5  # Default neutral
 
     # Market-level data
-    market_success_metrics: Optional[Any] = None
     avg_correlation: Optional[float] = None
     category_momentum: Optional[float] = None
 
@@ -282,7 +280,6 @@ class FactorCalculator:
         
         # Initialize Phase 2 services
         self.trader_profiler = TraderProfiler(session)
-        self.success_tracker = MarketSuccessTracker(session)
         self.flow_tracker = FlowTracker(session)
         self.quality_tracker = MarketQualityTracker(session)
         
@@ -473,21 +470,13 @@ class FactorCalculator:
             self.logger.debug("batch_load_trader_data_failed", market_id=market_id, error=str(e))
             data.trader_data = []
 
-        # Query 4: Market-level aggregates (success metrics, correlations, category momentum)
+        # Query 4: Market-level aggregates (correlations, category momentum)
         try:
             market_query = text("""
                 SELECT
-                    msm.sharpe_ratio,
-                    msm.win_rate_all_traders,
                     corr.avg_correlation,
                     cat_mom.avg_momentum
                 FROM (SELECT 1) dummy
-                LEFT JOIN LATERAL (
-                    SELECT sharpe_ratio, win_rate_all_traders
-                    FROM market_success_metrics
-                    WHERE market_id = :market_id
-                    LIMIT 1
-                ) msm ON true
                 LEFT JOIN LATERAL (
                     SELECT AVG(ABS(correlation_30d)) as avg_correlation
                     FROM (
@@ -515,12 +504,6 @@ class FactorCalculator:
             row = result.fetchone()
 
             if row:
-                # Store market success metrics
-                if row.sharpe_ratio is not None:
-                    data.market_success_metrics = {
-                        "sharpe_ratio": float(row.sharpe_ratio),
-                        "win_rate": float(row.win_rate_all_traders) if row.win_rate_all_traders else None
-                    }
                 data.avg_correlation = float(row.avg_correlation) if row.avg_correlation else None
                 data.category_momentum = float(row.avg_momentum) if row.avg_momentum else None
 
@@ -534,7 +517,6 @@ class FactorCalculator:
             has_metrics=data.market_metrics is not None,
             price_history_count=len(data.price_history) if data.price_history else 0,
             trader_count=len(data.trader_data) if data.trader_data else 0,
-            has_success_metrics=data.market_success_metrics is not None,
         )
 
         return data
@@ -1714,42 +1696,6 @@ class FactorCalculator:
             self.logger.debug("whale_activity_from_batch_failed", error=str(e))
             return 0.0
 
-    def _calculate_profitability_from_batch(self, batch_data: MarketFactorData) -> Optional[float]:
-        """
-        Calculate market profitability factor from batch-loaded data.
-
-        This is the optimized version that uses pre-loaded data instead of querying.
-        Replaces _calculate_market_profitability_factor for batch processing.
-
-        Returns:
-            Profitability factor (0-1), or None if no data
-        """
-        metrics = batch_data.market_success_metrics
-        if not metrics:
-            return None
-
-        try:
-            sharpe_ratio = metrics.get("sharpe_ratio")
-            win_rate = metrics.get("win_rate")
-
-            if sharpe_ratio is None:
-                return None
-
-            # Normalize Sharpe ratio to [0, 1] - Sharpe > 2.0 is excellent
-            sharpe_normalized = min(max(sharpe_ratio / 2.0, 0.0), 1.0)
-
-            # Blend with win rate if available
-            if win_rate is not None:
-                profitability = 0.7 * sharpe_normalized + 0.3 * win_rate
-            else:
-                profitability = sharpe_normalized
-
-            return profitability
-
-        except Exception as e:
-            self.logger.debug("profitability_from_batch_failed", error=str(e))
-            return None
-
     # ========================================
     # NEW PHASE 2 FACTOR CALCULATION METHODS
     # ========================================
@@ -2008,43 +1954,6 @@ class FactorCalculator:
         except Exception as e:
             self.logger.warning("whale_activity_calculation_failed", market_id=market_id, error=str(e))
             return 0.0  # Return 0 instead of None to indicate no whale activity
-    
-    async def _calculate_market_profitability_factor(self, market_id: str) -> Optional[float]:
-        """
-        Calculate market profitability factor (Sharpe ratio normalized to 0-1).
-        
-        Measures historical edge in this market.
-        Higher values = more profitable to trade historically.
-        """
-        try:
-            query = text("""
-                SELECT sharpe_ratio, win_rate_all_traders
-                FROM market_success_metrics
-                WHERE market_id = :market_id
-            """)
-            
-            result = await self.session.execute(query, {"market_id": market_id})
-            row = result.fetchone()
-            
-            if not row or row.sharpe_ratio is None:
-                return None
-            
-            # Normalize Sharpe ratio to [0, 1]
-            # Assume Sharpe > 2.0 is excellent (maps to 1.0)
-            sharpe_normalized = min(max(row.sharpe_ratio / 2.0, 0.0), 1.0)
-            
-            # Blend with win rate if available
-            if row.win_rate_all_traders:
-                win_rate_normalized = row.win_rate_all_traders  # Already 0-1
-                profitability = 0.7 * sharpe_normalized + 0.3 * win_rate_normalized
-            else:
-                profitability = sharpe_normalized
-            
-            return profitability
-            
-        except Exception as e:
-            self.logger.warning("profitability_calculation_failed", market_id=market_id, error=str(e))
-            return None
     
     async def _calculate_quality_factor(self, market_id: str) -> Optional[float]:
         """
@@ -2337,7 +2246,6 @@ class FactorCalculator:
             # Phase 2 factors
             factors.smart_money_factor or 0.0,
             factors.whale_activity_factor or 0.0,
-            factors.market_profitability_factor or 0.0,
             factors.quality_factor or 0.0,
             factors.manipulation_risk_factor or 0.0,
             factors.flow_imbalance_factor or 0.0,

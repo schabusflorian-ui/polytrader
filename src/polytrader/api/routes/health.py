@@ -1888,7 +1888,7 @@ async def trade_planning_debug():
             # 6. Factor freshness — are factor scores stale?
             # Uses most recent score per open market (not all historical rows)
             try:
-                max_age = getattr(settings, "max_factor_age_minutes", 75.0)
+                max_age = getattr(settings, "max_factor_age_minutes", 90.0)
                 row = conn.execute(text("""
                     WITH latest_per_market AS (
                         SELECT DISTINCT ON (mfs.market_id)

@@ -1373,8 +1373,8 @@ class FactorCalculationService:
                     newest_age_hours = (_now - _newest).total_seconds() / 3600
 
                 # Tier-aware coverage expectations
-                # Grace period: tier2_interval (60) + buffer (15) = 75 min
-                tier2_overdue_minutes = self.tier2_interval + 15
+                # Grace period: tier2_interval (60) + buffer (30) = 90 min
+                tier2_overdue_minutes = self.tier2_interval + 30
                 minutes_since_tier2: Optional[float] = None
 
                 if self._last_tier2_completion:
