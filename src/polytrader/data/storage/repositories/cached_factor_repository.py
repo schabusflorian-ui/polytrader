@@ -428,6 +428,58 @@ class CachedFactorRepository:
             return 0
 
     @classmethod
+    def refresh_cache_ttl(
+        cls,
+        market_ids: List[str],
+        cache: Optional[Cache] = None,
+    ) -> int:
+        """Refresh TTL on existing cached factor entries for skipped markets.
+
+        When the factor service verifies a market's data is still fresh and
+        skips recalculation, the DB updated_at gets touched but the Redis
+        entry's TTL keeps counting down. Without refreshing, skipped markets
+        eventually fall out of Redis and force DB fallback in the trading loop.
+
+        Implementation: read existing entries via MGET, re-write with fresh TTL.
+
+        Args:
+            market_ids: Markets whose cache TTL should be refreshed.
+            cache: Cache instance (defaults to global cache).
+
+        Returns:
+            Number of entries refreshed.
+        """
+        if not market_ids:
+            return 0
+
+        _cache = cache if cache is not None else get_cache()
+
+        if not is_redis_cache():
+            return 0
+
+        if not hasattr(_cache, "get_many") or not hasattr(_cache, "set_many"):
+            return 0
+
+        try:
+            cache_keys = [f"{cls.CACHE_KEY_PREFIX}{mid}" for mid in market_ids]
+            existing = _cache.get_many(cache_keys)
+            if not existing:
+                return 0
+
+            # Update computed_at on the cached MarketFactors to reflect
+            # that the factor service just verified they are still fresh.
+            now = datetime.now(timezone.utc)
+            for key, value in existing.items():
+                if hasattr(value, "computed_at"):
+                    value.computed_at = now
+
+            _cache.set_many(existing, ttl=cls.CACHE_TTL_SECONDS)
+            return len(existing)
+        except Exception as e:
+            logger.debug("factor_cache_ttl_refresh_error", error=str(e))
+            return 0
+
+    @classmethod
     def invalidate_market(cls, market_id: str, cache: Optional[Cache] = None) -> bool:
         """Invalidate cached factors for a specific market.
 

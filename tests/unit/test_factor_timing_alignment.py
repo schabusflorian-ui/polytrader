@@ -31,10 +31,10 @@ def _make_context(**overrides) -> StrategyContext:
 class TestStrategyContextFactorAge:
     """Test StrategyContext.max_factor_age_minutes default and propagation."""
 
-    def test_default_max_factor_age_is_75_minutes(self):
-        """Default max_factor_age_minutes should be 75 min (Tier 2 interval + buffer)."""
+    def test_default_max_factor_age_is_90_minutes(self):
+        """Default max_factor_age_minutes should be 90 min (Tier 2 interval + 30 min buffer)."""
         ctx = _make_context()
-        assert ctx.max_factor_age_minutes == 75.0
+        assert ctx.max_factor_age_minutes == 90.0
 
     def test_strategy_context_accepts_custom_max_factor_age(self):
         """StrategyContext should accept custom max_factor_age_minutes."""
@@ -45,12 +45,12 @@ class TestStrategyContextFactorAge:
 class TestFactorTimingConsistency:
     """Verify timing constants are internally consistent."""
 
-    def test_config_max_factor_age_is_75_minutes(self):
-        """Config max_factor_age_minutes should be 75 min."""
+    def test_config_max_factor_age_is_90_minutes(self):
+        """Config max_factor_age_minutes should be 90 min."""
         from polytrader.core.config import Settings
 
         settings = Settings()
-        assert settings.max_factor_age_minutes == 75.0
+        assert settings.max_factor_age_minutes == 90.0
 
     def test_factor_age_exceeds_tier2_interval(self):
         """max_factor_age_minutes must be >= Tier 2 interval to avoid gap."""

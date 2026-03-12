@@ -411,6 +411,91 @@ class FactorCalculationService:
 
         return result
 
+    async def _batch_needs_recalculation(
+        self,
+        market_outcome_pairs: list,
+        session,
+        tma_freshness: Optional[dict[str, datetime]] = None,
+    ) -> set[str]:
+        """Batch-determine which markets need recalculation.
+
+        Replaces N per-market _needs_recalculation() calls with 2 batch queries.
+        Checks BOTH OHLCV bars AND trader_market_activity (TMA) freshness.
+
+        Args:
+            market_outcome_pairs: List of (MarketModel, outcome_id) tuples.
+            session: Database session.
+            tma_freshness: Pre-fetched dict of {market_id: latest_tma_timestamp}.
+
+        Returns:
+            Set of market_ids that need recalculation.
+        """
+        all_market_ids = [m.id for m, _ in market_outcome_pairs]
+
+        if not self._enable_incremental_updates or not all_market_ids:
+            return set(all_market_ids)
+
+        try:
+            # Batch query 1: Latest factor updated_at per market (1 query for all)
+            factor_query = text("""
+                SELECT DISTINCT ON (market_id) market_id, updated_at
+                FROM market_factor_scores
+                WHERE market_id = ANY(:market_ids)
+                ORDER BY market_id, updated_at DESC
+            """)
+            factor_rows = (await session.execute(
+                factor_query, {"market_ids": all_market_ids}
+            )).fetchall()
+            last_factor_map: dict[str, datetime] = {
+                row.market_id: row.updated_at for row in factor_rows
+            }
+
+            # Batch query 2: Latest OHLCV timestamp per market (1 query for all)
+            ohlcv_query = text("""
+                SELECT DISTINCT ON (market_id) market_id, timestamp
+                FROM ohlcv_bars
+                WHERE market_id = ANY(:market_ids)
+                ORDER BY market_id, timestamp DESC
+            """)
+            ohlcv_rows = (await session.execute(
+                ohlcv_query, {"market_ids": all_market_ids}
+            )).fetchall()
+            last_ohlcv_map: dict[str, datetime] = {
+                row.market_id: row.timestamp for row in ohlcv_rows
+            }
+
+            # Determine which markets need recalculation
+            needs_recalc: set[str] = set()
+            for market_id in all_market_ids:
+                last_factor = last_factor_map.get(market_id)
+                if not last_factor:
+                    # No previous calculation — must calculate
+                    needs_recalc.add(market_id)
+                    continue
+
+                # Check OHLCV freshness
+                last_ohlcv = last_ohlcv_map.get(market_id)
+                if last_ohlcv is not None and last_ohlcv > last_factor:
+                    needs_recalc.add(market_id)
+                    continue
+
+                # Check TMA freshness (from batch-prefetched data)
+                if tma_freshness:
+                    last_tma = tma_freshness.get(market_id)
+                    if last_tma is not None and last_tma > last_factor:
+                        needs_recalc.add(market_id)
+
+            return needs_recalc
+
+        except Exception as e:
+            logger.warning(
+                "batch_incremental_check_failed",
+                error=str(e),
+                market_count=len(all_market_ids),
+            )
+            # On error, default to recalculating all (safe fallback)
+            return set(all_market_ids)
+
     async def _needs_recalculation(
         self,
         market_id: str,
@@ -422,6 +507,11 @@ class FactorCalculationService:
 
         Phase 4 optimization: Skip calculation if no new data since last run.
         Checks BOTH OHLCV bars AND trader_market_activity (TMA) freshness.
+
+        .. deprecated::
+            Use _batch_needs_recalculation() for tier runs. This per-market
+            version is kept for backward compatibility with callers that
+            process single markets.
 
         Args:
             market_id: Market ID
@@ -777,9 +867,18 @@ class FactorCalculationService:
                     tier="tier1",
                     message="No open markets with outcomes in DB; ensure data-collection or market discovery has run",
                 )
+
+            # Phase 4: Batch freshness check — 2 queries for ALL markets
+            # instead of 2 per-market queries (saves ~200 queries per tier run).
+            async with self.database.async_readonly_session() as check_session:
+                markets_needing_calc = await self._batch_needs_recalculation(
+                    market_pairs, check_session, tma_freshness=tma_freshness,
+                )
+
             logger.info(
                 "tier1_calculation_started",
                 market_count=len(market_pairs),
+                needs_calc=len(markets_needing_calc),
                 max_concurrent=max_concurrent,
                 tma_markets=len(tma_freshness),
             )
@@ -800,22 +899,16 @@ class FactorCalculationService:
                 """
                 nonlocal skipped_count
                 async with semaphore:
+                    # Phase 4: Skip if batch freshness check says no new data
+                    if market.id not in markets_needing_calc:
+                        return (market.id, None, None, True)  # skipped=True
+
                     last_error = None
                     for attempt in range(2):  # 1 retry on transient DB errors
                         try:
                             # AUTOCOMMIT: each query is its own micro-transaction,
                             # preventing idle-in-transaction timeouts under concurrency
                             async with self.database.async_readonly_session() as market_session:
-                                # Phase 4: Check if recalculation needed (incremental updates)
-                                # Checks both OHLCV and TMA freshness
-                                needs_calc = await self._needs_recalculation(
-                                    market.id, outcome_id, market_session,
-                                    tma_freshness=tma_freshness,
-                                )
-
-                                if not needs_calc:
-                                    # Cache hit - no new data since last calculation
-                                    return (market.id, None, None, True)  # skipped=True
 
                                 # Cache miss - proceed with calculation
                                 calc = FactorCalculator(market_session)
@@ -939,6 +1032,17 @@ class FactorCalculationService:
             # service recently confirmed these factors are still valid.
             await self._touch_verified_factors(skipped_market_ids, completion_time)
 
+            # Refresh Redis TTL for skipped markets so they don't fall out
+            # of cache and force DB fallback in the trading loop.
+            if skipped_market_ids and is_redis_cache():
+                refreshed = CachedFactorRepository.refresh_cache_ttl(skipped_market_ids)
+                if refreshed:
+                    logger.debug(
+                        "tier1_cache_ttl_refreshed",
+                        count=refreshed,
+                        skipped=len(skipped_market_ids),
+                    )
+
             duration = (datetime.now(timezone.utc) - start_time).total_seconds()
 
             # Get latency statistics for this tier run
@@ -1034,9 +1138,17 @@ class FactorCalculationService:
                     tier="tier2",
                     message="No open markets with outcomes in DB; ensure data-collection or market discovery has run",
                 )
+
+            # Phase 4: Batch freshness check — 2 queries for ALL markets
+            async with self.database.async_readonly_session() as check_session:
+                markets_needing_calc = await self._batch_needs_recalculation(
+                    market_pairs, check_session, tma_freshness=tma_freshness,
+                )
+
             logger.info(
                 "tier2_calculation_started",
                 market_count=len(market_pairs),
+                needs_calc=len(markets_needing_calc),
                 max_concurrent=max_concurrent,
                 tma_markets=len(tma_freshness),
             )
@@ -1057,20 +1169,14 @@ class FactorCalculationService:
                 """
                 nonlocal skipped_count
                 async with semaphore:
+                    # Phase 4: Skip if batch freshness check says no new data
+                    if market.id not in markets_needing_calc:
+                        return (market.id, None, None, True)  # skipped=True
+
                     last_error = None
                     for attempt in range(2):  # 1 retry on transient DB errors
                         try:
                             async with self.database.async_readonly_session() as market_session:
-                                # Phase 4: Check if recalculation needed (incremental updates)
-                                # Checks both OHLCV and TMA freshness
-                                needs_calc = await self._needs_recalculation(
-                                    market.id, outcome_id, market_session,
-                                    tma_freshness=tma_freshness,
-                                )
-
-                                if not needs_calc:
-                                    # Cache hit - no new data since last calculation
-                                    return (market.id, None, None, True)  # skipped=True
 
                                 # Cache miss - proceed with calculation
                                 calc = FactorCalculator(market_session)
@@ -1186,6 +1292,16 @@ class FactorCalculationService:
 
             # Touch updated_at on skipped (verified-fresh) markets — see Tier 1 comment.
             await self._touch_verified_factors(skipped_market_ids, completion_time)
+
+            # Refresh Redis TTL for skipped markets — see Tier 1 comment.
+            if skipped_market_ids and is_redis_cache():
+                refreshed = CachedFactorRepository.refresh_cache_ttl(skipped_market_ids)
+                if refreshed:
+                    logger.debug(
+                        "tier2_cache_ttl_refreshed",
+                        count=refreshed,
+                        skipped=len(skipped_market_ids),
+                    )
 
             duration = (datetime.now(timezone.utc) - start_time).total_seconds()
 
