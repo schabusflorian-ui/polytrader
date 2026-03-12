@@ -342,29 +342,59 @@ class PositionPriceUpdateService:
                                 raise_on_stale=False,
                             )
 
-                        # Sanity check: reject price updates that deviate wildly from
-                        # entry price. Corrupted orderbook data (e.g. depth from the
+                        # Sanity check: reject price updates that jump too far in a
+                        # single cycle. Corrupted orderbook data (e.g. depth from the
                         # complementary outcome) can produce prices like 0.999 for
-                        # a position entered at 0.07, causing massive phantom PnL
-                        # swings that trigger bankruptcy protection.
+                        # a position at 0.07, causing phantom PnL swings that trigger
+                        # bankruptcy protection.
+                        #
+                        # Compare against current_price (not entry_price) so legitimate
+                        # gradual drift is allowed while sudden jumps are caught.
+                        # After 1 hour of staleness, force the update through — a stale
+                        # price is more dangerous than a potentially-wrong one (false
+                        # drawdown breaches).
+                        _MAX_CYCLE_RATIO = Decimal("5")
+                        _STALE_OVERRIDE_SECONDS = 3600  # 1 hour
+                        reference_price = position.current_price or position.entry_price
                         if (
-                            position.entry_price
-                            and position.entry_price > 0
+                            reference_price
+                            and reference_price > 0
                             and outcome.price is not None
                         ):
-                            price_ratio = outcome.price / position.entry_price
-                            if price_ratio > Decimal("5") or price_ratio < Decimal("0.05"):
-                                logger.warning(
-                                    "position_price_update_rejected_unreasonable",
-                                    position_id=position.id,
-                                    market_id=position.market_id,
-                                    entry_price=str(position.entry_price),
-                                    proposed_price=str(outcome.price),
-                                    ratio=str(price_ratio),
+                            price_ratio = outcome.price / reference_price
+                            if price_ratio > _MAX_CYCLE_RATIO or price_ratio < (1 / _MAX_CYCLE_RATIO):
+                                now_utc = datetime.now(timezone.utc)
+                                age_seconds = (
+                                    (now_utc - position.updated_at).total_seconds()
+                                    if position.updated_at
+                                    else float("inf")
                                 )
-                                skipped_count += 1
-                                _position_price_updates_skipped.inc()
-                                continue
+                                if age_seconds > _STALE_OVERRIDE_SECONDS:
+                                    # Stale position — accept the update despite the jump.
+                                    logger.warning(
+                                        "position_price_update_forced_stale_override",
+                                        position_id=position.id,
+                                        market_id=position.market_id,
+                                        reference_price=str(reference_price),
+                                        proposed_price=str(outcome.price),
+                                        ratio=str(price_ratio),
+                                        age_seconds=round(age_seconds),
+                                    )
+                                    # Fall through to the update below
+                                else:
+                                    # Recent update + big jump = likely corruption
+                                    logger.warning(
+                                        "position_price_update_rejected_unreasonable",
+                                        position_id=position.id,
+                                        market_id=position.market_id,
+                                        reference_price=str(reference_price),
+                                        proposed_price=str(outcome.price),
+                                        ratio=str(price_ratio),
+                                        age_seconds=round(age_seconds),
+                                    )
+                                    skipped_count += 1
+                                    _position_price_updates_skipped.inc()
+                                    continue
 
                         # Only update if price changed (avoid unnecessary writes)
                         if position.current_price != outcome.price:
