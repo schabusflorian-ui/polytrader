@@ -59,6 +59,8 @@ These are built but not wired in. Do not attempt to activate until the blockers 
 
 - **DL-031** (2026-02): Execution service silently fell back to paper trading when it encountered errors in live mode. **Added `POLYTRADER_ALLOW_PAPER_FALLBACK=false`** to prevent silent mode switching in production. This is a data integrity issue, not a convenience feature.
 
+- **DL-032** (2026-03): Exit orders used stale `position.current_price` (synced DB price) as the limit, causing 99.2% rejection rate — paper execution rejected when price gap exceeded 5%. **Fixed: fetch live orderbook bid and use `best_bid_price` as exit limit.** This is effectively a market sell (crossing the spread). **Future enhancement**: place limit at bid-ask midpoint with time-in-force (e.g., try midpoint for 5 min, then fall back to hitting the bid). Not needed for paper trading (measuring signal quality, not execution alpha) but important for live.
+
 ---
 
 ## Database

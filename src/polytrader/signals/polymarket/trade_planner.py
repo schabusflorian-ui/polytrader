@@ -2105,16 +2105,46 @@ class TradePlanner:
 
                 # Create exit order: SELL the full position quantity
                 exit_quantity = abs(position.quantity)
-                exit_price = (
-                    position.current_price
-                    or position.entry_price
-                    or Decimal("0.50")
-                )
+                exit_outcome_id = position.outcome_id or aggregated_signal.outcome_id or ""
+
+                # Fetch live orderbook to get executable bid price.
+                # Without this, exit orders use stale DB prices and get rejected
+                # by paper execution when the gap exceeds 5%.
+                _MIN_VIABLE_BID = Decimal("0.002")  # Below this = phantom bid, untradeable
+                exit_orderbook = None
+                try:
+                    exit_orderbook = self.execution_validator.get_orderbook(
+                        market_id=market.id,
+                        outcome_id=exit_outcome_id,
+                    )
+                except Exception as e:
+                    logger.debug(
+                        "exit_orderbook_fetch_failed",
+                        market_id=market.id,
+                        error=str(e),
+                    )
+
+                if exit_orderbook and exit_orderbook.best_bid_price and exit_orderbook.best_bid_price > _MIN_VIABLE_BID:
+                    exit_price = exit_orderbook.best_bid_price
+                else:
+                    # No executable bid — skip this exit order entirely.
+                    # These would be rejected by paper execution anyway.
+                    skip_counters["exit_no_bid"] = (
+                        skip_counters.get("exit_no_bid", 0) + 1
+                    )
+                    logger.info(
+                        "exit_order_skipped_no_bid",
+                        market_id=market.id,
+                        outcome_id=exit_outcome_id,
+                        best_bid=str(exit_orderbook.best_bid_price) if exit_orderbook and exit_orderbook.best_bid_price else None,
+                        position_price=str(position.current_price),
+                    )
+                    continue
 
                 exit_order = Order(
                     id=str(uuid.uuid4()),
                     market_id=market.id,
-                    outcome_id=position.outcome_id or aggregated_signal.outcome_id or "",
+                    outcome_id=exit_outcome_id,
                     side=OrderSide.SELL,
                     order_type=OrderType.LIMIT,
                     quantity=exit_quantity,
@@ -2132,6 +2162,7 @@ class TradePlanner:
                         "contributing_strategies": list(aggregated_signal.contributing_strategies),
                         "position_quantity": str(position.quantity),
                         "position_entry_price": str(position.entry_price),
+                        "orderbook_bid": str(exit_price),
                     },
                 )
 
