@@ -261,6 +261,7 @@ class LatencyTracker:
                 component=measurement.component,
                 latency_ms=measurement.latency_ms,
                 threshold_ms=threshold,
+                **measurement.metadata,
             )
 
     def get_recent_measurements(
