@@ -337,7 +337,7 @@ class FavoriteOverpricingStrategy(BaseStrategy):
         controls: list[RiskControl] = []
         now = datetime.now(timezone.utc)
 
-        # Tighter stop: -15% (income bets shouldn't bleed much)
+        # Tighter stop: -10% (was -15%; income bets with 14d max hold need fast cuts)
         controls.append(
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -345,7 +345,7 @@ class FavoriteOverpricingStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.STOP_LOSS,
-                trigger_pnl_pct=-0.15,
+                trigger_pnl_pct=-0.10,
                 status=RiskControlStatus.ACTIVE,
                 created_at=now,
                 metadata={"strategy": self.name, "risk_profile": "income"},

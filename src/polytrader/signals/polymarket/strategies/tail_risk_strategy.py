@@ -118,7 +118,8 @@ class TailRiskOptionalityStrategy(BaseStrategy):
         """Tail risk profile: wide stop, large take-profit, time exit until resolution, no trailing stop."""
         controls: list[RiskControl] = []
 
-        # Stop-loss: -25% (tail strategies need room for premium decay)
+        # Stop-loss: -15% (tighter than original -25%; shorter hold period
+        # means less room needed for decay, and -25% was bleeding too much)
         controls.append(
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -126,7 +127,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.STOP_LOSS,
-                trigger_pnl_pct=-0.25,
+                trigger_pnl_pct=-0.15,
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.now(timezone.utc),
                 metadata={
@@ -138,7 +139,8 @@ class TailRiskOptionalityStrategy(BaseStrategy):
             )
         )
 
-        # Take-profit: +100% (tail events have large payoffs)
+        # Take-profit: +50% (more realistic than +100%; with 14d max hold,
+        # capturing +50% quickly is better than waiting for 2x that rarely comes)
         controls.append(
             RiskControl(
                 control_id=str(uuid.uuid4()),
@@ -146,7 +148,7 @@ class TailRiskOptionalityStrategy(BaseStrategy):
                 market_id=signal.market_id,
                 outcome_id=signal.outcome_id,
                 control_type=RiskControlType.TAKE_PROFIT,
-                trigger_pnl_pct=1.0,
+                trigger_pnl_pct=0.50,
                 status=RiskControlStatus.ACTIVE,
                 created_at=datetime.now(timezone.utc),
                 metadata={

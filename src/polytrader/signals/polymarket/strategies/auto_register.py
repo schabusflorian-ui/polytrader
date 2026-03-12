@@ -191,14 +191,16 @@ def get_default_registry() -> StrategyRegistry:
             from polytrader.signals.polymarket.strategies.optimal_timing_strategy import OptimalTimingStrategy
             from polytrader.signals.polymarket.strategies.agent_05_enhanced import Agent05Enhanced
 
+            # Params tuned 2026-03-12: widened entry window (7d->30d was too restrictive,
+            # caused 0 trades), lowered signal threshold to let more signals through.
             _default_registry_instance.register(
                 TimeDecayStrategy,
                 default_config={
-                    "min_signal_strength": 0.6,
+                    "min_signal_strength": 0.4,  # Was 0.6 — too strict, filtered all signals
                     "min_time_to_close_hours": 1.0,
-                    "early_entry_days": 7.0,
+                    "early_entry_days": 30.0,  # Was 7.0 — far too narrow for 60d backtests
                     "exit_before_hours": 1.0,
-                    "time_decay_threshold": 0.6,
+                    "time_decay_threshold": 0.4,  # Was 0.6 — align with signal strength
                 },
                 description="Event-driven time-decay strategy with resolution proximity trading",
                 tags=["timing", "event-driven", "time-decay", "agent05"],
@@ -245,18 +247,23 @@ def get_default_registry() -> StrategyRegistry:
         try:
             from polytrader.signals.polymarket.strategies.tail_risk_strategy import TailRiskOptionalityStrategy
 
+            # Params tuned 2026-03-12: shorter holds (60d->14d improved Sharpe from -1.62
+            # to -0.56), wider probability net, lower multiplier bar.
+            # Category filter: sports/entertainment profitable (57%/28% win rate),
+            # politics catastrophic (22% win rate on 655 trades).
             _default_registry_instance.register(
                 TailRiskOptionalityStrategy,
                 default_config={
-                    "tail_probability_threshold": 0.10,
-                    "optionality_multiplier": 10.0,
+                    "tail_probability_threshold": 0.15,  # Was 0.10 — wider net catches more opportunities
+                    "optionality_multiplier": 6.0,  # Was 10.0 — lower bar, ~7x payoff still attractive
                     "min_time_to_close_hours": 24.0,
                     "max_time_to_close_days": 90.0,
                     "require_high_vol_regime": False,
-                    "max_time_exit_days": 60.0,
+                    "max_time_exit_days": 14.0,  # Was 60.0 — shorter holds reduce premium decay bleed
                 },
                 description="Universa-style tail risk optionality: small bets on low-probability outcomes with large payoffs",
                 tags=["tail-risk", "optionality", "universa", "agent08"],
+                categories_preferred=["sports", "entertainment", "science"],
             )
             # Conservative preset: only signal in high-vol regime (concentrate when optionality more likely mispriced)
             _default_registry_instance.register(
@@ -341,16 +348,19 @@ def get_default_registry() -> StrategyRegistry:
             )
 
             # Variant 2: Favorite overpricing (income leg - buy underdog when favorite overpriced)
+            # Params tuned 2026-03-12: lower threshold (0.88->0.85, higher was catastrophic
+            # per sensitivity), wider underdog range, shorter hold, exclude crypto (15% win rate).
             _default_registry_instance.register(
                 FavoriteOverpricingStrategy,
                 default_config={
-                    "favorite_overpricing_threshold": 0.88,
-                    "min_underdog_price": 0.05,
-                    "max_underdog_price": 0.20,
-                    "max_time_exit_days": 30.0,
+                    "favorite_overpricing_threshold": 0.85,  # Was 0.88 — extreme sensitivity at higher values
+                    "min_underdog_price": 0.03,  # Was 0.05 — lower improved performance per sensitivity
+                    "max_underdog_price": 0.25,  # Was 0.20 — wider range, less extreme bets
+                    "max_time_exit_days": 14.0,  # Was 30.0 — faster exit reduces bleed
                 },
                 description="Income strategy: buy underdog when favorite is overpriced (financing leg)",
                 tags=["income", "financing", "universa", "agent08", "favorite-overpricing", "paper-trading"],
+                categories_excluded=["crypto"],
             )
 
             # Variant 3: Financed tail risk (combined tail + financing)

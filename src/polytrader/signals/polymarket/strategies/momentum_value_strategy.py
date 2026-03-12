@@ -523,14 +523,14 @@ class MomentumValueStrategy(BaseStrategy, OrderbookIntegrationMixin):
         if features.price_volatility is not None and features.price_volatility < 0.05:
             confidence += 0.1
         
-        # Graduated penalty for close to expiry (less time for momentum to play out)
+        # Mild penalty near expiry — momentum near resolution is actually reliable
+        # (convergence underway), but very short windows limit execution.
         # Guard: skip if negative (resolved market with stale now — see G-047/G-048)
         if features.time_to_close_hours is not None and features.time_to_close_hours > 0:
-            if features.time_to_close_hours < 6:
-                confidence *= 0.5   # Very little time — halve confidence
-            elif features.time_to_close_hours < 24:
-                confidence *= 0.7   # Less than a day — significant penalty
-            elif features.time_to_close_hours < 48:
-                confidence *= 0.85  # Less than 2 days — moderate penalty
+            if features.time_to_close_hours < 2:
+                confidence *= 0.7   # Very little time — mild penalty for execution risk
+            elif features.time_to_close_hours < 6:
+                confidence *= 0.85  # Still tradeable, slight caution
+            # No penalty for 6h+ — momentum is valid at any horizon
         
         return min(1.0, confidence)
