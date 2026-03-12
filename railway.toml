@@ -452,6 +452,7 @@ source = "."
 watchPatterns = [
   "src/polytrader/api/**",
   "src/polytrader/core/**",
+  "src/polytrader/risk/**",
   "Dockerfile",
   "requirements.txt",
   "pyproject.toml"

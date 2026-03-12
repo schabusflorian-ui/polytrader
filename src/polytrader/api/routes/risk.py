@@ -50,8 +50,13 @@ def get_risk_monitor() -> RiskMonitor:
         database = get_database()
         account_service = AccountService(database=database)
         policy_manager = get_policy_manager()
+        # API is read-only — no execution service needed for monitoring.
+        drawdown_protector = MaximumDrawdownProtector(
+            database=database, require_execution_service=False
+        )
         _risk_monitor = RiskMonitor(
             policy_manager=policy_manager,
+            drawdown_protector=drawdown_protector,
             account_service=account_service,
             database=database,
         )

@@ -30,11 +30,20 @@ def get_risk_monitor() -> RiskMonitor:
     """Get or create risk monitor."""
     global _risk_monitor
     if _risk_monitor is None:
+        from polytrader.risk.polymarket.max_drawdown_protector import MaximumDrawdownProtector
         from polytrader.risk.polymarket.risk_monitor import RiskMonitor
 
         database = get_database()
         account_service = AccountService(database=database)
-        _risk_monitor = RiskMonitor(account_service=account_service, database=database)
+        # API is read-only — no execution service needed for monitoring.
+        drawdown_protector = MaximumDrawdownProtector(
+            database=database, require_execution_service=False
+        )
+        _risk_monitor = RiskMonitor(
+            drawdown_protector=drawdown_protector,
+            account_service=account_service,
+            database=database,
+        )
     return _risk_monitor
 
 
