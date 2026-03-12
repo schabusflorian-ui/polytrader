@@ -1,0 +1,584 @@
+{
+  "strategy_name": "favorite_overpricing",
+  "timestamp": "2026-03-12T09:58:37.286108+00:00",
+  "baseline": {
+    "sharpe_ratio": -6.746246110487504,
+    "sortino_ratio": -4.713149766249612,
+    "total_return_pct": -10.989577762773784,
+    "max_drawdown_pct": 13.357494707049295,
+    "win_rate": 0.2517985611510791,
+    "profit_factor": 0.3589697514432375,
+    "total_trades": 139,
+    "category_performance": {
+      "politics": {
+        "total_trades": 87,
+        "winning_trades": 22,
+        "win_rate": 0.25287356321839083,
+        "total_pnl": -834.1666086431151,
+        "avg_pnl": -9.58812193842661,
+        "profit_factor": 0.13644446708623612
+      },
+      "entertainment": {
+        "total_trades": 14,
+        "winning_trades": 4,
+        "win_rate": 0.2857142857142857,
+        "total_pnl": 10.206699497154458,
+        "avg_pnl": 0.7290499640824613,
+        "profit_factor": 1.1027279738384612
+      },
+      "crypto": {
+        "total_trades": 20,
+        "winning_trades": 3,
+        "win_rate": 0.15,
+        "total_pnl": -520.2269222814883,
+        "avg_pnl": -26.011346114074414,
+        "profit_factor": 0.04493137611512172
+      },
+      "science": {
+        "total_trades": 17,
+        "winning_trades": 5,
+        "win_rate": 0.29411764705882354,
+        "total_pnl": -22.648216498085507,
+        "avg_pnl": -1.3322480292991474,
+        "profit_factor": 0.574147811797692
+      },
+      "sports": {
+        "total_trades": 1,
+        "winning_trades": 1,
+        "win_rate": 1.0,
+        "total_pnl": 300.6681023441802,
+        "avg_pnl": 300.6681023441802,
+        "profit_factor": 0.0
+      }
+    }
+  },
+  "sensitivity": {
+    "baseline_score": -6.783807567233646,
+    "top_params": [
+      "favorite_overpricing_threshold",
+      "min_underdog_price",
+      "max_underdog_price",
+      "max_time_exit_days"
+    ],
+    "rankings": [
+      {
+        "name": "favorite_overpricing_threshold",
+        "default_value": 0.88,
+        "impact": 21350.01126178358,
+        "best_direction": "lower",
+        "scores": {
+          "default": -6.783807567233646,
+          "lower": -6.630572520745411,
+          "upper": -21356.641834304326
+        }
+      },
+      {
+        "name": "min_underdog_price",
+        "default_value": 0.05,
+        "impact": 0.31748853040284786,
+        "best_direction": "lower",
+        "scores": {
+          "default": -6.783807567233646,
+          "lower": -6.466319036830798,
+          "upper": -6.759006279934597
+        }
+      },
+      {
+        "name": "max_underdog_price",
+        "default_value": 0.2,
+        "impact": 0.219876067681958,
+        "best_direction": "higher",
+        "scores": {
+          "default": -6.783807567233646,
+          "lower": -6.798578264170521,
+          "upper": -6.578702196488563
+        }
+      },
+      {
+        "name": "max_time_exit_days",
+        "default_value": 30.0,
+        "impact": 0.0,
+        "best_direction": "lower",
+        "scores": {
+          "default": -6.783807567233646,
+          "lower": -6.783807567233646,
+          "upper": -6.783807567233646
+        }
+      }
+    ]
+  },
+  "optimization": {
+    "best_params": {
+      "favorite_overpricing_threshold": 0.82,
+      "min_underdog_price": 0.03,
+      "max_underdog_price": 0.15
+    },
+    "best_score": -4.229791796222442,
+    "metrics": {
+      "sharpe_ratio": -4.229791796222442,
+      "sortino_ratio": -3.478770229226679,
+      "total_return_pct": -39.47123009363154,
+      "max_drawdown_pct": 41.3706308144883,
+      "win_rate": 0.1910828025477707,
+      "profit_factor": 0.14075308266366515,
+      "total_trades": 314,
+      "category_performance": {
+        "entertainment": {
+          "total_trades": 9,
+          "winning_trades": 3,
+          "win_rate": 0.3333333333333333,
+          "total_pnl": 2.4913695731027685,
+          "avg_pnl": 0.27681884145586316,
+          "profit_factor": 1.039578794986962
+        },
+        "politics": {
+          "total_trades": 185,
+          "winning_trades": 33,
+          "win_rate": 0.1783783783783784,
+          "total_pnl": -2898.8589133309997,
+          "avg_pnl": -15.669507639627026,
+          "profit_factor": 0.0576670322448239
+        },
+        "crypto": {
+          "total_trades": 95,
+          "winning_trades": 14,
+          "win_rate": 0.14736842105263157,
+          "total_pnl": -1220.1014238064954,
+          "avg_pnl": -12.843172882173636,
+          "profit_factor": 0.098634788857241
+        },
+        "science": {
+          "total_trades": 24,
+          "winning_trades": 9,
+          "win_rate": 0.375,
+          "total_pnl": 26.683004520567337,
+          "avg_pnl": 1.1117918550236392,
+          "profit_factor": 1.85402640123886
+        },
+        "sports": {
+          "total_trades": 1,
+          "winning_trades": 1,
+          "win_rate": 1.0,
+          "total_pnl": 202.49847094986956,
+          "avg_pnl": 202.49847094986956,
+          "profit_factor": 0.0
+        }
+      }
+    },
+    "improvement": {
+      "sharpe_delta": 2.5164543142650615,
+      "win_rate_delta": -0.06071575860330841
+    },
+    "trials_count": 27,
+    "all_trials": [
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.82,
+          "min_underdog_price": 0.03,
+          "max_underdog_price": 0.15
+        },
+        "score": -4.229791796222442,
+        "sharpe_ratio": -4.229791796222442,
+        "total_return_pct": -39.47123009363154,
+        "win_rate": 0.1910828025477707,
+        "profit_factor": 0.14075308266366515,
+        "total_trades": 314
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.82,
+          "min_underdog_price": 0.03,
+          "max_underdog_price": 0.3
+        },
+        "score": -4.248171222564205,
+        "sharpe_ratio": -4.248171222564205,
+        "total_return_pct": -40.965329673039285,
+        "win_rate": 0.18155619596541786,
+        "profit_factor": 0.1475287461406948,
+        "total_trades": 347
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.82,
+          "min_underdog_price": 0.03,
+          "max_underdog_price": 0.2
+        },
+        "score": -4.254859723440477,
+        "sharpe_ratio": -4.254859723440477,
+        "total_return_pct": -39.88049818011448,
+        "win_rate": 0.19117647058823528,
+        "profit_factor": 0.16056075826606916,
+        "total_trades": 340
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.88,
+          "min_underdog_price": 0.03,
+          "max_underdog_price": 0.2
+        },
+        "score": -4.287731437169181,
+        "sharpe_ratio": -4.287731437169181,
+        "total_return_pct": -37.919674361246514,
+        "win_rate": 0.18181818181818182,
+        "profit_factor": 0.13413779417628785,
+        "total_trades": 297
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.88,
+          "min_underdog_price": 0.03,
+          "max_underdog_price": 0.3
+        },
+        "score": -4.287785086737836,
+        "sharpe_ratio": -4.287785086737836,
+        "total_return_pct": -37.922435789300366,
+        "win_rate": 0.18120805369127516,
+        "profit_factor": 0.13413129214462563,
+        "total_trades": 298
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.88,
+          "min_underdog_price": 0.03,
+          "max_underdog_price": 0.15
+        },
+        "score": -4.305795680661273,
+        "sharpe_ratio": -4.305795680661273,
+        "total_return_pct": -38.16148397336726,
+        "win_rate": 0.18088737201365188,
+        "profit_factor": 0.12306399183563475,
+        "total_trades": 293
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.93,
+          "min_underdog_price": 0.03,
+          "max_underdog_price": 0.15
+        },
+        "score": -4.637416788563524,
+        "sharpe_ratio": -4.637416788563524,
+        "total_return_pct": -27.87472926041564,
+        "win_rate": 0.1761904761904762,
+        "profit_factor": 0.15346210881620265,
+        "total_trades": 210
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.93,
+          "min_underdog_price": 0.03,
+          "max_underdog_price": 0.2
+        },
+        "score": -4.637416788563524,
+        "sharpe_ratio": -4.637416788563524,
+        "total_return_pct": -27.87472926041564,
+        "win_rate": 0.1761904761904762,
+        "profit_factor": 0.15346210881620265,
+        "total_trades": 210
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.93,
+          "min_underdog_price": 0.03,
+          "max_underdog_price": 0.3
+        },
+        "score": -4.637416788563524,
+        "sharpe_ratio": -4.637416788563524,
+        "total_return_pct": -27.87472926041564,
+        "win_rate": 0.1761904761904762,
+        "profit_factor": 0.15346210881620265,
+        "total_trades": 210
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.82,
+          "min_underdog_price": 0.05,
+          "max_underdog_price": 0.3
+        },
+        "score": -4.845782889373916,
+        "sharpe_ratio": -4.845782889373916,
+        "total_return_pct": -23.15475988132688,
+        "win_rate": 0.21370967741935484,
+        "profit_factor": 0.2504744502175393,
+        "total_trades": 248
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.82,
+          "min_underdog_price": 0.05,
+          "max_underdog_price": 0.2
+        },
+        "score": -4.859954368238527,
+        "sharpe_ratio": -4.859954368238527,
+        "total_return_pct": -21.901365042012234,
+        "win_rate": 0.22821576763485477,
+        "profit_factor": 0.27437578828625697,
+        "total_trades": 241
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.82,
+          "min_underdog_price": 0.05,
+          "max_underdog_price": 0.15
+        },
+        "score": -4.964738445624509,
+        "sharpe_ratio": -4.964738445624509,
+        "total_return_pct": -20.60712269406504,
+        "win_rate": 0.2336448598130841,
+        "profit_factor": 0.25677726974396864,
+        "total_trades": 214
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.88,
+          "min_underdog_price": 0.05,
+          "max_underdog_price": 0.2
+        },
+        "score": -5.090233881182364,
+        "sharpe_ratio": -5.090233881182364,
+        "total_return_pct": -18.913992334405588,
+        "win_rate": 0.22448979591836735,
+        "profit_factor": 0.25015033509629403,
+        "total_trades": 196
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.88,
+          "min_underdog_price": 0.05,
+          "max_underdog_price": 0.3
+        },
+        "score": -5.090285080526723,
+        "sharpe_ratio": -5.090285080526723,
+        "total_return_pct": -18.916808004095667,
+        "win_rate": 0.2233502538071066,
+        "profit_factor": 0.2501330074217631,
+        "total_trades": 197
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.88,
+          "min_underdog_price": 0.05,
+          "max_underdog_price": 0.15
+        },
+        "score": -5.125817336491571,
+        "sharpe_ratio": -5.125817336491571,
+        "total_return_pct": -19.27495859801752,
+        "win_rate": 0.21875,
+        "profit_factor": 0.2272216756448957,
+        "total_trades": 192
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.93,
+          "min_underdog_price": 0.05,
+          "max_underdog_price": 0.15
+        },
+        "score": -5.9684901380579864,
+        "sharpe_ratio": -5.9684901380579864,
+        "total_return_pct": -6.465077780661074,
+        "win_rate": 0.23853211009174313,
+        "profit_factor": 0.4600002147064712,
+        "total_trades": 109
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.93,
+          "min_underdog_price": 0.05,
+          "max_underdog_price": 0.2
+        },
+        "score": -5.9684901380579864,
+        "sharpe_ratio": -5.9684901380579864,
+        "total_return_pct": -6.465077780661074,
+        "win_rate": 0.23853211009174313,
+        "profit_factor": 0.4600002147064712,
+        "total_trades": 109
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.93,
+          "min_underdog_price": 0.05,
+          "max_underdog_price": 0.3
+        },
+        "score": -5.9684901380579864,
+        "sharpe_ratio": -5.9684901380579864,
+        "total_return_pct": -6.465077780661074,
+        "win_rate": 0.23853211009174313,
+        "profit_factor": 0.4600002147064712,
+        "total_trades": 109
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.82,
+          "min_underdog_price": 0.08,
+          "max_underdog_price": 0.3
+        },
+        "score": -6.9019800421377475,
+        "sharpe_ratio": -6.9019800421377475,
+        "total_return_pct": -21.71458796020848,
+        "win_rate": 0.14772727272727273,
+        "profit_factor": 0.12945192633082886,
+        "total_trades": 176
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.82,
+          "min_underdog_price": 0.08,
+          "max_underdog_price": 0.2
+        },
+        "score": -6.968418009253439,
+        "sharpe_ratio": -6.968418009253439,
+        "total_return_pct": -20.47651425027601,
+        "win_rate": 0.16568047337278108,
+        "profit_factor": 0.15348223646690554,
+        "total_trades": 169
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.82,
+          "min_underdog_price": 0.08,
+          "max_underdog_price": 0.15
+        },
+        "score": -7.196471747514475,
+        "sharpe_ratio": -7.196471747514475,
+        "total_return_pct": -19.70326108034334,
+        "win_rate": 0.16901408450704225,
+        "profit_factor": 0.11147300634084253,
+        "total_trades": 142
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.88,
+          "min_underdog_price": 0.08,
+          "max_underdog_price": 0.2
+        },
+        "score": -7.825134804846918,
+        "sharpe_ratio": -7.825134804846918,
+        "total_return_pct": -16.64062704120496,
+        "win_rate": 0.16,
+        "profit_factor": 0.1058396310885512,
+        "total_trades": 125
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.88,
+          "min_underdog_price": 0.08,
+          "max_underdog_price": 0.3
+        },
+        "score": -7.825218596163029,
+        "sharpe_ratio": -7.825218596163029,
+        "total_return_pct": -16.6433768870511,
+        "win_rate": 0.15873015873015872,
+        "profit_factor": 0.10583173804029708,
+        "total_trades": 126
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.88,
+          "min_underdog_price": 0.08,
+          "max_underdog_price": 0.15
+        },
+        "score": -7.942840120922413,
+        "sharpe_ratio": -7.942840120922413,
+        "total_return_pct": -17.018490297082515,
+        "win_rate": 0.15702479338842976,
+        "profit_factor": 0.07220853422826329,
+        "total_trades": 121
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.93,
+          "min_underdog_price": 0.08,
+          "max_underdog_price": 0.15
+        },
+        "score": -16.841614359186373,
+        "sharpe_ratio": -16.841614359186373,
+        "total_return_pct": -3.600201552592821,
+        "win_rate": 0.11428571428571428,
+        "profit_factor": 0.0784319986567322,
+        "total_trades": 35
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.93,
+          "min_underdog_price": 0.08,
+          "max_underdog_price": 0.2
+        },
+        "score": -16.841614359186373,
+        "sharpe_ratio": -16.841614359186373,
+        "total_return_pct": -3.600201552592821,
+        "win_rate": 0.11428571428571428,
+        "profit_factor": 0.0784319986567322,
+        "total_trades": 35
+      },
+      {
+        "params": {
+          "favorite_overpricing_threshold": 0.93,
+          "min_underdog_price": 0.08,
+          "max_underdog_price": 0.3
+        },
+        "score": -16.841614359186373,
+        "sharpe_ratio": -16.841614359186373,
+        "total_return_pct": -3.600201552592821,
+        "win_rate": 0.11428571428571428,
+        "profit_factor": 0.0784319986567322,
+        "total_trades": 35
+      }
+    ]
+  },
+  "validation": {
+    "passed": false,
+    "holdout_sharpe": -2.187682828970836,
+    "holdout_trades": 288,
+    "overfitting_score": 0.0,
+    "consistency_score": 0.0,
+    "degradation_detected": false,
+    "rejection_reasons": [
+      "Consistency score 0.00 < 0.3",
+      "Negative holdout Sharpe: -2.19"
+    ],
+    "walk_forward_avg_oos_sharpe": -0.7908330129534665,
+    "sharpe_trend_slope": 0.0,
+    "sharpe_trend_r2": 0.0,
+    "train_test_pvalue": 0.0,
+    "permutation_pvalue": 1.0,
+    "confidence_intervals": {
+      "train_return": [
+        -5247.926070833455,
+        -5247.926070833455
+      ],
+      "test_return": [
+        -1467.3057569018313,
+        -1467.3057569018313
+      ],
+      "train_sharpe": [
+        -3.755280532497863,
+        -3.755280532497863
+      ],
+      "test_sharpe": [
+        -0.7908330129534665,
+        -0.7908330129534665
+      ]
+    },
+    "walk_forward_windows": [
+      {
+        "window": 0,
+        "train_start": "2024-10-02T00:00:00",
+        "train_end": "2024-11-11T00:00:00",
+        "test_start": "2024-11-11T00:00:00",
+        "test_end": "2024-12-01T00:00:00",
+        "train_metrics": {
+          "sharpe_ratio": -3.755280532497863,
+          "total_return_pct": -52.47926070833454,
+          "win_rate": 0.17564870259481039,
+          "total_trades": 501
+        },
+        "test_metrics": {
+          "sharpe_ratio": -0.7908330129534665,
+          "total_return_pct": -14.673057569018313,
+          "win_rate": 0.16612377850162866,
+          "total_trades": 307
+        }
+      }
+    ]
+  },
+  "recommendation": "REJECT"
+}

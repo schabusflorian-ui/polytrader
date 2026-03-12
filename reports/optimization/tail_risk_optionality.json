@@ -1,0 +1,261 @@
+{
+  "strategy_name": "tail_risk_optionality",
+  "timestamp": "2026-03-11T20:40:37.891106+00:00",
+  "baseline": {
+    "sharpe_ratio": -1.28691390420066,
+    "sortino_ratio": -1.601661234524862,
+    "total_return_pct": -90.10830184357535,
+    "max_drawdown_pct": 89.81152476589902,
+    "win_rate": 0.2564102564102564,
+    "profit_factor": 0.42934879010896915,
+    "total_trades": 819,
+    "category_performance": {
+      "politics": {
+        "total_trades": 655,
+        "winning_trades": 145,
+        "win_rate": 0.22137404580152673,
+        "total_pnl": -8782.644714271064,
+        "avg_pnl": -13.408617884383304,
+        "profit_factor": 0.24980814333330992
+      },
+      "sports": {
+        "total_trades": 73,
+        "winning_trades": 42,
+        "win_rate": 0.5753424657534246,
+        "total_pnl": 534.7106373740203,
+        "avg_pnl": 7.324803251698908,
+        "profit_factor": 1.8594861721597762
+      },
+      "entertainment": {
+        "total_trades": 39,
+        "winning_trades": 11,
+        "win_rate": 0.28205128205128205,
+        "total_pnl": 417.9167411156702,
+        "avg_pnl": 10.715813874760775,
+        "profit_factor": 2.198198573528111
+      },
+      "crypto": {
+        "total_trades": 43,
+        "winning_trades": 9,
+        "win_rate": 0.20930232558139536,
+        "total_pnl": -933.0612216668212,
+        "avg_pnl": -21.69909817829817,
+        "profit_factor": 0.6486112741532447
+      },
+      "science": {
+        "total_trades": 9,
+        "winning_trades": 3,
+        "win_rate": 0.3333333333333333,
+        "total_pnl": 6.859145530050424,
+        "avg_pnl": 0.7621272811167138,
+        "profit_factor": 1.635650256338126
+      }
+    }
+  },
+  "sensitivity": {
+    "baseline_score": -1.6220022326901407,
+    "top_params": [
+      "require_high_vol_regime",
+      "max_time_exit_days",
+      "min_time_to_close_hours",
+      "optionality_multiplier",
+      "max_time_to_close_days"
+    ],
+    "rankings": [
+      {
+        "name": "require_high_vol_regime",
+        "default_value": false,
+        "impact": 15.066243395477292,
+        "best_direction": "lower",
+        "scores": {
+          "default": -1.6220022326901407,
+          "lower": -16.688245628167433,
+          "upper": -16.688245628167433
+        }
+      },
+      {
+        "name": "max_time_exit_days",
+        "default_value": 60.0,
+        "impact": 1.0571631316040455,
+        "best_direction": "lower",
+        "scores": {
+          "default": -1.6220022326901407,
+          "lower": -0.564839101086095,
+          "upper": -1.5650550828460315
+        }
+      },
+      {
+        "name": "min_time_to_close_hours",
+        "default_value": 24.0,
+        "impact": 0.102757923798795,
+        "best_direction": "lower",
+        "scores": {
+          "default": -1.6220022326901407,
+          "lower": -1.5192443088913457,
+          "upper": -1.5456304199946551
+        }
+      },
+      {
+        "name": "optionality_multiplier",
+        "default_value": 10.0,
+        "impact": 0.0986171964574285,
+        "best_direction": "higher",
+        "scores": {
+          "default": -1.6220022326901407,
+          "lower": -1.5908647625257473,
+          "upper": -1.5233850362327122
+        }
+      },
+      {
+        "name": "max_time_to_close_days",
+        "default_value": 90.0,
+        "impact": 0.08248077839129042,
+        "best_direction": "higher",
+        "scores": {
+          "default": -1.6220022326901407,
+          "lower": -1.562653482534193,
+          "upper": -1.5395214542988502
+        }
+      },
+      {
+        "name": "tail_probability_threshold",
+        "default_value": 0.1,
+        "impact": 0.07641933979545779,
+        "best_direction": "lower",
+        "scores": {
+          "default": -1.6220022326901407,
+          "lower": -1.5455828928946829,
+          "upper": -1.5904861960156993
+        }
+      }
+    ]
+  },
+  "optimization": {
+    "best_params": {},
+    "best_score": -1.414983004233113,
+    "metrics": {
+      "sharpe_ratio": -1.414983004233113,
+      "sortino_ratio": -1.7925461474255886,
+      "total_return_pct": -90.62957245209998,
+      "max_drawdown_pct": 89.98331746178206,
+      "win_rate": 0.26564102564102565,
+      "profit_factor": 0.3887213179282917,
+      "total_trades": 975,
+      "category_performance": {
+        "entertainment": {
+          "total_trades": 40,
+          "winning_trades": 13,
+          "win_rate": 0.325,
+          "total_pnl": 34.80666173380887,
+          "avg_pnl": 0.8701665433452218,
+          "profit_factor": 1.207655335448699
+        },
+        "politics": {
+          "total_trades": 762,
+          "winning_trades": 180,
+          "win_rate": 0.23622047244094488,
+          "total_pnl": -8663.567440257619,
+          "avg_pnl": -11.369511076453568,
+          "profit_factor": 0.23604837084588767
+        },
+        "sports": {
+          "total_trades": 59,
+          "winning_trades": 31,
+          "win_rate": 0.5254237288135594,
+          "total_pnl": -262.6168668519442,
+          "avg_pnl": -4.451133336473631,
+          "profit_factor": 0.6711914451413507
+        },
+        "crypto": {
+          "total_trades": 101,
+          "winning_trades": 30,
+          "win_rate": 0.297029702970297,
+          "total_pnl": 95.54601001307594,
+          "avg_pnl": 0.9460000991393658,
+          "profit_factor": 1.0460684369880862
+        },
+        "science": {
+          "total_trades": 13,
+          "winning_trades": 5,
+          "win_rate": 0.38461538461538464,
+          "total_pnl": -8.894452019754484,
+          "avg_pnl": -0.684188616904191,
+          "profit_factor": 0.6133970175331458
+        }
+      }
+    },
+    "improvement": {
+      "sharpe_delta": -0.12806910003245298,
+      "win_rate_delta": 0.009230769230769265
+    },
+    "trials_count": 1,
+    "all_trials": [
+      {
+        "params": {},
+        "score": -1.414983004233113,
+        "sharpe_ratio": -1.414983004233113,
+        "total_return_pct": -90.62957245209998,
+        "win_rate": 0.26564102564102565,
+        "profit_factor": 0.3887213179282917,
+        "total_trades": 975
+      }
+    ]
+  },
+  "validation": {
+    "passed": false,
+    "holdout_sharpe": -1.8317148070262248,
+    "holdout_trades": 1040,
+    "overfitting_score": 0.0,
+    "consistency_score": 0.0,
+    "degradation_detected": false,
+    "rejection_reasons": [
+      "Consistency score 0.00 < 0.3",
+      "Negative holdout Sharpe: -1.83"
+    ],
+    "walk_forward_avg_oos_sharpe": -1.3616846611689337,
+    "sharpe_trend_slope": 0.0,
+    "sharpe_trend_r2": 0.0,
+    "train_test_pvalue": 0.0,
+    "permutation_pvalue": 1.0,
+    "confidence_intervals": {
+      "train_return": [
+        -9016.209213166878,
+        -9016.209213166878
+      ],
+      "test_return": [
+        -7189.399504216803,
+        -7189.399504216803
+      ],
+      "train_sharpe": [
+        -1.6112393869183874,
+        -1.6112393869183874
+      ],
+      "test_sharpe": [
+        -1.3616846611689337,
+        -1.3616846611689337
+      ]
+    },
+    "walk_forward_windows": [
+      {
+        "window": 0,
+        "train_start": "2024-10-02T00:00:00",
+        "train_end": "2024-11-11T00:00:00",
+        "test_start": "2024-11-11T00:00:00",
+        "test_end": "2024-12-01T00:00:00",
+        "train_metrics": {
+          "sharpe_ratio": -1.6112393869183874,
+          "total_return_pct": -90.16209213166877,
+          "win_rate": 0.2407960199004975,
+          "total_trades": 1005
+        },
+        "test_metrics": {
+          "sharpe_ratio": -1.3616846611689337,
+          "total_return_pct": -71.89399504216803,
+          "win_rate": 0.30446194225721784,
+          "total_trades": 1143
+        }
+      }
+    ]
+  },
+  "recommendation": "REJECT"
+}
