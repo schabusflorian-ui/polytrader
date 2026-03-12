@@ -208,15 +208,18 @@ class RiskPolicyManager:
             Default RiskPolicy instance.
         """
         settings = get_settings()
+        # max_position_size is optional (None = no absolute cap, Kelly decides).
+        # For policy defaults, fall back to 25% of a $50k account = $12,500.
+        max_pos = settings.max_position_size or Decimal("12500")
 
         return RiskPolicy(
-            max_portfolio_exposure=settings.max_position_size * Decimal("10"),  # 10x max position
+            max_portfolio_exposure=max_pos * Decimal("10"),  # 10x max position
             max_drawdown_threshold=float(settings.max_drawdown),
             max_leverage=float(settings.max_leverage),
-            max_position_size=settings.max_position_size,
-            max_position_per_market=settings.max_position_size,
+            max_position_size=max_pos,
+            max_position_per_market=max_pos,
             risk_per_trade=float(settings.risk_per_trade),
-            max_category_exposure=settings.max_position_size * Decimal("5"),  # 5x max position per category
+            max_category_exposure=max_pos * Decimal("5"),  # 5x max position per category
             min_time_to_resolution=timedelta(hours=1),
             min_liquidity_requirement=Decimal("1000"),
             min_account_equity=Decimal("1000"),
