@@ -274,7 +274,12 @@ class Checkpoint:
             logger.warning("checkpoint_table_create_failed", error=str(e))
 
     def _load(self):
-        """Load checkpoint from database."""
+        """Load checkpoint from database.
+
+        Partial checkpoints (strategy_name ending in '__partial') are loaded
+        for informational purposes but do NOT mark the strategy as completed,
+        so it will be re-run on restart.
+        """
         from sqlalchemy import text
 
         try:
@@ -289,16 +294,30 @@ class Checkpoint:
                 )
                 rows = result.fetchall()
 
+                partial_count = 0
                 for row in rows:
-                    self.completed_strategies.add(row[0])
-                    if row[1]:
-                        self.results.append(row[1])
+                    name = row[0]
+                    if name.endswith("__partial"):
+                        # Partial checkpoint — don't mark as completed
+                        partial_count += 1
+                        if row[1]:
+                            data = row[1] if isinstance(row[1], dict) else json.loads(row[1])
+                            print(
+                                f"[CHECKPOINT] Found partial results for "
+                                f"{name.replace('__partial', '')}: {data}",
+                                flush=True,
+                            )
+                    else:
+                        self.completed_strategies.add(name)
+                        if row[1]:
+                            self.results.append(row[1])
 
-                if self.completed_strategies:
+                if self.completed_strategies or partial_count:
                     logger.info(
                         "checkpoint_loaded_from_db",
                         run_id=self.RUN_ID,
                         completed_count=len(self.completed_strategies),
+                        partial_count=partial_count,
                     )
         except Exception as e:
             logger.warning("checkpoint_load_failed", error=str(e))
@@ -512,6 +531,18 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
             print(f"  SKIPPED: Memory limit exceeded")
             continue
 
+        # Progress callback for intermediate checkpointing.
+        # Saves core results (CV + WF + OOS) before category/regime analysis
+        # so that a crash during those expensive phases doesn't lose all work.
+        def _on_progress(phase: str, partial: dict):
+            print(f"  [PHASE] {phase} complete: {partial}", flush=True)
+            if phase == "core_complete":
+                checkpoint.mark_completed(
+                    f"{strategy_name}__partial",
+                    {"name": strategy_name, "phase": "core", **partial},
+                )
+                print(f"  [CHECKPOINT] Core results saved", flush=True)
+
         try:
             result = runner.run_strategy_research(
                 strategy_name=strategy_name,
@@ -520,6 +551,7 @@ def run_railway_research(config: RailwayConfig) -> list[StrategyResearchResult]:
                 initial_capital=initial_capital,
                 categories_to_analyze=[] if config.skip_categories else None,
                 regimes_to_analyze=[] if config.skip_regimes else None,
+                progress_callback=_on_progress,
             )
 
             results.append(result)

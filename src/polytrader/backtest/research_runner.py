@@ -306,6 +306,7 @@ class StrategyResearchRunner:
         param_space: Optional[dict[str, list[Any]]] = None,
         categories_to_analyze: Optional[list[str]] = None,
         regimes_to_analyze: Optional[list[str]] = None,
+        progress_callback: Optional[Callable[[str, dict], None]] = None,
     ) -> StrategyResearchResult:
         """Run comprehensive research on a strategy.
 
@@ -317,6 +318,8 @@ class StrategyResearchRunner:
             param_space: Parameter space for optimization (uses defaults if None).
             categories_to_analyze: Categories to analyze (all if None).
             regimes_to_analyze: Regimes to analyze (all if None).
+            progress_callback: Called after each phase with (phase_name, partial_results).
+                Allows callers to save intermediate checkpoints.
 
         Returns:
             StrategyResearchResult with all findings.
@@ -364,6 +367,14 @@ class StrategyResearchRunner:
             train_end=splits["validation_end"],  # Use train + validation for CV
             initial_capital=initial_capital,
         )
+        logger.warning(
+            "research_phase_completed",
+            strategy_name=strategy_name,
+            phase="cv",
+            cv_sharpe=cv_result.mean_test_performance,
+            overfitting_score=cv_result.overfitting_score,
+        )
+        gc.collect()
 
         # Step 3: Run walk-forward analysis
         wf_result = self._run_walk_forward(
@@ -373,6 +384,14 @@ class StrategyResearchRunner:
             end_date=splits["validation_end"],
             initial_capital=initial_capital,
         )
+        logger.warning(
+            "research_phase_completed",
+            strategy_name=strategy_name,
+            phase="walk_forward",
+            consistency_score=wf_result.consistency_score if wf_result else 0.0,
+            degradation_detected=wf_result.degradation_detected if wf_result else False,
+        )
+        gc.collect()
 
         # Step 4: Run OOS validation with false negative tracking
         oos_result, fn_analysis = self._run_oos_validation(
@@ -383,6 +402,27 @@ class StrategyResearchRunner:
             initial_capital=initial_capital,
             research_run_id=research_run_id,
         )
+        logger.warning(
+            "research_phase_completed",
+            strategy_name=strategy_name,
+            phase="oos",
+            oos_sharpe=oos_result.sharpe_ratio if oos_result else 0.0,
+            oos_trades=oos_result.total_trades if oos_result else 0,
+            oos_win_rate=oos_result.win_rate if oos_result else 0.0,
+        )
+        gc.collect()
+
+        # Checkpoint core results before expensive category/regime analysis
+        if progress_callback:
+            progress_callback("core_complete", {
+                "cv_sharpe": cv_result.mean_test_performance,
+                "oos_sharpe": oos_result.sharpe_ratio if oos_result else 0.0,
+                "oos_win_rate": oos_result.win_rate if oos_result else 0.0,
+                "oos_total_trades": oos_result.total_trades if oos_result else 0,
+                "overfitting_score": cv_result.overfitting_score,
+                "wf_consistency": wf_result.consistency_score if wf_result else 0.0,
+                "wf_degradation": wf_result.degradation_detected if wf_result else False,
+            })
 
         # Step 5: Analyze by category and regime
         category_configs = self._analyze_categories(
@@ -393,6 +433,7 @@ class StrategyResearchRunner:
             initial_capital=initial_capital,
             categories=categories_to_analyze,
         )
+        gc.collect()
 
         regime_configs = self._analyze_regimes(
             strategy_name=strategy_name,
@@ -402,6 +443,7 @@ class StrategyResearchRunner:
             initial_capital=initial_capital,
             regimes=regimes_to_analyze,
         )
+        gc.collect()
 
         # Step 6: Update AffinityMatrix
         self._update_affinity_matrix(
