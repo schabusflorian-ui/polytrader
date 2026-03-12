@@ -248,17 +248,19 @@ class FactorCalculationService:
         """Batch-load whale positions and position changes for all whale markets.
 
         Runs 2 queries scanning whale_position_snapshots ONCE across all markets,
-        replacing N×5 per-market scans of the 8.9GB table. The old per-market queries
-        in sentiment_divergence, crowding_detector, and smart_money_momentum scanned
-        the ENTIRE table without market_id WHERE filters — this batch version uses
-        market_id = ANY(:ids) for a targeted scan.
+        replacing N×5 per-market scans of the 8.9GB table.
+
+        IMPORTANT: whale_position_snapshots.market_id stores hex CTF condition_ids
+        (from Polymarket CLOB API), NOT numeric markets.id. Both queries bridge
+        via markets.condition_id, returning results keyed by numeric market_id
+        for compatibility with the factor calculator. See G-054.
 
         Args:
-            whale_market_ids: Market IDs that have whale data (from pre-screening).
+            whale_market_ids: Numeric market IDs that have whale data (from pre-screening).
             session: Database session.
 
         Returns:
-            BatchWhaleData with positions and changes keyed by market_id.
+            BatchWhaleData with positions and changes keyed by numeric market_id.
         """
         from collections import defaultdict
         from decimal import Decimal
@@ -272,16 +274,24 @@ class FactorCalculationService:
             return result
 
         # --- Batch Query A: Latest whale positions (for crowding_detector) ---
-        # Replaces the N+1 correlated subquery in crowding_detector._get_whale_positions()
+        # Bridge: markets.condition_id maps numeric market_id → hex condition_id
+        # used in whale_position_snapshots. Results keyed by numeric market_id.
         try:
             positions_query = text("""
-                WITH latest_snapshot AS (
-                    SELECT whale_address, market_id,
-                           MAX(snapshot_timestamp) AS max_ts
-                    FROM whale_position_snapshots
-                    WHERE market_id = ANY(:whale_market_ids)
-                      AND snapshot_timestamp >= NOW() - INTERVAL '30 days'
-                    GROUP BY whale_address, market_id
+                WITH market_bridge AS (
+                    SELECT id AS market_id, condition_id
+                    FROM markets
+                    WHERE id = ANY(:whale_market_ids)
+                      AND condition_id IS NOT NULL
+                ),
+                latest_snapshot AS (
+                    SELECT wps.whale_address, mb.market_id,
+                           wps.market_id AS condition_id,
+                           MAX(wps.snapshot_timestamp) AS max_ts
+                    FROM whale_position_snapshots wps
+                    JOIN market_bridge mb ON wps.market_id = mb.condition_id
+                    WHERE wps.snapshot_timestamp >= NOW() - INTERVAL '30 days'
+                    GROUP BY wps.whale_address, mb.market_id, wps.market_id
                 )
                 SELECT
                     tp.trader_id,
@@ -293,7 +303,7 @@ class FactorCalculationService:
                 FROM latest_snapshot ls
                 JOIN whale_position_snapshots wps
                     ON wps.whale_address = ls.whale_address
-                   AND wps.market_id = ls.market_id
+                   AND wps.market_id = ls.condition_id
                    AND wps.snapshot_timestamp = ls.max_ts
                 JOIN trader_profiles tp ON ls.whale_address = tp.trader_id
                 JOIN trader_market_activity tma
@@ -330,24 +340,28 @@ class FactorCalculationService:
             logger.warning("batch_whale_positions_failed", error=str(e)[:200])
 
         # --- Batch Query B: Position changes (for sentiment_divergence + smart_money_momentum) ---
-        # Replaces the per-market queries that scanned ALL snapshots globally
-        # (no market_id filter) using CASE WHEN in SELECT. This version filters
-        # by market_id = ANY(:ids) and runs ONCE instead of N×3 times.
+        # Same bridge pattern: numeric market_ids → hex condition_ids via markets table.
         try:
             changes_query = text("""
-                WITH position_snapshots AS (
+                WITH market_bridge AS (
+                    SELECT id AS market_id, condition_id
+                    FROM markets
+                    WHERE id = ANY(:whale_market_ids)
+                      AND condition_id IS NOT NULL
+                ),
+                position_snapshots AS (
                     SELECT
                         wps.whale_address AS trader_id,
-                        wps.market_id,
+                        mb.market_id,
                         tp.trader_tier,
                         wps.snapshot_timestamp,
                         SUM(wps.shares) AS position_size
                     FROM whale_position_snapshots wps
+                    JOIN market_bridge mb ON wps.market_id = mb.condition_id
                     JOIN trader_profiles tp ON wps.whale_address = tp.trader_id
-                    WHERE wps.market_id = ANY(:whale_market_ids)
-                      AND wps.snapshot_timestamp >= NOW() - INTERVAL '24 hours'
+                    WHERE wps.snapshot_timestamp >= NOW() - INTERVAL '24 hours'
                       AND tp.trader_tier = ANY(ARRAY['whale', 'profitable', 'casual', 'active'])
-                    GROUP BY wps.whale_address, wps.market_id, tp.trader_tier, wps.snapshot_timestamp
+                    GROUP BY wps.whale_address, mb.market_id, tp.trader_tier, wps.snapshot_timestamp
                 ),
                 with_lag AS (
                     SELECT *,
