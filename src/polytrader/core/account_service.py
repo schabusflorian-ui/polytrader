@@ -382,7 +382,7 @@ class AccountService:
                         raise_on_stale=False,  # Log warnings but don't fail equity calculation
                     )
                     if not is_fresh:
-                        logger.warning(
+                        logger.debug(
                             "position_price_stale_using_last_known",
                             position_id=position.id,
                             market_id=position.market_id,

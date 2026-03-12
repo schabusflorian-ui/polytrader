@@ -1226,7 +1226,7 @@ class TradePlanner:
                         )
                     except Exception as cov_err:
                         coverage_error = str(cov_err)
-                    logger.warning(
+                    logger.info(
                         "markets_skipped_no_orderbook",
                         skipped=len(markets_without_ob),
                         remaining=len(markets),
@@ -2463,7 +2463,7 @@ class TradePlanner:
                     }
 
                 InsiderSignalStrategy.preload_signals(signals)
-                logger.warning(
+                logger.info(
                     "insider_signal_cache_preloaded",
                     signal_count=len(signals),
                     market_ids=list(signals.keys())[:10],

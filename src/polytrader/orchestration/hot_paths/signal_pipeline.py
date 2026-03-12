@@ -247,7 +247,7 @@ class SignalPipeline:
                 # Publish events for executed orders
                 await self._publish_order_events(executed_orders)
             else:
-                logger.warning(
+                logger.info(
                     "pipeline_no_orders_to_execute",
                     orders_from_planner=orders_after_plan,
                     orders_after_filter=orders_after_filter,

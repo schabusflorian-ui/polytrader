@@ -150,7 +150,7 @@ class EdgeCalculator:
             )
 
         if abs(edge_percentage) > 100.0:
-            logger.warning(
+            logger.info(
                 "extreme_edge_detected",
                 strategy_prob=strategy_probability,
                 market_price=price_float,

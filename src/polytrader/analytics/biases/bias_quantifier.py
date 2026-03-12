@@ -247,7 +247,7 @@ class BiasQuantifier:
         rows = result.fetchall()
         
         if not rows:
-            self.logger.warning("insufficient_resolution_data_for_flb")
+            self.logger.debug("insufficient_resolution_data_for_flb")
             return 0.0
         
         # Calculate FLB from buckets

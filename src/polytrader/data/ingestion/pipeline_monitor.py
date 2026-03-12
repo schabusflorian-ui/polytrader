@@ -185,7 +185,8 @@ class HeartbeatMonitor:
                     # Log at WARNING at most every health_log_throttle_seconds (reduce log volume)
                     now = time.monotonic()
                     if (now - self._last_health_check_log_at) >= self.health_log_throttle_seconds:
-                        logger.warning(
+                        log_fn = logger.warning if stale_pct < 50 else logger.info
+                        log_fn(
                             "subscription_health_check",
                             total_subscriptions=total_subs,
                             stale_count=stale_count,
