@@ -201,7 +201,7 @@ class FactorCalculationService:
             # but factor service uses numeric markets.id. Join via markets.condition_id.
             # See G-054: same class of token_id vs condition_id mismatch.
             whale_query = text("""
-                SELECT DISTINCT m.id AS market_id, m.condition_id
+                SELECT DISTINCT m.id AS market_id
                 FROM markets m
                 JOIN whale_position_snapshots wps ON wps.market_id = m.condition_id
                 WHERE m.id = ANY(:market_ids)
@@ -209,9 +209,7 @@ class FactorCalculationService:
                   AND wps.snapshot_timestamp >= NOW() - INTERVAL '30 days'
             """)
             result = await session.execute(whale_query, {"market_ids": market_ids})
-            for row in result.fetchall():
-                availability.whale_markets.add(row[0])
-                availability.condition_id_map[row[0]] = row[1]
+            availability.whale_markets = {row[0] for row in result.fetchall()}
         except Exception as e:
             logger.warning("pre_screen_whale_failed", error=str(e)[:200])
 

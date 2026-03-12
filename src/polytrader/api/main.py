@@ -21,6 +21,7 @@ from polytrader.api.routes import (
     cross_platform,
     data,
     health,
+    ic_analysis,
     intelligence,
     kelly,
     metrics,
@@ -338,6 +339,7 @@ app.include_router(calibration.router, prefix="/api", tags=["calibration"])  # /
 app.include_router(bet_results.router, prefix="/api", tags=["bet-results"])  # /api/analytics/bet-results/* endpoints
 app.include_router(portfolio_monitor.router, prefix="/api", tags=["portfolio"])  # /api/analytics/portfolio/* endpoints
 app.include_router(trader_detection.router, prefix="/api", tags=["trader-detection"])  # /api/traders/* endpoints
+app.include_router(ic_analysis.router, prefix="/api", tags=["ic-analysis"])  # /api/analytics/ic/* endpoints
 app.include_router(health.router)  # /health/* endpoints
 
 

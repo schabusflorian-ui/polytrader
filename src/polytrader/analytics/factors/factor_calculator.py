@@ -84,9 +84,6 @@ class MarketDataAvailability:
     whale_markets: set[str] = field(default_factory=set)   # Markets with whale_position_snapshots (last 30d)
     flow_markets: set[str] = field(default_factory=set)    # Markets with market_flow_metrics (last 1h)
     trade_markets: set[str] = field(default_factory=set)   # Kept for backward compat, no longer queried
-    # Bridge: numeric market_id → hex condition_id (for whale_position_snapshots queries)
-    # whale_position_snapshots.market_id stores hex CTF condition_ids, not numeric markets.id
-    condition_id_map: dict[str, str] = field(default_factory=dict)  # market_id → condition_id
 
 
 @dataclass
