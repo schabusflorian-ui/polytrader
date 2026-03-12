@@ -117,11 +117,10 @@ class OpenInterestStrategy(BaseStrategy):
                 market_id=market.id,
                 reason="open_interest not in context",
             )
-            return StrategyResult(
-                strategy_name=self.name,
-                signals=[],
-                confidence=0.0,
+            return StrategyResult.no_signal(
+                reason="no_oi_data",
                 metadata={"reason": "no_oi_data"},
+                strategy_name=self.name,
             )
         
         oi = context.open_interest
@@ -139,20 +138,18 @@ class OpenInterestStrategy(BaseStrategy):
                 oi_usd=float(oi.current_oi_usd),
                 threshold=self.min_oi_usd,
             )
-            return StrategyResult(
-                strategy_name=self.name,
-                signals=[],
-                confidence=0.0,
+            return StrategyResult.no_signal(
+                reason="oi_below_threshold",
                 metadata={**metadata, "reason": "oi_below_threshold"},
+                strategy_name=self.name,
             )
         
         # Get current price and outcome
         if not market.outcomes:
-            return StrategyResult(
-                strategy_name=self.name,
-                signals=[],
-                confidence=0.0,
+            return StrategyResult.no_signal(
+                reason="no_outcomes",
                 metadata={**metadata, "reason": "no_outcomes"},
+                strategy_name=self.name,
             )
         
         outcome = market.outcomes[0]
@@ -200,7 +197,13 @@ class OpenInterestStrategy(BaseStrategy):
             strategy_name=self.name,
             signals=signals,
             confidence=confidence,
+            market_conditions={
+                "oi_available": metadata.get("oi_available", False),
+                "crowding_score": metadata.get("crowding_score"),
+                "trend_direction": metadata.get("trend_direction"),
+            },
             metadata=metadata,
+            timestamp=datetime.now(timezone.utc),
         )
     
     def _generate_momentum_signal(

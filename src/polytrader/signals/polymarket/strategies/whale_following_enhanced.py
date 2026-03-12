@@ -653,7 +653,7 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         current_exposure = 0.0
         if context.current_positions and portfolio_value > 0:
             total_position_value = sum(
-                abs(pos.current_price * pos.quantity) if pos.current_price and pos.quantity else Decimal("0")
+                abs(pos.current_price * pos.quantity) if pos.current_price is not None and pos.quantity is not None else Decimal("0")
                 for pos in context.current_positions.values()
             )
             current_exposure = float(total_position_value / portfolio_value)
