@@ -285,17 +285,25 @@ async def _fetch_signal_outcomes(
             ).first()
             
             if trade:
+                # Extract target_price and confidence from JSONB metadata
+                # (SignalModel has no target_price/confidence columns — they're in metadata)
+                meta = signal_model.signal_metadata or {}
+                target_price = meta.get("target_price") or meta.get("fair_value")
+                confidence = meta.get("confidence", 0.5)
+
                 # Calculate return (simplified)
-                # In production, track actual P&L from positions
-                return_pct = (float(trade.price) - float(signal_model.target_price)) / float(signal_model.target_price) if signal_model.target_price else 0.0
-                
+                if target_price:
+                    return_pct = (float(trade.price) - float(target_price)) / float(target_price)
+                else:
+                    return_pct = 0.0
+
                 signal = Signal(
                     market_id=signal_model.market_id,
                     outcome_id=signal_model.outcome_id,
                     direction=signal_model.direction,
                     strength=signal_model.strength,
-                    target_price=signal_model.target_price,
-                    confidence=signal_model.confidence or 0.5,
+                    target_price=target_price,
+                    confidence=confidence,
                     source=signal_model.source or strategy_name,
                     timestamp=signal_model.timestamp,
                 )
