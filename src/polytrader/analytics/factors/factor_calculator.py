@@ -400,71 +400,37 @@ class FactorCalculator:
 
         # Query 3: Combined trader data (smart money + whales in ONE query)
         # This replaces _calculate_smart_money_factor and _calculate_whale_activity_factor queries
+        #
+        # NOTE: whale_accuracy CTE was removed (scanned 1.5M+ rows of
+        # whale_position_snapshots per market, causing 138s outliers).
+        # historical_accuracy now defaults to 0.5 (neutral). The Phase 3
+        # whale factors (sentiment_divergence, crowding_risk,
+        # smart_money_momentum) are unaffected — they use batch_whale_data.
         try:
             trader_query = text("""
-                WITH trader_data AS (
-                    SELECT
-                        tp.trader_id,
-                        tp.win_rate,
-                        tp.total_pnl,
-                        tp.trader_tier,
-                        tp.total_volume_traded,
-                        tp.avg_position_size,
-                        tma.total_trades,
-                        tma.total_volume as market_volume,
-                        COALESCE(tma.total_volume / NULLIF(tma.total_trades, 0), 0) as avg_position_value,
-                        tma.last_trade_timestamp
-                    FROM trader_profiles tp
-                    JOIN trader_market_activity tma ON tp.trader_id = tma.trader_id
-                    WHERE tma.market_id = :market_id
-                      AND tp.trader_tier IN ('whale', 'profitable')
-                      AND tp.api_last_updated > NOW() - INTERVAL '7 days'
-                      AND tp.total_trades >= 10
-                ),
-                whale_accuracy AS (
-                    SELECT
-                        COUNT(*) as total_snapshots,
-                        AVG(CASE WHEN pnl_change > 0 THEN 1.0 ELSE 0.0 END) as win_rate
-                    FROM (
-                        SELECT
-                            total_pnl - LAG(total_pnl) OVER (
-                                PARTITION BY whale_address
-                                ORDER BY snapshot_timestamp
-                            ) as pnl_change
-                        FROM (
-                            SELECT
-                                whale_address,
-                                snapshot_timestamp,
-                                SUM(unrealized_pnl) AS total_pnl
-                            FROM whale_position_snapshots
-                            WHERE whale_address IN (SELECT trader_id FROM trader_data)
-                              AND snapshot_timestamp >= NOW() - INTERVAL '30 days'
-                            GROUP BY whale_address, snapshot_timestamp
-                        ) snapshots
-                    ) changes
-                    WHERE pnl_change IS NOT NULL
-                )
                 SELECT
-                    td.*,
-                    wa.total_snapshots as accuracy_snapshots,
-                    wa.win_rate as accuracy_win_rate
-                FROM trader_data td
-                CROSS JOIN whale_accuracy wa
+                    tp.trader_id,
+                    tp.win_rate,
+                    tp.total_pnl,
+                    tp.trader_tier,
+                    tp.total_volume_traded,
+                    tp.avg_position_size,
+                    tma.total_trades,
+                    tma.total_volume as market_volume,
+                    COALESCE(tma.total_volume / NULLIF(tma.total_trades, 0), 0) as avg_position_value,
+                    tma.last_trade_timestamp
+                FROM trader_profiles tp
+                JOIN trader_market_activity tma ON tp.trader_id = tma.trader_id
+                WHERE tma.market_id = :market_id
+                  AND tp.trader_tier IN ('whale', 'profitable')
+                  AND tp.api_last_updated > NOW() - INTERVAL '7 days'
+                  AND tp.total_trades >= 10
             """)
 
             result = await self.session.execute(trader_query, {"market_id": market_id})
             traders = result.fetchall()
             data.trader_data = traders
-
-            # Extract historical accuracy from the query result
-            if traders and len(traders) > 0:
-                first_row = traders[0]
-                if hasattr(first_row, 'accuracy_win_rate') and first_row.accuracy_win_rate is not None:
-                    snapshots = first_row.accuracy_snapshots or 0
-                    win_rate = float(first_row.accuracy_win_rate)
-                    # Adjust for sample size
-                    sample_weight = min(snapshots / 10.0, 1.0)
-                    data.historical_accuracy = win_rate * sample_weight + 0.5 * (1 - sample_weight)
+            # historical_accuracy stays at default 0.5 (neutral)
         except Exception as e:
             await self.session.rollback()
             self.logger.debug("batch_load_trader_data_failed", market_id=market_id, error=str(e))
