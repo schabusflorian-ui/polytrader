@@ -7,6 +7,7 @@ Coordinates all trading system components in a continuous loop.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import os
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -832,6 +833,26 @@ class TradingOrchestrator:
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, self._handle_shutdown_signal, sig)
 
+        # Replace the default ThreadPoolExecutor with a larger one.
+        #
+        # Python's default is min(32, cpu_count+4) ≈ 5-6 threads on Railway's
+        # limited vCPUs. The trading loop has 13+ scheduled tasks that all use
+        # asyncio.to_thread() for sync DB operations. Under DB stress, threads
+        # block on pool_timeout (30s) waiting for connections. With only 5-6
+        # threads, a few slow tasks exhaust the pool, cascading into ALL tasks
+        # becoming stale — a death spiral that only a restart can fix.
+        #
+        # 16 threads provides headroom for peak concurrency (~8 concurrent tasks)
+        # plus lifecycle checks and ad-hoc operations. Components that need
+        # isolation (signal_engine, arbitrage_handler) already use their own
+        # dedicated executors via loop.run_in_executor(self._executor, ...).
+        task_executor = concurrent.futures.ThreadPoolExecutor(
+            max_workers=16,
+            thread_name_prefix="trading-pool",
+        )
+        loop.set_default_executor(task_executor)
+        logger.info("default_thread_pool_configured", max_workers=16)
+
         # Circuit breaker: stop trading after too many consecutive errors
         max_consecutive_errors = getattr(self.settings, 'max_consecutive_loop_errors', 10)
         consecutive_errors = 0
@@ -961,16 +982,22 @@ class TradingOrchestrator:
         finally:
             # Shutdown
             self.running = False
-            
+
             # Remove heartbeat file on graceful shutdown
             self.heartbeat.remove()
-            
+
             await self.lifecycle.shutdown()
             await self.event_bus.publish(
                 EventType.SYSTEM_STOPPED,
                 {"timestamp": datetime.now(timezone.utc).isoformat()},
                 source="orchestrator",
             )
+
+            # Shut down the custom thread pool. wait=False because threads
+            # running sync DB operations will finish naturally (they have their
+            # own statement_timeout and pool_timeout). No need to block shutdown.
+            task_executor.shutdown(wait=False)
+
             logger.info("trading_orchestrator_stopped")
 
     async def _trading_cycle(self) -> None:

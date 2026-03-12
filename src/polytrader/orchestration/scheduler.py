@@ -127,23 +127,26 @@ class TaskScheduler:
         task_id: str,
         timeout_seconds: int,
     ) -> Callable[..., Any]:
-        """Wrap an async function with non-cancelling timeout tracking.
+        """Wrap an async function with non-cancelling timeout monitoring.
 
-        CRITICAL FIX: Does NOT use asyncio.wait_for() for the soft timeout.
+        NEVER cancels the underlying coroutine. asyncio.wait_for() must not
+        be used here because most scheduled tasks call asyncio.to_thread()
+        for sync DB operations. Cancelling that coroutine does NOT stop the
+        OS thread — it keeps running, but the DB session and thread are
+        leaked permanently (the session's context manager never exits, the
+        thread never returns to the pool). Under DB stress this caused a
+        death spiral: leaked threads exhausted the default ThreadPoolExecutor,
+        blocking ALL asyncio.to_thread() calls, making every task stale.
 
-        The old implementation used asyncio.wait_for() which cancels the
-        underlying coroutine on timeout. When that coroutine is inside
-        asyncio.to_thread(), the OS thread keeps running but the await is
-        cancelled — any database session held by that thread is leaked
-        permanently from the connection pool. This caused cascading pool
-        exhaustion across the trading loop.
-
-        New behavior:
-        - Tasks always run to natural completion (sessions properly closed)
+        Instead, tasks always run to natural completion:
+        - DB sessions are properly closed by their context managers
+        - Threads return to the pool when done
         - APScheduler's max_instances=1 prevents overlapping invocations
-        - Soft timeout: logs WARNING when exceeded (monitoring only)
-        - Hard timeout (5x soft): cancels as last resort with leak warning
-        - Database-level timeouts (statement_timeout=300s) handle stuck queries
+        - Soft timeout: logs WARNING (monitoring/alerting)
+        - Hard timeout (5x soft): logs CRITICAL (service is degraded)
+        - Truly stuck queries are killed by DB statement_timeout (300s)
+        - Hung connection waits are killed by pool_timeout (30s)
+        - The main loop's stale-task circuit breaker handles persistent failures
 
         Args:
             func: Async function to wrap.
@@ -154,37 +157,31 @@ class TaskScheduler:
             Wrapped async function.
         """
         # Hard timeout = 5x soft timeout, minimum 300s.
-        # This is the emergency kill — only fires if something is truly stuck.
-        # Database statement_timeout (300s) should kill stuck queries first.
+        # At this threshold, something is seriously wrong, but we still
+        # don't cancel — just log critically so monitoring picks it up.
         hard_timeout_seconds = max(timeout_seconds * 5, 300)
 
         async def wrapped(*args: Any, **kwargs: Any) -> Any:
             start = time.monotonic()
             try:
-                return await asyncio.wait_for(
-                    func(*args, **kwargs),
-                    timeout=hard_timeout_seconds,
-                )
-            except asyncio.TimeoutError:
-                elapsed = time.monotonic() - start
-                logger.error(
-                    "scheduled_task_hard_timeout",
-                    task_id=task_id,
-                    elapsed_seconds=round(elapsed, 1),
-                    hard_timeout_seconds=hard_timeout_seconds,
-                    soft_timeout_seconds=timeout_seconds,
-                    message=(
-                        f"EMERGENCY: Task {task_id} killed after {hard_timeout_seconds}s. "
-                        "If asyncio.to_thread() was in use, DB connections may be leaked. "
-                        "Investigate root cause — this should not happen under normal operation."
-                    ),
-                )
-                raise RuntimeError(
-                    f"Scheduled task {task_id} hard-timed out after {hard_timeout_seconds}s"
-                )
+                return await func(*args, **kwargs)
             finally:
                 elapsed = time.monotonic() - start
-                if elapsed > timeout_seconds:
+                if elapsed > hard_timeout_seconds:
+                    logger.critical(
+                        "scheduled_task_hard_timeout",
+                        task_id=task_id,
+                        elapsed_seconds=round(elapsed, 1),
+                        hard_timeout_seconds=hard_timeout_seconds,
+                        soft_timeout_seconds=timeout_seconds,
+                        message=(
+                            f"Task {task_id} took {round(elapsed, 1)}s "
+                            f"(hard threshold {hard_timeout_seconds}s). "
+                            "Task completed naturally — no thread/connection leak. "
+                            "Investigate why DB operations are so slow."
+                        ),
+                    )
+                elif elapsed > timeout_seconds:
                     logger.warning(
                         "scheduled_task_slow",
                         task_id=task_id,
