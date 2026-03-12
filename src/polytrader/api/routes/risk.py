@@ -162,7 +162,10 @@ async def get_risk_status():
             "alerts": alerts,
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to get risk status: {str(e)}")
+        import traceback
+
+        tb = traceback.format_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to get risk status: {str(e)}\n{tb}")
 
 
 @router.get("/limits")
