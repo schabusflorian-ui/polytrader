@@ -3188,7 +3188,7 @@ class TradePlanner:
                 execution_trace.append({
                     "market_id": order.market_id,
                     "result": "executed",
-                    "status": getattr(executed_order, "status", "unknown"),
+                    "status": str(getattr(executed_order, "status", "unknown")),
                     "order_id": str(executed_order.id) if executed_order.id else None,
                 })
 

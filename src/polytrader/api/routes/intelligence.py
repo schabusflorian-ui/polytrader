@@ -473,12 +473,12 @@ async def get_insider_alerts(limit: int = Query(20, ge=1, le=100, description="M
                 ia.description,
                 ia.score,
                 ia.evidence,
-                ia.created_at,
+                ia.timestamp,
                 tp.trader_tier,
                 tp.win_rate
             FROM insider_alerts ia
             LEFT JOIN trader_profiles tp ON ia.trader_id = tp.trader_id
-            ORDER BY ia.created_at DESC
+            ORDER BY ia.timestamp DESC
             LIMIT :limit
         """)
         
@@ -497,7 +497,7 @@ async def get_insider_alerts(limit: int = Query(20, ge=1, le=100, description="M
                     "score": float(row.score) if row.score else None,
                     "trader_tier": row.trader_tier,
                     "win_rate": float(row.win_rate) if row.win_rate else None,
-                    "created_at": row.created_at.isoformat() if row.created_at else None,
+                    "created_at": row.timestamp.isoformat() if row.timestamp else None,
                 })
             
             return {"alerts": alerts, "count": len(alerts)}
