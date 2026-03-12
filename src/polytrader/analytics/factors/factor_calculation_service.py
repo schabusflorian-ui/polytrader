@@ -365,7 +365,7 @@ class FactorCalculationService:
                     END AS change_type
                 FROM with_lag
                 WHERE prev_size IS NOT NULL
-                  AND COALESCE(position_size, 0) != COALESCE(prev_size, 0)
+                  AND COALESCE(position_size, 0) <> COALESCE(prev_size, 0)
                 ORDER BY market_id, trader_id, snapshot_timestamp
             """)
             rows = await session.execute(
