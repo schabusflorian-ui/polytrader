@@ -61,7 +61,7 @@ class TraderProfile:
     preferred_categories: List[str] = None
     
     # Classification
-    trader_tier: Optional[str] = None  # 'whale', 'profitable', 'average', 'novice'
+    trader_tier: Optional[str] = None  # 'whale', 'profitable', 'active', 'casual'
     risk_profile: Optional[str] = None  # 'conservative', 'moderate', 'aggressive'
     trading_style: Optional[str] = None  # 'scalper', 'day_trader', 'swing_trader', 'investor'
     
@@ -76,7 +76,7 @@ class TraderProfiler:
     
     This service analyzes historical trading data to:
     1. Calculate trader performance metrics (win rate, P&L, etc.)
-    2. Classify traders into tiers (whale, profitable, average, novice)
+    2. Classify traders into tiers (whale, profitable, active, casual)
     3. Identify trading styles and risk profiles
     4. Support factor analysis with trader behavior data
     
@@ -193,22 +193,22 @@ class TraderProfiler:
         Tiers:
         - whale: > $100k volume OR > $10k average position
         - profitable: Win rate > 55% and positive P&L
-        - average: Win rate 45-55%
-        - novice: Win rate < 45% or < 10 trades
+        - active: Win rate 45-55%
+        - casual: Win rate < 45% or < 10 trades
         """
         if profile.total_volume_traded > 100000 or (profile.avg_position_size and profile.avg_position_size > 10000):
             return "whale"
-        
+
         if profile.total_trades < 10:
-            return "novice"
-        
+            return "casual"
+
         if profile.win_rate and profile.win_rate > 0.55 and profile.total_pnl > 0:
             return "profitable"
-        
+
         if profile.win_rate and 0.45 <= profile.win_rate <= 0.55:
-            return "average"
-        
-        return "novice"
+            return "active"
+
+        return "casual"
     
     def _calculate_risk_profile(self, profile: TraderProfile) -> str:
         """
