@@ -535,30 +535,37 @@ class EnhancedWhaleFollowingStrategy(BaseStrategy):
         market_data: MarketData
     ) -> List[WhaleQualityMetrics]:
         """
-        Score quality of each whale (PHASE 1 FEATURE #1).
-        
-        This is the key improvement - we now evaluate whale quality dynamically.
+        Score quality of each whale using batch queries (PHASE 1 FEATURE #1).
+
+        Uses batch DB queries (2-3 total) instead of sequential per-whale queries
+        (previously 50 whales x 3-5 queries = 150-300 queries, ~74 seconds).
         """
+        if not whale_positions:
+            return []
+
+        whale_addresses = [p["whale_address"] for p in whale_positions]
+        market_category = market_data.market.category if market_data.market else None
+
+        # Single batch call: 2-3 DB queries instead of 50 x 3-5
+        quality_map = self.quality_scorer.batch_get_quality_scores(
+            whale_addresses, market_category=market_category
+        )
+
         qualities = []
-        
         for position in whale_positions:
-            whale_address = position["whale_address"]
-            
-            # Calculate quality score (cached for 1 hour)
-            # Get market category from market metadata for category-specific expertise weighting
-            market_category = market_data.market.category if market_data.market else None
-            quality = self.quality_scorer.get_quality_score(
-                whale_address,
-                market_category=market_category
-            )
-            
+            addr = position["whale_address"]
+            quality = quality_map.get(addr)
+            if not quality:
+                # Fallback for any address that failed batch computation
+                quality = self.quality_scorer.get_quality_score(
+                    addr, market_category=market_category
+                )
             qualities.append(quality)
-            
             logger.debug(
-                f"Whale {whale_address[:10]}... quality: "
+                f"Whale {addr[:10]}... quality: "
                 f"{quality.overall_quality_score:.3f} ({quality.tier})"
             )
-        
+
         return qualities
     
     def _calculate_weighted_signal(

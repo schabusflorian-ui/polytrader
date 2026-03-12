@@ -197,15 +197,21 @@ class FactorCalculationService:
 
         try:
             # Query 1: Markets with whale_position_snapshots (last 30 days)
-            # Uses idx_whale_snapshots_market(market_id, snapshot_timestamp DESC)
+            # Bridge: whale_position_snapshots.market_id stores hex CTF condition_ids,
+            # but factor service uses numeric markets.id. Join via markets.condition_id.
+            # See G-054: same class of token_id vs condition_id mismatch.
             whale_query = text("""
-                SELECT DISTINCT market_id
-                FROM whale_position_snapshots
-                WHERE market_id = ANY(:market_ids)
-                  AND snapshot_timestamp >= NOW() - INTERVAL '30 days'
+                SELECT DISTINCT m.id AS market_id, m.condition_id
+                FROM markets m
+                JOIN whale_position_snapshots wps ON wps.market_id = m.condition_id
+                WHERE m.id = ANY(:market_ids)
+                  AND m.condition_id IS NOT NULL
+                  AND wps.snapshot_timestamp >= NOW() - INTERVAL '30 days'
             """)
             result = await session.execute(whale_query, {"market_ids": market_ids})
-            availability.whale_markets = {row[0] for row in result.fetchall()}
+            for row in result.fetchall():
+                availability.whale_markets.add(row[0])
+                availability.condition_id_map[row[0]] = row[1]
         except Exception as e:
             logger.warning("pre_screen_whale_failed", error=str(e)[:200])
 

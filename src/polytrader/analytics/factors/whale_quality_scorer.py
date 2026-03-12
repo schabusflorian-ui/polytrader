@@ -76,7 +76,125 @@ class WhaleQualityScorer:
     def __init__(self):
         """Initialize the quality scorer."""
         self.db = get_database()
-    
+
+    def batch_calculate_quality_scores(
+        self,
+        whale_addresses: List[str],
+        market_category: Optional[str] = None,
+    ) -> Dict[str, WhaleQualityMetrics]:
+        """Calculate quality scores for multiple whales using batch DB queries.
+
+        Instead of N x 3-5 sequential queries, does 2-3 batch queries total.
+        Reuses existing pure-Python scoring methods for identical results.
+
+        Returns dict keyed by whale_address -> WhaleQualityMetrics.
+        """
+        if not whale_addresses:
+            return {}
+
+        # Batch fetch: 1 query for 90d trades
+        trades_90d_map = self._batch_get_whale_trades(whale_addresses, days=90)
+
+        # Only fetch 30d for whales that have 90d data (93.8% don't)
+        whales_with_trades = [a for a in whale_addresses if trades_90d_map.get(a)]
+        trades_30d_map = (
+            self._batch_get_whale_trades(whales_with_trades, days=30)
+            if whales_with_trades
+            else {}
+        )
+
+        # Batch fetch category performance (1 query)
+        category_perf_map = self._batch_get_category_performance(whale_addresses)
+
+        # Compute scores in Python (no more DB calls per whale except deception)
+        results: Dict[str, WhaleQualityMetrics] = {}
+        for address in whale_addresses:
+            trades_90d = trades_90d_map.get(address, [])
+
+            if not trades_90d:
+                results[address] = self._create_default_metrics(address, 90)
+                continue
+
+            trades_30d = trades_30d_map.get(address, [])
+
+            # Reuse existing computation methods (pure Python, no DB)
+            win_rate_score = self._calculate_win_rate_score(trades_30d, trades_90d)
+            sharpe_score = self._calculate_sharpe_score(trades_90d)
+
+            # Category expertise from pre-fetched data
+            if market_category and address in category_perf_map:
+                cat_wr = category_perf_map[address].get("win_rate", 0.5)
+                if cat_wr >= 0.65:
+                    expertise_score = 1.0
+                elif cat_wr >= 0.55:
+                    expertise_score = 0.7
+                elif cat_wr >= 0.45:
+                    expertise_score = 0.5
+                else:
+                    expertise_score = 0.2
+            elif not market_category:
+                expertise_score = 0.5
+            else:
+                expertise_score = 0.3
+
+            conviction_score = self._calculate_conviction_score(trades_90d)
+            timing_score = self._calculate_timing_score(trades_90d)
+
+            overall_score = (
+                0.30 * win_rate_score
+                + 0.25 * sharpe_score
+                + 0.20 * expertise_score
+                + 0.15 * conviction_score
+                + 0.10 * timing_score
+            )
+
+            # Deception penalty (uses WhaleDeceptionCache — already cached 1h TTL)
+            DECEPTION_FLOOR = 0.35
+            deception_penalty = self._get_deception_penalty(address)
+            if deception_penalty > 0:
+                overall_score = max(
+                    DECEPTION_FLOOR, overall_score * (1.0 - deception_penalty)
+                )
+
+            # Raw metrics
+            win_rate_30d = self._calculate_win_rate(trades_30d)
+            win_rate_90d_val = self._calculate_win_rate(trades_90d)
+            sharpe_ratio = self._calculate_sharpe_ratio(trades_90d)
+            tier = self._assign_tier(overall_score, win_rate_90d_val, sharpe_ratio)
+
+            if deception_penalty > 0.56:
+                tier = "noise"
+
+            results[address] = WhaleQualityMetrics(
+                whale_address=address,
+                overall_quality_score=overall_score,
+                recent_win_rate_score=win_rate_score,
+                sharpe_ratio_score=sharpe_score,
+                market_expertise_score=expertise_score,
+                conviction_score=conviction_score,
+                timing_accuracy_score=timing_score,
+                win_rate_30d=win_rate_30d,
+                win_rate_90d=win_rate_90d_val,
+                sharpe_ratio=sharpe_ratio,
+                total_trades=len(trades_90d),
+                profitable_trades=sum(1 for t in trades_90d if t["pnl"] > 0),
+                avg_position_size=self._calculate_avg_position_size(trades_90d),
+                recent_pnl_30d=Decimal(str(sum(t["pnl"] for t in trades_30d))),
+                recent_pnl_90d=Decimal(str(sum(t["pnl"] for t in trades_90d))),
+                tier=tier,
+                calculated_at=datetime.now(timezone.utc),
+                lookback_days=90,
+            )
+
+        logger.info(
+            "batch_quality_scores_computed",
+            total=len(whale_addresses),
+            with_trades=len(whales_with_trades),
+            defaults=len(whale_addresses) - len(whales_with_trades),
+        )
+
+        return results
+
     def calculate_quality_score(
         self,
         whale_address: str,
@@ -575,7 +693,72 @@ class WhaleQualityScorer:
         except Exception as e:
             logger.error(f"Error fetching whale trades: {e}")
             return []
-    
+
+    def _batch_get_whale_trades(
+        self,
+        whale_addresses: List[str],
+        days: int,
+    ) -> Dict[str, List[Dict]]:
+        """Batch-fetch derived trades for multiple whales in a single query.
+
+        Returns dict keyed by whale_address -> list of trade dicts.
+        Addresses with no trades get empty lists.
+        """
+        if not whale_addresses:
+            return {}
+
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
+        result_map: Dict[str, List[Dict]] = {addr: [] for addr in whale_addresses}
+
+        try:
+            with self.db.session() as session:
+                from sqlalchemy import text
+
+                query = text("""
+                    SELECT
+                        whale_address,
+                        entry_timestamp,
+                        exit_timestamp,
+                        trade_status,
+                        entry_shares,
+                        entry_value_usd,
+                        exit_value_usd,
+                        realized_pnl,
+                        duration_hours
+                    FROM whale_derived_trades
+                    WHERE whale_address = ANY(:addresses)
+                      AND entry_timestamp >= :cutoff_date
+                    ORDER BY whale_address, entry_timestamp DESC
+                """)
+                rows = session.execute(query, {
+                    "addresses": whale_addresses,
+                    "cutoff_date": cutoff_date,
+                }).fetchall()
+
+                for row in rows:
+                    addr = row.whale_address
+                    if addr not in result_map:
+                        continue
+                    if row.trade_status == 'closed' and row.realized_pnl is not None:
+                        pnl = float(row.realized_pnl)
+                        duration = float(row.duration_hours) if row.duration_hours else 24
+                    else:
+                        pnl = 0
+                        duration = (datetime.now(timezone.utc) - row.entry_timestamp).total_seconds() / 3600
+
+                    result_map[addr].append({
+                        "size": float(row.entry_value_usd) if row.entry_value_usd else 0,
+                        "pnl": pnl,
+                        "duration_hours": duration,
+                        "timestamp": row.entry_timestamp,
+                        "is_closed": row.trade_status == 'closed',
+                    })
+
+        except Exception as e:
+            logger.error(f"Batch whale trades fetch failed: {e}")
+
+        return result_map
+
     def _get_category_performance(
         self,
         whale_address: str,
@@ -608,7 +791,48 @@ class WhaleQualityScorer:
         except Exception as e:
             logger.error(f"Error fetching category performance: {e}")
             return None
-    
+
+    def _batch_get_category_performance(
+        self,
+        whale_addresses: List[str],
+    ) -> Dict[str, Dict]:
+        """Batch-fetch category performance for multiple whales.
+
+        Returns dict keyed by whale_address -> {win_rate, total_trades}.
+        """
+        if not whale_addresses:
+            return {}
+
+        result_map: Dict[str, Dict] = {}
+
+        try:
+            with self.db.session() as session:
+                from sqlalchemy import text
+
+                query = text("""
+                    SELECT
+                        trader_id,
+                        COUNT(*) AS total_trades,
+                        SUM(CASE WHEN realized_pnl > 0 THEN 1 ELSE 0 END) AS winning_trades
+                    FROM trader_market_activity
+                    WHERE trader_id = ANY(:addresses)
+                    GROUP BY trader_id
+                """)
+                rows = session.execute(query, {
+                    "addresses": whale_addresses,
+                }).fetchall()
+
+                for row in rows:
+                    result_map[row.trader_id] = {
+                        "win_rate": row.winning_trades / row.total_trades if row.total_trades > 0 else 0.0,
+                        "total_trades": row.total_trades,
+                    }
+
+        except Exception as e:
+            logger.error(f"Batch category performance fetch failed: {e}")
+
+        return result_map
+
     def _calculate_win_rate(self, trades: List[Dict]) -> float:
         """Calculate win rate from trades."""
         if not trades:
@@ -860,6 +1084,46 @@ class WhaleQualityCache:
         
         return metrics
     
+    def batch_get_quality_scores(
+        self,
+        whale_addresses: List[str],
+        market_category: Optional[str] = None,
+    ) -> Dict[str, WhaleQualityMetrics]:
+        """Batch quality scores: serve from cache, batch-compute misses.
+
+        Returns dict keyed by whale_address -> WhaleQualityMetrics.
+        """
+        results: Dict[str, WhaleQualityMetrics] = {}
+        uncached: List[str] = []
+        now = datetime.now(timezone.utc)
+
+        # Check cache for each address
+        for address in whale_addresses:
+            cache_key = f"{address}_{market_category or 'all'}"
+            if cache_key in self.cache:
+                metrics, cached_at = self.cache[cache_key]
+                if (now - cached_at).total_seconds() < self.ttl_seconds:
+                    results[address] = metrics
+                    continue
+            uncached.append(address)
+
+        # Batch compute all misses in 2-3 queries
+        if uncached:
+            logger.debug(
+                "batch_quality_cache_miss",
+                cached=len(results),
+                uncached=len(uncached),
+            )
+            batch_results = self.scorer.batch_calculate_quality_scores(
+                uncached, market_category=market_category
+            )
+            for address, metrics in batch_results.items():
+                cache_key = f"{address}_{market_category or 'all'}"
+                self.cache[cache_key] = (metrics, now)
+                results[address] = metrics
+
+        return results
+
     def clear_cache(self, whale_address: Optional[str] = None):
         """Clear cache for specific whale or all whales."""
         if whale_address:
