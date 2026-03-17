@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import OrderedDict
-from datetime import datetime, timezone
 from typing import Callable, Optional
 
 from polytrader.core.config import get_settings
@@ -414,27 +413,16 @@ class RealtimeIngestionService:
             )
 
     def _update_price_sync(self, outcome_id: str, price_decimal) -> None:
-        """Update outcome price and positions in a sync session (called from thread pool)."""
+        """Update outcome price in a sync session (called from thread pool).
+
+        Only updates the outcome table. Position prices are propagated by
+        the scheduled ``position_valuation_task`` (every 2 min) which
+        includes corruption detection, freshness validation, and stale-
+        override logic that this hot path cannot duplicate safely.
+        """
         with self.database.session() as session:
             repo = OutcomeRepository(session)
             repo.update_price(outcome_id, price_decimal)
-
-            from polytrader.data.storage.repositories import PositionRepository
-
-            position_repo = PositionRepository(session)
-            positions = position_repo.get_all_active_positions()
-
-            for position in positions:
-                if position.outcome_id == outcome_id:
-                    if position.current_price != price_decimal:
-                        position.current_price = price_decimal
-                        position.updated_at = datetime.now(timezone.utc)
-                        logger.debug(
-                            "position_price_updated_from_websocket",
-                            position_id=position.id,
-                            outcome_id=outcome_id,
-                            new_price=str(price_decimal),
-                        )
 
     def _update_order_status_sync(self, execution_service, order_id: str, new_status) -> None:
         """Update order status in a sync session (called from thread pool)."""
