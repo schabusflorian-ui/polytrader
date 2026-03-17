@@ -142,19 +142,55 @@ def get_detector():
 async def get_detection_status():
     """
     Get current status of the trader detection service.
-    
+
+    Queries the database for aggregate statistics since the detector
+    runs in a separate worker service (not in the API process).
+
     Returns detector statistics including:
     - Number of addresses tracked
     - Trades processed
     - New discoveries
     - Profiling stats
     """
+    from sqlalchemy import text
+
     try:
-        detector = get_detector()
-        stats = detector.get_stats()
-        return DetectorStats(**stats)
-    except HTTPException:
-        # Detector not running - return empty stats
+        database = get_database()
+        with database.session() as session:
+            row = session.execute(text("""
+                SELECT
+                    (SELECT COUNT(*) FROM wallet_trades) AS trades_processed,
+                    (SELECT COUNT(DISTINCT trader_address) FROM wallet_trades
+                     WHERE is_first_trade = TRUE) AS new_addresses_found,
+                    (SELECT COUNT(*) FROM trader_profiles) AS profiles_completed,
+                    (SELECT COUNT(DISTINCT trader_id) FROM trader_profiles) AS known_addresses,
+                    (SELECT COUNT(*) FROM fresh_wallet_alerts
+                     WHERE processed = FALSE) AS pending_candidates,
+                    (SELECT MAX(timestamp) FROM wallet_trades) AS last_trade_time
+            """)).fetchone()
+
+            # Determine if detector is running: recent trades in last 10 minutes
+            is_running = False
+            last_poll_time = None
+            if row.last_trade_time is not None:
+                last_poll_time = row.last_trade_time.isoformat() if hasattr(row.last_trade_time, 'isoformat') else str(row.last_trade_time)
+                from datetime import timedelta
+                age = datetime.now(timezone.utc) - row.last_trade_time.replace(tzinfo=timezone.utc) if row.last_trade_time.tzinfo is None else datetime.now(timezone.utc) - row.last_trade_time
+                is_running = age < timedelta(minutes=10)
+
+            return DetectorStats(
+                polls_completed=0,  # Not tracked in DB (in-memory counter only)
+                trades_processed=row.trades_processed or 0,
+                new_addresses_found=row.new_addresses_found or 0,
+                profiles_completed=row.profiles_completed or 0,
+                traders_added_to_tracking=row.new_addresses_found or 0,
+                known_addresses=row.known_addresses or 0,
+                pending_candidates=row.pending_candidates or 0,
+                last_poll_time=last_poll_time,
+                is_running=is_running,
+            )
+    except Exception as e:
+        logger.error("get_detection_status_failed", error=str(e), exc_info=True)
         return DetectorStats(
             polls_completed=0,
             trades_processed=0,
